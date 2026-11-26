@@ -30,19 +30,16 @@
   display: none;
 }
 
-.desktopTable .taskTable th,
-.desktopTable .taskTable td,
-.desktopTable .agentTable th,
-.desktopTable .agentTable td {
+.desktopTable > :is(.taskTable, .agentTable) > :is(thead, tbody) > tr > :is(th, td) {
   text-align: center;
   vertical-align: middle;
 }
 
-.desktopTable .taskTable th:first-child {
+.desktopTable > .taskTable > thead > tr > th:first-child {
   width: 12rem;
 }
 
-.taskTable td:first-child > strong > button {
+.taskTable > tbody > tr > td:first-child > strong > button {
   display: inline-block;
   width: 10em;
   max-width: 100%;
@@ -79,13 +76,13 @@
     box-shadow: none;
   }
 
-  /* 同一张表在窄屏改排卡片，不复制行、详情按钮或操作。 */
-  .desktopTable :is(.taskTable, .agentTable) {
+  /* 只改排直属列表，不影响行内详情弹窗的账单表。 */
+  .desktopTable > :is(.taskTable, .agentTable) {
     display: block;
     min-width: 0;
   }
 
-  .desktopTable thead {
+  .desktopTable > :is(.taskTable, .agentTable) > thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -94,12 +91,12 @@
     white-space: nowrap;
   }
 
-  .desktopTable tbody {
+  .desktopTable > :is(.taskTable, .agentTable) > tbody {
     display: grid;
     gap: 0.75rem;
   }
 
-  .desktopTable tbody tr {
+  .desktopTable > :is(.taskTable, .agentTable) > tbody > tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: start;
@@ -110,7 +107,7 @@
     background: var(--surface);
   }
 
-  .desktopTable :is(.taskTable, .agentTable) td {
+  .desktopTable > :is(.taskTable, .agentTable) > tbody > tr > td {
     min-width: 0;
     padding: 0;
     border: 0;
@@ -118,7 +115,7 @@
     overflow-wrap: anywhere;
   }
 
-  .desktopTable td:only-child,
+  .desktopTable > :is(.taskTable, .agentTable) > tbody > tr > td:only-child,
   .desktopTable :is(.cardTime, .cardError) {
     grid-column: 1 / -1;
   }

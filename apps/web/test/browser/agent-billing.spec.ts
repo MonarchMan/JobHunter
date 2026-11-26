@@ -1,5 +1,14 @@
 import { expect, test } from '@playwright/test';
 
+// 开发服务器首次编译详情接口属于夹具准备，不与页面首编译共同消耗交互预算。
+// 保留真实接口校验，不能用静态假响应掩盖服务端失败。
+test.beforeAll(async ({ request }) => {
+  const response = await request.get('/api/agent-runs/018f0000-0000-7000-8000-000000000801', {
+    timeout: 60_000,
+  });
+  expect(response.status()).toBe(200);
+});
+
 test('distinguishes loading details from aggregate usage without request records', async ({
   page,
 }) => {
@@ -18,6 +27,7 @@ test('distinguishes loading details from aggregate usage without request records
     await route.fulfill({ response, json: body });
   });
   await page.goto('/tasks?range=all');
+  const loaded = page.waitForResponse((response) => response.url().includes('/api/agent-runs/'));
   await page
     .locator('[data-agent-section]')
     .getByRole('button', { name: '职位分析', exact: true })
@@ -27,6 +37,7 @@ test('distinguishes loading details from aggregate usage without request records
     await expect(dialog.getByText('正在加载调用详情……', { exact: true })).toBeVisible();
     await expect(dialog.getByText(/缺少逐请求明细/)).toHaveCount(0);
     delivery.release();
+    expect((await loaded).status()).toBe(200);
     await expect(
       dialog.getByText('此记录仅有汇总用量，缺少逐请求明细，无法还原真实请求次数。'),
     ).toBeVisible();
@@ -116,6 +127,8 @@ test('shows per-request usage and cost with one value per cell', async ({ page }
   await expect(first.nth(4)).toHaveText('$0.000210');
   const error = first.nth(5).getByRole('group', { name: /输出校验未通过/ });
   const preview = error.locator('[aria-hidden="true"]');
+  // 弹窗布局会移动到原鼠标位置；先移出表格再断言未悬停状态，避免误触日期提示。
+  await page.mouse.move(0, 0);
   await expect(section.locator('[role="tooltip"]')).toHaveCount(0);
   await expect(preview).toHaveCSS('text-overflow', 'ellipsis');
   expect(await preview.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
@@ -169,6 +182,9 @@ test('shows per-request usage and cost with one value per cell', async ({ page }
     element.scrollLeft = element.scrollWidth;
   });
   await expect(section.getByRole('columnheader', { name: '错误' })).toBeInViewport();
+  await expect(section.locator('thead')).toHaveCSS('position', 'static');
+  await expect(section.locator('tbody')).toHaveCSS('display', 'table-row-group');
+  await expect(section.locator('tbody tr').first()).toHaveCSS('display', 'table-row');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
