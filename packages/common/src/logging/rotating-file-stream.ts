@@ -1,15 +1,15 @@
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  renameSync,
-  statSync,
-  unlinkSync,
-  writeSync,
-} from 'node:fs';
+import { closeSync, mkdirSync, openSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { Writable } from 'node:stream';
+
+/** 轮转允许尚未生成的备份缺失；其他文件系统错误必须交给日志降级处理。 */
+function renameIfPresent(source: string, destination: string): void {
+  try {
+    renameSync(source, destination);
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+  }
+}
 
 /** 按字节上限滚动写入日志文件的 Writable。 */
 export class RotatingFileStream extends Writable {
@@ -87,12 +87,13 @@ export class RotatingFileStream extends Writable {
     if (this.#descriptor !== undefined) closeSync(this.#descriptor);
     this.#descriptor = undefined;
     const oldest = `${this.#path}.${String(this.#maxFiles)}`;
-    if (existsSync(oldest)) unlinkSync(oldest);
+    // 运行时日志不是构建资源；直接操作而非探测动态路径，避免触发全项目资源追踪。
+    rmSync(oldest, { force: true });
     for (let index = this.#maxFiles - 1; index >= 1; index -= 1) {
       const source = `${this.#path}.${String(index)}`;
-      if (existsSync(source)) renameSync(source, `${this.#path}.${String(index + 1)}`);
+      renameIfPresent(source, `${this.#path}.${String(index + 1)}`);
     }
-    if (existsSync(this.#path)) renameSync(this.#path, `${this.#path}.1`);
+    renameIfPresent(this.#path, `${this.#path}.1`);
     this.#descriptor = openSync(this.#path, 'a', 0o600);
     this.#bytes = 0;
   }

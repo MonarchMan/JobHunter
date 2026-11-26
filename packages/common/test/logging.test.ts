@@ -1,6 +1,7 @@
 import { RotatingFileStream } from '../src/logging/rotating-file-stream.js';
 import { z } from 'zod';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { finished } from 'node:stream/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DestinationStream } from 'pino';
@@ -10,6 +11,37 @@ import { classifyAgentError, sanitizeAgentErrorSummary } from '../src/agent/erro
 import { sanitizeTaskErrorSummary } from '../src/tasks/scheduling/retry-policy.js';
 
 const temporaryDirectories: string[] = [];
+
+it('rotates missing backups and retains only the configured newest files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'jobhunter-rotation-'));
+  temporaryDirectories.push(root);
+  const file = join(root, 'app.log');
+  const stream = new RotatingFileStream({ path: file, maxBytes: 1024, maxFiles: 2 });
+  const done = finished(stream);
+  for (const value of ['a', 'b', 'c', 'd']) stream.write(value.repeat(1024));
+  stream.end();
+  await done;
+  expect((await readdir(root)).sort()).toEqual(['app.log', 'app.log.1', 'app.log.2']);
+  expect(await readFile(file, 'utf8')).toBe('d'.repeat(1024));
+  expect(await readFile(`${file}.1`, 'utf8')).toBe('c'.repeat(1024));
+  expect(await readFile(`${file}.2`, 'utf8')).toBe('b'.repeat(1024));
+});
+
+it('propagates a rotation path error rather than treating it as a missing backup', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'jobhunter-rotation-error-'));
+  temporaryDirectories.push(root);
+  const file = join(root, 'app.log');
+  await mkdir(`${file}.1`);
+  const stream = new RotatingFileStream({ path: file, maxBytes: 1024, maxFiles: 2 });
+  const done = finished(stream);
+  // 首次移动目录备份后，下一轮清理必须报错，不能递归删除或吞掉路径类型错误。
+  const failure = expect(done).rejects.toThrow();
+  stream.write('a'.repeat(1024));
+  stream.write('b'.repeat(1024));
+  stream.end('c'.repeat(1024));
+  await failure;
+  expect((await readdir(root)).includes('app.log.2')).toBe(true);
+});
 
 it('redacts quoted and escaped credentials in messages, stacks and persisted summaries', () => {
   const message = JSON.stringify({
@@ -248,6 +280,8 @@ describe('logging failure isolation and diagnostic evidence', () => {
     const lines: string[] = [];
     const logger = createSafeLogger({
       logFile: root,
+      // 此用例验证降级后的 info 输出；默认控制台级别为 warn。
+      consoleLevel: 'info',
       stderr: { write: (line) => lines.push(line) },
     });
     expect(() => {
