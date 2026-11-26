@@ -1,0 +1,68 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { processSingleton } from '../src/server/process-singleton.js';
+import { register } from '../instrumentation.js';
+
+const mocked = vi.hoisted(() => ({ getWebContainer: vi.fn() }));
+vi.mock('../src/server/container.js', () => mocked);
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.clearAllMocks();
+});
+
+/** 构造正式 Node 宿主环境；不提供真实数据目录或连接数据库。 */
+function productionEnvironment(): void {
+  vi.stubEnv('NEXT_RUNTIME', 'nodejs');
+  vi.stubEnv('NODE_ENV', 'production');
+  vi.stubEnv('TASK_HOST_TOKEN', 'isolated-test');
+  vi.stubEnv('NEXT_PHASE', undefined);
+  vi.stubEnv('JOBHUNTER_BROWSER_TEST_RUN_ID', undefined);
+}
+
+describe('production Web initialization', () => {
+  it.each([
+    ['NEXT_RUNTIME', 'edge'],
+    ['NODE_ENV', 'development'],
+    ['TASK_HOST_TOKEN', ''],
+    ['NEXT_PHASE', 'phase-production-build'],
+    ['JOBHUNTER_BROWSER_TEST_RUN_ID', 'fixture'],
+  ])('does not initialize the application for %s=%s', async (name, value) => {
+    productionEnvironment();
+    vi.stubEnv(name, value);
+    await register();
+    expect(mocked.getWebContainer).not.toHaveBeenCalled();
+  });
+
+  it('waits for readiness and propagates initialization failure', async () => {
+    productionEnvironment();
+    let resolve!: () => void;
+    mocked.getWebContainer.mockReturnValue(new Promise<void>((done) => (resolve = done)));
+    let ready = false;
+    const waiting = register().then(() => {
+      ready = true;
+    });
+    await vi.waitFor(() => {
+      expect(mocked.getWebContainer).toHaveBeenCalledOnce();
+    });
+    expect(ready).toBe(false);
+    resolve();
+    await waiting;
+    expect(ready).toBe(true);
+    mocked.getWebContainer.mockRejectedValueOnce(new Error('database unavailable'));
+    await expect(register()).rejects.toThrow('database unavailable');
+  });
+
+  it('shares initialization across separate module caches without replacing the first factory', async () => {
+    const slot = {};
+    const value = {};
+    const first = vi.fn(() => Promise.resolve(value));
+    const other = vi.fn(() => Promise.resolve({}));
+    const pending = processSingleton(slot, first);
+    vi.resetModules();
+    const secondModule = await import('../src/server/process-singleton.js');
+    expect(secondModule.processSingleton(slot, other)).toBe(pending);
+    expect(await pending).toBe(value);
+    expect(first).toHaveBeenCalledOnce();
+    expect(other).not.toHaveBeenCalled();
+  });
+});

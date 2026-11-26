@@ -1,0 +1,21 @@
+import { firstPartyIndustryPackages } from './industry-packages.js';
+import { internetTechnologyRuntime } from './industries/internet-technology-runtime.js';
+import {
+  composeSourceRuntime,
+  type IndustrySourceRuntime,
+  type SourceComposition,
+} from './runtime.js';
+
+/** 一方静态运行时供应集合，不决定启用哪些行业。 */
+const availableRuntimes: readonly IndustrySourceRuntime[] = [internetTechnologyRuntime];
+/** 按纯清单选择运行时；未声明的实现不能静默回退或被自动启用。 */
+export function createFirstPartySourceComposition(): SourceComposition {
+  return composeSourceRuntime(
+    firstPartyIndustryPackages.map((manifest) => {
+      const runtime = availableRuntimes.find((value) => value.manifest === manifest);
+      if (!runtime) throw new TypeError(`Missing industry runtime: ${manifest.key}`);
+      return runtime;
+    }),
+  );
+}
+export * from './runtime.js';

@@ -1,4 +1,7 @@
 import { seedUsageFixture } from './usage-fixture.js';
+import { browserSourcePackage } from '../fixtures/source-package.js';
+import { composeIndustryCatalog } from '@jobhunter/recruitment/catalog-data';
+import { seedSourceCatalog } from '@jobhunter/recruitment/persistence/source-catalog-seed';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -240,30 +243,15 @@ async function seedFixture(dataRoot: string): Promise<void> {
            updated_at = excluded.updated_at`,
       )
       .run();
+    // 1、播种和页面容器使用同一插件声明，禁止用孤立 SQL 来源绕过装配契约。
+    seedSourceCatalog(database.client, composeIndustryCatalog([browserSourcePackage]), {
+      now: 1,
+      syncPolicyVersion: 'fake-v1',
+      syncPolicy: {},
+    });
     database.client
-      .prepare(
-        `INSERT INTO companies (id, slug, name, aliases_json, enabled, created_at, updated_at)
-         VALUES (?, 'browser-fixture-tencent', '腾讯校招', '[]', 1, 1, 1)`,
-      )
-      .run(ids.company);
-    database.client
-      .prepare(
-        `INSERT INTO source_channels
-         (id, company_id, channel, slug, enabled, created_at, updated_at)
-         VALUES (?, ?, 'campus', 'browser-fixture-tencent-campus', 1, 1, 1)`,
-      )
-      .run(ids.channel, ids.company);
-    database.client
-      .prepare(
-        `INSERT INTO job_sources
-         (id, company_id, channel_id, slug, adapter_key, base_url, config_json,
-          sync_policy_version, sync_policy_json, enabled, support_status, health_status,
-          consecutive_failures, last_success_at, created_at, updated_at)
-         VALUES (?, ?, ?, 'browser-fixture-tencent-campus', 'fake.campus',
-          'https://careers.tencent.com/campus', '{}', 'fake-v1', '{}', 1,
-          'supported', 'healthy', 0, 2, 1, 2)`,
-      )
-      .run(ids.source, ids.company, ids.channel);
+      .prepare("UPDATE job_sources SET health_status='healthy', last_success_at=2 WHERE id=?")
+      .run(ids.source);
     database.client
       .prepare(
         `WITH scan_input (id, source_id, trigger, status, coverage, stats_json, started_at, finished_at) AS (VALUES (?, ?, 'manual', 'succeeded', 'complete', '{"discovered":3,"created":3}', 1, 2))

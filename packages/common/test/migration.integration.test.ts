@@ -20,6 +20,32 @@ import {
 const dataRoots: Awaited<ReturnType<typeof createTemporaryDataRoot>>[] = [];
 const handles: SqliteDatabaseHandle[] = [];
 
+it('upgrades the job publication access path without changing business records', async () => {
+  const root = await createTemporaryDataRoot('jobhunter-job-index-upgrade-');
+  dataRoots.push(root);
+  const folder = await migrationsBefore(root.path, 'before-job-index', 67);
+  const old = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
+  handles.push(old);
+  old.client.exec("INSERT INTO candidate_profiles VALUES('index-profile','保留的档案',1,1)");
+  expect(
+    old.client
+      .prepare("SELECT name FROM sqlite_master WHERE name='jobs_category_published_page_idx'")
+      .get(),
+  ).toBeUndefined();
+  old.close();
+  const upgraded = openSqliteDatabase({ dataRoot: root.path });
+  handles.push(upgraded);
+  expect(
+    upgraded.client
+      .prepare("SELECT name FROM sqlite_master WHERE name='jobs_category_published_page_idx'")
+      .get(),
+  ).toEqual({ name: 'jobs_category_published_page_idx' });
+  expect(upgraded.client.prepare('SELECT * FROM candidate_profiles').all()).toEqual([
+    { id: 'index-profile', name: '保留的档案', created_at: 1, updated_at: 1 },
+  ]);
+  expect(upgraded.client.pragma('foreign_key_check')).toEqual([]);
+});
+
 it('moves durable polish suggestions out of diagnostics and disables automatic conversation replay', async () => {
   const root = await createTemporaryDataRoot('jobhunter-step-upgrade-');
   dataRoots.push(root);

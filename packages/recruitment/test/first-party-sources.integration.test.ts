@@ -726,7 +726,7 @@ describe('first-party source seed and sync', () => {
     const { handle } = await database();
     seedSourceCatalog(handle.client, firstPartySourceCatalog, { now: 1 });
     const tencent = firstPartyPhysicalSourceCatalog.find(
-      (record) => record.company.slug === 'tencent',
+      (record) => record.source.adapterKey === 'tencent.social',
     );
     expect(tencent).toBeDefined();
     if (!tencent) return;
@@ -805,7 +805,7 @@ describe('first-party source seed and sync', () => {
     const { handle } = await database();
     seedSourceCatalog(handle.client, firstPartySourceCatalog, { now: 1 });
     const meituan = firstPartyPhysicalSourceCatalog.find(
-      (record) => record.company.slug === 'meituan',
+      (record) => record.source.adapterKey === 'meituan.social',
     );
     expect(meituan).toBeDefined();
     if (!meituan) return;

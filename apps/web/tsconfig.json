@@ -14,7 +14,15 @@
       }
     ]
   },
-  "include": ["next-env.d.ts", "next.config.ts", "app/**/*.ts", "app/**/*.tsx", "src/**/*.ts"],
+  "include": [
+    "next-env.d.ts",
+    "next.config.ts",
+    "instrumentation.ts",
+    "app/**/*.ts",
+    "app/**/*.tsx",
+    "src/**/*.ts",
+    "test/fixtures/source-package.ts"
+  ],
   "references": [
     {
       "path": "../../packages/common"

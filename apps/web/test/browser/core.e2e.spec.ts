@@ -90,7 +90,12 @@ test.describe('校招实习管理台核心流程', () => {
     const savedCredential = mailbox.getByLabel('已保存授权码 f***@qq.com');
     await expect(savedCredential).toHaveAttribute('type', 'password');
     await expect(savedCredential).toHaveValue('••••••••');
+    // 等待真实接口完成（含开发路由首次编译），再验证 UI 更新，不提前中断请求。
+    const revealed = page.waitForResponse((response) =>
+      response.url().endsWith('/api/mailboxes/browser-fixture-qq/credential'),
+    );
     await mailbox.getByRole('button', { name: '显示已保存授权码' }).click();
+    expect((await revealed).status()).toBe(200);
     await expect(savedCredential).toHaveAttribute('type', 'text');
     await expect(savedCredential).toHaveValue('fixture-authorization-code');
     await mailbox.getByRole('button', { name: '隐藏已保存授权码' }).click();
@@ -322,7 +327,11 @@ test.describe('校招实习管理台核心流程', () => {
     expect(triggerBox).not.toBeNull();
     expect(panelBox).not.toBeNull();
     if (triggerBox && panelBox) expect(Math.abs(panelBox.y - triggerBox.y)).toBeLessThan(12);
+    const accepted = page.waitForResponse(
+      (response) => response.url().includes('/api/jobs/') && response.url().endsWith('/match'),
+    );
     await scorePanel.getByRole('button', { name: /^规则评分/ }).click();
+    expect((await accepted).status()).toBe(202);
     const toast = page.getByRole('region', { name: '通知', exact: true }).getByRole('status');
     await expect(toast).toContainText('已创建规则评分任务，共 1 个职位');
     await expect(toast).toHaveCSS('position', 'static');
@@ -357,13 +366,14 @@ test.describe('校招实习管理台核心流程', () => {
     expect(body.data).toHaveLength(1);
     expect(body.data[0]).toMatchObject({ task: { taskType: 'match.score-batch' } });
     await page.goto('/tasks?type=match.score-batch');
+    const loaded = page.waitForResponse((response) => response.url().includes('/api/tasks/'));
     await page.getByRole('button', { name: '批量职位评分', exact: true }).first().click();
+    expect((await loaded).status()).toBe(200);
     const detail = page.getByRole('dialog', { name: '任务详情' });
     await expect(detail.locator('dt').first()).toHaveText('ID');
-    const progress = detail.getByRole('progressbar', { name: '批量任务进度' });
-    await expect(progress).toHaveAttribute('max', '2');
-    await expect(progress).toHaveAttribute('value', '0');
-    await expect(detail.getByText('已处理 0 / 2', { exact: true })).toBeVisible();
+    // 夹具不启动 Worker：等待调度时显示文字，仅执行中才显示批次进度。
+    await expect(detail.getByText('等待中', { exact: true })).toBeVisible();
+    await expect(detail.getByRole('progressbar', { name: '批量任务进度' })).toHaveCount(0);
   });
 
   test('restores a reload toast exactly once', async ({ page }) => {
@@ -412,7 +422,7 @@ test.describe('校招实习管理台核心流程', () => {
     const element = await checkbox.elementHandle();
     await page.setViewportSize({ width: 390, height: 850 });
     await expect(checkbox).toBeChecked();
-    expect(await element?.evaluate((input) => input.isConnected)).toBe(true);
+    expect(await element.evaluate((input) => input.isConnected)).toBe(true);
     await expect(detail).toHaveCount(1);
     await expect(page.getByRole('button', { name: '批量评分（1）' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(

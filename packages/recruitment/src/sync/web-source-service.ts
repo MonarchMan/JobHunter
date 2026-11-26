@@ -16,6 +16,8 @@ import type { SourceManagementService } from '@jobhunter/recruitment/source-mana
 
 /** 应用层数据结构或端口契约。 */
 export interface WebSourceRepository {
+  /** 官网公司选项包含停用来源，不读取同步和健康状态。 */
+  companyNames(): readonly string[];
   list(): readonly WebSource[];
   get(id: JobSourceId): WebSource | null;
   setEnabled(id: JobSourceId, enabled: boolean): WebSource;
@@ -54,6 +56,11 @@ export class WebSourceService {
   /** 执行应用组件对外暴露的操作。 */
   public list(): readonly WebSource[] {
     return this.#repository.list().map((source) => webSourceSchema.parse(source));
+  }
+
+  /** 职位筛选只需要官网公司名称，不应为选项装配全部来源详情。 */
+  public companyNames(): readonly string[] {
+    return this.#repository.companyNames();
   }
 
   /** 执行应用组件对外暴露的操作。 */

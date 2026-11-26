@@ -12,7 +12,8 @@ for (const width of [1280, 390]) {
         0,
       );
     }
-    const records = width === 1280 ? page.locator('tbody tr') : page.getByRole('article');
+    // 同一张表在窄屏改排卡片，保留行语义，不再渲染第二套 article。
+    const records = page.locator('tbody tr');
     const known = records.filter({
       has: page.getByRole('link', { name: '大模型应用实习生', exact: true }),
     });
@@ -37,6 +38,7 @@ for (const width of [1280, 390]) {
     // 3、替换日期不影响键盘访问站内详情及列表恢复。
     await known.getByRole('link', { name: '查看职位详情：大模型应用实习生' }).focus();
     await page.keyboard.press('Enter');
+    await page.waitForURL(/\/jobs\/018f0000-0000-7000-8000-000000000401(?:\?|$)/);
     await expect(page.getByRole('heading', { name: '匹配与建议' })).toBeVisible();
     await page.getByRole('link', { name: '← 返回职位列表' }).click();
     await expect(page).toHaveURL(/\/jobs\?sort=published_desc$/);

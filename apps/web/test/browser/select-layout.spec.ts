@@ -4,6 +4,8 @@ for (const width of [390, 1280]) {
   test(`dropdown options remain single-line within a ${String(width)}px viewport`, async ({
     page,
   }) => {
+    // 单个用例巡检六页的全部选项及几何属性，不与一次页面交互共用时间预算。
+    test.slow();
     await page.setViewportSize({ width, height: 1000 });
     for (const route of [
       '/jobs?category=internship',

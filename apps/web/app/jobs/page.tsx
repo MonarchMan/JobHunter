@@ -13,7 +13,6 @@ import { PageHeader } from '../components/layout/page-header.js';
 import { SectionLoading } from '../components/layout/section-loading.js';
 import { JobsTable } from './jobs-table.js';
 import { CompanyCombobox } from '../components/forms/company-combobox.js';
-import { getWebContainer } from '../../src/server/container.js';
 import { browserTestRenderDelay } from '../../src/server/browser-test-render-delay.js';
 import {
   firstSearchParameter,
@@ -65,12 +64,12 @@ async function JobsListContent({ searchParams }: JobsPageProperties): Promise<Re
     ['q', 'company', 'location', 'subfamily', 'status', 'sort', 'minScore', 'profile'].some(
       (name) => Boolean(firstSearchParameter(parameters, name)),
     ) || Boolean(firstSearchParameter(parameters, 'category'));
+  const { getWebContainer } = await import('../../src/server/container.js');
   const container = await getWebContainer();
   const jobListPreferences = container.services.settings.get().jobListPreferences;
   const effectiveParameters = firstSearchParameter(parameters, 'sort')
     ? parameters
     : { ...parameters, sort: jobListPreferences.defaultSort };
-  const companies = container.services.webSources.list();
   const profiles = container.services.webProfiles.list();
   const defaultProfileId = profiles[0]?.currentVersionId;
   const query = parseWebJobQuery(
@@ -78,6 +77,9 @@ async function JobsListContent({ searchParams }: JobsPageProperties): Promise<Re
       ? effectiveParameters
       : { ...effectiveParameters, profile: defaultProfileId },
   );
+  // 1、平台沿用当前页公司；官网只读取名称，不为筛选栏加载来源历史与调度。
+  const companies =
+    query.sourceKind === 'platform' ? [] : container.services.webSources.companyNames();
   const page = container.services.webJobs.list({
     ...query,
     limit: listPageSize(parameters),
@@ -203,7 +205,7 @@ async function JobsListContent({ searchParams }: JobsPageProperties): Promise<Re
                 companies={
                   query.sourceKind === 'platform'
                     ? page.items.map((job) => job.companyName)
-                    : companies.map((company) => company.companyName)
+                    : companies
                 }
                 defaultValue={fieldValue(parameters, 'company')}
               />

@@ -2,10 +2,12 @@ import { resolveAppConfig, resolveBootstrapConfig } from '@jobhunter/common/conf
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { makeCandidateProfile } from '@jobhunter/user/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { SqliteWebSourceRepository } from '@jobhunter/recruitment/persistence/web-source-repository';
 import { createLocalWebContainer } from '../src/server/container.js';
 import { nextPageHref, parseWebJobQuery } from '../src/server/job-query.js';
 import { seedPlatformJobs } from './fixtures/platform-jobs.js';
+import { readFile } from 'node:fs/promises';
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 function seedJobs(dataRoot: string): void {
@@ -317,5 +319,112 @@ describe('Web job listing', () => {
     expect(() => parseWebJobQuery({ status: 'unknown' })).toThrow();
     expect(() => parseWebJobQuery({ source: 'invalid' })).toThrow();
     expect(() => parseWebJobQuery({ source: 'platform', provider: 'invalid' })).toThrow();
+  });
+
+  it('keeps filters and pagination unchanged when the category publication index is installed', async () => {
+    const root = await createTemporaryDataRoot('jobhunter-web-index-');
+    try {
+      seedJobs(root.path);
+      const database = openSqliteDatabase({ dataRoot: root.path });
+      const bootstrap = resolveBootstrapConfig({
+        cli: { dataRoot: root.path },
+        environment: {},
+        cwd: root.path,
+      });
+      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }));
+      try {
+        // 1、在独立夹具内移除索引建立基线，保留零日期与未知日期两种边界。
+        database.client.exec(
+          "UPDATE jobs SET published_at=CASE WHEN external_job_id='web-job-1' THEN 0 ELSE NULL END",
+        );
+        database.client.exec('DROP INDEX jobs_category_published_page_idx');
+        const filters = [
+          {},
+          { limit: '1' },
+          { limit: '1', page: '2' },
+          { page: '999' },
+          { sort: 'updated_desc' },
+          { status: 'active,stale,closed' },
+          { category: 'all' },
+          { category: 'social' },
+          { company: '腾讯' },
+          { company: '鹅厂' },
+          { q: 'Agent' },
+          { location: '不存在' },
+          { sort: 'score_desc', profile: '018f0000-0000-7000-8000-000000000602' },
+          { minScore: '70', profile: '018f0000-0000-7000-8000-000000000602' },
+          { source: 'platform' },
+          { source: 'platform', provider: 'boss', limit: '1', page: '2' },
+        ];
+        const before = filters.map((filter) =>
+          container.services.webJobs.list(parseWebJobQuery(filter)),
+        );
+        const records = database.client.prepare('SELECT * FROM jobs ORDER BY id').all();
+        const sql = await readFile(
+          new URL(
+            '../../../packages/common/migrations/legacy/0067_job_category_published_index.sql',
+            import.meta.url,
+          ),
+          'utf8',
+        );
+        database.client.exec(sql);
+        // 2、索引只改变访问路径，不允许改变职位内容、总数、评分或稳定分页。
+        expect(
+          filters.map((filter) => container.services.webJobs.list(parseWebJobQuery(filter))),
+        ).toEqual(before);
+        expect(database.client.prepare('SELECT * FROM jobs ORDER BY id').all()).toEqual(records);
+        const plan = database.client
+          .prepare(
+            "EXPLAIN QUERY PLAN SELECT id FROM jobs WHERE recruitment_category='internship' ORDER BY COALESCE(published_at,-1) DESC,id ASC LIMIT 20",
+          )
+          .all();
+        expect(JSON.stringify(plan)).toContain('jobs_category_published_page_idx');
+        expect(JSON.stringify(plan)).not.toContain('TEMP B-TREE');
+      } finally {
+        container.close();
+        database.close();
+      }
+    } finally {
+      await root.cleanup();
+    }
+  });
+
+  it('loads unique official company choices without reading task history, including disabled sources', async () => {
+    const root = await createTemporaryDataRoot('jobhunter-web-company-options-');
+    try {
+      seedJobs(root.path);
+      const database = openSqliteDatabase({ dataRoot: root.path });
+      const bootstrap = resolveBootstrapConfig({
+        cli: { dataRoot: root.path },
+        environment: {},
+        cwd: root.path,
+      });
+      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }));
+      try {
+        const expected = [
+          ...new Set(container.services.webSources.list().map((source) => source.companyName)),
+        ];
+        database.client.exec("UPDATE job_sources SET enabled=0 WHERE source_kind='official'");
+        // 1、平台公司设置独有名字，不能混入官网选项；停用不删除官网公司。
+        database.client.exec(
+          "UPDATE companies SET name='仅平台公司' WHERE id IN (SELECT company_id FROM company_external_identities)",
+        );
+        expect(container.services.webSources.companyNames()).toEqual(expected);
+        expect(container.services.webSources.companyNames()).not.toContain('仅平台公司');
+        expect(new Set(container.services.webSources.companyNames()).size).toBe(expected.length);
+        const prepare = vi.spyOn(database.client, 'prepare');
+        expect(new SqliteWebSourceRepository(database.client).companyNames()).toEqual(expected);
+        expect(prepare).toHaveBeenCalledOnce();
+        expect(String(prepare.mock.calls[0]?.[0])).not.toMatch(
+          /tasks|application_settings|public_state/,
+        );
+        prepare.mockRestore();
+      } finally {
+        container.close();
+        database.close();
+      }
+    } finally {
+      await root.cleanup();
+    }
   });
 });

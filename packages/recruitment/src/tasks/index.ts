@@ -51,7 +51,6 @@ import {
   LiepinCdpSessionProvider,
 } from '@jobhunter/recruitment/platform-connectors';
 import {
-  AdapterRegistry,
   FetchSourceHttpClient,
   SourceError,
   TokenBucketSourceRateLimitGate,
@@ -59,7 +58,11 @@ import {
   type SourcePageClient,
   type SourceRateLimitGate,
 } from '@jobhunter/recruitment/source-contracts';
-import { firstPartySourceCatalog, registerFirstPartyAdapters } from '@jobhunter/recruitment';
+import type { SourceComposition } from '../sources/catalog/runtime.js';
+import {
+  assertSourceCatalogAvailable,
+  seedSourceCatalog,
+} from '../persistence/source-catalog-seed.js';
 import {
   createMailConnectorRegistry,
   EncryptedFileCredentialVault,
@@ -136,34 +139,11 @@ function limitSourcePage(
   };
 }
 
-/** 读取内置来源的默认限流配置。 */
-function firstPartyRateLimits(): ReadonlyMap<
-  string,
-  { readonly requestsPerMinute: number; readonly burst: number }
-> {
-  const policies = new Map<
-    string,
-    { readonly requestsPerMinute: number; readonly burst: number }
-  >();
-  for (const channel of firstPartySourceCatalog) {
-    for (const source of channel.sources) {
-      const current = policies.get(source.adapterKey);
-      policies.set(source.adapterKey, {
-        requestsPerMinute: Math.min(
-          current?.requestsPerMinute ?? Number.POSITIVE_INFINITY,
-          source.defaultRateLimit.requestsPerMinute,
-        ),
-        burst: Math.min(current?.burst ?? Number.POSITIVE_INFINITY, source.defaultRateLimit.burst),
-      });
-    }
-  }
-  return policies;
-}
-
 /** 招聘任务只消费入口注入的匹配计划与跨模块引用保护。 */
 export function createRecruitmentTasks(
   context: TaskRuntimeContext,
   input: {
+    readonly sourceComposition: SourceComposition;
     readonly pageClient?: SourcePageClient;
     readonly platformRequestIntervalMs?: number;
     readonly platformBatchesPerRun?: number;
@@ -187,8 +167,8 @@ export function createRecruitmentTasks(
 ): TaskCapability {
   // 1、来源和平台只创建本模块仓储，资料筛选与引用检查由入口注入。
   const { database, ids, clock, registry, networkSemaphore, schedules: scheduleService } = context;
-  const adapters = new AdapterRegistry();
-  registerFirstPartyAdapters(adapters);
+  const { registry: adapters, catalog, rateLimits: sourcePolicies } = input.sourceComposition;
+  assertSourceCatalogAvailable(database.client, catalog);
   const settings = new SystemSettingsService({
     repository: new SqliteSettingsStore(database.client),
     clock,
@@ -207,7 +187,6 @@ export function createRecruitmentTasks(
   };
   const removeMailboxReconciler = scheduleService.registerReconciler(reconcileMailboxes);
   const uow = new SqliteUnitOfWork(database.client);
-  const sourcePolicies = firstPartyRateLimits();
   const localRateLimit = new TokenBucketSourceRateLimitGate(sourcePolicies);
   const sourceRateLimit: SourceRateLimitGate = {
     async beforeRequest(request) {
@@ -384,6 +363,7 @@ export function createRecruitmentTasks(
   // 2、所有处理器登记后再协调稳定计划，资源由宿主统一释放。
   return {
     initialize() {
+      seedSourceCatalog(database.client, catalog, { now: clock.now() });
       // 仅调度宿主启动时重置旧会话；执行线程扩容不能作废其他线程的代次。
       boss.initialize();
       zhilian.initialize();

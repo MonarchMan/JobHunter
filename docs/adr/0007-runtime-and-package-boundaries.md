@@ -8,7 +8,7 @@
 
 首期以 Node.js 24 LTS、TypeScript 严格模式和 pnpm workspace 实现模块化单体。`packages/domain` 只包含纯领域模型、规则及 Clock/ID 等领域抽象；Repository、事务、Parser、Logger 等端口属于 `packages/application`，来源和 Agent 的可复用协议属于各自契约包。基础设施包实现端口，`apps/*` 负责最终装配。
 
-`packages/sources` 在 R1 是一个 workspace 包，各公司为包内模块，通过编译期 Registry 注册，不加载任意第三方代码。
+招聘官网来源按编译期 `IndustrySourcePackage` 聚合，各公司适配器和来源目录由行业包共同提供，宿主显式组合后通过 `AdapterRegistry` 校验注册，不加载任意第三方代码；详见 ADR-0069。
 
 ## 原因
 

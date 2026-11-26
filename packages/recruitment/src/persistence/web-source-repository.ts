@@ -164,6 +164,23 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
     this.#client = client;
   }
 
+  /** 只读取官网来源关联公司；不按启用状态过滤，也不关联任务或调度表。 */
+  public companyNames(): readonly string[] {
+    return z.array(z.string()).parse(
+      this.#client
+        .prepare(
+          `SELECT DISTINCT company.name
+           FROM job_sources source
+           JOIN companies company ON company.id = source.company_id
+           JOIN source_channels channel ON channel.id = source.channel_id
+           WHERE source.source_kind = 'official'
+           ORDER BY company.name`,
+        )
+        .pluck()
+        .all(),
+    );
+  }
+
   /** 执行数据库组件对外暴露的操作。 */
   public list(): readonly WebSource[] {
     return (

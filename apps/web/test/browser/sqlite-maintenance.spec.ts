@@ -4,10 +4,11 @@ for (const width of [1280, 390]) {
   test(`maintenance audit is read-only at ${String(width)}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/tasks?range=all&type=maintenance.sqlite');
-    const record =
-      width === 1280
-        ? page.getByRole('row').filter({ hasText: '数据库空间整理' })
-        : page.getByRole('article').filter({ hasText: '数据库空间整理' });
+    // 窄屏只改变表格视觉布局，维护记录仍保留同一行语义。
+    const record = page
+      .getByRole('table', { name: '后台任务列表' })
+      .getByRole('row')
+      .filter({ hasText: '数据库空间整理' });
     await expect(record).toContainText('系统自动维护');
     await expect(record.getByRole('button', { name: /重试任务|取消任务/ })).toHaveCount(0);
     const trigger = record.getByRole('button', { name: '数据库空间整理' });

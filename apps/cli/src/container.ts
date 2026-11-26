@@ -79,7 +79,12 @@ import { parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain
 import { hashCanonical } from '@jobhunter/common/agent';
 import { createConfiguredModelClient } from '@jobhunter/common/models';
 import { jobAnalysisAgentDefinition } from '@jobhunter/matching';
-import { firstPartySourceCatalog } from '@jobhunter/recruitment';
+import {
+  composeIndustryCatalog,
+  firstPartyIndustryPackages,
+  type IndustrySourcePackage,
+} from '@jobhunter/recruitment/catalog-data';
+import { assertSourceCatalogAvailable } from '@jobhunter/recruitment/persistence/source-catalog-seed';
 import {
   ensureConfiguredTaskHost,
   allowConfiguredTask,
@@ -162,11 +167,15 @@ export interface CliContainer {
 /** 打开本地数据库并装配完整 CLI 应用服务。 */
 export function createLocalCliContainer(
   config: AppConfig,
-  options: { readonly workspaceRoot?: string } = {},
+  options: {
+    readonly workspaceRoot?: string;
+    readonly sourcePackages?: readonly IndustrySourcePackage[];
+  } = {},
 ): CliContainer {
-  const initialization = new InitializationService(
-    new SqliteSystemInitializer(firstPartySourceCatalog),
+  const sourceCatalog = composeIndustryCatalog(
+    options.sourcePackages ?? firstPartyIndustryPackages,
   );
+  const initialization = new InitializationService(new SqliteSystemInitializer(sourceCatalog));
   const versions = { app: '0.1.0', schema: '0000', ruleset: 'v1', prompt: '1.0.0' };
   const ids = new SystemIdGenerator();
   const workspaceRoot = path.resolve(
@@ -196,6 +205,13 @@ export function createLocalCliContainer(
       });
     }
     database = openSqliteDatabase({ dataRoot: config.bootstrap.dataRoot.value });
+    try {
+      assertSourceCatalogAvailable(database.client, sourceCatalog);
+    } catch (error) {
+      database.close();
+      database = null;
+      throw error;
+    }
     const systemSettings = new SystemSettingsService({
       repository: new SqliteSettingsStore(database.client),
       clock: { now: () => utcInstant(Date.now()) },

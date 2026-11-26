@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest';
+import { createTemporaryDataRoot } from '@jobhunter/common/testing';
+import { parseId } from '@jobhunter/common/domain';
+import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
+import { createTaskRuntime } from '@jobhunter/common/task-runtime';
+import { SqliteRuntimeReferenceReader } from '@jobhunter/common/persistence/runtime-reference-reader';
+import type { TaskService } from '@jobhunter/common/tasks';
+import { SqliteJobQueryRepository } from '../src/persistence/job-query-repository.js';
+import { SqliteWebSourceRepository } from '../src/persistence/web-source-repository.js';
+import { assertSourceCatalogAvailable } from '../src/persistence/source-catalog-seed.js';
+import { composeSourceRuntime } from '../src/sources/catalog/runtime.js';
+import { createRecruitmentTasks } from '../src/tasks/index.js';
+import { fixtureIndustry } from './fixtures/industry-packages.js';
+
+describe('industry plugin worker loop', () => {
+  it('seeds two industries, executes real tasks, deduplicates and exposes jobs through page queries', async () => {
+    const root = await createTemporaryDataRoot('jh-industry-');
+    const composition = composeSourceRuntime([
+      fixtureIndustry('manufacturing', 70),
+      fixtureIndustry('energy', 71),
+    ]);
+    let tasks: TaskService | undefined;
+    const worker = createTaskRuntime({ dataRoot: root.path, periodicEnabled: false }, [
+      (context) => {
+        tasks = context.tasks;
+        return createRecruitmentTasks(context, {
+          sourceComposition: composition,
+          jobIntakePolicy: {
+            isReady: () => true,
+            accepts: () => true,
+            allowedJobFamilies: () => ['研发'],
+          },
+          searchProvider: { plan: () => ({ profileVersionId: 'unused', keywords: [] }) },
+          references: [new SqliteRuntimeReferenceReader(context.database.client)],
+        });
+      },
+    ]);
+    const database = openSqliteDatabase({ dataRoot: root.path });
+    try {
+      if (!tasks) throw new Error('Missing task service');
+      expect(database.client.prepare('SELECT count(*) AS count FROM companies').get()).toEqual({
+        count: 2,
+      });
+      for (const entry of composition.catalog) {
+        const source = entry.sources[0];
+        if (!source) throw new Error('Missing source');
+        const submitted = tasks.enqueue({
+          taskType: 'source.sync',
+          payload: { sourceId: source.id, trigger: 'manual' },
+          idempotencyKey: `plugin:${source.id}`,
+        });
+        expect(await worker.engine.runOnce('source.sync')).toBe(true);
+        expect(tasks.get(parseId(submitted.task.id, 'Task'))).toMatchObject({
+          status: 'succeeded',
+          errorCategory: null,
+        });
+      }
+      const jobs = new SqliteJobQueryRepository(database.client, { scores: () => [] });
+      const page = jobs.query({ page: 1, pageSize: 10 });
+      expect(page.total).toBe(2);
+      expect(page.items.map((item) => item.companyName).sort()).toEqual([
+        'energy',
+        'manufacturing',
+      ]);
+      for (const job of page.items)
+        expect(jobs.get(job.id)).toMatchObject({
+          description: '负责 Agent 应用开发与评测。',
+          status: 'active',
+        });
+      expect(
+        new SqliteWebSourceRepository(database.client).list().map((source) => source.healthStatus),
+      ).toEqual(['healthy', 'healthy']);
+      // 不支持卸载时，拒绝启动缺少来源的组合且不改动历史职位。
+      expect(() => {
+        assertSourceCatalogAvailable(database.client, []);
+      }).toThrow(/Source plugin unavailable/);
+      expect(jobs.query({ page: 1 }).total).toBe(2);
+    } finally {
+      database.close();
+      await worker.close();
+      await root.cleanup();
+    }
+  });
+});

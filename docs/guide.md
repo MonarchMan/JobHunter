@@ -80,12 +80,15 @@ node apps/cli/dist/main.js doctor
 ### 2.4 打开工作台
 
 ```shell
-pnpm --filter @jobhunter/web dev
+pnpm --filter @jobhunter/web build
+pnpm --filter @jobhunter/web start
 ```
 
-浏览器访问 [http://127.0.0.1:3210/](http://127.0.0.1:3210/)。Web 和 CLI 自动连接同一中央任务服务，不需要手动启动独立 Worker。CLI 提交任务后即可退出，后台任务继续执行；停止服务使用 `node apps/cli/dist/main.js task service stop`。
+浏览器访问 [http://127.0.0.1:3210/](http://127.0.0.1:3210/)。Web 宿主持有任务调度器和 Worker 线程，关闭入口即停止页面与任务执行。同一数据目录不能同时运行 Web 和 CLI；切换模式前先在原终端按 Ctrl+C 关闭宿主。
 
-开发启动直接读取 workspace 源码，不需要预先执行全仓构建。需要持续检查类型时，在独立终端运行 `pnpm typecheck:watch`，也可使用 `pnpm --filter @jobhunter/web dev:typecheck`；这项检查不会阻塞 Web 启动。正式构建和生产运行仍使用各包的 `dist/`。
+日常使用采用上面的生产入口：Web 构建先增量生成 workspace 依赖的 `dist/`，再预编译页面，首次点击不再承担开发编译。只重启时直接运行 `start`；代码更新后重新执行 `build`。
+
+修改代码时改用 `pnpm --filter @jobhunter/web dev`，直接读取源码并热更新，无需预先构建全仓。开发模式仍需按需编译页面；保留 `.next` 缓存，不要在每次启动前清理。持续类型检查可在独立终端运行 `pnpm typecheck:watch` 或 `pnpm --filter @jobhunter/web dev:typecheck`。
 
 如果 3210 端口已被占用，可以临时换一个端口：
 

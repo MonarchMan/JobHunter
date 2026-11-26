@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node --conditions=development --import tsx src/server/main.ts",
     "dev:typecheck": "pnpm --workspace-root typecheck:watch",
-    "build": "next build",
+    "build": "tsc -b --pretty false && next build",
     "test:browser": "playwright test",
     "start": "tsx src/server/main.ts --production",
     "typecheck": "tsc -b --pretty false"

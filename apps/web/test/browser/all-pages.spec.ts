@@ -15,18 +15,19 @@ async function routes(directory: string, prefix = ''): Promise<string[]> {
   return result.sort();
 }
 
-test('every actual page renders valid data without runtime or server errors', async ({
-  page,
-  baseURL,
-}) => {
-  test.setTimeout(120_000);
+// 1、逐路由独立计时与报告，避免所有页面首次编译共用一个总超时而漏验后半部分。
+const actualRoutes = await routes(fileURLToPath(new URL('../../app', import.meta.url)));
+const extraViews = ['/my?tab=applications', '/my?tab=profile', '/tasks?tab=usage'];
+let destinations: Record<string, string>;
+test.beforeAll(async ({ request, baseURL }) => {
+  test.setTimeout(60_000);
   if (!baseURL) throw new Error('Missing fixture URL');
   // 1、只在已通过全局身份门禁的隔离夹具中创建动态详情页记录。
   const csrf = z
     .object({ data: z.object({ token: z.string() }) })
-    .parse(await (await page.request.get('/api/csrf')).json());
+    .parse(await (await request.get('/api/csrf')).json());
   const headers = { origin: baseURL, 'x-jobhunter-csrf': csrf.data.token };
-  const draftResponse = await page.request.post('/api/resume-drafts', {
+  const draftResponse = await request.post('/api/resume-drafts', {
     headers,
     data: { profileId: '018f0000-0000-7000-8000-000000000631', templateKey: 'clean-single-column' },
   });
@@ -34,7 +35,7 @@ test('every actual page renders valid data without runtime or server errors', as
   const draft = z
     .object({ data: z.object({ draft: z.object({ id: z.string() }) }) })
     .parse(await draftResponse.json());
-  const experienceResponse = await page.request.post('/api/interview/experiences/online', {
+  const experienceResponse = await request.post('/api/interview/experiences/online', {
     headers,
     data: {
       company: '页面验收公司',
@@ -52,7 +53,7 @@ test('every actual page renders valid data without runtime or server errors', as
   const experience = z
     .object({ data: z.object({ documentId: z.string() }) })
     .parse(await experienceResponse.json());
-  const researchResponse = await page.request.post('/api/interview/research', {
+  const researchResponse = await request.post('/api/interview/research', {
     headers,
     data: {
       targetRoles: ['页面验收工程师'],
@@ -73,7 +74,7 @@ test('every actual page renders valid data without runtime or server errors', as
   const research = z
     .object({ data: z.object({ detail: z.object({ request: z.object({ id: z.string() }) }) }) })
     .parse(await researchResponse.json());
-  const destinations: Record<string, string> = {
+  destinations = {
     '/': '/',
     '/jobs': '/jobs',
     '/sources': '/sources',
@@ -91,44 +92,40 @@ test('every actual page renders valid data without runtime or server errors', as
     '/interview/research/[id]': `/interview/research/${research.data.detail.request.id}`,
     '/resume-studio/[draftId]': `/resume-studio/${draft.data.draft.id}`,
   };
-  expect(Object.keys(destinations).sort()).toEqual(
-    await routes(fileURLToPath(new URL('../../app', import.meta.url))),
-  );
-  // 2、逐页等待客户端水合，校验 HTTP、标题、控制台与失败资源；真实详情不能以 404 代替。
-  const views: readonly (readonly [string, string])[] = [
-    ...Object.entries(destinations),
-    ['/my?tab=applications', '/my?tab=applications'],
-    ['/my?tab=profile', '/my?tab=profile'],
-  ];
-  for (const [route, destination] of views) {
-    await test.step(route, async () => {
-      const errors: string[] = [];
-      const onError = (error: Error): void => {
-        errors.push(error.message);
-      };
-      const onConsole = (message: ConsoleMessage): void => {
-        if (message.type() === 'error') errors.push(message.text());
-      };
-      const onResponse = (response: Response): void => {
-        if (response.status() >= 500) errors.push(`${String(response.status())} ${response.url()}`);
-      };
-      page.on('pageerror', onError);
-      page.on('console', onConsole);
-      page.on('response', onResponse);
-      try {
-        const response = await page.goto(destination);
-        expect(response?.status()).toBe(200);
-        await expect(page.locator('h1')).toHaveCount(1);
-        await expect(page.locator('h1')).toBeVisible();
-        await expect(page.getByRole('heading', { name: '404', exact: true })).toHaveCount(0);
-        await expect(page.locator('body')).not.toContainText('Application error:');
-        await page.waitForLoadState('networkidle');
-        expect(errors).toEqual([]);
-      } finally {
-        page.off('pageerror', onError);
-        page.off('console', onConsole);
-        page.off('response', onResponse);
-      }
-    });
-  }
+  expect(Object.keys(destinations).sort()).toEqual(actualRoutes);
 });
+
+for (const route of [...actualRoutes, ...extraViews]) {
+  test(`${route} renders valid data without runtime or server errors`, async ({ page }) => {
+    test.setTimeout(60_000);
+    const destination = destinations[route] ?? route;
+    // 2、逐页等待客户端水合，校验 HTTP、标题、控制台与失败资源；真实详情不能以 404 代替。
+    const errors: string[] = [];
+    const onError = (error: Error): void => {
+      errors.push(error.message);
+    };
+    const onConsole = (message: ConsoleMessage): void => {
+      if (message.type() === 'error') errors.push(message.text());
+    };
+    const onResponse = (response: Response): void => {
+      if (response.status() >= 500) errors.push(`${String(response.status())} ${response.url()}`);
+    };
+    page.on('pageerror', onError);
+    page.on('console', onConsole);
+    page.on('response', onResponse);
+    try {
+      const response = await page.goto(destination);
+      expect(response?.status()).toBe(200);
+      await expect(page.locator('h1')).toHaveCount(1);
+      await expect(page.locator('h1')).toBeVisible();
+      await expect(page.getByRole('heading', { name: '404', exact: true })).toHaveCount(0);
+      await expect(page.locator('body')).not.toContainText('Application error:');
+      await page.waitForLoadState('networkidle');
+      expect(errors).toEqual([]);
+    } finally {
+      page.off('pageerror', onError);
+      page.off('console', onConsole);
+      page.off('response', onResponse);
+    }
+  });
+}

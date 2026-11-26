@@ -200,9 +200,14 @@
       "import": "./dist/mail/connectors/index.js"
     },
     "./catalog-data": {
-      "development": "./src/sources/catalog/sources.ts",
-      "types": "./dist/sources/catalog/sources.d.ts",
-      "import": "./dist/sources/catalog/sources.js"
+      "development": "./src/sources/catalog/industry-packages.ts",
+      "types": "./dist/sources/catalog/industry-packages.d.ts",
+      "import": "./dist/sources/catalog/industry-packages.js"
+    },
+    "./source-runtime": {
+      "development": "./src/sources/catalog/default-runtime.ts",
+      "types": "./dist/sources/catalog/default-runtime.d.ts",
+      "import": "./dist/sources/catalog/default-runtime.js"
     },
     "./registry": {
       "development": "./src/sources/catalog/registry.ts",

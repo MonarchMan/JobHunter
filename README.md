@@ -70,7 +70,8 @@ pnpm install
 pnpm --filter @jobhunter/cli build
 node apps/cli/dist/main.js init
 node apps/cli/dist/main.js doctor
-pnpm --filter @jobhunter/web dev
+pnpm --filter @jobhunter/web build
+pnpm --filter @jobhunter/web start
 ```
 
 未配置可选模型时，`doctor` 会显示 `degraded` 并返回退出码 4；基础初始化仍已完成，可以继续启动 Web。
@@ -81,7 +82,9 @@ Web 运行期间请在页面中操作任务；运行 CLI 前先关闭 Web。同�
 
 线程池可通过 `TASK_THREAD_POOL` JSON 配置；默认线程数 1～4、每线程最多 4 个活动任务、全局最多 8 个活动任务。网络与任务类型并发沿用各自配置，不随线程数放大。平台会话只在当前宿主生命周期内有效，连续多步浏览使用 Web，跨 CLI 调用需重新连接。详见 `.env.example` 和 [任务设计](specs/003-task-worker/design.md)。
 
-Web 开发命令直接使用 workspace 源码，不再在启动前构建全仓。需要持续类型反馈时，在另一个终端运行 `pnpm typecheck:watch`（或 `pnpm --filter @jobhunter/web dev:typecheck`）；提交前仍执行一次 `pnpm typecheck`。正式构建与生产运行继续使用 `dist/`。
+日常使用上面的 `build` + `start`，编译在打开页面前完成，避免首次进入各页面时等待开发编译。Web 构建会先增量更新 workspace 依赖的 `dist/`；只重启时直接执行 `start`，修改代码后才重新构建。
+
+修改代码时使用 `pnpm --filter @jobhunter/web dev`，直接读取 workspace 源码并热更新，无需预先构建全仓。首次访问仍有按需编译开销，保留 `.next` 缓存，不要例行清理。需要持续类型反馈时，在另一个终端运行 `pnpm typecheck:watch`（或 `pnpm --filter @jobhunter/web dev:typecheck`）；提交前仍执行一次 `pnpm typecheck`。切换运行模式前先关闭原宿主。
 
 不同系统的配置命令、模型接入、浏览器选择和首次使用流程见 **[完整上手指南](docs/guide.md)**。
 

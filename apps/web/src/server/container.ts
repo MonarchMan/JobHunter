@@ -75,7 +75,10 @@ import { loadRuntimeAppConfig, type AppConfig } from '@jobhunter/common/config/i
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { SqliteArtifactStore } from '@jobhunter/user/persistence/artifact-store';
 import { SqliteSettingsStore } from '@jobhunter/recruitment/persistence/settings';
-import { seedSourceCatalog } from '@jobhunter/recruitment/persistence/source-catalog-seed';
+import {
+  assertSourceCatalogAvailable,
+  seedSourceCatalog,
+} from '@jobhunter/recruitment/persistence/source-catalog-seed';
 import { NodeResumeFileReader } from '@jobhunter/user/persistence/resume-file-reader';
 import {
   SqliteCompanyLookupRepository,
@@ -99,7 +102,11 @@ import { SqliteInterviewTaskPublisher } from '@jobhunter/user/persistence/interv
 import { SqliteRecruitmentMailRepository } from '@jobhunter/recruitment/persistence/sqlite-recruitment-mail-repository';
 import { SqlitePlatformActivityRepository } from '@jobhunter/recruitment/persistence/platform-activity-repository';
 import { SqlitePlatformRepository } from '@jobhunter/recruitment/persistence/platform-repository';
-import { firstPartySourceCatalog } from '@jobhunter/recruitment/catalog-data';
+import {
+  composeIndustryCatalog,
+  firstPartyIndustryPackages,
+  type IndustrySourcePackage,
+} from '@jobhunter/recruitment/catalog-data';
 import { SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
 import {
   EncryptedFileCredentialVault,
@@ -108,7 +115,7 @@ import {
 } from '@jobhunter/recruitment/mail-config';
 import { mailConnectorMetadata } from '@jobhunter/recruitment/mail-metadata';
 import path from 'node:path';
-import { createRetryableSingleton } from './retryable-singleton.js';
+import { processSingleton } from './process-singleton.js';
 import { browserFixtureIdentity } from './browser-test-isolation.js';
 import {
   ensureConfiguredTaskHost,
@@ -176,14 +183,21 @@ export interface WebApplicationContainer {
 /** 打开本地数据库并装配 Web 查询和面试准备服务。 */
 export function createLocalWebContainer(
   config: AppConfig,
-  options: { readonly migrationsFolder?: string } = {},
+  options: {
+    readonly migrationsFolder?: string;
+    readonly sourcePackages?: readonly IndustrySourcePackage[];
+  } = {},
 ): WebApplicationContainer {
   const database = openSqliteDatabase({
     dataRoot: config.bootstrap.dataRoot.value,
     ...(options.migrationsFolder ? { migrationsFolder: options.migrationsFolder } : {}),
   });
   try {
-    seedSourceCatalog(database.client, firstPartySourceCatalog);
+    const sourceCatalog = composeIndustryCatalog(
+      options.sourcePackages ?? firstPartyIndustryPackages,
+    );
+    assertSourceCatalogAvailable(database.client, sourceCatalog);
+    seedSourceCatalog(database.client, sourceCatalog);
     const ids = new SystemIdGenerator();
     const clock = { now: () => utcInstant(Date.now()) };
     const settings = new SystemSettingsService({
@@ -504,19 +518,39 @@ export function createLocalWebContainer(
   }
 }
 
-const loadSharedContainer = createRetryableSingleton(async () => {
+/** 按需构造实例；启动预初始化与请求入口使用同一工厂和保护流程。 */
+async function loadSharedContainer(): Promise<WebApplicationContainer> {
   const workspaceRoot = process.env.JOBHUNTER_WORKSPACE_ROOT ?? process.cwd();
   const config = await loadRuntimeAppConfig({ workspaceRoot });
+  // 1、隔离夹具显式声明模拟插件；正式数据目录仍只使用默认行业清单。
+  const sourcePackages = browserFixtureIdentity(process.env)
+    ? [
+        ...firstPartyIndustryPackages,
+        (await import('../../test/fixtures/source-package.js')).browserSourcePackage,
+      ]
+    : firstPartyIndustryPackages;
   return createLocalWebContainer(config, {
     migrationsFolder: path.join(workspaceRoot, 'packages', 'common', 'migrations', 'legacy'),
+    sourcePackages,
   });
-});
+}
 
 /** One SQLite handle per Next.js server process; development reloads may recreate the module. */
 /** 获取进程级单例 Web 容器，避免每个请求重复打开数据库。 */
 export function getWebContainer(): Promise<WebApplicationContainer> {
-  return loadSharedContainer();
+  // 1、Next 的 instrumentation 与页面可能处于不同模块缓存，不能只用模块局部变量。
+  // 2、开发热更新仍使用模块实例；仅正式宿主的生产进程跨 bundle 共享。
+  const runtime = globalThis as typeof globalThis & {
+    __jobhunterWebContainer?: { load?: () => Promise<WebApplicationContainer> };
+  };
+  const slot =
+    process.env.NODE_ENV === 'production' && process.env.TASK_HOST_TOKEN
+      ? (runtime.__jobhunterWebContainer ??= {})
+      : localContainerSlot;
+  return processSingleton(slot, loadSharedContainer);
 }
+
+const localContainerSlot: { load?: () => Promise<WebApplicationContainer> } = {};
 
 /** 写入口在发布工作前确认中央服务可用；服务崩溃后下一次操作按需恢复，读页面不撤销显式停止。 */
 export async function getWebMutationContainer(): Promise<WebApplicationContainer> {

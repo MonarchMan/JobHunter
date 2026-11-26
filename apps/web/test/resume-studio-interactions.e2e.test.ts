@@ -1,7 +1,7 @@
-import { execFileSync } from 'node:child_process';
+import { build } from 'esbuild';
 import { mkdtemp, readFile, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { chromium, webkit, expect as browserExpect } from '@playwright/test';
 import { AxeBuilder } from '@axe-core/playwright';
 import { getResumeTemplate, profileToResumeContent } from '@jobhunter/user/templates';
@@ -21,21 +21,18 @@ it.each([
     const browser = await (engine === 'webkit' ? webkit : chromium).launch({ headless: true });
     try {
       const bundle = join(directory, 'studio.js');
-      execFileSync(
-        'pnpm',
-        [
-          'exec',
-          'esbuild',
-          'apps/web/test/fixtures/resume-studio-harness.tsx',
-          '--bundle',
-          '--format=iife',
-          '--global-name=studioHarness',
-          '--platform=browser',
-          '--jsx=automatic',
-          `--outfile=${bundle}`,
-        ],
-        { cwd: resolve('.'), stdio: 'pipe' },
-      );
+      // 1、直接调用构建 API，避免 Windows 将 pnpm.cmd 当作原生可执行文件启动。
+      await build({
+        entryPoints: ['apps/web/test/fixtures/resume-studio-harness.tsx'],
+        bundle: true,
+        format: 'iife',
+        globalName: 'studioHarness',
+        platform: 'browser',
+        jsx: 'automatic',
+        // Next 导航的编译期开关在独立组件测试中没有 Next 编译器替换。
+        define: { 'process.env': '{}', 'process.env.NODE_ENV': '"development"' },
+        outfile: bundle,
+      });
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const page = await context.newPage();
       page.setDefaultTimeout(5_000);
@@ -46,6 +43,7 @@ it.each([
       );
       await page.addStyleTag({ content: await readFile(join(directory, 'studio.css'), 'utf8') });
       await page.addScriptTag({ content: await readFile(bundle, 'utf8') });
+      expect(errors).toEqual([]);
       const initial = {
         draft: {
           id: 'test-draft',

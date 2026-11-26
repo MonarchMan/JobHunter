@@ -6,6 +6,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import {
+  assertSourceCatalogAvailable,
   seedSourceCatalog,
   type SourceCatalogSeedRecord,
 } from '@jobhunter/recruitment/persistence/source-catalog-seed';
@@ -28,6 +29,7 @@ export class SqliteSystemInitializer implements SystemInitializer {
 
     const database = openSqliteDatabase({ dataRoot });
     try {
+      assertSourceCatalogAvailable(database.client, this.#catalog);
       seedSourceCatalog(database.client, this.#catalog);
       return {
         dataRoot,

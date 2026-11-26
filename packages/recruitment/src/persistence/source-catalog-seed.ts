@@ -1,5 +1,41 @@
 import type Database from 'better-sqlite3';
 
+/** 拒绝遗漏既有官网来源的组合；本阶段不卸载插件或自动变更历史事实。 */
+export function assertSourceCatalogAvailable(
+  database: Database.Database,
+  records: readonly SourceCatalogSeedRecord[],
+): void {
+  const declared = new Map(
+    records.flatMap((record) =>
+      record.sources.map((source) => [source.slug, { source, record }] as const),
+    ),
+  );
+  const rows = database
+    .prepare(
+      'SELECT source.id, source.slug, source.adapter_key, company.slug AS company_slug, channel.slug AS channel_slug FROM job_sources source JOIN companies company ON company.id=source.company_id JOIN source_channels channel ON channel.id=source.channel_id',
+    )
+    .all() as {
+    id: string;
+    slug: string;
+    adapter_key: string;
+    company_slug: string;
+    channel_slug: string;
+  }[];
+  for (const row of rows) {
+    const entry = declared.get(row.slug);
+    if (
+      entry?.source.id !== row.id ||
+      entry.source.adapterKey !== row.adapter_key ||
+      entry.record.company.slug !== row.company_slug ||
+      entry.record.channel.slug !== row.channel_slug
+    ) {
+      throw new TypeError(
+        `Source plugin unavailable or identity changed: ${row.slug} (${row.adapter_key}). Restore its industry package before starting.`,
+      );
+    }
+  }
+}
+
 /** 数据库查询结果对应的行结构。 */
 export interface SourceCatalogSeedRecord {
   readonly company: {

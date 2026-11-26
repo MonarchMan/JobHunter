@@ -9,6 +9,7 @@ import {
 import { createCleanupTasks } from '@jobhunter/common/task-cleanup';
 import { SqliteRuntimeReferenceReader } from '@jobhunter/common/persistence/runtime-reference-reader';
 import { createRecruitmentTasks } from '@jobhunter/recruitment/tasks';
+import { createFirstPartySourceComposition } from '@jobhunter/recruitment/source-runtime';
 import { SqliteRecruitmentCleanupParticipant } from '@jobhunter/recruitment/persistence/cleanup-participant';
 import { SqliteMatchingJobReader } from '@jobhunter/recruitment/persistence/matching-job-reader';
 import { createUserTasks } from '@jobhunter/user/tasks';
@@ -31,6 +32,7 @@ export function createProductionTaskApplication(
       Pick<
         Parameters<typeof createRecruitmentTasks>[1],
         | 'mail'
+        | 'sourceComposition'
         | 'pageClient'
         | 'platformBatchesPerRun'
         | 'platformRequestIntervalMs'
@@ -70,6 +72,7 @@ export function createProductionTaskApplication(
         });
         const recruitment = createRecruitmentTasks(context, {
           ...input,
+          sourceComposition: input.sourceComposition ?? createFirstPartySourceComposition(),
           jobIntakePolicy: new ProfileJobIntakePolicy(profiles),
           searchProvider: new ProfilePlatformSearchProvider(profiles),
           references: [

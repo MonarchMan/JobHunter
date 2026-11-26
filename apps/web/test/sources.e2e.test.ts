@@ -4,13 +4,65 @@ import { resolveAppConfig, resolveBootstrapConfig } from '@jobhunter/common/conf
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { parseId } from '@jobhunter/common/domain';
-import { firstPartySourceCatalog } from '@jobhunter/recruitment/catalog-data';
+import {
+  firstPartySourceCatalog,
+  firstPartyIndustryPackages,
+  type IndustrySourcePackage,
+} from '@jobhunter/recruitment/catalog-data';
 import { describe, expect, it } from 'vitest';
 import { createLocalWebContainer } from '../src/server/container.js';
 
 const companyId = '018f0000-0000-7000-8f00-00000000f901';
 const channelId = '018f0000-0000-7000-8f00-00000000f902';
 const sourceId = '018f0000-0000-7000-8f00-00000000f903';
+
+/** 该套测试的额外来源通过宿主清单声明，不依赖未装配的数据库孤立来源。 */
+const sourcePackages: readonly IndustrySourcePackage[] = [
+  ...firstPartyIndustryPackages,
+  {
+    key: 'web-fixture',
+    industry: '测试',
+    companies: [
+      {
+        key: 'fixture-tencent',
+        catalog: [
+          {
+            company: {
+              id: companyId,
+              slug: 'fixture-tencent',
+              name: '腾讯',
+              aliases: [],
+              industry: null,
+              sizeTag: 'other',
+            },
+            channel: {
+              id: channelId,
+              slug: 'fixture-tencent-intern',
+              type: 'intern',
+              enabledByDefault: true,
+              supportNote: null,
+            },
+            sources: [
+              {
+                id: sourceId,
+                slug: 'fixture-tencent-intern',
+                adapterKey: 'fixture.tencent.intern',
+                coverageRole: 'required',
+                recruitmentType: 'campus',
+                baseUrl: 'https://careers.tencent.com',
+                config: {},
+                enabledByDefault: true,
+                supportStatus: 'supported',
+                supportNote: null,
+                defaultRateLimit: { requestsPerMinute: 12, burst: 1 },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+];
 
 /** 目录增长不改变启动幂等契约；数量按逻辑渠道与物理来源各自核对。 */
 const catalogCounts = {
@@ -115,7 +167,9 @@ describe('Web source management', () => {
         environment: {},
         cwd: root.path,
       });
-      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }));
+      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }), {
+        sourcePackages,
+      });
       try {
         expect(container.services.sources.isSyncReady()).toBe(false);
         expect(() =>
@@ -141,6 +195,35 @@ describe('Web source management', () => {
     try {
       seedSource(root.path);
       const secondSourceId = '018f0000-0000-7000-8f00-00000000f904';
+      const firstSource = sourcePackages
+        .flatMap((pack) => pack.companies)
+        .flatMap((plugin) => plugin.catalog)
+        .flatMap((entry) => entry.sources)
+        .find((source) => source.id === sourceId);
+      if (!firstSource) throw new Error('Missing fixture source');
+      const fanoutPackages = sourcePackages.map((pack) => ({
+        ...pack,
+        companies: pack.companies.map((plugin) => ({
+          ...plugin,
+          catalog: plugin.catalog.map((entry) =>
+            entry.channel.id === channelId
+              ? {
+                  ...entry,
+                  sources: [
+                    ...entry.sources,
+                    {
+                      ...firstSource,
+                      id: secondSourceId,
+                      slug: 'fixture-tencent-intern-second',
+                      adapterKey: 'fixture.tencent.intern.second',
+                      baseUrl: 'https://careers.tencent.com/second',
+                    },
+                  ],
+                }
+              : entry,
+          ),
+        })),
+      }));
       const database = openSqliteDatabase({ dataRoot: root.path });
       try {
         database.client
@@ -162,7 +245,9 @@ describe('Web source management', () => {
         environment: {},
         cwd: root.path,
       });
-      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }));
+      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }), {
+        sourcePackages: fanoutPackages,
+      });
       try {
         const result = container.services.webSources.mutateChannel({
           kind: 'sync',
@@ -197,7 +282,9 @@ describe('Web source management', () => {
         environment: {},
         cwd: root.path,
       });
-      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }));
+      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }), {
+        sourcePackages,
+      });
       try {
         expect(container.services.settings.get()).toEqual({
           jobUnderstanding: { enabled: false },
@@ -391,7 +478,9 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
         environment: {},
         cwd: root.path,
       });
-      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }));
+      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }), {
+        sourcePackages,
+      });
       try {
         const schedules = openSqliteDatabase({ dataRoot: root.path });
         try {
@@ -540,7 +629,7 @@ it('persists individual schedules across reconciliation and restart, then replac
       cwd: root.path,
     });
     const config = resolveAppConfig({ bootstrap, environment: {} });
-    let container = createLocalWebContainer(config);
+    let container = createLocalWebContainer(config, { sourcePackages });
     try {
       container.services.webSources.mutate({
         kind: 'schedule',
@@ -554,7 +643,7 @@ it('persists individual schedules across reconciliation and restart, then replac
         container.services.webSources.list().find((source) => source.id === sourceId)?.schedule,
       ).toMatchObject({ cronExpression: '15 8 * * 1,3', enabled: true });
       container.close();
-      container = createLocalWebContainer(config);
+      container = createLocalWebContainer(config, { sourcePackages });
       expect(
         container.services.webSources.list().find((source) => source.id === sourceId)?.schedule
           ?.cronExpression,
