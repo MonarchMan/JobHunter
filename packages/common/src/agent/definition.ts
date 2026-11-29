@@ -22,13 +22,14 @@ export interface AgentDefinition<TInput, TOutput> {
   readonly outputSchema: z.ZodType<TOutput>;
   /** 纯业务校验；不合法时抛出 invalid_output，摘要只包含安全的纠正信息。 */
   readonly validateOutput?: (output: TOutput, input: TInput) => void;
-  readonly tools: readonly ToolDefinition<unknown, unknown>[];
+  readonly toolIds: readonly string[];
   readonly limits: AgentLimits;
 }
 
 /** 根据实际执行内容隔离缓存，定义变化不再依赖人工递增版本号。 */
 export function agentDefinitionHash<TInput, TOutput>(
   definition: AgentDefinition<TInput, TOutput>,
+  tools: readonly ToolDefinition<unknown, unknown>[] = [],
 ): string {
   return hashCanonical({
     key: definition.key,
@@ -36,10 +37,11 @@ export function agentDefinitionHash<TInput, TOutput>(
     input: z.toJSONSchema(definition.inputSchema, { unrepresentable: 'any' }),
     output: z.toJSONSchema(definition.outputSchema, { unrepresentable: 'any' }),
     validateOutput: definition.validateOutput?.toString() ?? null,
-    tools: definition.tools.map((tool) => ({
+    ...(definition.toolIds.length ? { toolIds: definition.toolIds } : {}),
+    tools: tools.map((tool) => ({
       key: tool.key,
       description: tool.description,
-      input: z.toJSONSchema(tool.inputSchema, { unrepresentable: 'any' }),
+      input: z.toJSONSchema(tool.inputSchema, { io: 'input' }),
       output: z.toJSONSchema(tool.outputSchema, { unrepresentable: 'any' }),
       execute: tool.execute.toString(),
     })),
@@ -66,9 +68,10 @@ export function defineAgent<TInput, TOutput>(
   }
   // 2、校验工具键唯一后冻结定义，避免运行中被调用方修改。
   const toolKeys = new Set<string>();
-  for (const tool of definition.tools) {
-    if (toolKeys.has(tool.key)) throw new TypeError(`Duplicate agent tool: ${tool.key}.`);
-    toolKeys.add(tool.key);
+  for (const id of definition.toolIds) {
+    if (!id.trim() || toolKeys.has(id))
+      throw new TypeError(`Invalid or duplicate agent tool: ${id}.`);
+    toolKeys.add(id);
   }
-  return Object.freeze(definition);
+  return Object.freeze({ ...definition, toolIds: Object.freeze([...definition.toolIds]) });
 }

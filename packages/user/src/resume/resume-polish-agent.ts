@@ -17,7 +17,7 @@ export const resumePolishAgentDefinition = defineAgent({
   systemPrompt: resumePolishPrompt.text,
   inputSchema: resumePolishAgentInputSchema,
   outputSchema: resumePolishAgentOutputSchema,
-  tools: [],
+  toolIds: [],
   limits: {
     timeoutMs: 120_000,
     maxSteps: 2,

@@ -248,7 +248,7 @@ export class AnthropicModelClient implements ModelClient {
             tools: request.tools.map((tool) => ({
               name: tool.key,
               description: tool.description,
-              input_schema: { type: 'object', additionalProperties: true },
+              input_schema: tool.inputJsonSchema,
             })),
           }),
     };

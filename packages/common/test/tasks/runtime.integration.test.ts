@@ -24,13 +24,11 @@ it('persists a running request before a model response crosses the concurrency l
   const response = new Promise<Response>((resolve) => {
     deferred.finish = resolve;
   });
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(() => {
-      deferred.started();
-      return response;
-    }),
-  );
+  const fetcher = vi.fn<typeof fetch>(() => {
+    deferred.started();
+    return response;
+  });
+  vi.stubGlobal('fetch', fetcher);
   const capture: { context?: TaskRuntimeContext } = {};
   const application = createTaskRuntime(
     {
@@ -44,6 +42,19 @@ it('persists a running request before a model response crosses the concurrency l
       },
     },
     [
+      (context) => {
+        context.agentTools.register({
+          key: 'fixture_lookup',
+          description: 'Read a synthetic record.',
+          readOnly: true,
+          inputSchema: z.object({ id: z.string() }).strict(),
+          outputSchema: z.object({ id: z.string() }).strict(),
+          summarizeInput: () => ({}),
+          summarizeOutput: () => ({}),
+          execute: (input) => Promise.resolve(input),
+        });
+        return { close: () => Promise.resolve() };
+      },
       (context) => {
         capture.context = context;
         return { close: () => Promise.resolve() };
@@ -61,7 +72,7 @@ it('persists a running request before a model response crosses the concurrency l
       systemPrompt: 'Synthetic observer fixture',
       inputSchema: z.object({}),
       outputSchema: z.object({ ok: z.boolean() }),
-      tools: [],
+      toolIds: ['fixture_lookup'],
       limits: {
         timeoutMs: 10000,
         maxSteps: 1,
@@ -70,11 +81,13 @@ it('persists a running request before a model response crosses the concurrency l
         maxEstimatedCostMicros: 1000,
       },
     }),
+    authorizedToolIds: ['fixture_lookup'],
     value: {},
     signal: new AbortController().signal,
   });
   try {
     await started;
+    expect(fetcher.mock.calls[0]?.[1]?.body).toEqual(expect.stringContaining('"required":["id"]'));
     const request = client.prepare('SELECT id,state FROM model_requests').get() as {
       id: string;
       state: string;

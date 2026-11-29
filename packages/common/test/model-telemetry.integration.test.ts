@@ -41,7 +41,7 @@ it('persists failed HTTP attempts, retries once and filters HTTP status independ
       systemPrompt: 'Synthetic only',
       inputSchema: z.object({}),
       outputSchema: z.object({ ok: z.boolean() }),
-      tools: [],
+      toolIds: [],
       limits: {
         maxSteps: 2,
         timeoutMs: 10000,

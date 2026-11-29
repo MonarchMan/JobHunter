@@ -103,6 +103,12 @@ describe('Anthropic model client', () => {
   });
 
   it('maps Anthropic tool_use blocks to model tool calls', async () => {
+    const inputJsonSchema = {
+      type: 'object',
+      properties: { id: { type: 'integer' } },
+      required: ['id'],
+      additionalProperties: false,
+    };
     const client = new AnthropicModelClient({
       baseUrl: 'https://gateway.example.test/anthropic/',
       apiKey: 'anthropic-secret',
@@ -110,9 +116,7 @@ describe('Anthropic model client', () => {
       fetchImplementation: (input, init) => {
         expect(requestUrl(input)).toBe('https://gateway.example.test/anthropic/v1/messages');
         expect(requestBody(init)).toMatchObject({
-          tools: [
-            { name: 'lookup', description: 'Look up data', input_schema: { type: 'object' } },
-          ],
+          tools: [{ name: 'lookup', description: 'Look up data', input_schema: inputJsonSchema }],
         });
         return Promise.resolve(
           new Response(
@@ -129,7 +133,7 @@ describe('Anthropic model client', () => {
 
     await expect(
       client.complete(
-        { ...request, tools: [{ key: 'lookup', description: 'Look up data' }] },
+        { ...request, tools: [{ key: 'lookup', description: 'Look up data', inputJsonSchema }] },
         new AbortController().signal,
       ),
     ).resolves.toMatchObject({

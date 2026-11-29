@@ -18,6 +18,7 @@ export interface ModelUsage {
 export interface ModelToolSpec {
   readonly key: string;
   readonly description: string;
+  readonly inputJsonSchema: Readonly<Record<string, unknown>>;
 }
 
 /** 模块数据结构或契约。 */

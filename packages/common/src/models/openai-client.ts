@@ -372,7 +372,7 @@ export class OpenAiCompatibleModelClient implements ModelClient {
                 function: {
                   name: tool.key,
                   description: tool.description,
-                  parameters: { type: 'object', additionalProperties: true },
+                  parameters: tool.inputJsonSchema,
                 },
               })),
             }),
