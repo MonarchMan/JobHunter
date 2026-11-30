@@ -8,6 +8,9 @@ import { createLocalWebContainer } from '../src/server/container.js';
 import { nextPageHref, parseWebJobQuery } from '../src/server/job-query.js';
 import { seedPlatformJobs } from './fixtures/platform-jobs.js';
 import { readFile } from 'node:fs/promises';
+import { SqliteJobQueryRepository } from '@jobhunter/recruitment/persistence/job-query-repository';
+import { SqliteJobScoreReader } from '@jobhunter/matching/persistence/job-score-reader';
+import { parseId } from '@jobhunter/common/domain';
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 function seedJobs(dataRoot: string): void {
@@ -131,6 +134,171 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
 }
 
 describe('Web job listing', () => {
+  it.each(['updated_desc', 'published_desc', 'score_desc'] as const)(
+    'keeps %s globally correct without materializing all profile scores',
+    async (sort) => {
+      const root = await createTemporaryDataRoot('jobhunter-page-scores-');
+      try {
+        seedJobs(root.path);
+        const database = openSqliteDatabase({ dataRoot: root.path });
+        try {
+          const profile = parseId('018f0000-0000-7000-8000-000000000602', 'ProfileVersion');
+          const jobId = (suffix: number): string =>
+            `018f0000-0000-7000-8000-${String(suffix).padStart(12, '0')}`;
+          // 1、最高分刻意放在时间顺序的后页，零分、旧内容和未评分分别覆盖。
+          const insertJob = database.client.prepare(`
+            INSERT INTO jobs (id, company_id, source_id, external_job_id, title,
+              recruitment_category, locations_json, description, detail_url, apply_url,
+              status, missing_count, content_hash, content_id, first_seen_at, last_seen_at,
+              created_at, updated_at, published_at)
+            SELECT ?, company_id, source_id, ?, '分页评分样本', recruitment_category,
+              locations_json, description, detail_url, apply_url, 'active', 0, ?, ?, 1, 1, 1, ?, ?
+            FROM jobs WHERE id = ?`);
+          for (const suffix of [404, 405]) {
+            insertJob.run(
+              jobId(suffix),
+              `score-${String(suffix)}`,
+              `hash-${String(suffix)}`,
+              jobId(suffix + 100),
+              suffix - 400,
+              suffix,
+              jobId(401),
+            );
+          }
+          database.client
+            .prepare('UPDATE jobs SET content_id = ?, published_at = 200 WHERE id = ?')
+            .run(jobId(502), jobId(402));
+          database.client
+            .prepare('UPDATE jobs SET published_at = 100 WHERE id = ?')
+            .run(jobId(401));
+          const insertScore = database.client.prepare(`INSERT INTO job_metadata
+            (id, job_id, name, value, created_at, updated_at) VALUES (?, ?, 'match_result', ?, 1, 1)`);
+          for (const [job, content, score, version] of [
+            [402, 502, 95, profile],
+            [404, 504, 0, profile],
+            [405, 999, 100, profile],
+            [403, 503, 60, profile],
+          ] as const) {
+            insertScore.run(
+              jobId(job + 1000),
+              jobId(job),
+              JSON.stringify({
+                content_id: jobId(content),
+                profile_version_id: version,
+                total_score: score,
+              }),
+            );
+          }
+          const reader = new SqliteJobScoreReader(database.client);
+          const scores = vi.spyOn(reader, 'scores');
+          const relation = vi.spyOn(reader, 'relation');
+          const repository = new SqliteJobQueryRepository(database.client, reader);
+          const expected =
+            sort === 'updated_desc'
+              ? [405, 404, 401, 402]
+              : sort === 'published_desc'
+                ? [405, 404, 402, 401]
+                : [402, 401, 404, 405];
+          const expectedScores = new Map([
+            [401, 78],
+            [402, 95],
+            [404, 0],
+            [405, null],
+          ]);
+          const contentIds = new Map([
+            [401, 503],
+            [402, 502],
+            [404, 504],
+            [405, 505],
+          ]);
+          const filter = {
+            sourceKind: 'official' as const,
+            statuses: ['active', 'stale'] as const,
+            profileVersionId: profile,
+            sort,
+            pageSize: 1,
+          };
+          // 2、逐页精确断言；时间排序读取范围不能包含下一页探测行。
+          for (const [index, suffix] of expected.entries()) {
+            scores.mockClear();
+            relation.mockClear();
+            const page = repository.query({ ...filter, page: index + 1 });
+            expect(page.total).toBe(4);
+            expect(page.items.map((item) => [item.id, item.score])).toEqual([
+              [jobId(suffix), expectedScores.get(suffix)],
+            ]);
+            if (sort === 'score_desc') {
+              expect(scores).not.toHaveBeenCalled();
+              expect(relation).toHaveBeenCalledWith(profile);
+            } else {
+              expect(scores).toHaveBeenCalledExactlyOnceWith(profile, [
+                jobId(contentIds.get(suffix) ?? 0),
+              ]);
+              expect(relation).not.toHaveBeenCalled();
+            }
+          }
+          // 3、所有排序的最低分必须在分页前生效，搜索物化路径与普通路径一致。
+          for (const search of [undefined, '']) {
+            scores.mockClear();
+            const page = repository.query({
+              ...filter,
+              page: 20,
+              minimumScore: 80,
+              ...(search === undefined ? {} : { search: '工程师' }),
+            });
+            expect(page.total).toBe(1);
+            expect(page.page).toBe(1);
+            expect(page.items[0]).toMatchObject({ id: jobId(402), score: 95 });
+            expect(scores).not.toHaveBeenCalled();
+          }
+          expect(repository.query({ ...filter, page: 1, minimumScore: 0 }).total).toBe(3);
+          expect(repository.query({ ...filter, page: 1, minimumScore: 100 }).items).toEqual([]);
+          // 4、游标顺序与数字分页相同；详情保持最高分，其他画像不借用已有评分。
+          let cursor: string | undefined;
+          const seen: string[] = [];
+          for (const expectedId of expected) {
+            const page = repository.query({ ...filter, ...(cursor ? { cursor } : {}) });
+            expect(page.items[0]?.id).toBe(jobId(expectedId));
+            seen.push(...page.items.map((item) => item.id));
+            cursor = page.nextCursor ?? undefined;
+          }
+          expect(seen).toEqual(expected.map(jobId));
+          expect(cursor).toBeUndefined();
+          expect(repository.get(parseId(jobId(401), 'Job'), profile)?.score).toBe(78);
+          expect(repository.get(parseId(jobId(405), 'Job'), profile)?.score).toBeNull();
+          const otherProfile = parseId(jobId(998), 'ProfileVersion');
+          expect(
+            repository.query({ ...filter, page: 1, profileVersionId: otherProfile }).items[0]
+              ?.score,
+          ).toBeNull();
+          scores.mockClear();
+          expect(repository.query({ ...filter, page: 1, search: '无匹配样本' }).total).toBe(0);
+          expect(scores).not.toHaveBeenCalled();
+          const prepare = vi.spyOn(database.client, 'prepare');
+          expect(reader.scores(profile, [])).toEqual([]);
+          expect(prepare).not.toHaveBeenCalled();
+          prepare.mockRestore();
+          // 5、同分必须按职位 ID 稳定排列，跨页游标不能重复或漏项。
+          database.client
+            .prepare(
+              "UPDATE job_metadata SET value = json_set(value, '$.total_score', 78) WHERE job_id = ? AND name = 'match_result'",
+            )
+            .run(jobId(402));
+          const tied = repository.query({ ...filter, sort: 'score_desc', page: 1 });
+          expect(tied.items[0]?.id).toBe(jobId(401));
+          expect(
+            repository.query({ ...filter, sort: 'score_desc', cursor: tied.nextCursor ?? '' })
+              .items[0]?.id,
+          ).toBe(jobId(402));
+        } finally {
+          database.close();
+        }
+      } finally {
+        await root.cleanup();
+      }
+    },
+  );
+
   it('returns and sorts source dates independently of local content and observation times', async () => {
     const root = await createTemporaryDataRoot('jobhunter-web-job-dates-');
     try {

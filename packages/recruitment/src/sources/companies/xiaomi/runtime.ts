@@ -1,5 +1,5 @@
 import type { CompanySourceRuntime } from '../../catalog/runtime.js';
-import { companySourcePlugin } from './catalog.js';
+import { companySourceMember } from './catalog.js';
 import {
   createXiaomiCampusAdapter,
   createXiaomiInternAdapter,
@@ -8,10 +8,16 @@ import {
 
 /** 小米执行入口，仅在 Worker 装配时加载采集实现。 */
 export const companySourceRuntime: CompanySourceRuntime = {
-  plugin: companySourcePlugin,
-  registerAdapters(registry) {
-    registry.register(createXiaomiInternAdapter());
-    registry.register(createXiaomiCampusAdapter());
-    registry.register(createXiaomiSocialAdapter());
+  member: companySourceMember,
+  adapters: {
+    'xiaomi.intern': (registry) => {
+      registry.register(createXiaomiInternAdapter());
+    },
+    'xiaomi.campus': (registry) => {
+      registry.register(createXiaomiCampusAdapter());
+    },
+    'xiaomi.social': (registry) => {
+      registry.register(createXiaomiSocialAdapter());
+    },
   },
 };

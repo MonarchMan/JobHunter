@@ -55,3 +55,5 @@ ADR 一经 Accepted 通常不直接改写历史结论；后续决策变更通过
 
 - [ADR-0068：日志文件单写入者与跨线程诊断](./0068-structured-log-ownership.md)
 - [ADR-0069：编译期可组合招聘行业来源包](./0069-compiled-industry-source-packages.md)
+- [ADR-0070：职位分页的数据库内评分组合](./0070-page-bounded-job-scores.md)
+- [ADR-0071：行业插件共享公司与官网来源](./0071-shared-industry-members.md)

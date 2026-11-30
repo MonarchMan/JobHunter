@@ -4,6 +4,8 @@
 
 ## 三渠道完整性
 
+2026-11-30 新增独立智能汽车行业插件：比亚迪、蔚来、小鹏、理想、Momenta、地平线。六家公司三渠道均已工程化并完成有界真实采样，暂为 experimental、默认关闭，待全量验收；互联网原有目录不变。组合后为 26 家公司、78 个逻辑渠道、82 个物理来源、81 个可执行适配器。详见 [智能汽车接入记录](../../specs/036-smart-auto-industry/research.md)。
+
 每家公司都拥有稳定的实习、校招、社招逻辑渠道；逻辑渠道下可以有零个、一个或多个物理官网来源。`blocked` 表示 required 物理来源为空或全部受阻，不再通过占位 adapter 凑齐矩阵，也不会产生空列表成功。
 
 | 公司     | 实习      | 校招      | 社招      |
@@ -28,6 +30,12 @@
 | 滴滴     | supported | supported | supported |
 | 携程     | supported | supported | supported |
 | 米哈游   | supported | supported | supported |
+| 比亚迪 | experimental | experimental | experimental |
+| 蔚来 | experimental | experimental | experimental |
+| 小鹏 | experimental | experimental | experimental |
+| 理想 | experimental | experimental | experimental |
+| Momenta | experimental | experimental | experimental |
+| 地平线 | experimental | experimental | experimental |
 
 网易校招逻辑渠道声明互联网、游戏和雷火三个独立物理官网入口，分别保留支持状态、健康和同步历史；三者均已通过两页边界 smoke。原 15 家公司中唯一 blocked 渠道为拼多多社招：官网原始 `anti_content` 模块已在最小 headful 和原生 headless Chrome 中分别完成三轮首页/末页/详情 smoke，普通 Chrome 完整页面 + Playwright CDP 保留为 fallback；纯 Node shim 因需要伪造浏览器指纹而停止。静态 bundle 抽取路径在第三轮触发 `54001`，同期完整官网也进入 0 职位异常，待风险窗口冷却后仍需补三轮复核；尚未工程化和注册，不能提前标记 supported。
 

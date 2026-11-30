@@ -4,15 +4,99 @@ import { parseId } from '@jobhunter/common/domain';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { createTaskRuntime } from '@jobhunter/common/task-runtime';
 import { SqliteRuntimeReferenceReader } from '@jobhunter/common/persistence/runtime-reference-reader';
-import type { TaskService } from '@jobhunter/common/tasks';
+import type { ScheduleService, TaskService } from '@jobhunter/common/tasks';
 import { SqliteJobQueryRepository } from '../src/persistence/job-query-repository.js';
 import { SqliteWebSourceRepository } from '../src/persistence/web-source-repository.js';
 import { assertSourceCatalogAvailable } from '../src/persistence/source-catalog-seed.js';
 import { composeSourceRuntime } from '../src/sources/catalog/runtime.js';
 import { createRecruitmentTasks } from '../src/tasks/index.js';
-import { fixtureIndustry } from './fixtures/industry-packages.js';
+import { fixtureIndustry, overlappingIndustries } from './fixtures/industry-packages.js';
+import { smartAutoRuntime } from '../src/sources/catalog/industries/smart-auto-runtime.js';
 
 describe('industry plugin worker loop', () => {
+  it('seeds the real smart-auto plugin without scheduling opt-in channels', async () => {
+    const root = await createTemporaryDataRoot('jh-auto-industry-');
+    const composition = composeSourceRuntime([smartAutoRuntime]);
+    const worker = createTaskRuntime({ dataRoot: root.path, periodicEnabled: false }, [
+      (context) =>
+        createRecruitmentTasks(context, {
+          sourceComposition: composition,
+          jobIntakePolicy: {
+            isReady: () => true,
+            accepts: () => true,
+            allowedJobFamilies: () => ['研发'],
+          },
+          searchProvider: { plan: () => ({ profileVersionId: 'unused', keywords: [] }) },
+          references: [new SqliteRuntimeReferenceReader(context.database.client)],
+        }),
+    ]);
+    const database = openSqliteDatabase({ dataRoot: root.path });
+    try {
+      expect(database.client.prepare('SELECT count(*) FROM companies').pluck().get()).toBe(6);
+      expect(database.client.prepare('SELECT count(*) FROM source_channels').pluck().get()).toBe(
+        18,
+      );
+      expect(
+        database.client
+          .prepare('SELECT count(*) FROM job_sources WHERE company_id IS NOT NULL')
+          .pluck()
+          .get(),
+      ).toBe(18);
+      expect(
+        database.client
+          .prepare('SELECT count(*) FROM source_channels WHERE enabled=1')
+          .pluck()
+          .get(),
+      ).toBe(0);
+      expect(new SqliteWebSourceRepository(database.client).list()).toHaveLength(18);
+    } finally {
+      database.close();
+      await worker.close();
+      await root.cleanup();
+    }
+  });
+  it('seeds one company and reconciles exactly one sync schedule per shared or exclusive source', async () => {
+    const root = await createTemporaryDataRoot('jh-shared-industry-');
+    const composition = composeSourceRuntime(overlappingIndustries());
+    let schedules: ScheduleService | undefined;
+    const worker = createTaskRuntime({ dataRoot: root.path, periodicEnabled: false }, [
+      (context) => {
+        schedules = context.schedules;
+        return createRecruitmentTasks(context, {
+          sourceComposition: composition,
+          jobIntakePolicy: {
+            isReady: () => true,
+            accepts: () => true,
+            allowedJobFamilies: () => ['研发'],
+          },
+          searchProvider: { plan: () => ({ profileVersionId: 'unused', keywords: [] }) },
+          references: [new SqliteRuntimeReferenceReader(context.database.client)],
+        });
+      },
+    ]);
+    const database = openSqliteDatabase({ dataRoot: root.path });
+    try {
+      expect(database.client.prepare('SELECT slug FROM companies').pluck().all()).toEqual(['didi']);
+      expect(
+        database.client
+          .prepare(
+            'SELECT adapter_key FROM job_sources WHERE company_id IS NOT NULL ORDER BY adapter_key',
+          )
+          .pluck()
+          .all(),
+      ).toEqual(['didi.campus', 'didi.campus.elite']);
+      expect(
+        schedules
+          ?.list('source.sync:')
+          .map((s) => s.id)
+          .sort(),
+      ).toEqual(composition.catalog.flatMap((entry) => entry.sources.map((s) => s.id)).sort());
+    } finally {
+      database.close();
+      await worker.close();
+      await root.cleanup();
+    }
+  });
   it('seeds two industries, executes real tasks, deduplicates and exposes jobs through page queries', async () => {
     const root = await createTemporaryDataRoot('jh-industry-');
     const composition = composeSourceRuntime([
@@ -55,7 +139,13 @@ describe('industry plugin worker loop', () => {
           errorCategory: null,
         });
       }
-      const jobs = new SqliteJobQueryRepository(database.client, { scores: () => [] });
+      const jobs = new SqliteJobQueryRepository(database.client, {
+        scores: () => [],
+        relation: () => ({
+          sql: 'SELECT NULL AS content_id, NULL AS score WHERE 0',
+          parameters: [],
+        }),
+      });
       const page = jobs.query({ page: 1, pageSize: 10 });
       expect(page.total).toBe(2);
       expect(page.items.map((item) => item.companyName).sort()).toEqual([

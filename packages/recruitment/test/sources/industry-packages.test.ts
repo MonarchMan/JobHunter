@@ -7,9 +7,10 @@ import {
   physicalSourceCatalog,
 } from '../../src/sources/catalog/industry-package.js';
 import { firstPartySourceCatalog } from '../../src/sources/catalog/industry-packages.js';
+import { internetTechnologyIndustryPackage } from '../../src/sources/catalog/industries/internet-technology.js';
 import { composeSourceRuntime } from '../../src/sources/catalog/runtime.js';
 import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
-import { fixtureIndustry } from '../fixtures/industry-packages.js';
+import { fixtureIndustry, overlappingIndustries } from '../fixtures/industry-packages.js';
 
 /** 固定键序后比较迁移前完整目录，包含 ID、配置、默认启停和限流。 */
 function stable(value: unknown): unknown {
@@ -23,20 +24,20 @@ function stable(value: unknown): unknown {
   return value;
 }
 
-describe('compiled company and industry plugins', () => {
+describe('compiled industry plugins', () => {
   it('preserves the full pre-plugin catalog and registers all executable sources', () => {
     expect(
       createHash('sha256')
-        .update(JSON.stringify(stable(firstPartySourceCatalog)))
+        .update(JSON.stringify(stable(composeIndustryCatalog([internetTechnologyIndustryPackage]))))
         .digest('hex'),
     ).toBe('3526e3170105293d17940eff9fe2f1b4170b00dd8aa4632c65b5f4f582423a43');
     const runtime = createFirstPartySourceComposition();
     expect(runtime.catalog).toEqual(firstPartySourceCatalog);
-    expect(runtime.registry.keys()).toHaveLength(63);
-    expect(physicalSourceCatalog(runtime.catalog)).toHaveLength(64);
+    expect(runtime.registry.keys()).toHaveLength(81);
+    expect(physicalSourceCatalog(runtime.catalog)).toHaveLength(82);
   });
 
-  it('composes two real adapters in host order and permits repeated industry labels', () => {
+  it('composes two real adapters in stable package order and permits repeated industry labels', () => {
     const a = fixtureIndustry('manufacturing', 70);
     const b = fixtureIndustry('energy', 71);
     const runtime = composeSourceRuntime([b, a]);
@@ -50,13 +51,88 @@ describe('compiled company and industry plugins', () => {
     expect(composeIndustryCatalog([])).toEqual([]);
   });
 
+  it('preserves both memberships and one implementation per physical source in either order', () => {
+    const packs = overlappingIndustries();
+    const result = composeSourceRuntime(packs);
+    const reversed = composeSourceRuntime(packs.toReversed());
+    expect(result.catalog).toHaveLength(1);
+    const entry = result.catalog[0];
+    if (!entry) throw new Error('Missing merged campus channel');
+    expect(entry.company.slug).toBe('didi');
+    expect([...result.companyIdsByIndustry]).toEqual([
+      ['internet-technology', [entry.company.id]],
+      ['smart-auto', [entry.company.id]],
+    ]);
+    expect(entry.sources.map((s) => s.adapterKey)).toEqual(['didi.campus', 'didi.campus.elite']);
+    expect(result.registry.keys()).toEqual(['didi.campus', 'didi.campus.elite']);
+    expect(result.rateLimits.size).toBe(2);
+    expect(reversed.catalog).toEqual(result.catalog);
+    expect(reversed.registry.keys()).toEqual(result.registry.keys());
+    expect(reversed.companyIdsByIndustry).toEqual(result.companyIdsByIndustry);
+    expect(reversed.rateLimits).toEqual(result.rateLimits);
+  });
+
+  it('rejects divergent shared metadata, configuration and implementation in either order', () => {
+    const [a, b] = overlappingIndustries();
+    if (!a || !b) throw new Error('Missing fixture industries');
+    const runtime = b.companies[0];
+    const entry = runtime?.member.catalog[0];
+    const shared = entry?.sources[0];
+    if (!runtime || !entry || !shared) throw new Error('Missing shared campus source');
+    for (const [record, error] of [
+      [{ ...entry, company: { ...entry.company, name: '别名冲突' } }, /company ID/],
+      [
+        {
+          ...entry,
+          channel: { ...entry.channel, enabledByDefault: !entry.channel.enabledByDefault },
+        },
+        /channel ID/,
+      ],
+      [{ ...entry, sources: [{ ...shared, config: { changed: true } }] }, /source ID/],
+      [
+        { ...entry, sources: [{ ...shared, id: 'different-source', slug: 'different-slug' }] },
+        /adapter key/,
+      ],
+    ] as const) {
+      const manifest = { ...b.manifest, companies: [{ ...runtime.member, catalog: [record] }] };
+      for (const manifests of [
+        [a.manifest, manifest],
+        [manifest, a.manifest],
+      ])
+        expect(() => composeIndustryCatalog(manifests)).toThrow(error);
+    }
+    const register = runtime.adapters[shared.adapterKey];
+    if (!register) throw new Error('Missing shared registration');
+    const alternate = {
+      ...b,
+      companies: [
+        {
+          ...runtime,
+          adapters: {
+            ...runtime.adapters,
+            [shared.adapterKey]: (registry: Parameters<typeof register>[0]) => {
+              register(registry);
+            },
+          },
+        },
+      ],
+    };
+    for (const order of [
+      [a, alternate],
+      [alternate, a],
+    ])
+      expect(() => composeSourceRuntime(order)).toThrow(/Conflicting adapter implementation/);
+  });
+
   it('rejects duplicate identities and inconsistent or missing runtime registrations', () => {
     const a = fixtureIndustry('manufacturing', 70);
     const b = fixtureIndustry('energy', 71);
     expect(() => composeSourceRuntime([a, a])).toThrow(/industry package key/);
     expect(() =>
-      composeIndustryCatalog([a.manifest, { ...b.manifest, companies: a.manifest.companies }]),
-    ).toThrow(/company plugin key/);
+      composeIndustryCatalog([
+        { ...a.manifest, companies: [...a.manifest.companies, ...a.manifest.companies] },
+      ]),
+    ).toThrow(/company member key/);
     const company = a.companies[0];
     if (!company) throw new Error('Missing fixture company');
     expect(() =>
@@ -66,9 +142,7 @@ describe('compiled company and industry plugins', () => {
           companies: [
             {
               ...company,
-              registerAdapters() {
-                /* 合成缺失实现。 */
-              },
+              adapters: {},
             },
           ],
         },
@@ -81,7 +155,7 @@ describe('compiled company and industry plugins', () => {
     expect(() => composeSourceRuntime([a, bad])).toThrow(/company ID/);
     const entry = b.manifest.companies[0]?.catalog[0];
     if (!entry) throw new Error('Missing fixture catalog');
-    const firstEntry = company.plugin.catalog[0];
+    const firstEntry = company.member.catalog[0];
     if (!firstEntry) throw new Error('Missing first fixture catalog');
     expect(() =>
       composeIndustryCatalog([
@@ -93,8 +167,8 @@ describe('compiled company and industry plugins', () => {
       ]),
     ).toThrow(/source ID/);
     const invalidPlugin = {
-      ...company.plugin,
-      catalog: company.plugin.catalog.map((record) => ({
+      ...company.member,
+      catalog: company.member.catalog.map((record) => ({
         ...record,
         sources: record.sources.map((source) => ({ ...source, config: { unexpected: true } })),
       })),
@@ -104,7 +178,7 @@ describe('compiled company and industry plugins', () => {
         {
           ...a,
           manifest: { ...a.manifest, companies: [invalidPlugin] },
-          companies: [{ ...company, plugin: invalidPlugin }],
+          companies: [{ ...company, member: invalidPlugin }],
         },
       ]),
     ).toThrow(/configuration is invalid/);

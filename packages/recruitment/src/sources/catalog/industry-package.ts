@@ -1,64 +1,131 @@
-import type { FirstPartySourceChannelSeed, FirstPartySourceSeed } from './types.js';
+import { isDeepStrictEqual } from 'node:util';
+import type {
+  FirstPartyPhysicalSourceSeed,
+  FirstPartySourceChannelSeed,
+  FirstPartySourceSeed,
+} from './types.js';
 
-/** 公司插件的纯目录入口；同一公司只声明一次稳定身份。 */
-export interface CompanySourcePlugin {
+/** 行业中的公司成员；其他行业可复用全部或部分渠道与来源。 */
+export interface CompanySourceMember {
   readonly key: string;
   readonly catalog: readonly FirstPartySourceChannelSeed[];
 }
-/** 行业仅组合公司插件，不加载采集实现；行业名称可重复。 */
+/** 官网行业插件的纯清单；名称用于展示，稳定键标识行业。 */
 export interface IndustrySourcePackage {
   readonly key: string;
   readonly industry: string;
-  readonly companies: readonly CompanySourcePlugin[];
+  readonly companies: readonly CompanySourceMember[];
 }
-/** 校验并按宿主顺序组合行业目录，拒绝会覆盖持久化身份的重复记录。 */
-export function composeIndustryCatalog(
+/** 行业归属与去重后的官网渠道是两种视图，不用公司分类字段推断归属。 */
+export interface IndustryDirectory {
+  readonly companyIdsByIndustry: ReadonlyMap<string, readonly string[]>;
+  readonly catalog: readonly FirstPartySourceChannelSeed[];
+}
+
+/** 单个声明范围内禁止空键、重复键；跨行业的等价声明另行校验。 */
+function unique(keys: Set<string>, kind: string, key: string): void {
+  if (!key.trim() || key.trim() !== key || keys.has(key))
+    throw new TypeError(`Duplicate or empty ${kind}: ${key}`);
+  keys.add(key);
+}
+
+/** 一个稳定键只能指向一个值；配置对象属性顺序不参与比较。 */
+function claim<T>(index: Map<string, T>, kind: string, key: string, value: T): void {
+  if (
+    !key.trim() ||
+    key.trim() !== key ||
+    (index.has(key) && !isDeepStrictEqual(index.get(key), value))
+  )
+    throw new TypeError(`Conflicting or empty ${kind}: ${key}`);
+  index.set(key, value);
+}
+
+/** 组合行业归属和来源并集，先验身份冲突，成功后才向宿主暴露完整目录。 */
+export function composeIndustryDirectory(
   packages: readonly IndustrySourcePackage[],
-): readonly FirstPartySourceChannelSeed[] {
-  const identities = new Map<string, Set<string>>();
-  const unique = (kind: string, value: string): void => {
-    const values = identities.get(kind) ?? new Set<string>();
-    if (!value.trim() || value !== value.trim() || values.has(value))
-      throw new TypeError(`Duplicate or empty ${kind}: ${value}`);
-    values.add(value);
-    identities.set(kind, values);
-  };
-  const catalog: FirstPartySourceChannelSeed[] = [];
-  // 1、身份在整体组合中校验；行业标签不限制公司的业务分类。
-  for (const sourcePackage of packages) {
-    unique('industry package key', sourcePackage.key);
-    if (!sourcePackage.industry.trim())
-      throw new TypeError(`Empty industry name: ${sourcePackage.key}`);
-    for (const plugin of sourcePackage.companies) {
-      unique('company plugin key', plugin.key);
-      const company = plugin.catalog[0]?.company;
-      if (plugin.key !== company?.slug)
-        throw new TypeError(`Invalid company plugin: ${plugin.key}`);
-      unique('company slug', company.slug);
-      unique('company ID', company.id);
-      const channels = new Set<string>();
-      for (const entry of plugin.catalog) {
-        if (JSON.stringify(entry.company) !== JSON.stringify(company))
-          throw new TypeError(`Inconsistent company identity: ${plugin.key}`);
-        unique('channel ID', entry.channel.id);
-        unique('channel slug', entry.channel.slug);
-        if (channels.has(entry.channel.type))
-          throw new TypeError(`Duplicate company channel: ${plugin.key}/${entry.channel.type}`);
-        channels.add(entry.channel.type);
+): IndustryDirectory {
+  const packageKeys = new Set<string>();
+  const companyIdsByIndustry = new Map<string, string[]>();
+  const companies = new Map<string, FirstPartySourceChannelSeed['company']>();
+  const companySlugs = new Map<string, string>();
+  const channelSlugs = new Map<string, string>();
+  const channelTypes = new Map<string, string>();
+  const sourceSlugs = new Map<string, string>();
+  const adapterKeys = new Map<string, string>();
+  const channels = new Map<
+    string,
+    {
+      company: FirstPartySourceChannelSeed['company'];
+      channel: FirstPartySourceChannelSeed['channel'];
+      sources: FirstPartyPhysicalSourceSeed[];
+    }
+  >();
+  const sources = new Map<string, { channelId: string; source: FirstPartyPhysicalSourceSeed }>();
+
+  // 1、按包键组合，保留包内声明顺序，也保留不含公司的行业。
+  for (const pack of packages.toSorted((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
+    unique(packageKeys, 'industry package key', pack.key);
+    if (!pack.industry.trim()) throw new TypeError(`Empty industry name: ${pack.key}`);
+    const memberKeys = new Set<string>();
+    const memberIds: string[] = [];
+    companyIdsByIndustry.set(pack.key, memberIds);
+    for (const member of pack.companies) {
+      unique(memberKeys, 'company member key', member.key);
+      const company = member.catalog[0]?.company;
+      if (member.key !== company?.slug)
+        throw new TypeError(`Invalid company member: ${member.key}`);
+      claim(companies, 'company ID', company.id, company);
+      claim(companySlugs, 'company slug', company.slug, company.id);
+      memberIds.push(company.id);
+      const localChannels = new Set<string>();
+      for (const entry of member.catalog) {
+        // 2、渠道归属必须一致；同行业的重复声明不能借跨行业合并规避校验。
+        if (!isDeepStrictEqual(company, entry.company))
+          throw new TypeError(`Inconsistent company identity: ${member.key}`);
+        const { channel } = entry;
+        unique(localChannels, 'company channel', channel.type);
+        claim(channelSlugs, 'channel slug', channel.slug, channel.id);
+        claim(
+          channelTypes,
+          'company channel',
+          JSON.stringify([company.id, channel.type]),
+          channel.id,
+        );
+        const previous = channels.get(channel.id);
+        if (
+          !channel.id.trim() ||
+          channel.id.trim() !== channel.id ||
+          (previous &&
+            (previous.company.id !== company.id || !isDeepStrictEqual(channel, previous.channel)))
+        )
+          throw new TypeError(`Conflicting or empty channel ID: ${channel.id}`);
+        const merged = previous ?? { company, channel, sources: [] };
+        channels.set(channel.id, merged);
+        const localSources = new Set<string>();
         for (const source of entry.sources) {
-          unique('source ID', source.id);
-          unique('source slug', source.slug);
-          unique('adapter key', source.adapterKey);
+          // 3、仅合并同父渠道且配置一致的物理来源，独有入口加入该渠道。
+          unique(localSources, 'source ID', source.id);
+          const shared = sources.has(source.id);
+          claim(sources, 'source ID', source.id, { channelId: channel.id, source });
+          claim(sourceSlugs, 'source slug', source.slug, source.id);
+          claim(adapterKeys, 'adapter key', source.adapterKey, source.id);
           if (source.supportStatus === 'blocked' && source.enabledByDefault)
             throw new TypeError(`Blocked source enabled: ${source.adapterKey}`);
+          if (!shared) merged.sources.push(source);
         }
-        catalog.push(entry);
       }
     }
   }
-  return catalog;
+  return { companyIdsByIndustry, catalog: [...channels.values()] };
 }
-/** 物理来源由唯一的渠道目录派生，顺序为公司、渠道、来源。 */
+
+/** 只需播种或枚举来源的宿主使用唯一渠道视图。 */
+export function composeIndustryCatalog(
+  packages: readonly IndustrySourcePackage[],
+): readonly FirstPartySourceChannelSeed[] {
+  return composeIndustryDirectory(packages).catalog;
+}
+/** 从合并后的渠道派生物理来源，供播种、调度和限流共用。 */
 export function physicalSourceCatalog(
   catalog: readonly FirstPartySourceChannelSeed[],
 ): readonly FirstPartySourceSeed[] {

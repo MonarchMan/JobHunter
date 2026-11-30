@@ -51,6 +51,12 @@ export function canonicalizeOfficialUrl(value: string, allowedHosts: readonly st
   url.searchParams.sort();
   if (hashRoute) {
     const [pathname = '', query = ''] = hashRoute.slice(1).split('?', 2);
+    // 部分官网以整段 Base64 编码路由参数；将其当 key=value 会破坏 +、/ 和尾部填充。
+    // 仅保留无字段分隔符的长编码段，普通路由参数仍走下方跟踪参数清理。
+    if (/^[A-Za-z0-9+/]{16,}={0,2}$/.test(query)) {
+      url.hash = `${pathname}?${query}`;
+      return url.toString();
+    }
     const parameters = new URLSearchParams(query);
     for (const key of [...parameters.keys()]) {
       const normalized = key.toLowerCase();

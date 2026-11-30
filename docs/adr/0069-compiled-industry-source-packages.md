@@ -1,6 +1,6 @@
 # ADR-0069：编译期可组合招聘行业来源包
 
-- 状态：Accepted
+- 状态：Accepted；公司接入粒度与跨行业共享规则已由 [ADR-0071](./0071-shared-industry-members.md) 替代。
 - 日期：2026-11-26
 - 关联规格：[035 可组合招聘行业来源包](../../specs/035-industry-source-packages/spec.md)
 

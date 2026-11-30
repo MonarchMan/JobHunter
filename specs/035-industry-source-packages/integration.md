@@ -1,15 +1,15 @@
-# 公司与行业插件接入
+# 官网行业插件接入
 
 ## 新增公司
 
-1. 在 `packages/recruitment/src/sources/companies/<company>/catalog.ts` 导出 `companySourcePlugin: CompanySourcePlugin`。只声明纯数据：公司、逻辑渠道、物理来源、配置及默认限流。ID 和 slug 一经使用保持稳定。
-2. 在同目录 `runtime.ts` 导出 `companySourceRuntime: CompanySourceRuntime`，引用上述插件，并在 `registerAdapters` 中注册现有 `JobSourceAdapter` 契约的实现。采集代码、公司协议和测试仍归公司目录；分页、去重和健康判定复用公共规则。
-3. 在所属行业的纯入口和运行时入口各加入一次公司引用，顺序一致。运行时会逐项校验两者来自同一公司插件，并检查所有非 blocked 来源均可解析配置。blocked 来源可只有诊断目录，不需要伪造适配器。
+1. 在 `packages/recruitment/src/sources/companies/<company>/catalog.ts` 导出 `companySourceMember: CompanySourceMember`，声明公司、逻辑渠道、物理来源、配置和默认限流。ID 和 slug 一经使用保持稳定。
+2. 在同目录 `runtime.ts` 导出 `companySourceRuntime: CompanySourceRuntime`。`member` 指向纯目录，`adapters` 按 adapter key 提供注册函数，每个函数只注册一个适配器。blocked 来源可只有目录。
+3. 各行业可直接引用同一成员及其运行时，也可选择该公司的部分来源并加入专属入口。对于共享来源，引用原注册函数，不要另写包装函数；行业运行时的成员顺序与纯清单一致。
 4. 添加离线协议样本与同步测试；通过线上验收前使用 experimental 或 blocked，不声明已经支持。
 
 ## 新增行业
 
-1. 提供 `IndustrySourcePackage`：稳定包 key、显示名称及公司插件数组。行业名称允许重复；同一公司由一个插件拥有，在一次宿主组合中只声明一次，避免重复采集。
+1. 提供 `IndustrySourcePackage`：稳定包 key、显示名称及公司成员数组。同一公司在一个包内声明一次，可被其他包按原公司 ID 引用。用 `composeIndustryDirectory(packages).companyIdsByIndustry.get(key)` 查询成员，不以 `company.industry` 判断归属。
 2. 提供 `IndustrySourceRuntime`：引用纯 manifest，并按相同顺序组合公司 runtime。
 3. 在 `industry-packages.ts` 的 `firstPartyIndustryPackages` 加入 manifest；在 `default-runtime.ts` 的 `availableRuntimes` 加入运行时供应。启用选择只有前一个清单；后者不会自动启用未选择行业。Web、CLI 和生产 Worker 共用这份选择。
 4. 执行公司目录、行业组合、真实 Worker 同步及来源页面查询回归。测试也可直接调用 `composeSourceRuntime` 并通过 `sourceComposition` 注入 Worker，Web/CLI 通过 `sourcePackages` 注入同一组 manifest。

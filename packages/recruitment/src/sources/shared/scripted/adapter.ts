@@ -30,6 +30,11 @@ export interface ScriptedAdapterDefinition {
   readonly browser?: {
     readonly listEndpointPath: string;
     readonly responseShape: SourcePageCollectionResponseShape;
+    /** 官网页面后续分页请求沿用来源限流间隔。 */
+    readonly minimumRequestIntervalMs?: number;
+    /** 由正常浏览器会话重放时使用的列表容量与整轮预算。 */
+    readonly pageSize?: number;
+    readonly operationTimeoutMs?: number;
   };
   readonly requiresRuntimeToken?: 'signature' | 'xiaohongshu';
   readonly recordSchema: { parse(value: unknown): RecordValue };
@@ -281,6 +286,13 @@ function browserRequest(
     timeoutMs: Math.max(context.timeoutMs, 120_000),
     maximumPages: 1_000,
     maximumResponseBytes: 2 * 1024 * 1024,
+    ...(definition.browser?.pageSize ? { pageSize: definition.browser.pageSize } : {}),
+    ...(definition.browser?.operationTimeoutMs
+      ? { operationTimeoutMs: definition.browser.operationTimeoutMs }
+      : {}),
+    ...(definition.browser?.minimumRequestIntervalMs
+      ? { minimumRequestIntervalMs: definition.browser.minimumRequestIntervalMs }
+      : {}),
   };
 }
 

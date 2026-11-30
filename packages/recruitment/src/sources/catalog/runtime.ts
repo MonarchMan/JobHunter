@@ -1,12 +1,16 @@
 import { AdapterRegistry } from '@jobhunter/recruitment/source-contracts';
-import type { CompanySourcePlugin, IndustrySourcePackage } from './industry-package.js';
-import { composeIndustryCatalog, physicalSourceCatalog } from './industry-package.js';
-import type { FirstPartySourceChannelSeed } from './types.js';
+import type {
+  CompanySourceMember,
+  IndustryDirectory,
+  IndustrySourcePackage,
+} from './industry-package.js';
+import { composeIndustryDirectory, physicalSourceCatalog } from './industry-package.js';
 
 /** 公司运行时与其纯目录绑定，注册只写入组合器提供的临时注册表。 */
 export interface CompanySourceRuntime {
-  readonly plugin: CompanySourcePlugin;
-  readonly registerAdapters: (registry: AdapterRegistry) => void;
+  readonly member: CompanySourceMember;
+  /** 每个键注册一个入口。共享来源直接引用同一函数，不复制或包装实现。 */
+  readonly adapters: Readonly<Record<string, (registry: AdapterRegistry) => void>>;
 }
 /** 一个行业的静态执行实现，顺序必须和纯目录一致。 */
 export interface IndustrySourceRuntime {
@@ -14,8 +18,7 @@ export interface IndustrySourceRuntime {
   readonly companies: readonly CompanySourceRuntime[];
 }
 /** 宿主一次组合的执行上下文，Worker 不再自行选择默认行业。 */
-export interface SourceComposition {
-  readonly catalog: readonly FirstPartySourceChannelSeed[];
+export interface SourceComposition extends IndustryDirectory {
   readonly registry: AdapterRegistry;
   readonly rateLimits: ReadonlyMap<
     string,
@@ -26,25 +29,38 @@ export interface SourceComposition {
 export function composeSourceRuntime(
   packages: readonly IndustrySourceRuntime[],
 ): SourceComposition {
-  const catalog = composeIndustryCatalog(packages.map((value) => value.manifest));
+  const directory = composeIndustryDirectory(packages.map((value) => value.manifest));
   const registry = new AdapterRegistry();
+  const owners = new Map<string, ((registry: AdapterRegistry) => void) | undefined>();
   // 1、校验每个公司自己的注册集合，防止由另一个插件偶然补齐缺失实现。
   for (const sourcePackage of packages) {
     if (sourcePackage.companies.length !== sourcePackage.manifest.companies.length)
       throw new TypeError(`Industry runtime mismatch: ${sourcePackage.manifest.key}`);
     for (const [index, runtime] of sourcePackage.companies.entries()) {
-      if (runtime.plugin !== sourcePackage.manifest.companies[index])
-        throw new TypeError(`Company runtime mismatch: ${runtime.plugin.key}`);
-      const local = new AdapterRegistry();
-      runtime.registerAdapters(local);
-      const sources = physicalSourceCatalog(runtime.plugin.catalog);
+      if (runtime.member !== sourcePackage.manifest.companies[index])
+        throw new TypeError(`Company runtime mismatch: ${runtime.member.key}`);
+      const sources = physicalSourceCatalog(runtime.member.catalog);
       const declared = new Set(sources.map((value) => value.source.adapterKey));
-      for (const key of local.keys())
+      const adapters = new Map(Object.entries(runtime.adapters));
+      for (const key of adapters.keys())
         if (!declared.has(key)) throw new TypeError(`Undeclared adapter: ${key}`);
       for (const { company, source } of sources) {
-        if (source.supportStatus === 'blocked' && !local.keys().includes(source.adapterKey))
+        const key = source.adapterKey;
+        const register = adapters.get(key);
+        if (!register && source.supportStatus !== 'blocked')
+          throw new TypeError(`No adapter is registered for key: ${key}`);
+        // 1.a、共享来源的实现也必须一致，不能由装配顺序决定执行代码。
+        if (owners.has(key)) {
+          if (owners.get(key) !== register)
+            throw new TypeError(`Conflicting adapter implementation: ${key}`);
           continue;
-        const resolved = local.resolve(source.adapterKey, source.config);
+        }
+        owners.set(key, register);
+        if (!register) continue;
+        const local = new AdapterRegistry();
+        register(local);
+        const resolved = local.resolve(key, source.config);
+        if (local.keys().length !== 1) throw new TypeError(`Unexpected additional adapter: ${key}`);
         if (resolved.metadata.company.slug !== company.slug)
           throw new TypeError(`Adapter company mismatch: ${source.adapterKey}`);
         registry.register(resolved.adapter);
@@ -53,10 +69,10 @@ export function composeSourceRuntime(
   }
   // 2、同一目录同时派生来源限流，避免宿主和执行线程使用不同来源集合。
   const rateLimits = new Map(
-    physicalSourceCatalog(catalog).map(({ source }) => [
+    physicalSourceCatalog(directory.catalog).map(({ source }) => [
       source.adapterKey,
       source.defaultRateLimit,
     ]),
   );
-  return { catalog, registry, rateLimits };
+  return { ...directory, registry, rateLimits };
 }

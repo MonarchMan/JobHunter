@@ -1,0 +1,539 @@
+import { describe, it, expect } from 'vitest';
+import { parseId } from '@jobhunter/common/domain';
+import {
+  canonicalizeOfficialUrl,
+  type DiscoveryEvent,
+  type DiscoveredJob,
+  type DiscoverContext,
+  type JobSourceAdapter,
+  type SourceHttpRequest,
+  type SourceHttpResponse,
+  type SourcePageCollectionRequest,
+} from '@jobhunter/recruitment/source-contracts';
+import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
+import { smartAutoRuntime } from '../../src/sources/catalog/industries/smart-auto-runtime.js';
+import { composeSourceRuntime } from '../../src/sources/catalog/runtime.js';
+import { createBydAdapter, bydDetailUrl } from '../../src/sources/companies/byd/adapter.js';
+import { createLixiangAdapter } from '../../src/sources/companies/lixiang/adapter.js';
+import { createHorizonAdapter } from '../../src/sources/companies/horizon/adapter.js';
+import { createNioInternAdapter } from '../../src/sources/companies/nio/adapter.js';
+import { createFeishuChannelAdapter } from '../../src/sources/shared/feishu/adapter.js';
+import {
+  requiredJsonConfigSchema,
+  publicData,
+  type RequiredJsonConfig,
+} from '../../src/sources/shared/required-json/adapter.js';
+import { autoFixtures as f } from '../fixtures/smart-auto.js';
+
+/** 使用生产请求构造器，响应全部由合成协议端提供。 */
+function context(reply: (r: SourceHttpRequest) => unknown): DiscoverContext<RequiredJsonConfig> {
+  return {
+    companyId: parseId('018f0000-0000-7000-8000-000000000121', 'Company'),
+    sourceId: parseId('018f0000-0000-7000-8000-000000000300', 'JobSource'),
+    requestId: 'fixture',
+    config: requiredJsonConfigSchema.parse({ maximumPages: 3 }),
+    cursor: null,
+    signal: new AbortController().signal,
+    timeoutMs: 1000,
+    http: {
+      request: <T>(r: SourceHttpRequest) =>
+        Promise.resolve({
+          status: 200,
+          url: r.url,
+          headers: new Headers(),
+          body: reply(r),
+        } as SourceHttpResponse<T>),
+    },
+  };
+}
+/** 理想官方分页回显。 */
+function liPage(items: unknown[], total = items.length, page = 1): unknown {
+  return { code: 0, data: { items, total_count: total, page, page_size: 10 } };
+}
+/** 收集真实发现事件，同时保留供详情测试使用的摘要。 */
+async function collectDiscovery<C, D>(
+  adapter: JobSourceAdapter<C, D>,
+  ctx: DiscoverContext<C>,
+): Promise<{ jobs: DiscoveredJob[]; complete: Extract<DiscoveryEvent, { type: 'complete' }> }> {
+  const jobs: DiscoveredJob[] = [];
+  let complete: Extract<DiscoveryEvent, { type: 'complete' }> | undefined;
+  for await (const event of adapter.discover(ctx)) {
+    if (event.type === 'job') jobs.push(event.job);
+    if (event.type === 'complete') complete = event;
+  }
+  if (!complete) throw new Error('Missing completion');
+  return { jobs, complete };
+}
+
+/** 测试必需数据和方法缺失时直接报错，不用非空断言隐藏失败。 */
+function requireValue<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error('Missing fixture value');
+  return value;
+}
+
+describe('smart-auto industry (AUTO-001..005)', () => {
+  it('composes six independent companies and 18 opt-in channels without Xiaomi or Huawei', () => {
+    const runtime = composeSourceRuntime([smartAutoRuntime]);
+    expect(runtime.registry.keys()).toHaveLength(18);
+    expect([...new Set(runtime.catalog.map((e) => e.company.slug))]).toEqual([
+      'byd',
+      'nio',
+      'xpeng',
+      'lixiang',
+      'momenta',
+      'horizon',
+    ]);
+    expect(
+      runtime.catalog.every(
+        (e) =>
+          !e.channel.enabledByDefault &&
+          e.sources.every((s) => !s.enabledByDefault && s.supportStatus === 'experimental'),
+      ),
+    ).toBe(true);
+    const all = createFirstPartySourceComposition();
+    expect([...all.companyIdsByIndustry.keys()]).toEqual(['internet-technology', 'smart-auto']);
+    expect(new Set(all.catalog.map((e) => e.company.id)).size).toBe(26);
+  });
+  it('rejects business failures and malformed envelopes', () => {
+    for (const value of [{ code: 4001, data: null }, { code: 1, data: [] }, { data: [] }])
+      expect(() => publicData(value)).toThrow();
+  });
+  it('limits all smart-auto sources to one request per second without bursts', () => {
+    const runtime = composeSourceRuntime([smartAutoRuntime]);
+    for (const entry of runtime.catalog) {
+      for (const source of entry.sources) {
+        expect(source.defaultRateLimit).toEqual({ requestsPerMinute: 60, burst: 1 });
+        expect(runtime.rateLimits.get(source.adapterKey)).toEqual(source.defaultRateLimit);
+        expect(
+          runtime.registry.resolve(source.adapterKey, source.config).metadata.defaultRateLimit,
+        ).toEqual(source.defaultRateLimit);
+      }
+    }
+  });
+  it('uses BYD record offsets and preserves opaque official detail links', async () => {
+    const offsets: number[] = [];
+    const a = createBydAdapter('social');
+    const ctx = context((r) => {
+      expect(r.sourceKey).toBe('byd.social');
+      const b = JSON.parse(r.body ?? '{}') as { pageNum: number };
+      offsets.push(b.pageNum);
+      return {
+        code: 0,
+        data: {
+          total: 21,
+          data: Array.from({ length: b.pageNum === 0 ? 20 : 1 }, (_, i) => ({
+            ...f.bydSocial,
+            id: String(90001 + b.pageNum + i),
+          })),
+        },
+      };
+    });
+    const result = await collectDiscovery(a, ctx);
+    expect(offsets).toEqual([0, 20]);
+    expect(result.jobs).toHaveLength(21);
+    const url = bydDetailUrl('social', '2125423639426760706');
+    expect(canonicalizeOfficialUrl(url, ['job.byd.com'])).toBe(url);
+    expect(() => bydDetailUrl('social', '../bad')).toThrow();
+  });
+  it('discovers current BYD campus batch and keeps all detail directions', async () => {
+    const a = createBydAdapter('intern');
+    const ctx = context((r) => {
+      if (r.url.endsWith('postEntryConfig/list'))
+        return { code: 0, data: [{ batch: '2099', campusNature: '008502', status: '00111' }] };
+      if (r.url.includes('queryPositionList')) {
+        expect(JSON.parse(r.body ?? '{}')).toMatchObject({
+          batch: '2099',
+          campusNature: '008502',
+          pageIndex: 1,
+        });
+        return {
+          code: 0,
+          data: [f.bydSchool],
+          page: { pageIndex: 1, pageSize: 10, totalCount: 1 },
+        };
+      }
+      return { code: 0, data: f.bydSchool };
+    });
+    const result = await collectDiscovery(a, ctx);
+    const job = requireValue(result.jobs[0]);
+    const detail = await requireValue(a.fetchDetail)(job, ctx);
+    const n = await a.normalize({ discovered: job, detail }, ctx);
+    expect(n.job.description).toContain('方向甲');
+    expect(n.job.description).toContain('方向乙');
+    expect(n.job.recruitmentCategory).toBe('internship');
+  });
+  it('filters Li Auto campus/internship by official fields and requires a matching full detail', async () => {
+    const a = createLixiangAdapter('intern');
+    let bad = false;
+    const ctx = context((r) =>
+      r.url.includes('/detail?')
+        ? { code: 0, data: { ...f.li, id: bad ? 9 : f.li.id } }
+        : liPage([f.li, { ...f.li, id: 90002, job_mode: '201' }]),
+    );
+    const result = await collectDiscovery(a, ctx);
+    expect(result.jobs).toHaveLength(1);
+    const job = requireValue(result.jobs[0]);
+    const detail = await requireValue(a.fetchDetail)(job, ctx);
+    const n = await a.normalize({ discovered: job, detail }, ctx);
+    expect(n.job.description).toContain('掌握合成训练流程');
+    expect(n.job.description).not.toContain('<p>');
+    expect(() => a.normalize({ discovered: job, detail: null }, ctx)).toThrow();
+    bad = true;
+    await expect(requireValue(a.fetchDetail)(job, ctx)).rejects.toThrow();
+  });
+  it('rejects wrong page echoes and bodies that are empty after HTML conversion', async () => {
+    const a = createLixiangAdapter('intern');
+    await expect(
+      collectDiscovery(
+        a,
+        context(() => liPage([f.li], 1, 2)),
+      ),
+    ).rejects.toThrow();
+    const job = {
+      externalJobId: String(f.li.id),
+      sourceUrl: 'https://www.lixiang.com/employ/detail/90001.html',
+      raw: f.li,
+    };
+    await expect(
+      requireValue(a.fetchDetail)(
+        job,
+        context(() => ({ code: 0, data: { ...f.li, description: '<p> </p>', requirements: '' } })),
+      ),
+    ).rejects.toThrow();
+  });
+  it('accepts Li Auto merged full text and official 301 internships without guessing from titles', async () => {
+    for (const channel of ['social', 'intern'] as const) {
+      const adapter = createLixiangAdapter(channel);
+      const rows = [
+        { ...f.li, id: 90001, hire_mode: 1, job_mode: '301' },
+        { ...f.li, id: 90002, hire_mode: 1, job_mode: '101', title: '包含实习字样但官方为全职' },
+      ];
+      const result = await collectDiscovery(
+        adapter,
+        context(() => liPage(rows)),
+      );
+      expect(result.jobs.map((j) => j.externalJobId)).toEqual([
+        channel === 'intern' ? '90001' : '90002',
+      ]);
+      const job = requireValue(result.jobs[0]);
+      const row = requireValue(rows.find((r) => String(r.id) === job.externalJobId));
+      for (const body of [
+        { description: '<p>完整职责及要求</p>', requirements: '' },
+        { description: '', requirements: '<p>完整职责及要求</p>' },
+      ]) {
+        const detail = await requireValue(adapter.fetchDetail)(
+          job,
+          context(() => ({ code: 0, data: { ...row, ...body } })),
+        );
+        expect(detail.description).toContain('完整职责及要求');
+        expect(detail.description).not.toContain('<p>');
+      }
+    }
+    await expect(
+      collectDiscovery(
+        createLixiangAdapter('social'),
+        context(() => liPage([{ ...f.li, job_mode: '999' }])),
+      ),
+    ).rejects.toThrow();
+  });
+  it.each([5, 12, 15])(
+    'uses Horizon response capacity %i for full and short pages',
+    async (pageSize) => {
+      const adapter = createHorizonAdapter('social');
+      const pages: number[] = [];
+      const result = await collectDiscovery(
+        adapter,
+        context((r) => {
+          const page = Number(new URLSearchParams(r.body).get('currentPage'));
+          pages.push(page);
+          return {
+            state: '200',
+            type: 'success',
+            data: {
+              pageForm: {
+                pageSize,
+                currentPage: page,
+                dataCount: pageSize + 1,
+                pageData: Array.from({ length: page === 1 ? pageSize : 1 }, (_, i) => ({
+                  ...f.horizon,
+                  postId: (page * 100 + i).toString(16),
+                  recruitType: 2,
+                })),
+              },
+            },
+          };
+        }),
+      );
+      expect(pages).toEqual([1, 2]);
+      expect(result.jobs).toHaveLength(pageSize + 1);
+      expect(result.complete).toMatchObject({
+        coverage: 'complete',
+        diagnostics: { absenceReliable: true },
+      });
+    },
+  );
+  it.each(['zero', 'overflow', 'changed', 'wrong-page'])(
+    'rejects invalid Horizon pagination: %s',
+    async (mode) => {
+      await expect(
+        collectDiscovery(
+          createHorizonAdapter('social'),
+          context((r) => {
+            const page = Number(new URLSearchParams(r.body).get('currentPage'));
+            return {
+              state: '200',
+              type: 'success',
+              data: {
+                pageForm: {
+                  pageSize: mode === 'zero' ? 0 : mode === 'changed' && page === 2 ? 12 : 15,
+                  currentPage: mode === 'wrong-page' ? 2 : page,
+                  dataCount: 30,
+                  pageData: Array.from(
+                    { length: mode === 'overflow' ? 16 : page === 1 ? 15 : 1 },
+                    (_, i) => ({
+                      ...f.horizon,
+                      postId: (page * 100 + i).toString(16),
+                      recruitType: 2,
+                    }),
+                  ),
+                },
+              },
+            };
+          }),
+        ),
+      ).rejects.toThrow();
+    },
+  );
+  it.each(['complete', 'partial', 'failure', 'empty'])(
+    'merges NIO internship portals and propagates %s',
+    async (mode) => {
+      const adapter = createNioInternAdapter();
+      const visited: string[] = [];
+      const ctx = {
+        ...context(() => null),
+        config: adapter.configSchema.parse({}),
+        page: {
+          snapshot: () => Promise.reject(new Error('unused')),
+          collect: (request: SourcePageCollectionRequest) => {
+            visited.push(request.url);
+            const social = request.url.includes('/index/');
+            if (social && mode === 'failure') return Promise.reject(new Error('portal failed'));
+            const rows = social
+              ? [
+                  f.feishu,
+                  {
+                    ...f.feishu,
+                    id: '90002',
+                    detailUrl: 'https://nio.jobs.feishu.cn/index/position/90002/detail',
+                  },
+                  {
+                    ...f.feishu,
+                    id: '90003',
+                    recruit_type: { id: '101', name: '全职', parent: { id: '1', name: '社招' } },
+                  },
+                ]
+              : [f.feishu];
+            return Promise.resolve({
+              coverage: social && mode === 'partial' ? ('partial' as const) : ('complete' as const),
+              diagnostics: {
+                reason: social && mode === 'partial' ? 'maximum_pages_reached' : null,
+                retryable: false,
+              },
+              pages: [
+                {
+                  page: 1,
+                  url: request.url,
+                  total: mode === 'empty' ? 0 : rows.length,
+                  records: mode === 'empty' ? [] : rows,
+                  capturedAt: 0,
+                },
+              ],
+            });
+          },
+        },
+      };
+      if (mode === 'failure') {
+        await expect(collectDiscovery(adapter, ctx)).rejects.toThrow('portal failed');
+      } else {
+        const result = await collectDiscovery(adapter, ctx);
+        expect(result.jobs.map((j) => j.externalJobId)).toEqual(
+          mode === 'empty' ? [] : ['90001', '90002'],
+        );
+        expect(result.complete).toMatchObject({
+          pages: 2,
+          discoveredCount: mode === 'empty' ? 0 : 2,
+          coverage: mode === 'partial' ? 'partial' : 'complete',
+          diagnostics: { absenceReliable: mode !== 'partial' },
+        });
+        if (mode !== 'empty') {
+          const normalized = await adapter.normalize(
+            { discovered: requireValue(result.jobs[1]), detail: null },
+            ctx,
+          );
+          expect(normalized.job.detailUrl).toContain('/index/position/90002/detail');
+          expect(normalized.job.recruitmentCategory).toBe('internship');
+        }
+      }
+      expect(visited).toEqual([
+        'https://nio.jobs.feishu.cn/campus/position/list',
+        'https://nio.jobs.feishu.cn/index/position/list',
+      ]);
+    },
+  );
+  it('does not infer absence from repeated, truncated or changed-total pages', async () => {
+    const a = createLixiangAdapter('intern');
+    for (const mode of ['repeat', 'truncate', 'change'] as const) {
+      const ctx = context((r) => {
+        const page = Number(new URL(r.url).searchParams.get('page'));
+        const rows = Array.from({ length: mode === 'change' && page === 2 ? 1 : 10 }, (_, i) => ({
+          ...f.li,
+          id: 90001 + i + (mode === 'repeat' ? 0 : page * 10),
+        }));
+        return liPage(rows, mode === 'change' && page === 2 ? 11 : 30, page);
+      });
+      if (mode === 'truncate') ctx.config.maximumPages = 1;
+      const result = await collectDiscovery(a, ctx);
+      expect(result.complete.diagnostics?.absenceReliable).toBe(false);
+    }
+  });
+  it('accepts a genuine empty successful page', async () => {
+    const a = createLixiangAdapter('intern');
+    const result = await collectDiscovery(
+      a,
+      context(() => liPage([])),
+    );
+    expect(result.jobs).toHaveLength(0);
+    expect(result.complete.diagnostics?.absenceReliable).toBe(true);
+  });
+  it('skips officially empty Feishu bodies without making absence reliable', async () => {
+    const a = createFeishuChannelAdapter({
+      company: { slug: 'nio', name: '蔚来' },
+      channel: 'intern',
+      entryUrl: 'https://nio.jobs.feishu.cn/campus/position/list',
+    });
+    const ctx = {
+      ...context(() => null),
+      config: a.configSchema.parse({}),
+      page: {
+        snapshot: () => Promise.reject(new Error('unused')),
+        collect: () =>
+          Promise.resolve({
+            coverage: 'complete' as const,
+            pages: [
+              {
+                page: 1,
+                url: a.metadata.canonicalEntryUrl,
+                total: 2,
+                capturedAt: 0,
+                records: [
+                  f.feishu,
+                  { ...f.feishu, id: '90002', description: null, requirement: null },
+                ],
+              },
+            ],
+          }),
+      },
+    };
+    const result = await collectDiscovery(a, ctx);
+    expect(result.jobs).toHaveLength(1);
+    expect(result.complete).toMatchObject({
+      coverage: 'partial',
+      diagnostics: { reason: 'missing_official_body', absenceReliable: false },
+    });
+    await expect(
+      a.normalize(
+        {
+          discovered: {
+            externalJobId: '90002',
+            sourceUrl: f.feishu.detailUrl,
+            raw: { ...f.feishu, id: '90002', description: null, requirement: null },
+          },
+          detail: null,
+        },
+        ctx,
+      ),
+    ).rejects.toThrow();
+  });
+  it('cleans ordinary route tracking while retaining encoded BYD campus routes exactly', () => {
+    const url = bydDetailUrl('intern', '2120073960438673409');
+    expect(canonicalizeOfficialUrl(url, ['job.byd.com'])).toBe(url);
+    expect(
+      canonicalizeOfficialUrl('https://job.byd.com/#/jobs?id=1&utm_source=x&sid=y', [
+        'job.byd.com',
+      ]),
+    ).toBe('https://job.byd.com/#/jobs?id=1');
+  });
+  it('preserves Horizon employer and verifies suite/type/page', async () => {
+    const a = createHorizonAdapter('intern');
+    let wrong = false;
+    const ctx = context((r) => {
+      expect(r.sourceKey).toBe('horizon.intern');
+      expect(r.url).toContain('SU6409ef49bef57c635fd390a6');
+      return {
+        state: '200',
+        type: 'success',
+        data: r.url.includes('listPositionDetail')
+          ? { ...f.horizon, recruitType: wrong ? 2 : 12 }
+          : { pageForm: { pageData: [f.horizon], dataCount: 1, currentPage: 1, pageSize: 12 } },
+      };
+    });
+    const result = await collectDiscovery(a, ctx);
+    const job = requireValue(result.jobs[0]);
+    const detail = await requireValue(a.fetchDetail)(job, ctx);
+    expect(detail.description).toContain('合成招聘主体');
+    expect(detail.detailUrl).toContain('posDetail.html');
+    wrong = true;
+    await expect(requireValue(a.fetchDetail)(job, ctx)).rejects.toThrow();
+  });
+  for (const channel of ['intern', 'campus', 'social'] as const)
+    it(`filters Feishu ${channel} without title heuristics and preserves locations/full text`, async () => {
+      const a = createFeishuChannelAdapter({
+        company: { slug: 'nio', name: '蔚来' },
+        channel,
+        entryUrl: 'https://nio.jobs.feishu.cn/campus/position/list',
+      });
+      const rows = [
+        f.feishu,
+        {
+          ...f.feishu,
+          id: '90002',
+          recruit_type: { id: '201', name: '正式', parent: { id: '2', name: '校招' } },
+        },
+        {
+          ...f.feishu,
+          id: '90003',
+          recruit_type: { id: '101', name: '全职', parent: { id: '1', name: '社招' } },
+        },
+      ].map((r) => ({
+        ...r,
+        detailUrl: `https://nio.jobs.feishu.cn/campus/position/${r.id}/detail`,
+      }));
+      const ctx = {
+        ...context(() => null),
+        config: a.configSchema.parse({}),
+        page: {
+          snapshot: () => Promise.reject(new Error('unused')),
+          collect: (request: SourcePageCollectionRequest) => {
+            expect(request.minimumRequestIntervalMs).toBe(1000);
+            return Promise.resolve({
+              coverage: 'complete' as const,
+              pages: [
+                {
+                  page: 1,
+                  url: a.metadata.canonicalEntryUrl,
+                  records: rows,
+                  total: 3,
+                  capturedAt: 0,
+                },
+              ],
+            });
+          },
+        },
+      };
+      const result = await collectDiscovery(a, ctx);
+      expect(result.jobs).toHaveLength(1);
+      const n = await a.normalize({ discovered: requireValue(result.jobs[0]), detail: null }, ctx);
+      expect(n.job.locations).toEqual(['合成城市']);
+      expect(n.job.description).toContain('掌握合成训练流程');
+    });
+});

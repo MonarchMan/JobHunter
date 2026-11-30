@@ -61,6 +61,7 @@ interface FixtureJob {
   readonly token?: string;
   readonly failNormalize?: boolean;
   readonly publishedAt?: UtcInstant;
+  readonly locations?: string[];
 }
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
@@ -156,7 +157,7 @@ function fixtureAdapter(
           title: raw.title,
           department: null,
           jobFamily: '研发',
-          locations: ['北京'],
+          locations: raw.locations ?? ['北京'],
           employmentType: '全职',
           experienceText: null,
           educationText: null,
@@ -323,6 +324,28 @@ function count(handle: SqliteDatabaseHandle, table: string): number {
 }
 
 describe('JobSyncService', () => {
+  it('stores domestic cities without province prefixes while filtering unknown and foreign locations (AUTO-008)', async () => {
+    const fixture = await setup();
+    fixture.scenario.jobs = ['嘉兴', '佛山', '柳州', '未知市', '东京'].map((location, index) => ({
+      id: `region-${String(index)}`,
+      title: '合成研发岗位',
+      description: '合成岗位职责与要求',
+      locations: [location],
+    }));
+    expect(await run(fixture)).toMatchObject({
+      status: 'succeeded',
+      stats: { discovered: 5, created: 3 },
+    });
+    expect(
+      fixture.handle.client
+        .prepare('SELECT external_job_id FROM jobs ORDER BY external_job_id')
+        .all(),
+    ).toEqual([
+      { external_job_id: 'region-0' },
+      { external_job_id: 'region-1' },
+      { external_job_id: 'region-2' },
+    ]);
+  });
   it('reserves the writer before reading jobs so scheduler writes cannot invalidate the sync snapshot', async () => {
     const fixture = await setup();
     const scheduler = openSqliteDatabase({ dataRoot: fixture.root.path, busyTimeoutMs: 0 });

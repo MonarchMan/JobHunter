@@ -1,0 +1,66 @@
+/** 合成官网数据，不包含真实职位或个人资料。 */
+export const autoFixtures = {
+  feishu: {
+    id: '90001',
+    title: '合成算法岗位',
+    description: '研发合成感知模型',
+    requirement: '掌握合成训练流程',
+    detailUrl: 'https://nio.jobs.feishu.cn/campus/position/90001/detail',
+    recruit_type: { id: '202', name: '实习', parent: { id: '2', name: '校招' } },
+    city_list: [{ name: '合成城市' }],
+    publish_time: 1700000000000,
+  },
+  li: {
+    id: 90001,
+    title: '合成算法岗位',
+    hire_mode: 2,
+    job_mode: '202',
+    location_title: '合成城市',
+    department_title: '合成部门',
+    description: '<p>研发合成感知模型</p>',
+    requirements: '<p>掌握合成训练流程</p>',
+  },
+  horizon: {
+    postId: 'abc123',
+    postName: '合成算法岗位',
+    recruitType: 12,
+    workPlaceStr: '合成城市',
+    company: '合成招聘主体',
+    department: '合成部门',
+    workContent: '研发合成感知模型',
+    serviceCondition: '掌握合成训练流程',
+  },
+  bydSchool: {
+    id: '90001',
+    jobName: '合成算法岗位',
+    campusNature: '008502',
+    workPlace: '合成城市',
+    jobType: '研发',
+    positionInfoList: [
+      {
+        division: '合成部门甲',
+        researchDirection: '方向甲',
+        workPlace: '合成城市',
+        jobDuty: '研发合成感知模型',
+        jobRequirements: '掌握合成训练流程',
+      },
+      {
+        division: '合成部门乙',
+        researchDirection: '方向乙',
+        workPlace: '合成城市',
+        jobDuty: '研发合成控制模型',
+        jobRequirements: '掌握合成控制流程',
+      },
+    ],
+  },
+  bydSocial: {
+    id: '90001',
+    positionName: '合成算法岗位',
+    city: '合成城市',
+    orgName: '合成部门',
+    tagDetailList: [
+      { name: '工作职责', detail: '研发合成感知模型' },
+      { name: '任职要求', detail: '掌握合成训练流程' },
+    ],
+  },
+};

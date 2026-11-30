@@ -1,0 +1,223 @@
+import { z } from 'zod';
+import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
+import {
+  SourceError,
+  canonicalizeOfficialUrl,
+  type JobSourceAdapter,
+  type SourceRequestContext,
+} from '@jobhunter/recruitment/source-contracts';
+import { normalizeJobTaxonomy } from '../normalization/job-taxonomy.js';
+import type { InlineJobFields } from '../paged-json/adapter.js';
+import type { SourceChannel } from '../../catalog/types.js';
+
+/** 有界采样不影响生产默认分页；任何截断都禁止缺失推断。 */
+export const requiredJsonConfigSchema = z
+  .object({ maximumPages: z.number().int().min(1).max(1000).default(1000) })
+  .strict();
+/** required JSON 来源的分页预算。 */
+export type RequiredJsonConfig = z.infer<typeof requiredJsonConfigSchema>;
+/** 摘要只包含身份和类别；完整正文由详情端口负责。 */
+export interface RequiredJsonSummary {
+  id: string;
+  category: 'internship' | 'campus' | 'social';
+}
+/** 各官网保留独立响应校验，共享串行分页和必需详情生命周期。 */
+export interface RequiredJsonProtocol {
+  company: { slug: string; name: string };
+  channel: SourceChannel;
+  entryUrl: string;
+  hosts: string[];
+  pageSize: number;
+  readPage(
+    context: SourceRequestContext<RequiredJsonConfig>,
+    page: number,
+  ): Promise<{ records: RequiredJsonSummary[]; total: number; pageSize?: number }>;
+  readDetail(
+    context: SourceRequestContext<RequiredJsonConfig>,
+    id: string,
+  ): Promise<InlineJobFields>;
+  detailUrl(id: string): string;
+}
+/** 边界失败统一转为解析错误，不回显原始响应或上游敏感信息。 */
+export function parsePublic<T>(schema: z.ZodType<T>, value: unknown): T {
+  const r = schema.safeParse(value);
+  if (!r.success) throw new SourceError('parse_changed', 'Official recruitment response changed.');
+  return r.data;
+}
+/** 公开 JSON 成功状态必须显式成立，错误响应不能伪装成零岗位。 */
+export function publicData(value: unknown): unknown {
+  const e = parsePublic(z.object({ code: z.number(), data: z.unknown() }), value);
+  if (e.code !== 0)
+    throw new SourceError(
+      e.code === 4001 ? 'access_blocked' : 'parse_changed',
+      'Official recruitment request failed.',
+    );
+  return e.data;
+}
+/** 同步工作流先发现摘要，再经 required 详情取得正文；网络访问均在事务之外。 */
+export function createRequiredJsonAdapter(
+  p: RequiredJsonProtocol,
+): JobSourceAdapter<RequiredJsonConfig, InlineJobFields> {
+  const category = p.channel === 'intern' ? 'internship' : p.channel;
+  const check = (fields: InlineJobFields, id: string): InlineJobFields => {
+    if (
+      fields.externalJobId !== id ||
+      fields.recruitmentCategory !== category ||
+      !fields.description.trim()
+    )
+      throw new SourceError(
+        'parse_changed',
+        'Official job detail identity, category or content differs.',
+      );
+    return fields;
+  };
+  return {
+    metadata: {
+      key: `${p.company.slug}.${p.channel}`,
+      version: '1.0.0',
+      company: p.company,
+      recruitmentType: p.channel === 'social' ? 'social' : 'campus',
+      canonicalEntryUrl: p.entryUrl,
+      officialHosts: p.hosts,
+      capabilities: { detail: 'required', pagination: 'page', transport: 'json' },
+      defaultRateLimit: { requestsPerMinute: 60, burst: 1 },
+      externalIdFingerprintVersion: null,
+    },
+    configSchema: requiredJsonConfigSchema,
+    async *discover(context) {
+      const seen = new Set<string>();
+      let count = 0;
+      let total: number | null = null;
+      let duplicates = 0;
+      let changed = false;
+      let terminal = false;
+      let fetched = 0;
+      let previous = '';
+      let stalled = false;
+      let capacity: number | null = null;
+      // 1、保留全部列表计数；2、类型筛选后才发布摘要；3、短页确认结束，重复满页停止。
+      for (let page = 1; page <= context.config.maximumPages; page++) {
+        if (context.signal.aborted) throw new SourceError('temporary', 'Discovery was aborted.');
+        const result = await p.readPage(context, page);
+        fetched++;
+        // 以官网回显容量为准；同轮容量改变会改变页偏移，不能继续声称分页完整。
+        const pageSize = result.pageSize ?? p.pageSize;
+        capacity ??= pageSize;
+        if (
+          !Number.isSafeInteger(pageSize) ||
+          pageSize <= 0 ||
+          pageSize !== capacity ||
+          result.records.length > pageSize
+        )
+          throw new SourceError('parse_changed', 'Official page capacity differs.');
+        total ??= result.total;
+        changed ||= total !== result.total;
+        for (const row of result.records) {
+          if (seen.has(row.id)) {
+            duplicates++;
+            continue;
+          }
+          seen.add(row.id);
+          if (row.category !== category) continue;
+          count++;
+          yield {
+            type: 'job',
+            job: {
+              externalJobId: row.id,
+              sourceUrl: canonicalizeOfficialUrl(p.detailUrl(row.id), p.hosts),
+              raw: row,
+            },
+          };
+        }
+        yield { type: 'page', page, discoveredCount: count };
+        if (result.records.length < pageSize) {
+          terminal = true;
+          break;
+        }
+        const fingerprint = JSON.stringify(result.records.map((r) => r.id).sort());
+        if (previous === fingerprint) {
+          stalled = true;
+          break;
+        }
+        previous = fingerprint;
+      }
+      const reason = stalled
+        ? 'pagination_not_advanced'
+        : terminal
+          ? null
+          : 'maximum_pages_reached';
+      yield {
+        type: 'complete',
+        coverage: reason ? 'partial' : 'complete',
+        cursor: null,
+        pages: fetched,
+        discoveredCount: count,
+        diagnostics: {
+          reason,
+          retryable: false,
+          expectedCount: total,
+          duplicateIds: duplicates,
+          totalChanged: changed,
+          absenceReliable: terminal && !stalled && !duplicates && !changed && seen.size === total,
+        },
+      };
+    },
+    async fetchDetail(job, context) {
+      return check(await p.readDetail(context, job.externalJobId), job.externalJobId);
+    },
+    normalize(input, context) {
+      if (!input.detail)
+        throw new SourceError('parse_changed', 'Official full detail is required.');
+      const f = check(input.detail, input.discovered.externalJobId);
+      const taxonomy = normalizeJobTaxonomy(f.taxonomyText ?? f.title);
+      const url = canonicalizeOfficialUrl(f.detailUrl, p.hosts);
+      return Promise.resolve({
+        job: parseNormalizedJob({
+          companyId: context.companyId,
+          sourceId: context.sourceId,
+          externalJobId: f.externalJobId,
+          title: f.title,
+          department: f.department ?? null,
+          jobFamily: taxonomy.jobFamily,
+          jobSubfamily: taxonomy.jobSubfamily,
+          recruitmentCategory: category,
+          locations: [...(f.locations ?? [])],
+          employmentType: f.employmentType ?? null,
+          experienceText: f.experienceText ?? null,
+          educationText: f.educationText ?? null,
+          description: f.description,
+          detailUrl: url,
+          applyUrl: url,
+          publishedAt: null,
+        }),
+        provenance: f.provenance ?? {},
+        sourcePrivateJson: {},
+      });
+    },
+    async healthCheck(context) {
+      const start = Date.now();
+      try {
+        const page = await p.readPage(context, 1);
+        return {
+          status: page.records.length ? 'healthy' : 'degraded',
+          checkedAt: Date.now(),
+          latencyMs: Date.now() - start,
+          signals: [{ key: 'public_list', ok: true, diagnostic: null }],
+          errorCategory: null,
+        };
+      } catch (error) {
+        const e =
+          error instanceof SourceError
+            ? error
+            : new SourceError('temporary', 'Public list request failed.');
+        return {
+          status: 'unhealthy',
+          checkedAt: Date.now(),
+          latencyMs: Date.now() - start,
+          signals: [{ key: 'public_list', ok: false, diagnostic: e.safeDiagnostic }],
+          errorCategory: e.category,
+        };
+      }
+    },
+  };
+}

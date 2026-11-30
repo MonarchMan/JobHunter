@@ -1,0 +1,122 @@
+import { z } from 'zod';
+import { convert } from 'html-to-text';
+import type { SourceChannel } from '../../catalog/types.js';
+import type { JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
+import type { InlineJobFields } from '../../shared/paged-json/adapter.js';
+import {
+  createRequiredJsonAdapter,
+  parsePublic,
+  publicData,
+  type RequiredJsonConfig,
+} from '../../shared/required-json/adapter.js';
+import { SourceError, type SourceRequestContext } from '@jobhunter/recruitment/source-contracts';
+
+const api = 'https://api-web.lixiang.com/osd-hr-recruitment-website/v1/recruit';
+const rowSchema = z.object({
+  id: z.number().int().positive(),
+  title: z.string().min(1),
+  hire_mode: z.union([z.literal(1), z.literal(2)]),
+  job_mode: z.enum(['101', '102', '201', '202', '301']),
+  location_title: z.string(),
+  department_title: z.string().nullish(),
+  second_job_function_title: z.string().nullish(),
+});
+/** 类型编码是官网字段，不使用职位标题推断。 */
+function category(row: z.infer<typeof rowSchema>): 'internship' | 'campus' | 'social' {
+  // 官网详情的 job_mode_name 将 202 与 301 均标为实习，不能按社招入口归为正式社招。
+  return row.job_mode === '202' || row.job_mode === '301'
+    ? ('internship' as const)
+    : row.hire_mode === 1
+      ? ('social' as const)
+      : ('campus' as const);
+}
+/** 理想公开接口不需要用户账号；固定 API 主机并通过宿主 HTTP 限流。 */
+async function request(
+  channel: SourceChannel,
+  context: SourceRequestContext<RequiredJsonConfig>,
+  path: string,
+): Promise<unknown> {
+  return publicData(
+    (
+      await context.http.request({
+        sourceKey: `lixiang.${channel}`,
+        requestId: context.requestId,
+        url: `${api}/${path}`,
+        allowedHosts: ['api-web.lixiang.com'],
+        signal: context.signal,
+        method: 'GET',
+        responseType: 'json',
+        timeoutMs: context.timeoutMs,
+      })
+    ).body,
+  );
+}
+/** 校招与实习共用列表，记录级筛选；详情必须保留职责和要求。 */
+export function createLixiangAdapter(
+  channel: SourceChannel,
+): JobSourceAdapter<RequiredJsonConfig, InlineJobFields> {
+  const read = request.bind(null, channel);
+  const detailUrl = (id: string): string =>
+    `https://www.lixiang.com/employ/detail/${encodeURIComponent(id)}.html`;
+  return createRequiredJsonAdapter({
+    company: { slug: 'lixiang', name: '理想' },
+    channel,
+    entryUrl: `https://www.lixiang.com/employ/${channel === 'social' ? 'social' : 'campus'}/list.html`,
+    hosts: ['www.lixiang.com', 'api-web.lixiang.com'],
+    pageSize: 10,
+    detailUrl,
+    async readPage(context, page) {
+      const data = parsePublic(
+        z.object({
+          items: z.array(rowSchema),
+          total_count: z.number().int().nonnegative(),
+          page: z.number().int(),
+          page_size: z.literal(10),
+        }),
+        await read(
+          context,
+          `${channel === 'social' ? 'social' : 'school'}/job-page?page=${String(page)}&page_size=10`,
+        ),
+      );
+      if (data.page !== page)
+        throw new SourceError('parse_changed', 'Li Auto response page differs.');
+      return {
+        total: data.total_count,
+        records: data.items.map((r) => ({ id: String(r.id), category: category(r) })),
+      };
+    },
+    async readDetail(context, id) {
+      const r = parsePublic(
+        rowSchema.extend({
+          description: z.string(),
+          requirements: z.string(),
+        }),
+        await read(context, `job/detail?job_id=${encodeURIComponent(id)}`),
+      );
+      const description = convert(r.description, { wordwrap: false }).trim();
+      const requirement = convert(r.requirements, { wordwrap: false }).trim();
+      if (!description && !requirement)
+        throw new SourceError('parse_changed', 'Li Auto full text is missing.');
+      return {
+        externalJobId: String(r.id),
+        title: r.title,
+        // 官网允许正文合并在一个字段；只保留实际存在的段落，不生成空的章节。
+        description: [
+          description && `工作职责\n${description}`,
+          requirement && `任职要求\n${requirement}`,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+        detailUrl: detailUrl(String(r.id)),
+        recruitmentCategory: category(r),
+        locations: r.location_title.split(/[、,，]/),
+        department: r.department_title ?? null,
+        taxonomyText: r.second_job_function_title ?? r.title,
+        provenance: {
+          description: '$.description + $.requirements',
+          recruitmentCategory: '$.hire_mode + $.job_mode',
+        },
+      };
+    },
+  });
+}

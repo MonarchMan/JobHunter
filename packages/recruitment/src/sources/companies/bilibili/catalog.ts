@@ -1,6 +1,6 @@
-import type { CompanySourcePlugin } from '../../catalog/industry-package.js';
+import type { CompanySourceMember } from '../../catalog/industry-package.js';
 
-/** 哔哩哔哩插件的纯目录：稳定身份与来源配置在此集中维护。 */
+/** 哔哩哔哩的纯目录：稳定身份与来源配置在此集中维护。 */
 const company = {
   id: '018f0000-0000-7000-8000-000000000117',
   slug: 'bilibili',
@@ -11,7 +11,7 @@ const company = {
 } as const;
 
 /** 哔哩哔哩的逻辑渠道与物理来源。 */
-export const companySourcePlugin: CompanySourcePlugin = {
+export const companySourceMember: CompanySourceMember = {
   key: 'bilibili',
   catalog: (
     [

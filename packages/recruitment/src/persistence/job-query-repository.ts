@@ -127,19 +127,15 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
 
     const innerConditions: string[] = [];
     const innerParameters: unknown[] = [];
-    // 评分影响结果时先聚合再关联；显式 TEXT 使 SQLite 可为连接建索引。
-    const scoreJoin = scoresAffectPage
-      ? `LEFT JOIN (
-          SELECT CAST(json_extract(snapshot.value, '$.jobRevisionId') AS TEXT) AS content_id,
-                 MAX(json_extract(snapshot.value, '$.totalScore')) AS score
-          FROM json_each(?) snapshot
-          GROUP BY content_id
-        ) scores ON scores.content_id = j.content_id`
-      : '';
-    const selectParameters =
+    // 评分影响页面时在数据库内全局比较，不能先截取一页或物化画像全部评分。
+    const scoreRelation =
       scoresAffectPage && profileVersionId
-        ? [JSON.stringify(this.scoreReader.scores(profileVersionId))]
-        : [];
+        ? this.scoreReader.relation(profileVersionId)
+        : undefined;
+    const scoreJoin = scoreRelation
+      ? `LEFT JOIN (${scoreRelation.sql}) scores ON scores.content_id = j.content_id`
+      : '';
+    const selectParameters = scoreRelation?.parameters ?? [];
 
     // 1、来源范围进入共同查询基表，确保列表、计数和分页不会串入其他渠道。
     if (filter.sourceKind) {
@@ -296,14 +292,17 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       rows = result.filter((row) => row.id !== null);
     }
     const pageRows = rows.slice(0, limit);
-    // 3、纯时间排序先确定页面；仅保留当前页评分，避免在全量计数和排序中关联评分。
+    // 3、纯时间排序先确定页面；SQL 读取范围也限定在当前页，不读取再丢弃页外评分。
     const pageScores = new Map<string, number>();
     if (!scoresAffectPage && profileVersionId && pageRows.length > 0) {
-      const pageContent = new Set(pageRows.map((row) => row.content_id));
-      for (const { jobRevisionId, totalScore } of this.scoreReader.scores(profileVersionId)) {
-        if (pageContent.has(jobRevisionId)) {
-          pageScores.set(jobRevisionId, Math.max(pageScores.get(jobRevisionId) ?? 0, totalScore));
-        }
+      const pageContent = [
+        ...new Set(pageRows.flatMap((row) => (row.content_id ? [row.content_id] : []))),
+      ];
+      for (const { jobRevisionId, totalScore } of this.scoreReader.scores(
+        profileVersionId,
+        pageContent,
+      )) {
+        pageScores.set(jobRevisionId, totalScore);
       }
     }
     const items: JobListItem[] = pageRows.map((row) => ({
@@ -321,7 +320,12 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       applyUrl: row.apply_url,
       publishedAt: row.published_at === null ? null : utcInstant(row.published_at),
       updatedAt: utcInstant(row.updated_at),
-      score: row.score ?? (row.content_id ? (pageScores.get(row.content_id) ?? null) : null),
+      score: z
+        .number()
+        .min(0)
+        .max(100)
+        .nullable()
+        .parse(row.score ?? (row.content_id ? (pageScores.get(row.content_id) ?? null) : null)),
     }));
     const last = pageRows.at(-1);
     return {
@@ -339,10 +343,13 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
     jobId: Parameters<JobQueryRepository['get']>[0],
     profileVersionId?: Parameters<JobQueryRepository['get']>[1],
   ): JobDetail | null {
-    const scoreExpression = profileVersionId
-      ? `(SELECT MAX(json_extract(snapshot.value, '$.totalScore'))
-          FROM json_each(?) snapshot
-          JOIN ${currentJobContentSql} jr ON jr.id = json_extract(snapshot.value, '$.jobRevisionId')
+    const scoreRelation = profileVersionId
+      ? this.scoreReader.relation(profileVersionId)
+      : undefined;
+    const scoreExpression = scoreRelation
+      ? `(SELECT MAX(snapshot.score)
+          FROM (${scoreRelation.sql}) snapshot
+          JOIN ${currentJobContentSql} jr ON jr.id = snapshot.content_id
           WHERE jr.job_id = j.id)`
       : 'NULL';
     const row = this.#client
@@ -358,10 +365,7 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
         JOIN companies company ON company.id = j.company_id
         WHERE j.id = ?`,
       )
-      .get(
-        ...(profileVersionId ? [JSON.stringify(this.scoreReader.scores(profileVersionId))] : []),
-        jobId,
-      );
+      .get(...(scoreRelation?.parameters ?? []), jobId);
     if (!row) return null;
     return {
       id: parseId(row.id, 'Job'),
@@ -384,7 +388,7 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       applyUrl: row.apply_url,
       publishedAt: row.published_at === null ? null : utcInstant(row.published_at),
       updatedAt: utcInstant(row.updated_at),
-      score: row.score,
+      score: z.number().min(0).max(100).nullable().parse(row.score),
       firstSeenAt: utcInstant(row.first_seen_at),
       lastSeenAt: utcInstant(row.last_seen_at),
       closedAt: row.closed_at === null ? null : utcInstant(row.closed_at),
