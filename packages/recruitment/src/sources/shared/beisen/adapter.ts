@@ -18,11 +18,12 @@ const jobSchema = z.object({
   ChangeDate: z.string().nullish(),
 });
 
-/** 北森公开列表已含完整职责与要求；分类来自官方 CategoryId，正文禁止回退为标题。 */
+/** 北森列表提供完整正文与官方分类；独立来源 key 同时用于注册和限流，避免同渠道多入口冲突。 */
 export function createBeisenManufacturingAdapter(
   company: { slug: string; name: string },
   host: string,
   channel: SourceChannel,
+  sourceKey = `${company.slug}.${channel}`,
 ): JobSourceAdapter<Record<string, never>, never> {
   const categoryId = channel === 'intern' ? '3' : channel === 'campus' ? '2' : '1';
   // 实习由社会职位页面的官方招聘类别筛选，不能伪造不存在的 /intern 页面。
@@ -30,7 +31,7 @@ export function createBeisenManufacturingAdapter(
   const entryUrl = `https://${host}/${route}/jobs`;
   return createInlinePagedJsonAdapter({
     metadata: {
-      key: `${company.slug}.${channel}`,
+      key: sourceKey,
       version: '1.0.0',
       company,
       recruitmentType: channel === 'social' ? 'social' : 'campus',
@@ -43,7 +44,7 @@ export function createBeisenManufacturingAdapter(
     configSchema,
     pageSize: () => 20,
     request: ({ page, requestId, signal, timeoutMs }) => ({
-      sourceKey: `${company.slug}.${channel}`,
+      sourceKey,
       requestId,
       signal,
       timeoutMs,
