@@ -127,7 +127,7 @@ export class LiepinCdpSessionProvider extends CdpSessionProvider {
             firstResponse = undefined;
             return response;
           }
-          // 3.a.i、在原搜索页通过官网按钮或页码地址续页，等待同词同页的真实列表响应。
+          // 3.a.i、在原搜索页点击分页按钮或滚动职位列表，等待同词同页的真实响应。
           const result = await browser.read(ownedEntryUrl, operationSignal, {
             endpoint,
             keyword,

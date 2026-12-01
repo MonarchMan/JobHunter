@@ -6,6 +6,9 @@ import type { PlatformRequestPacer } from '../browser/request-pacing.js';
 import { liepinVerificationReason } from './liepin-verification.js';
 
 const bodyLimit = 2 * 1024 * 1024;
+const frameTreeSchema = z.object({
+  frameTree: z.object({ frame: z.object({ loaderId: z.string().min(1) }) }),
+});
 const eventSchema = z.object({
   sessionId: z.string(),
   method: z.string(),
@@ -41,7 +44,7 @@ interface Navigation {
   readonly reject: (error: PlatformError) => void;
   documentId?: string;
   loaderId?: string;
-  readonly requireNewDocument: boolean;
+  readonly scrollLoaderId?: string | undefined;
   sawDifferentPage?: boolean;
   requestId?: string;
   template?: string;
@@ -92,19 +95,21 @@ export class LiepinBrowserNavigation {
       operation.throwIfAborted();
       // 2.a、先识别原搜索页布局，再为即将发生的唯一翻页动作安装观察器。
       const control =
-        list && list.page > 0 ? await this.#paginationControl(list, false, operation) : undefined;
+        list && list.page > 0
+          ? await this.#paginationControl(list, 'detect', operation)
+          : undefined;
+      // 滚动在原文档内进行，先固定其加载标识，防止旧文档迟到的同词同页响应串入。
+      const scrollLoaderId =
+        control === 'scroll'
+          ? frameTreeSchema.parse(await this.input.call('Page.getFrameTree', {}, operation))
+              .frameTree.frame.loaderId
+          : undefined;
       operation.throwIfAborted();
-      let documentUrl = url;
-      if (control === 'address' && list) {
-        const address = new URL(url);
-        address.searchParams.set('curPage', String(list.page));
-        documentUrl = address.href;
-      }
       const response = new Promise<PageResponse>((resolve, reject) => {
         const pending: Navigation = {
-          url: documentUrl,
+          url,
           list,
-          requireNewDocument: control === 'address',
+          scrollLoaderId,
           signal: operation,
           resolve,
           reject,
@@ -113,23 +118,21 @@ export class LiepinBrowserNavigation {
         onAbort = () => {
           // 2.b、若官网仅发出错误页码，不允许把首页当作续批结果。
           let reason = 'browser_response_timeout';
-          if (pending.requireNewDocument && !pending.requestId) {
+          if (pending.scrollLoaderId && !pending.requestId) {
             if (pending.sawDifferentPage) {
               reject(new PlatformError('parse_changed', null, 'list_pagination'));
               return;
             }
-            reason = pending.loaderId
-              ? 'liepin_page_request_timeout'
-              : 'liepin_page_document_timeout';
+            reason = 'liepin_page_request_timeout';
           }
           reject(new PlatformError('session_unavailable', null, reason));
         };
         operation.addEventListener('abort', onAbort, { once: true });
       });
       const navigate =
-        control === 'button' && list
-          ? this.#paginationControl(list, true, operation)
-          : this.input.call('Page.navigate', { url: documentUrl }, operation).then((raw) => {
+        control && list
+          ? this.#paginationControl(list, control, operation)
+          : this.input.call('Page.navigate', { url }, operation).then((raw) => {
               const result = z.object({ errorText: z.string().optional() }).parse(raw);
               if (result.errorText)
                 throw new PlatformError('network_error', null, 'browser_request_failed');
@@ -142,12 +145,12 @@ export class LiepinBrowserNavigation {
     }
   }
 
-  /** 判断原搜索页的翻页方式。旧按钮只在观察器安装后点击一次。 */
+  /** 先识别官网布局，观察器就绪后重新校验同一布局，点击按钮或滚动职位列表一次。 */
   async #paginationControl(
     list: NonNullable<Navigation['list']>,
-    click: boolean,
+    action: 'detect' | 'button' | 'scroll',
     signal: AbortSignal,
-  ): Promise<'button' | 'address'> {
+  ): Promise<'button' | 'scroll'> {
     const expression = `(() => {
       // 1、只操作当前关键词的官网搜索页，搜索页与详情页各自保留位置。
       const url = new URL(location.href);
@@ -157,27 +160,30 @@ export class LiepinBrowserNavigation {
       const pagers = [...document.querySelectorAll('.list-pagination-box .ant-pagination')].filter(visible);
       if (pagers.length) {
         // 2.a、按钮布局核对当前页；歧义、禁用或末页时终止本次动作。
-        if (pagers.length !== 1) return false;
+        if (${JSON.stringify(action === 'scroll')} || pagers.length !== 1) return false;
         const current = pagers[0].querySelector('.ant-pagination-item-active');
         const next = pagers[0].querySelector('.ant-pagination-next:not([aria-disabled="true"]) button:not([disabled]):not([aria-disabled="true"])');
         if (current?.getAttribute('title') !== ${JSON.stringify(String(list.page))} || !next || !visible(next)) return false;
-        if (${JSON.stringify(click)}) next.click();
+        if (${JSON.stringify(action === 'button')}) next.click();
         return 'button';
       }
-      // 2.b、带哨兵的新版列表在原窗口使用官网页码地址，后台无需派发滚动事件。
+      // 2.b、只滚动承载职位卡的容器，让官网自己的加载哨兵进入列表视口。
       const lists = [...document.querySelectorAll('.job-list-box')].filter(visible);
-      if (${JSON.stringify(click)} || lists.length !== 1) return false;
+      if (${JSON.stringify(action === 'button')} || lists.length !== 1) return false;
       const box = lists[0];
       if (!box.querySelector(':scope > .job-list-item') ||
-          box.querySelectorAll(':scope > .job-list-sentinel').length !== 1) return false;
-      return 'address';
+          box.querySelectorAll(':scope > .job-list-sentinel').length !== 1 ||
+          box.clientHeight <= 0 || box.scrollHeight <= box.clientHeight ||
+          !['auto', 'scroll', 'overlay'].includes(getComputedStyle(box).overflowY)) return false;
+      if (${JSON.stringify(action === 'scroll')}) box.scrollTo({top: box.scrollHeight, behavior: 'instant'});
+      return 'scroll';
     })()`;
     const result = z
-      .object({ result: z.object({ value: z.enum(['button', 'address']) }) })
+      .object({ result: z.object({ value: z.enum(['button', 'scroll']) }) })
       .safeParse(
         await this.input.call('Runtime.evaluate', { expression, returnByValue: true }, signal),
       );
-    if (!result.success || (click && result.data.result.value !== 'button'))
+    if (!result.success || (action !== 'detect' && result.data.result.value !== action))
       throw new PlatformError('session_unavailable', null, 'liepin_pagination_control');
     return result.data.result.value;
   }
@@ -223,7 +229,7 @@ export class LiepinBrowserNavigation {
       if (pending.list) {
         if (
           pending.requestId ||
-          (pending.requireNewDocument && !pending.loaderId) ||
+          (pending.scrollLoaderId && params.loaderId !== pending.scrollLoaderId) ||
           (pending.loaderId && params.loaderId !== pending.loaderId) ||
           request.method !== 'POST' ||
           request.url !== pending.list.endpoint ||
