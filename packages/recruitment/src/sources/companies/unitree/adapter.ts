@@ -15,14 +15,14 @@ const jobSchema = z.object({
   type: z.string(),
 });
 
-/** 宇树通用招聘列表没有公开类型字典，保留 null 分类及原始编码，不伪造实习或校招归属。 */
+/** 用户已核验官网 position 入口为社招；按入口归类并保留原始编码，不猜测 type 字典。 */
 export function createUnitreeAdapter(): JobSourceAdapter<Record<string, never>, never> {
   return createInlinePagedJsonAdapter({
     metadata: {
       key: 'unitree.social',
-      version: '1.0.0',
+      version: '1.1.0',
       company: { slug: 'unitree', name: '宇树科技' },
-      recruitmentType: 'mixed',
+      recruitmentType: 'social',
       canonicalEntryUrl: 'https://www.unitree.com/cn/position/',
       officialHosts: ['www.unitree.com', 'api.unitree.com'],
       capabilities: { detail: 'inline', pagination: 'page', transport: 'json' },
@@ -63,7 +63,7 @@ export function createUnitreeAdapter(): JobSourceAdapter<Record<string, never>, 
         externalJobId: row.id,
         title: row.title,
         locations,
-        recruitmentCategory: null,
+        recruitmentCategory: 'social',
         description: [duty && `岗位职责\n${duty}`, ability && `任职要求\n${ability}`]
           .filter(Boolean)
           .join('\n\n'),
@@ -71,7 +71,7 @@ export function createUnitreeAdapter(): JobSourceAdapter<Record<string, never>, 
         sourcePrivateJson: { officialRecruitmentType: row.type, cityId: row.cityId },
         provenance: {
           description: '$.duty + $.ability',
-          recruitmentCategory: 'official type labels unavailable',
+          recruitmentCategory: 'position portal scope confirmed as social by user on 2026-12-01',
           locations: '$.cityId + official formatBaseInfo',
         },
       };

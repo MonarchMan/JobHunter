@@ -333,15 +333,13 @@ describe('first-party source catalog', () => {
     }
   });
 
-  it('keeps verified social categories and the explicit unclassified Unitree portal', () => {
+  it('keeps verified social categories including the user-confirmed Unitree portal', () => {
     const socialSources = firstPartyPhysicalSourceCatalog.filter(
       (record) => record.channel.type === 'social',
     );
     expect(socialSources).toHaveLength(32);
     for (const record of socialSources) {
-      expect(record.source.recruitmentType).toBe(
-        record.company.slug === 'unitree' ? 'mixed' : 'social',
-      );
+      expect(record.source.recruitmentType).toBe('social');
     }
   });
 

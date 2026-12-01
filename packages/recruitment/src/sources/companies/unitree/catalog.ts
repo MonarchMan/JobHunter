@@ -1,6 +1,6 @@
 import type { CompanySourceMember } from '../../catalog/industry-package.js';
 
-/** 宇树科技纯目录：固定公司与来源身份，未核实渠道不启用。 */
+/** 宇树科技纯目录：官网入口经用户核验为社招，北森实习和校招尚未接入。 */
 export const companySourceMember: CompanySourceMember = {
   key: 'unitree',
   catalog: [
@@ -18,7 +18,7 @@ export const companySourceMember: CompanySourceMember = {
         slug: 'unitree-intern',
         type: 'intern',
         enabledByDefault: false,
-        supportNote: '官网未提供可核实的独立招聘类型，通用职位见社会渠道下的混合来源。',
+        supportNote: '当前仅接入官网社招入口，北森实习招聘来源尚未接入。',
       },
       sources: [],
     },
@@ -36,7 +36,7 @@ export const companySourceMember: CompanySourceMember = {
         slug: 'unitree-campus',
         type: 'campus',
         enabledByDefault: false,
-        supportNote: '官网未提供可核实的独立招聘类型，通用职位见社会渠道下的混合来源。',
+        supportNote: '当前仅接入官网社招入口，北森校园招聘来源尚未接入。',
       },
       sources: [],
     },
@@ -54,19 +54,19 @@ export const companySourceMember: CompanySourceMember = {
         slug: 'unitree-social',
         type: 'social',
         enabledByDefault: true,
-        supportNote: '官网通用招聘，招聘类型未公开释义；职位保留未分类，不能视为仅社招。',
+        supportNote: '用户已核验官网 position 入口为社招，职位统一归为社招。',
       },
       sources: [
         {
           id: '018f0000-0000-7000-8000-000000000417',
           slug: 'unitree-social',
           adapterKey: 'unitree.social',
-          recruitmentType: 'mixed',
+          recruitmentType: 'social',
           baseUrl: 'https://www.unitree.com/cn/position/',
           config: {},
           enabledByDefault: true,
           supportStatus: 'supported',
-          supportNote: '官网通用招聘，招聘类型未公开释义；职位保留未分类，不能视为仅社招。',
+          supportNote: '用户已核验官网 position 入口为社招，职位统一归为社招。',
           coverageRole: 'required',
           defaultRateLimit: {
             requestsPerMinute: 60,

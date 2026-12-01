@@ -65,7 +65,7 @@ function hik(data: unknown): { status: number; success: boolean; data: unknown }
 }
 
 describe('smart manufacturing public source contracts (MFG-001..006)', () => {
-  it('registers six companies and preserves full bodies, official categories, mixed jobs and company-scoped details', async () => {
+  it('registers six companies and preserves full bodies, verified categories and company-scoped details', async () => {
     expect(runtime.catalog).toHaveLength(18);
     expect(runtime.registry.keys()).toHaveLength(17);
     expect(new Set(runtime.catalog.map((entry) => entry.company.slug))).toEqual(
@@ -80,8 +80,7 @@ describe('smart manufacturing public source contracts (MFG-001..006)', () => {
       const adapter = runtime.registry.resolve(key, {}).adapter;
       expect(adapter.metadata.defaultRateLimit).toEqual({ requestsPerMinute: 60, burst: 1 });
       const channel = key.split('.')[1];
-      const expected =
-        key === 'unitree.social' ? null : channel === 'intern' ? 'internship' : channel;
+      const expected = channel === 'intern' ? 'internship' : channel;
       let ctx = context(key, (request) => {
         if (/^(estun|lead)\./.test(key)) {
           const categoryId = channel === 'intern' ? '3' : channel === 'campus' ? '2' : '1';
@@ -150,8 +149,11 @@ describe('smart manufacturing public source contracts (MFG-001..006)', () => {
       expect(normalized.job.description, key).toContain('任职要求');
       expect(normalized.job.recruitmentCategory, key).toBe(expected);
       expect(normalized.job.detailUrl).toMatch(/^https:\/\//);
-      if (key === 'unitree.social')
+      if (key === 'unitree.social') {
+        expect(adapter.metadata.recruitmentType).toBe('social');
         expect(normalized.sourcePrivateJson).toMatchObject({ officialRecruitmentType: '1,2' });
+        expect(normalized.provenance.recruitmentCategory).toContain('confirmed as social by user');
+      }
     }
     // 合并岗位只纳入开放的机器人分支，拒绝其他主体和带关闭后缀的分支。
     const ctx = context('hikrobot.campus', (request) =>
