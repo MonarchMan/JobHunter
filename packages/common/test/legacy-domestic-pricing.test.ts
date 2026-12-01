@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { resolveLegacyDomesticPricing } from '../src/config/legacy-domestic-pricing.js';
 import { calculateBilling } from './fixtures/calculate-model-billing.js';
@@ -17,7 +18,7 @@ const usage = {
 };
 
 describe('legacy domestic USD reference pricing', () => {
-  it.each(['minimax-m2', 'minimax-m2.1', 'minimax-m2.5'])(
+  assertExamples(['minimax-m2', 'minimax-m2.1', 'minimax-m2.5'])(
     'uses cc-switch prices for %s',
     (model) => {
       expect(calculateBilling({ ...usage, model })).toMatchObject({
@@ -50,7 +51,7 @@ describe('legacy domestic USD reference pricing', () => {
         .totalCostMicros,
     ).toBe(600);
   });
-  it.each([
+  assertExamples([
     ['minimax-m3', 'https://api.minimax.cn'],
     ['kimi-k2.6', 'https://api.moonshot.cn'],
     ['kimi-k2.7-code', 'https://api.moonshot.cn'],

@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { readFile } from 'node:fs/promises';
 import { parseId } from '@jobhunter/common/domain';
 import {
@@ -117,7 +118,7 @@ describe('Bilibili social contract (SWT-007, SWT-008)', () => {
     );
   });
 
-  it.each(['duplicate', 'short', 'missing', 'total', 'page'] as const)(
+  assertExamples(['duplicate', 'short', 'missing', 'total', 'page'] as const)(
     'validates the actual boundary of a %s collection',
     async (kind) => {
       const original = collection();

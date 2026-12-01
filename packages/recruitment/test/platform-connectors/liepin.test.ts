@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { expect, it, vi, type Mock } from 'vitest';
 import {
   LiepinRecommendationHttpSession,
@@ -6,7 +7,7 @@ import {
 } from '../../src/platform/connectors/liepin/liepin.js';
 import { classifyLiepinBrowserResponse } from '../../src/platform/connectors/liepin/liepin-browser.js';
 
-it.each([
+assertExamples([
   [200, 'text/html', '<title>短信验证</title>', 'access_blocked', 'verification_required'],
   [200, 'text/html', '<title>用户登录</title>', 'access_blocked', 'redirect_login'],
   [200, 'text/html', '<title>猎聘</title>', 'parse_changed', 'content_type'],
@@ -70,7 +71,7 @@ const searchTemplate = {
   }),
 };
 
-it.each([
+assertExamples([
   {
     sameAs: posting.hiringOrganization.sameAs,
     name: posting.hiringOrganization.name,
@@ -115,7 +116,8 @@ it.each([
     candidates: [{ externalCompanyId: '' }],
     skippedMissingCompanyId: 0,
   });
-  const detail = () => session.readDetail('job:1980000001', signal);
+  const detail = (): ReturnType<LiepinRecommendationHttpSession['readDetail']> =>
+    session.readDetail('job:1980000001', signal);
   if (recovered) {
     await expect(detail()).resolves.toMatchObject({
       externalCompanyId: '123',
@@ -178,7 +180,7 @@ it('搜索从零页开始，保持关键词并消费服务端分页与关联上�
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
-it.each([
+assertExamples([
   ['partial', null],
   ['full', 'duplicate_list'],
   ['conflict', 'list_identity_conflict'],
@@ -507,7 +509,7 @@ it('Cookie 按域、路径、过期和同名优先级匹配，不复用浏览器
   ).toEqual({ accept: 'application/json', 'x-xsrf-token': 'token' });
 });
 
-it.each([
+assertExamples([
   ['detail_job_id', { ...posting, identifier: { propertyID: 'liepin.com', value: '999' } }],
   [
     'detail_company_id',
@@ -570,7 +572,7 @@ it('重复页和异常空页不能冒充成功', async () => {
   }
 });
 
-it.each([
+assertExamples([
   [{ flag: 1, data: { data: [], hasNextPage: true } }, 'list_extra'],
   [{ flag: 1, data: { data: 'private-secret', addData: [], hasNextPage: true } }, 'list_main'],
   [{ flag: 1, data: { data: [], addData: [], hasNextPage: 'private-secret' } }, 'list_pagination'],
@@ -723,7 +725,7 @@ it('详情重试退避可取消，取消后不再发送 HTTP', async () => {
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it.each([
+assertExamples([
   ['<title>安全中心-风险提示</title>', 'access_blocked', 'verification_required'],
   ['<title>职位详情</title>', 'parse_changed', 'detail_posting_missing'],
   [
@@ -781,7 +783,7 @@ it('暂停招聘的详情不冻结连接，后续有效职位仍可读取', asyn
   });
 });
 
-it.each([
+assertExamples([
   ['https://www.liepin.com/job/1980000002.shtml?token=secret', 'redirect_job'],
   ['https://www.liepin.com/security/verify?token=secret', 'redirect_challenge'],
   ['https://safe.liepin.com/v/intercept/verifysms?token=secret', 'verification_required'],

@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import {
   profileToResumeContent,
@@ -67,7 +68,7 @@ function blockFixture(): ResumeDocumentContent {
 }
 
 describe('resume templates', () => {
-  it.each(resumeTemplates)(
+  assertExamples(resumeTemplates)(
     'persists added empty sections and clears only the removed section in $name',
     (template) => {
       const initial = blockFixture();
@@ -121,7 +122,7 @@ describe('resume templates', () => {
     },
   );
 
-  it.each(resumeTemplates)(
+  assertExamples(resumeTemplates)(
     'anchors inserted rows and deletes only the selected block in $name',
     (template) => {
       const content = resumeDocumentContentSchema.parse({
@@ -147,7 +148,7 @@ describe('resume templates', () => {
     },
   );
 
-  it.each(resumeTemplates)('preserves mixed paragraphs and lists in $name', (template) => {
+  assertExamples(resumeTemplates)('preserves mixed paragraphs and lists in $name', (template) => {
     const content = blockFixture();
     const editing = renderResumeHtml({ templateKey: template.key, content, interactive: true });
     expect(editing).toContain('data-field="projects.0.descriptionBlocks"');

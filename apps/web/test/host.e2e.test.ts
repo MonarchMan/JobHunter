@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { resolveAppConfig, resolveBootstrapConfig } from '@jobhunter/common/config/index';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
@@ -9,11 +10,11 @@ import {
 } from '../src/server/host.js';
 
 describe('Web loopback startup policy', () => {
-  it.each(['127.0.0.1', 'localhost', '::1', '[::1]'])('accepts loopback host %s', (host) => {
+  assertExamples(['127.0.0.1', 'localhost', '::1', '[::1]'])('accepts loopback host %s', (host) => {
     expect(normalizeLoopbackHost(host)).toMatch(/^(127\.0\.0\.1|::1)$/);
   });
 
-  it.each(['0.0.0.0', '::', '192.168.1.20', 'jobhunter.local'])(
+  assertExamples(['0.0.0.0', '::', '192.168.1.20', 'jobhunter.local'])(
     'rejects non-loopback host %s',
     (host) => {
       expect(() => normalizeLoopbackHost(host)).toThrow(/只能监听 loopback/);

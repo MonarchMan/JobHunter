@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { contentHash, parseId, utcInstant, type TaskId } from '@jobhunter/common/domain';
 import type { RecruitmentMailClassification } from '@jobhunter/recruitment/domain';
 import type {
@@ -191,7 +192,7 @@ function connector(): MailboxConnector {
 const messageRefIdOf = (): string => 'message-ref-1';
 
 describe('mailbox sync task handler', () => {
-  it.each(['backlog', 'page'])('isolates a missing message from the %s', async (origin) => {
+  assertExamples(['backlog', 'page'])('isolates a missing message from the %s', async (origin) => {
     const repository = new RecordingRepository();
     const missing = pendingMessage;
     const next = { ...message, externalMessageKey: 'INBOX:1:3' };
@@ -204,7 +205,7 @@ describe('mailbox sync task handler', () => {
     );
     const classify = vi.fn().mockResolvedValue(classification());
     const configs = { list: () => Promise.resolve([mailbox]) };
-    const connectorFor = () => mail;
+    const connectorFor = (): ReturnType<typeof connector> => mail;
     const service = new MailClassificationService({
       configs,
       connectorFor,

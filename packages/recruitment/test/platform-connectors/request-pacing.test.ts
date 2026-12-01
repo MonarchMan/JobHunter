@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { expect, it } from 'vitest';
 import { PlatformRequestPacer } from '../../src/platform/connectors/browser/request-pacing.js';
 
@@ -46,6 +47,6 @@ it('同时等待的请求在唤醒后重新检查，不穿透间隔', async () =
   await expect(pacer.before(AbortSignal.abort())).rejects.toBeDefined();
 });
 
-it.each([-1, 1.5, 60001, NaN, Infinity])('拒绝非法间隔 %s', (value) => {
+assertExamples([-1, 1.5, 60001, NaN, Infinity])('拒绝非法间隔 %s', (value) => {
   expect(() => new PlatformRequestPacer(value)).toThrow();
 });

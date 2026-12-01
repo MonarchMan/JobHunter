@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { expect, it, vi } from 'vitest';
 import { Worker } from 'node:worker_threads';
 import { createRequire } from 'node:module';
@@ -11,7 +12,7 @@ import { AsyncSemaphore } from '../../src/tasks/concurrency/async-semaphore.js';
 import { defineAgent } from '../../src/agent/index.js';
 import type { TaskRuntimeContext } from '../../src/tasks/host/runtime.js';
 
-it.each([true, false])(
+assertExamples([true, false])(
   'waits for real short writer contention without replaying a model call, executionOnly=%s',
   async (executionOnly) => {
     const root = await createTemporaryDataRoot('runtime-writer-contention-');
@@ -220,7 +221,7 @@ it('persists a running request before a model response crosses the concurrency l
   }
 });
 
-it.each(['SQLITE_BUSY_SNAPSHOT', 'maintenance'])(
+assertExamples(['SQLITE_BUSY_SNAPSHOT', 'maintenance'])(
   'recovers wrapped storage failures through the real pool instead of permanently failing: %s',
   async (code) => {
     const root = await createTemporaryDataRoot('jobhunter-thread-storage-recovery-');

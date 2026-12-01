@@ -1,8 +1,10 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BossPageLifecycle } from '../../src/platform/connectors/boss/boss-page-lifecycle.js';
 import type { BossPageState } from '../../src/platform/connectors/boss/boss-page-state.js';
 
-beforeEach(() => {
+/** 初始化每个合成样本独立使用的夹具状态。 */
+function prepareExampleFixture(): void {
   vi.useFakeTimers();
   vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
     const c = new AbortController();
@@ -11,11 +13,20 @@ beforeEach(() => {
     }, ms);
     return c.signal;
   });
-});
-afterEach(() => {
+}
+beforeEach(prepareExampleFixture);
+/** 释放每个合成样本独立使用的夹具状态。 */
+function resetExampleFixture(): void {
   vi.useRealTimers();
   vi.restoreAllMocks();
-});
+}
+afterEach(resetExampleFixture);
+
+/** 在同一用例的相邻样本间重建浏览器夹具。 */
+function restartExampleFixture(): void {
+  resetExampleFixture();
+  prepareExampleFixture();
+}
 
 it('同源初始化切换代次，锁定后导航取消在途工作并保留首次原因', async () => {
   const lifecycle = new BossPageLifecycle({ allowInitialNavigation: true });
@@ -116,7 +127,7 @@ it('跨文档迟到的就绪探针被丢弃，需要新文档再次就绪', asyn
   expect(inspect.mock.calls.length).toBeGreaterThanOrEqual(2);
 });
 
-it.each(['cancel', 'disconnect', 'cross_origin'] as const)(
+assertExamples(['cancel', 'disconnect', 'cross_origin'] as const, restartExampleFixture)(
   '等待过程中 %s 立即终止',
   async (mode) => {
     const lifecycle = new BossPageLifecycle({

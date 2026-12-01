@@ -1,17 +1,18 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { taskTimeRange } from '../src/server/task-time-range.js';
 
 describe('任务诊断时间范围', () => {
   const now = Date.parse('2026-11-08T04:00:00Z');
   const midnight = Date.parse('2026-11-07T16:00:00Z');
-  it.each([undefined, null, '', 'invalid'])('缺失或非法范围 %s 默认当天', (value) => {
+  assertExamples([undefined, null, '', 'invalid'])('缺失或非法范围 %s 默认当天', (value) => {
     expect(taskTimeRange(value, now)).toEqual({
       range: 'today',
       since: midnight,
       before: midnight + 86_400_000,
     });
   });
-  it.each([
+  assertExamples([
     ['today', 1],
     ['7d', 7],
     ['30d', 30],

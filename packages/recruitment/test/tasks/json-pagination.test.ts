@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import type { Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { collectJsonPages } from '@jobhunter/recruitment/tasks/browser-source';
@@ -126,7 +127,7 @@ describe('Xiaomi publication identity and duplicate diagnostics', () => {
     });
     expect(h.calls).toEqual([2, 3]);
   });
-  it.each([3, 5])(
+  assertExamples([3, 5])(
     'ignores reference total discrepancies after valid pagination: %s',
     async (secondTotal) => {
       const result = await fixture({ secondTotal }).run();
@@ -134,7 +135,7 @@ describe('Xiaomi publication identity and duplicate diagnostics', () => {
       expect(result.diagnostics).toMatchObject({ reason: null, absenceReliable: false });
     },
   );
-  it.each([
+  assertExamples([
     ['same-page', 'partial', 'pagination_not_advanced', [2]],
     ['earlier-page', 'complete', null, [2, 3, 4]],
   ] as const)(
@@ -178,7 +179,7 @@ describe('Netease actual unique count policy', () => {
     });
     expect(result.diagnostics?.recheckedPages).toBeUndefined();
   });
-  it.each([3, 5])('uses total %s only as a page-count reference', async (secondTotal) => {
+  assertExamples([3, 5])('uses total %s only as a page-count reference', async (secondTotal) => {
     const result = await fixture({ netease: true, secondTotal }).run();
     expect(result.coverage).toBe('complete');
     expect(result.diagnostics?.reason).toBeNull();

@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { PlatformBrowsingService } from '@jobhunter/recruitment/platform-application/platforms';
@@ -60,7 +61,7 @@ it('BOSS 恢复观察进度持久化并通过 Web 白名单投影', async () => 
   }
 });
 
-it.each(['succeeded', 'failed', 'cancelled'] as const)(
+assertExamples(['succeeded', 'failed', 'cancelled'] as const)(
   '整批 %s 保留已提交进度，Web仅展示白名单，旧代次和跨平台不能覆写',
   async (status) => {
     const root = await createTemporaryDataRoot('platform-progress-');

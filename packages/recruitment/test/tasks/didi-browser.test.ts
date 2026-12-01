@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import type { Page } from 'playwright';
 import type {
   SourcePageCollectionRequest,
@@ -8,7 +9,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collectDidiMoka } from '@jobhunter/recruitment/tasks/didi-browser';
 
 vi.mock('node:timers/promises', () => ({ setTimeout: vi.fn().mockResolvedValue(undefined) }));
-afterEach(() => vi.unstubAllGlobals());
+/** 释放每个合成样本独立使用的夹具状态。 */
+function resetExampleFixture(): void {
+  vi.unstubAllGlobals();
+}
+afterEach(resetExampleFixture);
 
 /** 合成官网响应，不使用网络或真实会话。 */
 function harness(overrides: Partial<SourcePageCollectionRequest> = {}): {
@@ -97,7 +102,7 @@ describe('Didi original browser lifecycle (ADR-0023, SWT-014)', () => {
     await expect(wrong.run()).rejects.toMatchObject({ category: 'parse_changed' });
     expect(wrong.page.goto).not.toHaveBeenCalled();
   });
-  it.each(['didi.intern', 'didi.campus', 'didi.campus.elite'] as const)(
+  assertExamples(['didi.intern', 'didi.campus', 'didi.campus.elite'] as const, resetExampleFixture)(
     '%s uses the fixed client and exact site parameters',
     async (key) => {
       const post = vi.fn().mockResolvedValue({});

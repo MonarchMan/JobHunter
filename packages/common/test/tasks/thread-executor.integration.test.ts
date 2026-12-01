@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { utcInstant } from '@jobhunter/common/domain';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Worker } from 'node:worker_threads';
@@ -16,9 +17,11 @@ function required<T>(value: T | undefined): T {
   return value;
 }
 const pools: ThreadTaskExecutor[] = [];
-afterEach(async () => {
+/** 释放每个合成样本独立使用的夹具状态。 */
+async function resetExampleFixture(): Promise<void> {
   await Promise.all(pools.splice(0).map((pool) => pool.close()));
-});
+}
+afterEach(resetExampleFixture);
 
 /** 合成线程不访问数据库、浏览器或模型，保留真实消息与退出语义。 */
 function createPool(
@@ -84,12 +87,15 @@ async function until(check: () => boolean): Promise<void> {
 }
 
 describe('bounded task thread pool', () => {
-  it.each([
-    'SQLITE_BUSY_SNAPSHOT',
-    'SQLITE_LOCKED_SHAREDCACHE',
-    'maintenance',
-    'SQLITE_CONSTRAINT_UNIQUE',
-  ])(
+  assertExamples(
+    [
+      'SQLITE_BUSY_SNAPSHOT',
+      'SQLITE_LOCKED_SHAREDCACHE',
+      'maintenance',
+      'SQLITE_CONSTRAINT_UNIQUE',
+    ],
+    resetExampleFixture,
+  )(
     'preserves storage failure classification across real threads without sending SQL: %s',
     async (code) => {
       const entry = new URL('../fixtures/task-executor.ts', import.meta.url).href;

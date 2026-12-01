@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { OpenAiCompatibleModelClient, AnthropicModelClient } from '../src/models/index.js';
@@ -59,7 +60,7 @@ function openAiFrames(): unknown[] {
 }
 
 describe('model request telemetry (USG-006)', () => {
-  it.each([OpenAiCompatibleModelClient, AnthropicModelClient])(
+  assertExamples([OpenAiCompatibleModelClient, AnthropicModelClient])(
     'retains both transport and ledger failures without resending',
     async (Client) => {
       const transport = new Error('original connection failure');
@@ -121,7 +122,7 @@ describe('model request telemetry (USG-006)', () => {
     });
     expect(sent).toBe(1);
   });
-  it.each([OpenAiCompatibleModelClient, AnthropicModelClient])(
+  assertExamples([OpenAiCompatibleModelClient, AnthropicModelClient])(
     'preserves the network cause through model wrapping',
     async (Client) => {
       const original = Object.assign(new Error('synthetic transport failure'), {
@@ -134,7 +135,7 @@ describe('model request telemetry (USG-006)', () => {
       });
     },
   );
-  it.each([OpenAiCompatibleModelClient, AnthropicModelClient])(
+  assertExamples([OpenAiCompatibleModelClient, AnthropicModelClient])(
     'preserves schema failure details without changing classification',
     async (Client) => {
       const client = new Client({
@@ -318,7 +319,7 @@ describe('model request telemetry (USG-006)', () => {
     expect(bodies[1]).not.toHaveProperty('stream');
     expect(result.usage.billingCalls).toHaveLength(2);
   });
-  it.each([401, 429, 500])(
+  assertExamples([401, 429, 500])(
     'retains HTTP %s without persisting the upstream body',
     async (status) => {
       const client = new OpenAiCompatibleModelClient({

@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { zhilianSessionFromHome } from '../../src/platform/connectors/zhilian/zhilian-home.js';
 import { zhilianSearchFixture as fixture } from './fixtures/zhilian-search-fixture.js';
@@ -15,10 +16,12 @@ const request = {
   postData: JSON.stringify(auth),
 };
 const search = { keyword: '研发', city: '765' };
-afterEach(() => {
+/** 释放每个合成样本独立使用的夹具状态。 */
+function resetExampleFixture(): void {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-});
+}
+afterEach(resetExampleFixture);
 
 it('首页认证足以构造独立 HTTP 搜索与详情，不复制 Cookie 或普通追踪字段', async () => {
   vi.useFakeTimers();
@@ -60,20 +63,26 @@ it('首页认证足以构造独立 HTTP 搜索与详情，不复制 Cookie 或�
   session.disconnect();
 });
 
-it.each([
-  'https://evil.test/c/i/resume/preview-standardnode',
-  'not-url',
-  'https://fe-api.zhaopin.com/c/i/search/positions',
-])('忽略非认证请求 %s', (url) => {
+assertExamples(
+  [
+    'https://evil.test/c/i/resume/preview-standardnode',
+    'not-url',
+    'https://fe-api.zhaopin.com/c/i/search/positions',
+  ],
+  resetExampleFixture,
+)('忽略非认证请求 %s', (url) => {
   expect(zhilianSessionFromHome({ ...request, url }, search)).toBeUndefined();
 });
 
-it.each([
-  { ...request, postData: '{}' },
-  { ...request, postData: JSON.stringify({ ...auth, rt: 'different-secret' }) },
-  { ...request, url: `${request.url}&at=another-secret` },
-  { ...request, url: request.url.replace('&rt=fixture-rt', '') },
-])('不拼接不完整或不一致的上下文，也不泄漏原文', (input) => {
+assertExamples(
+  [
+    { ...request, postData: '{}' },
+    { ...request, postData: JSON.stringify({ ...auth, rt: 'different-secret' }) },
+    { ...request, url: `${request.url}&at=another-secret` },
+    { ...request, url: request.url.replace('&rt=fixture-rt', '') },
+  ],
+  resetExampleFixture,
+)('不拼接不完整或不一致的上下文，也不泄漏原文', (input) => {
   try {
     zhilianSessionFromHome(input, search);
     throw new Error('Expected failure');

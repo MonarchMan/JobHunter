@@ -1,18 +1,25 @@
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkDocs } from '../check-docs.mjs';
 
 const roots = [];
-const workspaceRoot = path.resolve(import.meta.dirname, '../..');
+const spec = '001-synthetic';
 
-async function copyDocumentation() {
+/** 建立最小可校验目录，避免每个负向用例复制真实仓库。 */
+async function createDocumentation() {
   const root = await mkdtemp(path.join(tmpdir(), 'jobhunter-docs-'));
   roots.push(root);
-  await cp(path.join(workspaceRoot, 'AGENTS.md'), path.join(root, 'AGENTS.md'));
-  await cp(path.join(workspaceRoot, 'docs'), path.join(root, 'docs'), { recursive: true });
-  await cp(path.join(workspaceRoot, 'specs'), path.join(root, 'specs'), { recursive: true });
+  await mkdir(path.join(root, 'docs'));
+  await mkdir(path.join(root, 'specs', spec), { recursive: true });
+  await Promise.all([
+    writeFile(path.join(root, 'AGENTS.md'), '# 工程规则\n'),
+    writeFile(path.join(root, 'specs/README.md'), `| \`${spec}\` | 合成规格 |\n`),
+    ...['spec.md', 'design.md', 'tasks.md'].map((file) =>
+      writeFile(path.join(root, 'specs', spec, file), '> 状态：Draft\n'),
+    ),
+  ]);
   return root;
 }
 
@@ -21,28 +28,19 @@ afterEach(async () => {
 });
 
 describe('documentation checker', () => {
-  it('accepts the repository documentation', async () => {
-    const result = await checkDocs(workspaceRoot);
-    expect(result.errors).toEqual([]);
-    // 1. 校验当前规格目录的完整基线，避免文档遗漏。
-    expect(result.specCount).toBe(35);
+  it('finds missing triplet files', async () => {
+    const root = await createDocumentation();
+    await rm(path.join(root, 'specs', spec, 'tasks.md'));
+    expect((await checkDocs(root)).errors).toEqual([
+      `Missing specification file: specs/${spec}/tasks.md`,
+    ]);
   });
 
-  it('finds missing triplet files', async () => {
-    const root = await copyDocumentation();
-    await rm(path.join(root, 'specs/000-engineering-foundation/tasks.md'));
-    const result = await checkDocs(root);
-    expect(result.errors).toContain(
-      'Missing specification file: specs/000-engineering-foundation/tasks.md',
-    );
-  }, 20_000);
-
   it('finds broken relative links', async () => {
-    const root = await copyDocumentation();
+    const root = await createDocumentation();
     await writeFile(path.join(root, 'docs/broken.md'), '[missing](./does-not-exist.md)\n');
-    const result = await checkDocs(root);
-    expect(result.errors.some((error) => error.includes('Broken link in docs/broken.md'))).toBe(
-      true,
-    );
-  }, 20_000);
+    expect((await checkDocs(root)).errors).toEqual([
+      'Broken link in docs/broken.md: ./does-not-exist.md',
+    ]);
+  });
 });

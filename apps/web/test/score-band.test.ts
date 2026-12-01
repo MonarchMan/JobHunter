@@ -1,8 +1,9 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { scoreBand } from '../app/jobs/score-band.js';
 
 describe('职位契合度展示档位', () => {
-  it.each([
+  assertExamples([
     [0, 'low'],
     [39.9, 'low'],
     [40, 'partial'],

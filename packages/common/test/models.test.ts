@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { ModelClientError } from '@jobhunter/common/agent';
 import {
@@ -327,7 +328,7 @@ describe('OpenAI-compatible model client', () => {
     });
   });
 
-  it.each(['plain text', ''])(
+  assertExamples(['plain text', ''])(
     'returns unparsed output for one Runner repair: %j',
     async (content) => {
       const client = new OpenAiCompatibleModelClient({

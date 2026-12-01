@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { deepSeekPeriod } from '../src/config/model-pricing.js';
 import { calculateBilling } from './fixtures/calculate-model-billing.js';
@@ -24,7 +25,7 @@ const request = {
 };
 
 describe('per-request cached billing', () => {
-  it.each([
+  assertExamples([
     ['2026-10-30T00:59:59Z', 'off-peak'],
     ['2026-10-30T01:00:00Z', 'peak'],
     ['2026-10-30T04:00:00Z', 'off-peak'],
@@ -87,7 +88,7 @@ describe('per-request cached billing', () => {
     ).toBeNull();
     expect(() => calculateBilling({ ...base, cacheReadTokens: 1001 })).toThrow();
   });
-  it.each([null, 0, 600])(
+  assertExamples([null, 0, 600])(
     'reads the authoritative DeepSeek field without losing %s',
     async (hit) => {
       const client = new OpenAiCompatibleModelClient({

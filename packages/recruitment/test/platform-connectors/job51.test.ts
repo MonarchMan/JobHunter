@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   Job51HttpSession,
@@ -32,10 +33,12 @@ function row(id = '100'): Record<string, string> {
 function response(items = [row()], totalCount = 1): Response {
   return Response.json({ status: '1', resultbody: { job: { items, totalCount } } });
 }
-afterEach(() => {
+/** 释放每个合成样本独立使用的夹具状态。 */
+function resetExampleFixture(): void {
   vi.useRealTimers();
   vi.restoreAllMocks();
-});
+}
+afterEach(resetExampleFixture);
 
 it('fetches the exact observed URL and consumes full JSON detail without another HTTP', async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response());
@@ -81,15 +84,18 @@ it('同一校招专题下的职位按各自 ID 保存来源链接与正文', asy
   }
 });
 
-it.each([
-  { jobScheme: 'qiancheng://home/show_job_info?jobid=999' },
-  { jobScheme: 'qiancheng://home/show_job_info?jobid=100&jobid=999' },
-  { companyHref: 'https://campus.51job.com/another/job.html' },
-  {
-    jobHref: 'https://example.org/example/job.html',
-    companyHref: 'https://example.org/example/job.html',
-  },
-])('校招入口与职位身份不符时拒绝该链接 %j', async (overrides) => {
+assertExamples(
+  [
+    { jobScheme: 'qiancheng://home/show_job_info?jobid=999' },
+    { jobScheme: 'qiancheng://home/show_job_info?jobid=100&jobid=999' },
+    { companyHref: 'https://campus.51job.com/another/job.html' },
+    {
+      jobHref: 'https://example.org/example/job.html',
+      companyHref: 'https://example.org/example/job.html',
+    },
+  ],
+  resetExampleFixture,
+)('校招入口与职位身份不符时拒绝该链接 %j', async (overrides) => {
   const item = {
     ...row(),
     jobHref: campusUrl,
@@ -194,15 +200,18 @@ it('已预取下一页时不重复操作官网分页', async () => {
   expect(loadNextPage).not.toHaveBeenCalled();
 });
 
-it.each([
+assertExamples(
   [
-    'cross origin',
-    () => ({ ...template(), url: template().url.replace('we.51job.com', 'evil.test') }),
-  ],
-  ['unknown query', () => ({ ...template(), url: template().url + '&unknown=1' })],
-  ['duplicate page', () => ({ ...template(), url: template().url + '&pageNum=1' })],
-  ['header injection', () => ({ ...template(), headers: { cookie: 'a\r\nb' } })],
-] as const)('rejects %s before HTTP', async (_name, build) => {
+    [
+      'cross origin',
+      () => ({ ...template(), url: template().url.replace('we.51job.com', 'evil.test') }),
+    ],
+    ['unknown query', () => ({ ...template(), url: template().url + '&unknown=1' })],
+    ['duplicate page', () => ({ ...template(), url: template().url + '&pageNum=1' })],
+    ['header injection', () => ({ ...template(), headers: { cookie: 'a\r\nb' } })],
+  ] as const,
+  resetExampleFixture,
+)('rejects %s before HTTP', async (_name, build) => {
   const fetcher = vi.fn<typeof fetch>();
   const s = new Job51HttpSession({ fetch: fetcher });
   s.offer(build());
@@ -212,17 +221,20 @@ it.each([
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it.each([
-  ['empty nonterminal', () => response([], 20)],
-  ['short nonterminal', () => response([row()], 40)],
-  ['duplicate ids', () => response([row(), row()], 2)],
-  ['missing description', () => response([{ ...row(), jobDescribe: '' }])],
-  ['foreign detail', () => response([{ ...row(), jobHref: 'https://evil.test/100.html' }])],
+assertExamples(
   [
-    'mismatched identity',
-    () => response([{ ...row(), jobHref: 'https://jobs.51job.com/shanghai/999.html' }]),
-  ],
-] as const)('freezes %s and never retries', async (_name, build) => {
+    ['empty nonterminal', () => response([], 20)],
+    ['short nonterminal', () => response([row()], 40)],
+    ['duplicate ids', () => response([row(), row()], 2)],
+    ['missing description', () => response([{ ...row(), jobDescribe: '' }])],
+    ['foreign detail', () => response([{ ...row(), jobHref: 'https://evil.test/100.html' }])],
+    [
+      'mismatched identity',
+      () => response([{ ...row(), jobHref: 'https://jobs.51job.com/shanghai/999.html' }]),
+    ],
+  ] as const,
+  resetExampleFixture,
+)('freezes %s and never retries', async (_name, build) => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(build());
   const s = new Job51HttpSession({ fetch: fetcher });
   s.offer(template());
@@ -234,11 +246,14 @@ it.each([
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it.each([
-  [403, 'access_blocked'],
-  [429, 'rate_limited'],
-  [500, 'upstream_error'],
-] as const)('classifies HTTP %s', async (status, category) => {
+assertExamples(
+  [
+    [403, 'access_blocked'],
+    [429, 'rate_limited'],
+    [500, 'upstream_error'],
+  ] as const,
+  resetExampleFixture,
+)('classifies HTTP %s', async (status, category) => {
   const s = new Job51HttpSession({
     fetch: vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status })),
   });
@@ -258,25 +273,28 @@ it('counts known missing company identities without fabricating IDs', async () =
   });
 });
 
-it.each([
-  ['content_type', () => new Response('<html>private-secret</html>')],
-  ['missing_body', () => new Response(null, { headers: { 'content-type': 'application/json' } })],
+assertExamples(
   [
-    'body_limit',
-    () =>
-      new Response('x'.repeat(2 * 1024 * 1024 + 1), {
-        headers: { 'content-type': 'application/json' },
-      }),
-  ],
-  [
-    'json',
-    () => new Response('private-secret', { headers: { 'content-type': 'application/json' } }),
-  ],
-  ['envelope', () => Response.json({ status: 1, secret: 'private-secret' })],
-  ['job_schema', () => response([{ ...row(), jobDescribe: '' }])],
-  ['pagination', () => response([row()], 40)],
-  ['detail_url', () => response([{ ...row(), jobHref: 'private-secret' }])],
-] as const)(
+    ['content_type', () => new Response('<html>private-secret</html>')],
+    ['missing_body', () => new Response(null, { headers: { 'content-type': 'application/json' } })],
+    [
+      'body_limit',
+      () =>
+        new Response('x'.repeat(2 * 1024 * 1024 + 1), {
+          headers: { 'content-type': 'application/json' },
+        }),
+    ],
+    [
+      'json',
+      () => new Response('private-secret', { headers: { 'content-type': 'application/json' } }),
+    ],
+    ['envelope', () => Response.json({ status: 1, secret: 'private-secret' })],
+    ['job_schema', () => response([{ ...row(), jobDescribe: '' }])],
+    ['pagination', () => response([row()], 40)],
+    ['detail_url', () => response([{ ...row(), jobHref: 'private-secret' }])],
+  ] as const,
+  resetExampleFixture,
+)(
   'reports only a fixed %s stage and freezes without retaining response values',
   async (stage, build) => {
     // 1、各失败分支必须保留 parse_changed 类别，不导出响应或校验库原文。
@@ -380,14 +398,17 @@ it('stops HTTP pagination when the list returns a WAF page with status 200', asy
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it.each([
-  [undefined, 'parse_changed', 'content_type'],
-  ['<html>unknown</html>', 'parse_changed', 'content_type'],
-  [verificationHtml, 'access_blocked', 'verification_required'],
-])('classifies browser HTML without replaying the search (%s)', async (body, category, reason) => {
+assertExamples(
+  [
+    [undefined, 'parse_changed', 'content_type'],
+    ['<html>unknown</html>', 'parse_changed', 'content_type'],
+    [verificationHtml, 'access_blocked', 'verification_required'],
+  ],
+  resetExampleFixture,
+)('classifies browser HTML without replaying the search (%s)', async (body, category, reason) => {
   const fetcher = vi.fn<typeof fetch>();
   const session = new Job51HttpSession({ fetch: fetcher });
-  const observer = new Job51RequestObserver('selected', session, async () => body);
+  const observer = new Job51RequestObserver('selected', session, () => Promise.resolve(body));
   observer.accept({
     sessionId: 'selected',
     method: 'Network.requestWillBeSent',

@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { parseId, utcInstant } from '@jobhunter/common/domain';
 import { SourceError } from '@jobhunter/recruitment/source-contracts';
 import { describe, expect, it, vi } from 'vitest';
@@ -336,7 +337,7 @@ describe('source.sync handler', () => {
     });
   });
 
-  it.each([
+  assertExamples([
     ['network_temporary', true, 'network_temporary', true],
     ['rate_limited', undefined, 'rate_limited', true],
     ['invalid_config', false, 'invalid_config', false],
@@ -403,7 +404,7 @@ describe('source.sync handler', () => {
     },
   );
 
-  it.each([
+  assertExamples([
     ['network_temporary', 'invalid_config'],
     ['invalid_config', 'network_temporary'],
   ] as const)(

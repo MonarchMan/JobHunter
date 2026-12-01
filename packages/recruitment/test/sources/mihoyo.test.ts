@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { readFile } from 'node:fs/promises';
 import { parseId } from '@jobhunter/common/domain';
 import {
@@ -98,14 +99,15 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
       sourceUrl: mihoyoUrl(key, job.id),
       raw: parseMihoyoJob(job, key),
     };
-    for (const test of defineSourceContractSuite(() => createMihoyoAdapter(key), {
-      context: context(key),
-      expectedExternalJobIds: [job.id],
-      expectedCoverage: 'complete',
-      normalizationCases: [{ discovered, detail: job }],
-      fixtureText: text,
-    }))
-      it(`${key}: ${test.name}`, () => test.run());
+    assertExamples(
+      defineSourceContractSuite(() => createMihoyoAdapter(key), {
+        context: context(key),
+        expectedExternalJobIds: [job.id],
+        expectedCoverage: 'complete',
+        normalizationCases: [{ discovered, detail: job }],
+        fixtureText: text,
+      }),
+    )(`${key}: shared source contract ($name)`, (test) => test.run());
     it(`${key}: uses official filters and requires a matching public detail`, async () => {
       const ctx = context(key);
       const request = mihoyoRequest(key, ctx, 2);
@@ -134,7 +136,7 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
       ).rejects.toThrow();
     });
   }
-  it.each([
+  assertExamples([
     ['complete', (p: number) => page(rows((p - 1) * 10, p === 3 ? 1 : 10), 21, p), null],
     ['complete', (p: number) => page(rows((p - 1) * 10, p === 3 ? 0 : 10), 21, p), null],
     ['complete', (p: number) => page(rows(0, p === 3 ? 1 : 10), 21, p), null],
@@ -152,7 +154,7 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
       ).completion,
     ).toMatchObject({ coverage, diagnostics: { reason } });
   });
-  it.each([2, 3])('samples %s pages with first and last only', async (maximumPages) => {
+  assertExamples([2, 3])('samples %s pages with first and last only', async (maximumPages) => {
     const calls: number[] = [];
     const ctx = context('mihoyo.social', (p) => {
       calls.push(p);

@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   adapterRegistryCheck,
@@ -56,7 +57,7 @@ describe('offline doctor', () => {
     expect(JSON.stringify(report)).not.toContain('secret path detail');
   });
 
-  it.each([
+  assertExamples([
     ['24.0.0', 'healthy'],
     ['26.12.1', 'healthy'],
     ['23.9.0', 'failed'],

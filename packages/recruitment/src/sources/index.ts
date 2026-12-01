@@ -37,6 +37,8 @@ export * from './shared/normalization/recruitment-category.js';
 export const packageId = '@jobhunter/recruitment' as const;
 export * from './companies/kuaishou/index.js';
 export * from './companies/didi/index.js';
+export * from './companies/dji/protocol.js';
+export * from './companies/dji/native.js';
 export * from './companies/ctrip/index.js';
 export * from './companies/mihoyo/index.js';
 

@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { parseId } from '@jobhunter/common/domain';
 import type { DiscoveryEvent, SourcePageCollection } from '@jobhunter/recruitment/source-contracts';
@@ -86,7 +87,7 @@ describe('Feishu logical channel coverage (AUTO-011)', () => {
     expect(data).toEqual(original);
   });
 
-  it.each(['intern', 'campus', 'social'] as const)(
+  assertExamples(['intern', 'campus', 'social'] as const)(
     'attributes missing bodies only to %s',
     async (channel) => {
       const data = collection();
@@ -118,7 +119,7 @@ describe('Feishu logical channel coverage (AUTO-011)', () => {
       });
   });
 
-  it.each(['unknown', 'missing'] as const)(
+  assertExamples(['unknown', 'missing'] as const)(
     'rejects %s category even when the body is empty',
     async (mode) => {
       const data = collection();
@@ -135,7 +136,7 @@ describe('Feishu logical channel coverage (AUTO-011)', () => {
     },
   );
 
-  it.each(['changed-total', 'count-mismatch', 'duplicate-empty', 'unreliable'] as const)(
+  assertExamples(['changed-total', 'count-mismatch', 'duplicate-empty', 'unreliable'] as const)(
     'preserves original portal reliability for %s',
     async (mode) => {
       const data = collection();

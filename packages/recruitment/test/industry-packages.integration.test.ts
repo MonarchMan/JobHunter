@@ -14,7 +14,7 @@ import { fixtureIndustry, overlappingIndustries } from './fixtures/industry-pack
 import { smartAutoRuntime } from '../src/sources/catalog/industries/smart-auto-runtime.js';
 
 describe('industry plugin worker loop', () => {
-  it('seeds the real smart-auto plugin without scheduling opt-in channels', async () => {
+  it('seeds the real smart-auto plugin and enables its supported internship channels', async () => {
     const root = await createTemporaryDataRoot('jh-auto-industry-');
     const composition = composeSourceRuntime([smartAutoRuntime]);
     const worker = createTaskRuntime({ dataRoot: root.path, periodicEnabled: false }, [
@@ -57,7 +57,7 @@ describe('industry plugin worker loop', () => {
           .prepare('SELECT count(*) FROM source_channels WHERE enabled=1')
           .pluck()
           .get(),
-      ).toBe(0);
+      ).toBe(6);
       expect(new SqliteWebSourceRepository(database.client).list()).toHaveLength(19);
     } finally {
       database.close();

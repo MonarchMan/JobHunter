@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../../scripts/test/examples.js';
 import { readFile } from 'node:fs/promises';
 import { parseId } from '@jobhunter/common/domain';
 import {
@@ -319,7 +320,7 @@ describe('new official source adapters', () => {
     expect(discovery.completion.coverage).toBe('complete');
   });
 
-  it.each([1, 3, 4])(
+  assertExamples([1, 3, 4])(
     'deduplicates Xiaomi internship pages with reported total %s',
     async (total) => {
       const first = (await fixture('xiaomi/intern/page-1.json')) as {
@@ -345,7 +346,7 @@ describe('new official source adapters', () => {
     },
   );
 
-  it.each([createXiaomiCampusAdapter, createXiaomiSocialAdapter])(
+  assertExamples([createXiaomiCampusAdapter, createXiaomiSocialAdapter])(
     'keeps valid Xiaomi jobs when the official list includes blanks and duplicates',
     async (createAdapter) => {
       const body = (await fixture('xiaomi/intern/page-1.json')) as {

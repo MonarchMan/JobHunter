@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { resolveAppConfig, resolveBootstrapConfig } from '@jobhunter/common/config/index';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
@@ -134,7 +135,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
 }
 
 describe('Web job listing', () => {
-  it.each(['updated_desc', 'published_desc', 'score_desc'] as const)(
+  assertExamples(['updated_desc', 'published_desc', 'score_desc'] as const)(
     'keeps %s globally correct without materializing all profile scores',
     async (sort) => {
       const root = await createTemporaryDataRoot('jobhunter-page-scores-');

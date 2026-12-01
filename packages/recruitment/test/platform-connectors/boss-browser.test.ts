@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, expect, it, vi, type Mock } from 'vitest';
 import { BossBrowserSession } from '../../src/platform/connectors/boss/boss-browser.js';
 import type { BossPageState } from '../../src/platform/connectors/boss/boss-page-state.js';
@@ -173,41 +174,46 @@ it('跨词去重释放当前候选后允许下一批，不额外点击重复详�
   f.session.disconnect();
 });
 
-afterEach(() => {
+/** 释放每个合成样本独立使用的夹具状态。 */
+function resetExampleFixture(): void {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-});
+}
+afterEach(resetExampleFixture);
 
-it.each([true, false])('用户再次获取只加载一次下一批，激活策略=%s', async (activateForNext) => {
-  // 1、下一批只在显式 readNext 时由官网模拟返回，禁止后台循环加载。
-  const loadNext = vi.fn(async () => {
-    await f.emit(listUrl.replace('page=1', 'page=2'), {
-      code: 0,
-      zpData: {
-        hasMore: false,
-        lid: 'test',
-        jobList: [{ ...row, encryptJobId: 'b', securityId: 'private-b' }],
-      },
+assertExamples([true, false], resetExampleFixture)(
+  '用户再次获取只加载一次下一批，激活策略=%s',
+  async (activateForNext) => {
+    // 1、下一批只在显式 readNext 时由官网模拟返回，禁止后台循环加载。
+    const loadNext = vi.fn(async () => {
+      await f.emit(listUrl.replace('page=1', 'page=2'), {
+        code: 0,
+        zpData: {
+          hasMore: false,
+          lid: 'test',
+          jobList: [{ ...row, encryptJobId: 'b', securityId: 'private-b' }],
+        },
+      });
     });
-  });
-  const f = fixture(detail, undefined, undefined, loadNext, activateForNext);
-  await f.emit(listUrl, { ...list, zpData: { ...list.zpData, hasMore: true } });
-  await f.session.readNext(signal());
-  expect(loadNext).not.toHaveBeenCalled();
-  await f.session.readDetail('a', signal());
-  // 2、校验真实页序，不因滚动成功就认定采集成功。
-  await expect(f.session.readNext(signal())).resolves.toMatchObject({
-    candidates: [{ externalJobId: 'b' }],
-    hasMore: false,
-  });
-  expect(loadNext).toHaveBeenCalledOnce();
-  expect(f.call.mock.calls.some(([method]) => method === 'Page.bringToFront')).toBe(
-    activateForNext,
-  );
-  expect(loadNext).toHaveBeenCalledWith('a', expect.any(AbortSignal));
-  f.session.disconnect();
-});
+    const f = fixture(detail, undefined, undefined, loadNext, activateForNext);
+    await f.emit(listUrl, { ...list, zpData: { ...list.zpData, hasMore: true } });
+    await f.session.readNext(signal());
+    expect(loadNext).not.toHaveBeenCalled();
+    await f.session.readDetail('a', signal());
+    // 2、校验真实页序，不因滚动成功就认定采集成功。
+    await expect(f.session.readNext(signal())).resolves.toMatchObject({
+      candidates: [{ externalJobId: 'b' }],
+      hasMore: false,
+    });
+    expect(loadNext).toHaveBeenCalledOnce();
+    expect(f.call.mock.calls.some(([method]) => method === 'Page.bringToFront')).toBe(
+      activateForNext,
+    );
+    expect(loadNext).toHaveBeenCalledWith('a', expect.any(AbortSignal));
+    f.session.disconnect();
+  },
+);
 
 it('列表响应后立即串行点击详情，不等待固定五秒', async () => {
   // 1、固定时钟，任何残留的五秒门槛都会阻止本测试完成。
@@ -283,21 +289,21 @@ it('初始化正常同源跳转后页面恢复，保留观察并消费新文档�
   f.session.disconnect();
 });
 
-it.each(['login_required', 'verification_required', 'access_blocked', 'rate_limited'] as const)(
-  '连续两次确认 %s 才停止且不点击职位',
-  async (state) => {
-    fakeClock();
-    const inspect = vi.fn(() => Promise.resolve(state));
-    const f = fixture(detail, undefined, inspect);
-    const assertion = expect(f.session.readNext(signal())).rejects.toMatchObject({ reason: state });
-    await vi.advanceTimersByTimeAsync(1100);
-    await assertion;
-    expect(inspect).toHaveBeenCalledTimes(2);
-    expect(f.clickJob).not.toHaveBeenCalled();
-  },
-);
+assertExamples(
+  ['login_required', 'verification_required', 'access_blocked', 'rate_limited'] as const,
+  resetExampleFixture,
+)('连续两次确认 %s 才停止且不点击职位', async (state) => {
+  fakeClock();
+  const inspect = vi.fn(() => Promise.resolve(state));
+  const f = fixture(detail, undefined, inspect);
+  const assertion = expect(f.session.readNext(signal())).rejects.toMatchObject({ reason: state });
+  await vi.advanceTimersByTimeAsync(1100);
+  await assertion;
+  expect(inspect).toHaveBeenCalledTimes(2);
+  expect(f.clickJob).not.toHaveBeenCalled();
+});
 
-it.each(['loading', 'ready'] as const)(
+assertExamples(['loading', 'ready'] as const, resetExampleFixture)(
   '首批等待 %s 到期有明确诊断，不发职位探测',
   async (state) => {
     fakeClock();
@@ -353,17 +359,20 @@ it('观察列表和正常详情，复用校验且不发独立 HTTP，不读取 C
   f.session.disconnect();
 });
 
-it.each([37, 7])('详情业务码 %s 冻结整批，不自动换 HTTP 或再次点击', async (code) => {
-  let now = Date.now();
-  vi.spyOn(Date, 'now').mockImplementation(() => now);
-  const f = fixture({ code });
-  await f.emit(listUrl, list);
-  await f.session.readNext(signal());
-  now += 6000;
-  await expect(f.session.readDetail('a', signal())).rejects.toMatchObject({ businessCode: code });
-  await expect(f.session.readDetail('a', signal())).rejects.toMatchObject({ businessCode: code });
-  expect(f.clickJob).toHaveBeenCalledTimes(1);
-});
+assertExamples([37, 7], resetExampleFixture)(
+  '详情业务码 %s 冻结整批，不自动换 HTTP 或再次点击',
+  async (code) => {
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const f = fixture({ code });
+    await f.emit(listUrl, list);
+    await f.session.readNext(signal());
+    now += 6000;
+    await expect(f.session.readDetail('a', signal())).rejects.toMatchObject({ businessCode: code });
+    await expect(f.session.readDetail('a', signal())).rejects.toMatchObject({ businessCode: code });
+    expect(f.clickJob).toHaveBeenCalledTimes(1);
+  },
+);
 
 it('同轮官网自动打开首条时复用实际 JSON，不再次点击已选职位', async () => {
   let now = Date.now();
@@ -419,25 +428,28 @@ it('明细等待中取消不会继续点击或接受迟到正文', async () => {
   expect(f.call).toHaveBeenCalledTimes(1);
 });
 
-it.each(['wrong-job', 'empty-body'])('详情 %s 不得入库', async (kind) => {
-  let now = Date.now();
-  vi.spyOn(Date, 'now').mockImplementation(() => now);
-  const f = fixture({
-    code: 0,
-    zpData: {
-      jobInfo: {
-        ...detail.zpData.jobInfo,
-        ...(kind === 'wrong-job' ? { encryptId: 'b' } : { postDescription: '' }),
+assertExamples(['wrong-job', 'empty-body'], resetExampleFixture)(
+  '详情 %s 不得入库',
+  async (kind) => {
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const f = fixture({
+      code: 0,
+      zpData: {
+        jobInfo: {
+          ...detail.zpData.jobInfo,
+          ...(kind === 'wrong-job' ? { encryptId: 'b' } : { postDescription: '' }),
+        },
       },
-    },
-  });
-  await f.emit(listUrl, list);
-  await f.session.readNext(signal());
-  now += 6000;
-  await expect(f.session.readDetail('a', signal())).rejects.toMatchObject({
-    category: 'parse_changed',
-  });
-});
+    });
+    await f.emit(listUrl, list);
+    await f.session.readNext(signal());
+    now += 6000;
+    await expect(f.session.readDetail('a', signal())).rejects.toMatchObject({
+      category: 'parse_changed',
+    });
+  },
+);
 
 it('忽略其他标签页，首次跳页和过期响应拒绝消费', async () => {
   const f = fixture();

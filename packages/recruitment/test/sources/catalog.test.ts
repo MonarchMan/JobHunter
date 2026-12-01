@@ -148,11 +148,11 @@ describe('first-party source catalog', () => {
   });
 
   it('defines exactly three logical channels for every company with variable physical sources', () => {
-    expect(firstPartySourceCatalog).toHaveLength(78);
-    expect(new Set(firstPartySourceCatalog.map((record) => record.company.slug)).size).toBe(26);
-    expect(new Set(firstPartySourceCatalog.map((record) => record.channel.slug)).size).toBe(78);
-    expect(new Set(firstPartySourceCatalog.map((record) => record.company.id)).size).toBe(26);
-    expect(new Set(firstPartySourceCatalog.map((record) => record.channel.id)).size).toBe(78);
+    expect(firstPartySourceCatalog).toHaveLength(96);
+    expect(new Set(firstPartySourceCatalog.map((record) => record.company.slug)).size).toBe(32);
+    expect(new Set(firstPartySourceCatalog.map((record) => record.channel.slug)).size).toBe(96);
+    expect(new Set(firstPartySourceCatalog.map((record) => record.company.id)).size).toBe(32);
+    expect(new Set(firstPartySourceCatalog.map((record) => record.channel.id)).size).toBe(96);
     const channelsByCompany = new Map<string, Set<string>>();
     for (const record of firstPartySourceCatalog) {
       const channels = channelsByCompany.get(record.company.slug) ?? new Set<string>();
@@ -165,7 +165,9 @@ describe('first-party source catalog', () => {
     }
     expect(
       firstPartyPhysicalSourceCatalog
-        .filter((record) => record.source.enabledByDefault)
+        .filter(
+          (record) => record.company.industry === '互联网/科技' && record.source.enabledByDefault,
+        )
         .map((record) => record.company.slug)
         .sort(),
     ).toEqual(
@@ -239,13 +241,13 @@ describe('first-party source catalog', () => {
       expect(record.source.baseUrl).toMatch(/^https:\/\//);
     }
     expect(new Set(firstPartyPhysicalSourceCatalog.map((record) => record.source.id)).size).toBe(
-      83,
+      firstPartyPhysicalSourceCatalog.length,
     );
-    expect(
-      firstPartySourceCatalog
-        .find((record) => record.company.slug === 'tencent' && record.channel.type === 'campus')
-        ?.sources.map((source) => source.adapterKey),
-    ).toEqual(['tencent.campus']);
+    const tencentCampus = firstPartySourceCatalog.find(
+      (record) => record.channel.slug === 'tencent-campus',
+    );
+    expect(tencentCampus?.channel.enabledByDefault).toBe(false);
+    expect(tencentCampus?.sources.map((source) => source.adapterKey)).toEqual(['tencent.campus']);
     const neteaseCampus = firstPartySourceCatalog.find(
       (record) => record.company.slug === 'netease' && record.channel.type === 'campus',
     );
@@ -331,25 +333,16 @@ describe('first-party source catalog', () => {
     }
   });
 
-  it('registers the verified Tencent campus source instead of a placeholder', () => {
-    const registry = new AdapterRegistry();
-    registerFirstPartyAdapters(registry);
-    const record = firstPartySourceCatalog.find(
-      (candidate) => candidate.channel.slug === 'tencent-campus',
-    );
-    expect(record).toBeDefined();
-    if (!record) return;
-    expect(record.channel.enabledByDefault).toBe(false);
-    expect(record.sources.map((source) => source.adapterKey)).toEqual(['tencent.campus']);
-    expect(registry.keys()).toContain('tencent.campus');
-  });
-
-  it('marks independent social sources as social-only', () => {
+  it('keeps verified social categories and the explicit unclassified Unitree portal', () => {
     const socialSources = firstPartyPhysicalSourceCatalog.filter(
       (record) => record.channel.type === 'social',
     );
-    expect(socialSources).toHaveLength(26);
-    expect(socialSources.every((record) => record.source.recruitmentType === 'social')).toBe(true);
+    expect(socialSources).toHaveLength(32);
+    for (const record of socialSources) {
+      expect(record.source.recruitmentType).toBe(
+        record.company.slug === 'unitree' ? 'mixed' : 'social',
+      );
+    }
   });
 
   it('enables only new sources that passed their online support gate', () => {

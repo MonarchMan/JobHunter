@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { SourceError } from '@jobhunter/recruitment/source-contracts';
 import { describe, expect, it } from 'vitest';
 import {
@@ -91,7 +92,7 @@ describe('browser JSON pagination', () => {
     expect(template.body.pageNum).toBe(1);
     expect(template.body.pageSize).toBe(10);
   });
-  it.each(['bilibili-campus', 'bilibili-intern'] as const)(
+  assertExamples(['bilibili-campus', 'bilibili-intern'] as const)(
     'preserves %s channel filters during replay',
     (shape) => {
       const body = {

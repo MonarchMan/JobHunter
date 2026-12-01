@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { expect, it, vi } from 'vitest';
 import { SystemIdGenerator, parseId, utcInstant } from '@jobhunter/common/domain';
 import { observePlatformRound } from '@jobhunter/recruitment/platform-application/platform-observation';
@@ -30,7 +31,7 @@ function task(provider: string, status: TaskRecord['status'], round = 0): TaskRe
   };
 }
 
-it.each(['boss', 'zhilian', '51job', 'liepin'] as const)(
+assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
   '独立观察 %s 超过90秒仍可完成，不重复详情或末批',
   async (provider) => {
     const current = task(provider, 'pending');

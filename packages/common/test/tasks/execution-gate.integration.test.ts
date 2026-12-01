@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { installTaskExecutionGate } from '../../src/persistence/task-execution-gate.js';
@@ -46,7 +47,7 @@ describe('task execution commit gate', () => {
     }
   });
 
-  it.each(['expiry', 'cancellation', 'completion'])('rejects writes after %s', (reason) => {
+  assertExamples(['expiry', 'cancellation', 'completion'])('rejects writes after %s', (reason) => {
     const { db, write, identity } = fixture();
     try {
       if (reason === 'expiry') db.exec('UPDATE tasks SET lease_expires_at = 50');

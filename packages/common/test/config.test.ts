@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -49,26 +50,29 @@ describe('workspace dotenv configuration', () => {
     ).toEqual([9, 15, 0.25, 0, 0]);
   });
 
-  it.each([
+  assertExamples([
     ['OpenAI/gpt-4o-mini', 0.15, 0.6, 0.075],
     ['anthropic/claude-3-5-sonnet-20241022', 3, 15, 0.3],
     ['deepseek/deepseek-chat', 0.44, 1.32, 0.014],
     ['deepseek-v4.1-flash-1017', 0.3, 1.2, 0.006],
     ['ZHIPU/GLM-5.3-Flash', 0.15, 0.5, 0.03],
     ['ZHIPU/GLM-5.3-FlashX', 0.37, 1.25, 0.075],
-  ])('uses the built-in reference quote for %s', (model, inputPrice, outputPrice, cacheRead) => {
-    const quote = resolveModelPricing({
-      model,
-      baseUrl: 'https://models.example.test/v1',
-      currency: 'USD',
-      requestedAt: 0,
-      inputTokens: 100,
-      outputTokens: 10,
-    });
-    expect(quote.prices.slice(0, 3)).toEqual([inputPrice, outputPrice, cacheRead]);
-  });
+  ] as const)(
+    'uses the built-in reference quote for %s',
+    (model, inputPrice, outputPrice, cacheRead) => {
+      const quote = resolveModelPricing({
+        model,
+        baseUrl: 'https://models.example.test/v1',
+        currency: 'USD',
+        requestedAt: 0,
+        inputTokens: 100,
+        outputTokens: 10,
+      });
+      expect(quote.prices.slice(0, 3)).toEqual([inputPrice, outputPrice, cacheRead]);
+    },
+  );
 
-  it.each([
+  assertExamples([
     ['2026-11-13T01:00:00Z', 'peak', [2, 8, 0.04, 0, 0]],
     ['2026-11-13T04:00:00Z', 'off-peak', [1, 4, 0.02, 0, 0]],
   ] as const)('prices the Flash 1017 version at %s on the official API', (time, period, prices) => {
@@ -154,15 +158,18 @@ describe('workspace dotenv configuration', () => {
       ).toThrow();
   });
 
-  it.each(['-1', '1.5', '60001', 'invalid'])('rejects invalid platform interval %s', (value) => {
-    const bootstrap = resolveBootstrapConfig({ environment: {} });
-    expect(() =>
-      resolveAppConfig({
-        bootstrap,
-        environment: { PLATFORM_REQUEST_INTERVAL_MS_LIEPIN: value },
-      }),
-    ).toThrow();
-  });
+  assertExamples(['-1', '1.5', '60001', 'invalid'])(
+    'rejects invalid platform interval %s',
+    (value) => {
+      const bootstrap = resolveBootstrapConfig({ environment: {} });
+      expect(() =>
+        resolveAppConfig({
+          bootstrap,
+          environment: { PLATFORM_REQUEST_INTERVAL_MS_LIEPIN: value },
+        }),
+      ).toThrow();
+    },
+  );
 
   it('resolves bootstrap paths without a JSON runtime config', () => {
     const bootstrap = resolveBootstrapConfig({
@@ -323,7 +330,7 @@ describe('workspace dotenv configuration', () => {
     expect(JSON.stringify(config.mail)).not.toContain('microsoft-secret');
   });
 
-  it.each(['https://api.anthropic.com', 'https://gateway.example.test/anthropic'])(
+  assertExamples(['https://api.anthropic.com', 'https://gateway.example.test/anthropic'])(
     'infers Anthropic from base URL %s',
     (baseUrl) => {
       const bootstrap = resolveBootstrapConfig({ cwd: 'C:/workspace', environment: {} });

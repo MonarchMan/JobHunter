@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { parseCandidateProfile, type CandidateProfileData } from '@jobhunter/user/contracts';
 import { parseNormalizedJob } from '@jobhunter/recruitment/contracts/domain';
 import { describe, expect, it } from 'vitest';
@@ -55,7 +56,7 @@ function score(
 }
 
 describe('current qualification semantics', () => {
-  it.each([
+  assertExamples([
     ['要求3年以下工作经验', 1, 'eligible'],
     ['要求3年以下工作经验', 4, 'excluded'],
     ['要求至少三年工作经验', 1, 'excluded'],

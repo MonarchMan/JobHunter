@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { makeCandidateProfile } from '@jobhunter/user/testing';
 import {
@@ -39,7 +40,7 @@ describe('job analysis output sections', () => {
     expect(jobAnalysisAgentDefinition.systemPrompt).toContain('match 开启时仅允许 score');
     expect(jobAnalysisAgentDefinition.systemPrompt).toContain('advice 对象内部严格输出');
   });
-  it.each([false, true])('validates score=%s with both advice switch values', (score) => {
+  assertExamples([false, true])('validates score=%s with both advice switch values', (score) => {
     for (const advice of [false, true]) {
       const input = {
         title: '工程师',

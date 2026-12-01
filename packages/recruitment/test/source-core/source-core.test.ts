@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { parseId } from '@jobhunter/common/domain';
 import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
 import { z } from 'zod';
@@ -193,11 +194,7 @@ describe('source adapter contract', () => {
     normalizationCases: [normalizationCase],
     fixtureText: JSON.stringify(normalizationCase),
   });
-  for (const contractCase of cases) {
-    it(contractCase.name, async () => {
-      await contractCase.run();
-    });
-  }
+  assertExamples(cases)('shared source contract ($name)', (contractCase) => contractCase.run());
 
   it('reports partial rather than complete when a page cannot be trusted', async () => {
     const result = await collectDiscovery(fixtureAdapter().discover(context({ partial: true })));
@@ -322,7 +319,7 @@ describe('FetchSourceHttpClient', () => {
     expect(new Headers(received?.headers).get('x-jobhunter-request-id')).toBe('request-1');
   });
 
-  it.each([
+  assertExamples([
     [403, 'access_blocked'],
     [404, 'not_found'],
     [500, 'temporary'],

@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { scanTaskProjection } from '@jobhunter/recruitment/persistence/scan-task-sql';
 import { readFile } from 'node:fs/promises';
 import { JobSyncService } from '@jobhunter/recruitment/sync/job-sync-service';
@@ -59,12 +60,14 @@ const resources: {
   readonly handle: SqliteDatabaseHandle;
 }[] = [];
 
-afterEach(async () => {
+/** 释放每个合成样本独立使用的夹具状态。 */
+async function resetExampleFixture(): Promise<void> {
   for (const resource of resources.splice(0)) {
     resource.handle.close();
     await resource.root.cleanup();
   }
-});
+}
+afterEach(resetExampleFixture);
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 async function database(): Promise<{
@@ -183,7 +186,7 @@ function meituanSyncHttp(input: {
 }
 
 describe('first-party source seed and sync', () => {
-  it.each(['mihoyo.social', 'mihoyo.intern', 'mihoyo.campus'] as const)(
+  assertExamples(['mihoyo.social', 'mihoyo.intern', 'mihoyo.campus'] as const, resetExampleFixture)(
     '%s requires real detail before persistence and protects missing state (SWT-019)',
     async (key) => {
       // 1、独立临时 SQLite 验证 required 详情失败不会创建占位岗位。
@@ -252,7 +255,7 @@ describe('first-party source seed and sync', () => {
       });
     },
   );
-  it.each(['campus', 'intern'] as const)(
+  assertExamples(['campus', 'intern'] as const, resetExampleFixture)(
     'Bilibili %s persists inline jobs and protects missing state (SWT-021)',
     async (channel) => {
       // 1、临时 SQLite 验证真实目录、适配器与同步服务，不访问网络。
@@ -334,7 +337,7 @@ describe('first-party source seed and sync', () => {
       ).toBe(0);
     },
   );
-  it.each(['ctrip.social', 'ctrip.intern', 'ctrip.campus'] as const)(
+  assertExamples(['ctrip.social', 'ctrip.intern', 'ctrip.campus'] as const, resetExampleFixture)(
     '%s persists inline jobs and protects missing state on short pages (SWT-018)',
     async (key) => {
       // 1、真实 SQLite 配合合成官网 HTTP；每个分区独立验证生产同步，无网络。
@@ -398,12 +401,10 @@ describe('first-party source seed and sync', () => {
       });
     },
   );
-  it.each([
-    'kuaishou.social',
-    'kuaishou.intern',
-    'kuaishou.intern.campus',
-    'kuaishou.campus',
-  ] as const)(
+  assertExamples(
+    ['kuaishou.social', 'kuaishou.intern', 'kuaishou.intern.campus', 'kuaishou.campus'] as const,
+    resetExampleFixture,
+  )(
     '%s persists through production sync and does not mark jobs missing after a partial result',
     async (key: KuaishouKey) => {
       // 1、真实 SQLite/目录/应用同步配合合成浏览器结果，禁止在线访问。
@@ -488,7 +489,10 @@ describe('first-party source seed and sync', () => {
     },
   );
 
-  it.each(['didi.social', 'didi.intern', 'didi.campus', 'didi.campus.elite'] as const)(
+  assertExamples(
+    ['didi.social', 'didi.intern', 'didi.campus', 'didi.campus.elite'] as const,
+    resetExampleFixture,
+  )(
     '%s persists inline/required bodies and protects existing jobs on partial sync (SWT-014, SWT-016)',
     async (key) => {
       // 1、独立临时数据库验证生产同步链，实验来源仅在测试内显式启用。
@@ -653,9 +657,16 @@ describe('first-party source seed and sync', () => {
       .run();
     seedSourceCatalog(handle.client, firstPartySourceCatalog, { now: 2 });
 
-    expect(handle.client.prepare('SELECT count(*) FROM companies').pluck().get()).toBe(20);
-    expect(handle.client.prepare('SELECT count(*) FROM source_channels').pluck().get()).toBe(60);
-    expect(handle.client.prepare('SELECT count(*) FROM job_sources').pluck().get()).toBe(64);
+    const companyIds = new Set(firstPartySourceCatalog.map(({ company }) => company.id));
+    expect(handle.client.prepare('SELECT count(*) FROM companies').pluck().get()).toBe(
+      companyIds.size,
+    );
+    expect(handle.client.prepare('SELECT count(*) FROM source_channels').pluck().get()).toBe(
+      firstPartySourceCatalog.length,
+    );
+    expect(handle.client.prepare('SELECT count(*) FROM job_sources').pluck().get()).toBe(
+      firstPartyPhysicalSourceCatalog.length,
+    );
     expect(
       handle.client
         .prepare('SELECT support_status, enabled FROM job_sources WHERE slug = ?')
@@ -703,7 +714,7 @@ describe('first-party source seed and sync', () => {
       channels.push(channel.channel);
       channelsByCompany.set(channel.companyId, channels);
     }
-    expect(channelsByCompany.size).toBe(20);
+    expect(new Set(channelsByCompany.keys())).toEqual(companyIds);
     for (const channels of channelsByCompany.values()) {
       expect(channels.sort()).toEqual(['campus', 'intern', 'social']);
     }

@@ -104,7 +104,7 @@ describe('single writer across task threads', () => {
         expect(text).toContain(
           storage === 'tool' ? 'SQLITE_BUSY' : storage ? 'SQLITE_ERROR' : 'ECONNRESET',
         );
-        expect(text).toContain('fixtures/logging/thread.ts');
+        expect(text).toMatch(/fixtures[\\/]+logging[\\/]+thread\.ts/);
         expect(text).toContain('root cause');
         expect(text).not.toContain('token=private');
         expect((await readdir(root)).length).toBeGreaterThan(1);

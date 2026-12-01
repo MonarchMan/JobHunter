@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -108,7 +109,8 @@ async function acquire(
   return pending;
 }
 
-beforeEach(() => {
+/** 初始化每个合成样本独立使用的夹具状态。 */
+function prepareExampleFixture(): void {
   vi.useFakeTimers();
   vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds) => {
     const controller = new AbortController();
@@ -121,9 +123,11 @@ beforeEach(() => {
   MultiplexSocket.instances = [];
   MultiplexSocket.openDelay = 0;
   vi.stubGlobal('WebSocket', MultiplexSocket);
-});
+}
+beforeEach(prepareExampleFixture);
 
-afterEach(async () => {
+/** 释放每个合成样本独立使用的夹具状态。 */
+async function resetExampleFixture(): Promise<void> {
   for (const socket of MultiplexSocket.instances) socket.silent.clear();
   const closed = Promise.all(managers.splice(0).map((pool) => pool.close()));
   await vi.advanceTimersByTimeAsync(10_001);
@@ -131,7 +135,14 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-});
+}
+afterEach(resetExampleFixture);
+
+/** 在同一用例的相邻样本间重建浏览器夹具。 */
+async function restartExampleFixture(): Promise<void> {
+  await resetExampleFixture();
+  prepareExampleFixture();
+}
 
 it('同端点四个并发租约只建立一个 Socket，命令乱序响应和页面事件不串流', async () => {
   const pool = manager();
@@ -297,7 +308,7 @@ it('取消一个授权等待者不影响其他等待者，全部取消才关闭�
   expect(required(MultiplexSocket.instances[0]).readyState).toBe(1);
 });
 
-it.each(['cancel', 'timeout'] as const)(
+assertExamples(['cancel', 'timeout'] as const, restartExampleFixture)(
   '命令 %s 只拒绝自己的请求，迟到响应不污染其他租约',
   async (mode) => {
     const pool = manager(),
@@ -403,10 +414,13 @@ it('单个页面观察器异常不会中断其他租约的事件与命令', asyn
   ).toBe(true);
 });
 
-it.each([
-  ['Target.attachToTarget', { sessionId: 'late-session' }, 'Target.detachFromTarget'],
-  ['Target.createTarget', { targetId: 'late-page' }, 'Target.closeTarget'],
-] as const)('释放后迟到的 %s 只清理自身资源，不交付旧结果', async (method, result, cleanup) => {
+assertExamples(
+  [
+    ['Target.attachToTarget', { sessionId: 'late-session' }, 'Target.detachFromTarget'],
+    ['Target.createTarget', { targetId: 'late-page' }, 'Target.closeTarget'],
+  ] as const,
+  restartExampleFixture,
+)('释放后迟到的 %s 只清理自身资源，不交付旧结果', async (method, result, cleanup) => {
   const pool = manager(),
     a = await acquire(pool),
     b = await acquire(pool);

@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { expect, it, vi } from 'vitest';
 import {
   ZhilianCampusHttpSession,
@@ -89,7 +90,7 @@ it('gets recommendation then requests live detail without replay or prefetch', a
   );
   expect(JSON.stringify(batch)).not.toContain('secret');
 });
-it.each([
+assertExamples([
   'https://evil.example/path',
   'https://cgate.zhaopin.com/positionbusiness/searchRecommendCampus/searchRecommendCampusPcSubject?unknown=x',
 ])('rejects untrusted URL %s', (url) => {
@@ -114,7 +115,7 @@ it('rejects unknown body fields and inconsistent auth without sending requests',
       }),
   ).toThrow('parse_changed');
 });
-it.each([
+assertExamples([
   { list: [], isEndPage: 0 },
   { list: [row, row], isEndPage: 1 },
 ])('freezes on contradictory or duplicated lists', async (data) => {

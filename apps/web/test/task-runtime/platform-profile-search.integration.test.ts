@@ -1,9 +1,10 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { scanTaskProjection } from '@jobhunter/recruitment/persistence/scan-task-sql';
 import { ProfilePlatformSearchProvider } from '@jobhunter/matching/profile-platform-search';
 import { SqliteProfileDerivedDataManager } from '@jobhunter/matching/persistence/profile-derived-data-manager';
 import { SqliteJobScoreReader } from '@jobhunter/matching/persistence/job-score-reader';
 import { randomUUID } from 'node:crypto';
-import { expect, it, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import {
   PlatformBrowsingService,
   createPlatformTaskHandler,
@@ -30,7 +31,7 @@ import { SqlitePlatformRepository } from '@jobhunter/recruitment/persistence/pla
 import { SqliteTaskRepository } from '@jobhunter/common/persistence/tasks';
 
 /** 仅上游为替身；真实资料、队列、Worker、平台入库及统一查询走完整链路。 */
-it.each(['boss', 'zhilian', '51job', 'liepin'] as const)(
+assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
   '%s 从默认资料逐词搜索并在正式库合并去重',
   async (provider) => {
     const root = await createTemporaryDataRoot('platform-profile-search-');

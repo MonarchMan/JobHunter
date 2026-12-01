@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it, vi, type Mock } from 'vitest';
 import { z } from 'zod';
 import type { TaskHandlerContext } from '@jobhunter/common/tasks';
@@ -209,7 +210,7 @@ describe('createSyncScoringStage', () => {
     expect(vi.mocked(single.execute)).not.toHaveBeenCalled();
   });
 
-  it.each([
+  assertExamples([
     new TaskExecutionError('invalid_config', 'model configuration', { retryable: false }),
     new TaskExecutionError('network_temporary', 'network temporarily unavailable'),
     Object.assign(new Error('no such column: sensitive_column'), { code: 'SQLITE_ERROR' }),

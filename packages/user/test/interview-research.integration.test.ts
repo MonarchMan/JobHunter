@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { researchTaskSelect } from '../src/persistence/research-task-sql.js';
 import { NodeResearchDelivery } from '@jobhunter/user/persistence/research-delivery';
 import {
@@ -85,12 +86,14 @@ const resources: {
   readonly handle: SqliteDatabaseHandle;
 }[] = [];
 
-afterEach(async () => {
+/** 释放每个合成样本独立使用的夹具状态。 */
+async function resetExampleFixture(): Promise<void> {
   for (const resource of resources.splice(0)) {
     resource.handle.close();
     await resource.root.cleanup();
   }
-});
+}
+afterEach(resetExampleFixture);
 
 const brief: ExperienceResearchBrief = {
   targetRoles: ['后端工程师'],
@@ -988,7 +991,7 @@ describe('community interview research persistence', () => {
     });
   });
 
-  it.each(['configured-model', 'codex-local', 'claude-local'] as const)(
+  assertExamples(['configured-model', 'codex-local', 'claude-local'] as const, resetExampleFixture)(
     'routes the %s executor result through the same validated bundle importer',
     async (executorKey) => {
       const { repository, service, queue, clock } = await setup();

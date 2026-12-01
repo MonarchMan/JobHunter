@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { readFile } from 'node:fs/promises';
 import { parseId } from '@jobhunter/common/domain';
 import {
@@ -106,7 +107,7 @@ describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
       ),
     ).toThrow('Didi public job schema changed (status:invalid_value).');
   });
-  it.each(['complete', 'partial'] as const)(
+  assertExamples(['complete', 'partial'] as const)(
     'excludes known full-time rows after raw pagination validation: %s (SWT-014)',
     async (coverage) => {
       const key = 'didi.intern';
@@ -149,7 +150,7 @@ describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
       ).toMatchObject({ reason: null, duplicateIds: 1, absenceReliable: false });
     },
   );
-  it.each([
+  assertExamples([
     { hireMode: 1, commitment: '未知' },
     { hireMode: 99, commitment: '全职' },
     { hireMode: 2, commitment: '全职' },
@@ -186,7 +187,7 @@ describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
       new AdapterRegistry().register(adapter);
     }).not.toThrow();
   });
-  it.each([
+  assertExamples([
     ['complete', 'pause'],
     ['partial', 'pause'],
     ['complete', 'closed'],
@@ -273,7 +274,7 @@ describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
         adapter.normalize({ discovered: { ...discovered, externalJobId: 'wrong' }, detail }, ctx),
       ).rejects.toMatchObject({ category: 'parse_changed' });
     });
-    it.each(['short', 'missing', 'duplicate', 'total', 'page'])(
+    assertExamples(['short', 'missing', 'duplicate', 'total', 'page'])(
       `${key}: checks actual pagination for %s`,
       (kind) => {
         const job = listed(key);

@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
@@ -15,7 +16,7 @@ import { SqliteUsageRepository } from '../src/persistence/usage-repository.js';
 import { openSqliteDatabase } from '../src/persistence/connection.js';
 import { createTemporaryDataRoot } from '../src/testing/index.js';
 
-it.each([true, false])(
+assertExamples([true, false])(
   'persists long validation diagnostics without blocking repair, valid=%s',
   async (validRepair) => {
     const root = await createTemporaryDataRoot('long-request-diagnostic-');
@@ -80,7 +81,7 @@ it.each([true, false])(
   },
 );
 
-it.each([true, false])(
+assertExamples([true, false])(
   'keeps both real HTTP calls in one run during output repair, valid=%s',
   async (validRepair) => {
     const root = await createTemporaryDataRoot('request-output-repair-');

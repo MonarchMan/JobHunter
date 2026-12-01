@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { readFile } from 'node:fs/promises';
 import { parseId } from '@jobhunter/common/domain';
 import type {
@@ -296,7 +297,7 @@ describe('script-reference source adapters', () => {
     });
   });
 
-  it.each([
+  assertExamples([
     {
       total: 4,
       secondTotal: 4,

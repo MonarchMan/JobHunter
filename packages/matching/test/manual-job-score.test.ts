@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it, vi } from 'vitest';
 import { utcInstant } from '@jobhunter/common/domain';
 import { createManualJobScoreTaskHandler } from '../src/application/manual-job-score-handler.js';
@@ -10,7 +11,7 @@ const context = {
   services: {},
 };
 describe('unified job scoring', () => {
-  it.each(['rules', 'llm'] as const)(
+  assertExamples(['rules', 'llm'] as const)(
     'freezes %s scoring and advice switches into one analysis call',
     async (mode) => {
       for (const enabled of [false, true]) {

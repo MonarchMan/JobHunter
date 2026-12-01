@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { describe, expect, it, vi } from 'vitest';
 import * as timers from 'node:timers/promises';
 import {
@@ -211,7 +212,7 @@ describe('BOSS HTTP 会话', () => {
       client.disconnect();
     }
   });
-  it.each(['unknown', 'identity', 'long_wait', 'cancel'] as const)(
+  assertExamples(['unknown', 'identity', 'long_wait', 'cancel'] as const)(
     '传输重试边界 %s 不继续请求',
     async (mode) => {
       let now = 1_800_000_000_000;
@@ -300,7 +301,7 @@ describe('BOSS HTTP 会话', () => {
     }
   });
 
-  it.each([429, 503])('HTTP %s 遵守 Retry-After，成功后返回同一完整详情', async (status) => {
+  assertExamples([429, 503])('HTTP %s 遵守 Retry-After，成功后返回同一完整详情', async (status) => {
     let now = 1_800_000_000_000;
     const wait = vi.spyOn(timers, 'setTimeout').mockImplementation((delay) => {
       now += Number(delay);
@@ -328,7 +329,7 @@ describe('BOSS HTTP 会话', () => {
       wait.mockRestore();
     }
   });
-  it.each([
+  assertExamples([
     'updated',
     'expired',
     'cancelled',
@@ -446,90 +447,93 @@ describe('BOSS HTTP 会话', () => {
     expect(fetcher).toHaveBeenCalledTimes(7);
     client.disconnect();
   });
-  it.each(['success', 'again', 'account', 'expired', 'cancel', 'missing', 'read_failure'] as const)(
-    '显式恢复 %s：只接受官网更新上下文，保留原详情参数并限制一次续跑',
-    async (mode) => {
-      let now = 1_800_000_000_000;
-      let security = 'old-security';
-      let account = 'account-a';
-      let bst = 'ordinary-bst';
-      let readFailure = false;
-      let missing = false;
-      const context = (): { token: string; cookies: BrowserCookie[] } => ({
-        token: missing ? '' : 'ordinary-token',
-        cookies: [
-          { ...cookie, name: 'wt2', value: account },
-          { ...cookie, name: 'bst', value: bst },
-          { ...cookie, name: '__zp_stoken__', value: security },
-        ],
-      });
-      const fetcher = vi
-        .fn<typeof fetch>()
-        .mockResolvedValueOnce(Response.json(page(['a'])))
-        .mockResolvedValueOnce(Response.json({ code: 37, zpData: { seed: 'private' } }))
-        .mockResolvedValueOnce(Response.json(mode === 'again' ? { code: 37 } : detail('a')));
-      const client = new BossHttpSession({
-        ...context(),
-        observedListUrl,
-        fetch: fetcher,
-        readContext: () =>
-          readFailure ? Promise.reject(new Error('private-data')) : Promise.resolve(context()),
-        now: () => (now += 6000),
-      });
-      const signal = new AbortController().signal;
-      await client.readNext(signal);
-      await expect(client.readDetail('a', signal)).rejects.toMatchObject({ businessCode: 37 });
-      await expect(client.readDetail('a', signal)).rejects.toMatchObject({
+  assertExamples([
+    'success',
+    'again',
+    'account',
+    'expired',
+    'cancel',
+    'missing',
+    'read_failure',
+  ] as const)('显式恢复 %s：只接受官网更新上下文，保留原详情参数并限制一次续跑', async (mode) => {
+    let now = 1_800_000_000_000;
+    let security = 'old-security';
+    let account = 'account-a';
+    let bst = 'ordinary-bst';
+    let readFailure = false;
+    let missing = false;
+    const context = (): { token: string; cookies: BrowserCookie[] } => ({
+      token: missing ? '' : 'ordinary-token',
+      cookies: [
+        { ...cookie, name: 'wt2', value: account },
+        { ...cookie, name: 'bst', value: bst },
+        { ...cookie, name: '__zp_stoken__', value: security },
+      ],
+    });
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(page(['a'])))
+      .mockResolvedValueOnce(Response.json({ code: 37, zpData: { seed: 'private' } }))
+      .mockResolvedValueOnce(Response.json(mode === 'again' ? { code: 37 } : detail('a')));
+    const client = new BossHttpSession({
+      ...context(),
+      observedListUrl,
+      fetch: fetcher,
+      readContext: () =>
+        readFailure ? Promise.reject(new Error('private-data')) : Promise.resolve(context()),
+      now: () => (now += 6000),
+    });
+    const signal = new AbortController().signal;
+    await client.readNext(signal);
+    await expect(client.readDetail('a', signal)).rejects.toMatchObject({ businessCode: 37 });
+    await expect(client.readDetail('a', signal)).rejects.toMatchObject({
+      category: 'session_unavailable',
+    });
+    await expect(client.resume(signal)).rejects.toMatchObject({ reason: 'context_unchanged' });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    security = 'updated-by-normal-browser';
+    bst = 'rotated-by-normal-browser';
+    if (mode === 'account') account = 'account-b';
+    if (mode === 'expired') now += 600_000;
+    if (mode === 'missing') missing = true;
+    if (mode === 'read_failure') readFailure = true;
+    const controller = new AbortController();
+    if (mode === 'cancel') controller.abort();
+    if (['account', 'expired', 'cancel', 'missing', 'read_failure'].includes(mode)) {
+      if (mode === 'cancel') await expect(client.resume(controller.signal)).rejects.toThrow();
+      else
+        await expect(client.resume(controller.signal)).rejects.toMatchObject({
+          reason:
+            mode === 'account'
+              ? 'auth_binding_changed'
+              : mode === 'expired'
+                ? 'resume_expired'
+                : mode === 'missing'
+                  ? 'auth_context_missing'
+                  : 'context_read_failed',
+        });
+      await expect(client.resume(signal)).rejects.toMatchObject({
         category: 'session_unavailable',
       });
-      await expect(client.resume(signal)).rejects.toMatchObject({ reason: 'context_unchanged' });
       expect(fetcher).toHaveBeenCalledTimes(2);
-      security = 'updated-by-normal-browser';
-      bst = 'rotated-by-normal-browser';
-      if (mode === 'account') account = 'account-b';
-      if (mode === 'expired') now += 600_000;
-      if (mode === 'missing') missing = true;
-      if (mode === 'read_failure') readFailure = true;
-      const controller = new AbortController();
-      if (mode === 'cancel') controller.abort();
-      if (['account', 'expired', 'cancel', 'missing', 'read_failure'].includes(mode)) {
-        if (mode === 'cancel') await expect(client.resume(controller.signal)).rejects.toThrow();
-        else
-          await expect(client.resume(controller.signal)).rejects.toMatchObject({
-            reason:
-              mode === 'account'
-                ? 'auth_binding_changed'
-                : mode === 'expired'
-                  ? 'resume_expired'
-                  : mode === 'missing'
-                    ? 'auth_context_missing'
-                    : 'context_read_failed',
-          });
+    } else {
+      await client.resume(signal);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      if (mode === 'again') {
+        await expect(client.readDetail('a', signal)).rejects.toMatchObject({ businessCode: 37 });
         await expect(client.resume(signal)).rejects.toMatchObject({
           category: 'session_unavailable',
         });
-        expect(fetcher).toHaveBeenCalledTimes(2);
-      } else {
-        await client.resume(signal);
-        expect(fetcher).toHaveBeenCalledTimes(2);
-        if (mode === 'again') {
-          await expect(client.readDetail('a', signal)).rejects.toMatchObject({ businessCode: 37 });
-          await expect(client.resume(signal)).rejects.toMatchObject({
-            category: 'session_unavailable',
-          });
-        } else
-          await expect(client.readDetail('a', signal)).resolves.toMatchObject({
-            externalJobId: 'a',
-          });
-        expect(fetcher).toHaveBeenCalledTimes(3);
-        expect(new Headers(fetcher.mock.calls[2]?.[1]?.headers).get('zp_token')).toBe(bst);
-        expect((fetcher.mock.calls[2]?.[0] as URL).searchParams.get('securityId')).toBe(
-          'private-a',
-        );
-      }
-      client.disconnect();
-    },
-  );
+      } else
+        await expect(client.readDetail('a', signal)).resolves.toMatchObject({
+          externalJobId: 'a',
+        });
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(new Headers(fetcher.mock.calls[2]?.[1]?.headers).get('zp_token')).toBe(bst);
+      expect((fetcher.mock.calls[2]?.[0] as URL).searchParams.get('securityId')).toBe('private-a');
+    }
+    client.disconnect();
+  });
   it('正常串行请求不要求时钟跨过五秒边界', async () => {
     // 1、固定时钟模拟连续完成的响应，不应等待实验节流计时器。
     const base = 1_800_000_000_000;
@@ -622,7 +626,7 @@ describe('BOSS HTTP 会话', () => {
     expect(readContext).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['failure', 'cancel'] as const)(
+  assertExamples(['failure', 'cancel'] as const)(
     '上下文同步 %s 后不得使用旧 Cookie 请求',
     async (mode) => {
       const controller = new AbortController();
@@ -788,7 +792,7 @@ describe('BOSS HTTP 会话', () => {
     }
   });
 
-  it.each([page(['a', 'a']), page([])])('拒绝重复 ID 或矛盾空页', async (response) => {
+  assertExamples([page(['a', 'a']), page([])])('拒绝重复 ID 或矛盾空页', async (response) => {
     const { client } = session([response]);
     await expect(client.readNext(new AbortController().signal)).rejects.toMatchObject({
       category: 'parse_changed',
@@ -814,7 +818,7 @@ describe('BOSS HTTP 会话', () => {
     expect(requests).toHaveLength(1);
   });
 
-  it.each(['different-id', 'empty-body'])('拒绝错误身份或空正文：%s', async (mode) => {
+  assertExamples(['different-id', 'empty-body'])('拒绝错误身份或空正文：%s', async (mode) => {
     const response = detail(mode === 'different-id' ? 'b' : 'a');
     if (mode === 'empty-body') response.zpData.jobInfo.postDescription = '  ';
     const { client } = session([page(['a']), response]);

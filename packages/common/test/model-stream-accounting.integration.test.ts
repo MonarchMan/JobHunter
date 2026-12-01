@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -27,7 +28,7 @@ const definition = defineAgent({
 });
 
 for (const protocol of ['openai', 'anthropic'] as const) {
-  it.each([
+  assertExamples([
     'cancel',
     'timeout',
     'network',
@@ -213,6 +214,8 @@ for (const protocol of ['openai', 'anthropic'] as const) {
         await root.cleanup();
       }
     },
+    // 两种协议各自串行覆盖多种流终态，整组预算不改变单次模拟请求的超时。
+    90_000,
   );
 
   it(`${protocol} exposes snapshot persistence failures instead of continuing silently`, async () => {

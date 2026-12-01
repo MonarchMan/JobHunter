@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { describe, it, expect } from 'vitest';
 import { parseId } from '@jobhunter/common/domain';
 import {
@@ -96,8 +97,12 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       ),
     ).toBe(true);
     const all = createFirstPartySourceComposition();
-    expect([...all.companyIdsByIndustry.keys()]).toEqual(['internet-technology', 'smart-auto']);
-    expect(new Set(all.catalog.map((e) => e.company.id)).size).toBe(26);
+    expect([...all.companyIdsByIndustry.keys()]).toEqual([
+      'internet-technology',
+      'smart-auto',
+      'smart-manufacturing',
+    ]);
+    expect(new Set(all.catalog.map((e) => e.company.id)).size).toBe(32);
   });
   it('rejects business failures and malformed envelopes', () => {
     for (const value of [{ code: 4001, data: null }, { code: 1, data: [] }, { data: [] }])
@@ -338,7 +343,7 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       ),
     ).rejects.toThrow();
   });
-  it.each([5, 12, 15])(
+  assertExamples([5, 12, 15])(
     'uses Horizon response capacity %i for full and short pages',
     async (pageSize) => {
       const adapter = createHorizonAdapter('social');
@@ -374,7 +379,7 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       });
     },
   );
-  it.each(['zero', 'overflow', 'changed', 'wrong-page'])(
+  assertExamples(['zero', 'overflow', 'changed', 'wrong-page'])(
     'rejects invalid Horizon pagination: %s',
     async (mode) => {
       await expect(
@@ -406,7 +411,7 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       ).rejects.toThrow();
     },
   );
-  it.each(['complete', 'partial', 'failure', 'empty'])(
+  assertExamples(['complete', 'partial', 'failure', 'empty'])(
     'merges NIO internship portals and propagates %s',
     async (mode) => {
       const adapter = createNioInternAdapter();
@@ -482,7 +487,7 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       ]);
     },
   );
-  it.each(['complete', 'partial', 'failure', 'empty-body', 'unrelated-empty-body', 'empty'])(
+  assertExamples(['complete', 'partial', 'failure', 'empty-body', 'unrelated-empty-body', 'empty'])(
     'merges Momenta campus portals with portal-specific fallbacks and propagates %s (AUTO-009)',
     async (mode) => {
       const adapter = createMomentaCampusAdapter();

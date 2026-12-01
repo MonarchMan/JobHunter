@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -52,7 +53,7 @@ it('启动新的执行线程时保留宿主中所有平台的连接代次和状�
   }
 });
 
-it.each(pacingCases)('生产统一间隔 %s 与平台覆盖分别传递', async (interval, overrides) => {
+assertExamples(pacingCases)('生产统一间隔 %s 与平台覆盖分别传递', async (interval, overrides) => {
   const root = await mkdtemp(path.join(tmpdir(), 'platform-pacing-'));
   const providers = [
     ['boss', BossCdpSessionProvider],

@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { request as httpRequest } from 'node:http';
 import { connect as connectTcp } from 'node:net';
@@ -121,9 +122,11 @@ const lowQuestionDensityBody = [
 
 const gateways: ResearchBrowserGateway[] = [];
 
-afterEach(async () => {
+/** 释放每个合成样本独立使用的夹具状态。 */
+async function resetExampleFixture(): Promise<void> {
   await Promise.all(gateways.splice(0).map((gateway) => gateway.close().catch(() => undefined)));
-});
+}
+afterEach(resetExampleFixture);
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 async function gateway(
@@ -474,29 +477,32 @@ describe('research browser gateway', () => {
     });
   });
 
-  it.each([
-    {
-      name: 'login gate',
-      bodyText: loginGateBody,
-      rejectionCode: 'access_gate',
-    },
-    {
-      name: 'comment listing',
-      bodyText: commentListingBody,
-      rejectionCode: 'listing_or_comments',
-    },
-    {
-      name: 'short body',
-      bodyText:
-        '大模型应用开发技术面试页面只展示了一个 Transformer 标题和一小段摘要，正文尚未加载完整，也没有形成足够的技术问题清单。',
-      rejectionCode: 'too_short',
-    },
-    {
-      name: 'low question density',
-      bodyText: lowQuestionDensityBody,
-      rejectionCode: 'low_question_density',
-    },
-  ])(
+  assertExamples(
+    [
+      {
+        name: 'login gate',
+        bodyText: loginGateBody,
+        rejectionCode: 'access_gate',
+      },
+      {
+        name: 'comment listing',
+        bodyText: commentListingBody,
+        rejectionCode: 'listing_or_comments',
+      },
+      {
+        name: 'short body',
+        bodyText:
+          '大模型应用开发技术面试页面只展示了一个 Transformer 标题和一小段摘要，正文尚未加载完整，也没有形成足够的技术问题清单。',
+        rejectionCode: 'too_short',
+      },
+      {
+        name: 'low question density',
+        bodyText: lowQuestionDensityBody,
+        rejectionCode: 'low_question_density',
+      },
+    ],
+    resetExampleFixture,
+  )(
     'rejects a relevant-looking $name before building evidence',
     async ({ bodyText, rejectionCode }) => {
       const driver = new FakeResearchBrowserDriver();

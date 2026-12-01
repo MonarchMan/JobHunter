@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { readFile } from 'node:fs/promises';
 import { parseId } from '@jobhunter/common/domain';
 import {
@@ -135,7 +136,7 @@ describe('Kuaishou physical source contracts (SWT-009..011)', () => {
       });
       expect((await adapter.healthCheck(without)).errorCategory).toBe('access_blocked');
     });
-    it.each(['duplicate', 'short', 'missing', 'total', 'page'])(
+    assertExamples(['duplicate', 'short', 'missing', 'total', 'page'])(
       `${key} checks actual pagination for %s`,
       async (kind) => {
         const original = collection(key);

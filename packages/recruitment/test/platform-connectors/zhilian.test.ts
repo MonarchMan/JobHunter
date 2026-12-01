@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { expect, it, vi } from 'vitest';
 import {
   parseZhilianCampusDetail,
@@ -47,7 +48,7 @@ it('keeps comparison symbols in ordinary text', () => {
   expect(parseZhilianCampusDetail(selection, raw).description).toBe('性能 > 100，延迟 < 5。');
 });
 
-it.each([
+assertExamples([
   '<p onclick="run()">正文</p>',
   '<ol><li>正文</ol>',
   '<li>正文</li>',
@@ -61,7 +62,7 @@ it.each([
   expect(() => parseZhilianCampusDetail(selection, raw)).toThrow('parse_changed');
 });
 
-it.each(['positionNumber', 'positionName', 'jobDesc'] as const)(
+assertExamples(['positionNumber', 'positionName', 'jobDesc'] as const)(
   'rejects incompatible position field %s',
   (field) => {
     const raw = result();
@@ -79,7 +80,7 @@ it('rejects company mismatch and unknown HTML instead of silently rewriting', ()
   expect(() => parseZhilianCampusDetail(selection, raw)).toThrow('parse_changed');
 });
 
-it.each([
+assertExamples([
   [2024, 'access_blocked'],
   [210, 'upstream_error'],
 ] as const)('classifies business code %s without exposing raw errors', (statusCode, category) => {
@@ -114,7 +115,7 @@ it('reads one selected detail once and releases credentials without claiming pag
   await expect(session.readDetail('CC_TEST', signal)).rejects.toThrow('session_unavailable');
 });
 
-it.each([
+assertExamples([
   new Response('<script>verification</script>'),
   new Response('blocked', { status: 403 }),
   new Response('slow', { status: 429 }),

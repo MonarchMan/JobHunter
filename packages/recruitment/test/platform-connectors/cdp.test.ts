@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setTimeout as delay } from 'node:timers/promises';
 import type * as timers from 'node:timers/promises';
@@ -386,7 +387,8 @@ it('猎聘网页等待详情期间断线不会发送导航', async () => {
   expect(call).not.toHaveBeenCalled();
 });
 
-beforeEach(() => {
+/** 初始化每个合成样本独立使用的夹具状态。 */
+function prepareExampleFixture(): void {
   vi.useFakeTimers();
   // Node 原生 AbortSignal.timeout 不随 Vitest 虚拟时钟推进，显式映射到受控计时器。
   vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds) => {
@@ -410,12 +412,21 @@ beforeEach(() => {
   FakeSocket.bossAutoSecurityReturn = false;
   FakeSocket.bossMissingLink = false;
   vi.stubGlobal('WebSocket', FakeSocket);
-});
-afterEach(() => {
+}
+beforeEach(prepareExampleFixture);
+/** 释放每个合成样本独立使用的夹具状态。 */
+function resetExampleFixture(): void {
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-});
+}
+afterEach(resetExampleFixture);
+
+/** 在同一用例的相邻样本间重建浏览器夹具。 */
+function restartExampleFixture(): void {
+  resetExampleFixture();
+  prepareExampleFixture();
+}
 
 it('显式 HTTP 调试新建默认上下文专用页，使用自己的页且不刷新', async () => {
   const fetcher = vi
@@ -462,12 +473,15 @@ it('显式 HTTP 调试新建默认上下文专用页，使用自己的页且不�
   ).toEqual({ targetId: 'worker-owned' });
 });
 
-it.each([
-  [true, false, false],
-  [true, true, false],
-  [true, false, true],
-  [false, false, false],
-] as const)(
+assertExamples(
+  [
+    [true, false, false],
+    [true, true, false],
+    [true, false, true],
+    [false, false, false],
+  ] as const,
+  restartExampleFixture,
+)(
   'BOSS HTTP 自有页=%s 官网自然返回=%s 链接缺失=%s 的受限恢复',
   async (owned, autoReturn, missingLink) => {
     FakeSocket.bossAuth = true;
@@ -708,31 +722,34 @@ it('创建过程中取消仍接收新页 ID 并清理，不导航到官网', asy
   expect(socket?.readyState).toBe(3);
 });
 
-it.each(['zhilian', 'liepin'] as const)('%s 专用页初始化取消只关闭自己的页', async (provider) => {
-  const controller = new AbortController();
-  const connector =
-    provider === 'zhilian' ? new ZhilianCdpSessionProvider() : new LiepinCdpSessionProvider();
-  const pending = connector
-    .connect({ search: { keyword: '研发', city: '' } }, controller.signal)
-    .catch((error: unknown) => error);
-  await vi.advanceTimersByTimeAsync(1);
-  const socket = FakeSocket.instances[0];
-  if (!socket) throw new Error('Missing socket');
-  expect(
-    socket.commands.find((command) => command.method === 'Target.createTarget')?.params,
-  ).toEqual({ url: 'about:blank', newWindow: true, background: true });
-  expect(socket.methods).not.toContain('Page.bringToFront');
-  expect(socket.methods.indexOf('Network.enable')).toBeLessThan(
-    socket.methods.indexOf('Page.navigate'),
-  );
-  controller.abort();
-  await vi.advanceTimersByTimeAsync(1);
-  expect(await pending).toMatchObject({ category: 'session_unavailable' });
-  expect(
-    socket.commands.find((command) => command.method === 'Target.closeTarget')?.params,
-  ).toEqual({ targetId: 'worker-owned' });
-  expect(socket.readyState).toBe(3);
-});
+assertExamples(['zhilian', 'liepin'] as const, restartExampleFixture)(
+  '%s 专用页初始化取消只关闭自己的页',
+  async (provider) => {
+    const controller = new AbortController();
+    const connector =
+      provider === 'zhilian' ? new ZhilianCdpSessionProvider() : new LiepinCdpSessionProvider();
+    const pending = connector
+      .connect({ search: { keyword: '研发', city: '' } }, controller.signal)
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(1);
+    const socket = FakeSocket.instances[0];
+    if (!socket) throw new Error('Missing socket');
+    expect(
+      socket.commands.find((command) => command.method === 'Target.createTarget')?.params,
+    ).toEqual({ url: 'about:blank', newWindow: true, background: true });
+    expect(socket.methods).not.toContain('Page.bringToFront');
+    expect(socket.methods.indexOf('Network.enable')).toBeLessThan(
+      socket.methods.indexOf('Page.navigate'),
+    );
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await pending).toMatchObject({ category: 'session_unavailable' });
+    expect(
+      socket.commands.find((command) => command.method === 'Target.closeTarget')?.params,
+    ).toEqual({ targetId: 'worker-owned' });
+    expect(socket.readyState).toBe(3);
+  },
+);
 
 it('底层断线通知可以退订，晚订阅立即通知且不重连或访问官网', async () => {
   const pending = new BossCdpSessionProvider().connect(
@@ -758,11 +775,14 @@ it('底层断线通知可以退订，晚订阅立即通知且不重连或访问�
   expect(FakeSocket.instances).toHaveLength(1);
 });
 
-it.each([
-  { owned: false, search: false },
-  { owned: true, search: false },
-  { owned: true, search: true },
-])('猎聘初始化后通过 HTTP 获取，%j', async ({ owned, search }) => {
+assertExamples(
+  [
+    { owned: false, search: false },
+    { owned: true, search: false },
+    { owned: true, search: true },
+  ],
+  restartExampleFixture,
+)('猎聘初始化后通过 HTTP 获取，%j', async ({ owned, search }) => {
   FakeSocket.targetUrl = 'https://c.liepin.com/';
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
     Response.json(
@@ -860,12 +880,15 @@ it.each([
   expect(socket.methods.includes('Target.closeTarget')).toBe(owned);
 });
 
-it.each([
-  { backgroundWindow: undefined, search: false },
-  { backgroundWindow: false, search: false },
-  { backgroundWindow: true, search: false },
-  { backgroundWindow: true, search: true },
-])('BOSS browser 新页观察真实列表，%j', async ({ backgroundWindow, search }) => {
+assertExamples(
+  [
+    { backgroundWindow: undefined, search: false },
+    { backgroundWindow: false, search: false },
+    { backgroundWindow: true, search: false },
+    { backgroundWindow: true, search: true },
+  ],
+  restartExampleFixture,
+)('BOSS browser 新页观察真实列表，%j', async ({ backgroundWindow, search }) => {
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
   const pending = new BossCdpSessionProvider(
@@ -1226,7 +1249,7 @@ it('keeps one authorized socket across HTTP actions and ignores completed connec
   expect(socket.readyState).toBe(3);
 });
 
-it.each(['before', 'inflight'] as const)(
+assertExamples(['before', 'inflight'] as const, restartExampleFixture)(
   'HTTP %s 导航使上下文失效，不交付迟到列表',
   async (when) => {
     let deliver!: (value: Response) => void;
@@ -1290,7 +1313,7 @@ it('freezes HTTP failure without closing or reconnecting CDP', async () => {
   session.disconnect();
 });
 
-it.each(['cross-origin', 'read-failed'] as const)(
+assertExamples(['cross-origin', 'read-failed'] as const, restartExampleFixture)(
   'refresh context %s never sends stale credentials',
   async (mode) => {
     const fetcher = vi.fn();
@@ -1444,10 +1467,13 @@ function emitCampus(
   );
 }
 
-it.each([
-  ['verifySms/', 'verification_required'],
-  ['other', 'redirect_challenge'],
-])('猎聘专用窗口进入安全中心 %s 时立即结束模板等待', async (path, reason) => {
+assertExamples(
+  [
+    ['verifySms/', 'verification_required'],
+    ['other', 'redirect_challenge'],
+  ],
+  restartExampleFixture,
+)('猎聘专用窗口进入安全中心 %s 时立即结束模板等待', async (path, reason) => {
   const pending = new LiepinCdpSessionProvider().connect(
     { search: { keyword: '算法工程师', city: '' } },
     new AbortController().signal,
@@ -1510,7 +1536,7 @@ it('智联自动连接只打开首页，以同一次认证请求初始化 HTTP�
   await vi.advanceTimersByTimeAsync(1);
 });
 
-it.each(['list-first', 'detail-first'] as const)(
+assertExamples(['list-first', 'detail-first'] as const, restartExampleFixture)(
   'initializes explicit main-site %s templates on one authorized socket',
   async (order) => {
     FakeSocket.targetUrl = 'https://www.zhaopin.com/jobs?kw=Java';
@@ -1632,7 +1658,7 @@ it('captures only the selected campus homepage request and reuses one socket for
   expect(socket.readyState).toBe(3);
 });
 
-it.each(['timeout', 'cancel', 'closed', 'malformed'] as const)(
+assertExamples(['timeout', 'cancel', 'closed', 'malformed'] as const, restartExampleFixture)(
   'cleans up campus observation on %s without HTTP or reconnect',
   async (mode) => {
     FakeSocket.targetUrl = 'https://xiaoyuan.zhaopin.com/recommend';
@@ -1659,11 +1685,14 @@ it.each(['timeout', 'cancel', 'closed', 'malformed'] as const)(
   },
 );
 
-it.each([
-  'https://www.zhaopin.com/',
-  'https://xiaoyuan.zhaopin.com/resume',
-  'https://www.zhipin.com/web/geek/jobs',
-])('rejects non-campus target %s', async (url) => {
+assertExamples(
+  [
+    'https://www.zhaopin.com/',
+    'https://xiaoyuan.zhaopin.com/resume',
+    'https://www.zhipin.com/web/geek/jobs',
+  ],
+  restartExampleFixture,
+)('rejects non-campus target %s', async (url) => {
   FakeSocket.targetUrl = url;
   const pending = new ZhilianCdpSessionProvider().connect(
     { portFile: '/profile/DevToolsActivePort', targetId: 'valid' },

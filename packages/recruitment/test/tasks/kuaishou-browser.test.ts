@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { errors, type Page } from 'playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -102,61 +103,61 @@ function harness(
   };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+/** 释放每个合成样本独立使用的夹具状态。 */
+function resetExampleFixture(): void {
+  vi.unstubAllGlobals();
+}
+afterEach(resetExampleFixture);
 
 describe('Kuaishou native browser lifecycle (ADR-0023)', () => {
-  it.each(['duplicates', 'total-change', 'sampled', 'truncated'] as const)(
-    'records duplicates without replay and preserves real coverage limits: %s',
-    async (mode) => {
-      const h = harness();
-      const original = h.page.evaluate.getMockImplementation();
-      if (!original) throw new Error('Missing fixture implementation');
-      const calls = new Map<number, number>();
-      h.page.evaluate.mockImplementation(
-        async (fn: unknown, input: Parameters<typeof invokeKuaishouRuntime>[0]) => {
-          const response = (await original(fn, input)) as {
-            result: { total: number; list: { id: number }[] };
-          };
-          if (input.operation === 'list' && input.pageNum) {
-            const attempt = (calls.get(input.pageNum) ?? 0) + 1;
-            calls.set(input.pageNum, attempt);
-            if (input.pageNum === 3) {
-              const job = response.result.list[0];
-              if (!job) throw new Error('Missing fixture job');
-              job.id = 1;
-            }
-            if (mode === 'total-change' && input.pageNum === 2) response.result.total = 4;
+  assertExamples(
+    ['duplicates', 'total-change', 'sampled', 'truncated'] as const,
+    resetExampleFixture,
+  )('records duplicates without replay and preserves real coverage limits: %s', async (mode) => {
+    const h = harness();
+    const original = h.page.evaluate.getMockImplementation();
+    if (!original) throw new Error('Missing fixture implementation');
+    const calls = new Map<number, number>();
+    h.page.evaluate.mockImplementation(
+      async (fn: unknown, input: Parameters<typeof invokeKuaishouRuntime>[0]) => {
+        const response = (await original(fn, input)) as {
+          result: { total: number; list: { id: number }[] };
+        };
+        if (input.operation === 'list' && input.pageNum) {
+          const attempt = (calls.get(input.pageNum) ?? 0) + 1;
+          calls.set(input.pageNum, attempt);
+          if (input.pageNum === 3) {
+            const job = response.result.list[0];
+            if (!job) throw new Error('Missing fixture job');
+            job.id = 1;
           }
-          return response;
-        },
-      );
-      const result = await h.run(
-        mode === 'sampled'
-          ? { maximumPages: 2, pageSampling: 'first-last' }
-          : mode === 'truncated'
-            ? { maximumPages: 3 }
-            : {},
-      );
-      const reason =
-        mode === 'sampled'
-          ? 'sampled_pages'
-          : mode === 'truncated'
-            ? 'maximum_pages_reached'
-            : null;
-      expect(result.coverage).toBe(reason ? 'partial' : 'complete');
-      expect(result.pages).toHaveLength(mode === 'sampled' ? 2 : mode === 'truncated' ? 3 : 4);
-      expect([...calls.values()]).toEqual(result.pages.map(() => 1));
-      expect(result.diagnostics).toMatchObject({
-        reason,
-        duplicateIds: 1,
-        absenceReliable: false,
-        totalChanged: mode === 'total-change',
-        duplicateJobSamples: [{ id: '1', pages: [1, 3] }],
-      });
-    },
-  );
+          if (mode === 'total-change' && input.pageNum === 2) response.result.total = 4;
+        }
+        return response;
+      },
+    );
+    const result = await h.run(
+      mode === 'sampled'
+        ? { maximumPages: 2, pageSampling: 'first-last' }
+        : mode === 'truncated'
+          ? { maximumPages: 3 }
+          : {},
+    );
+    const reason =
+      mode === 'sampled' ? 'sampled_pages' : mode === 'truncated' ? 'maximum_pages_reached' : null;
+    expect(result.coverage).toBe(reason ? 'partial' : 'complete');
+    expect(result.pages).toHaveLength(mode === 'sampled' ? 2 : mode === 'truncated' ? 3 : 4);
+    expect([...calls.values()]).toEqual(result.pages.map(() => 1));
+    expect(result.diagnostics).toMatchObject({
+      reason,
+      duplicateIds: 1,
+      absenceReliable: false,
+      totalChanged: mode === 'total-change',
+      duplicateJobSamples: [{ id: '1', pages: [1, 3] }],
+    });
+  });
 
-  it.each([false, true])(
+  assertExamples([false, true], resetExampleFixture)(
     'uses verified export shape when campus=%s, including modules absent from the chunk queue',
     async (campus) => {
       const call = vi.fn().mockResolvedValue({ code: 0 });
@@ -202,7 +203,7 @@ describe('Kuaishou native browser lifecycle (ADR-0023)', () => {
     expect(h.page.close).toHaveBeenCalledOnce();
   });
 
-  it.each(['closed', 'aborted'] as const)(
+  assertExamples(['closed', 'aborted'] as const, resetExampleFixture)(
     'keeps %s readiness interruptions retryable',
     async (mode) => {
       const controller = new AbortController();
@@ -231,30 +232,25 @@ describe('Kuaishou native browser lifecycle (ADR-0023)', () => {
     expect(h.page.close).toHaveBeenCalledOnce();
   });
 
-  it.each([
-    'kuaishou.social',
-    'kuaishou.intern',
-    'kuaishou.intern.campus',
-    'kuaishou.campus',
-  ] as const)(
-    '%s isolates first/last and calls only native metadata/list operations',
-    async (key) => {
-      const h = harness(key);
-      const result = await h.run({ maximumPages: 2, pageSampling: 'first-last' });
-      expect(result.pages.map((p) => p.page)).toEqual([1, 3]);
-      expect(result).toMatchObject({
-        coverage: 'partial',
-        diagnostics: { reason: 'sampled_pages', expectedCount: 3, duplicateIds: 0 },
-      });
-      expect(h.page.goto).toHaveBeenCalledWith(kuaishouSite(key).bootstrap, expect.anything());
-      expect(h.page.evaluate.mock.calls.map((args) => args[1].operation)).toEqual([
-        kuaishouSite(key).campus ? 'projects' : 'dictionaries',
-        'list',
-        'list',
-      ]);
-      expect(h.page.close).toHaveBeenCalledOnce();
-    },
-  );
+  assertExamples(
+    ['kuaishou.social', 'kuaishou.intern', 'kuaishou.intern.campus', 'kuaishou.campus'] as const,
+    resetExampleFixture,
+  )('%s isolates first/last and calls only native metadata/list operations', async (key) => {
+    const h = harness(key);
+    const result = await h.run({ maximumPages: 2, pageSampling: 'first-last' });
+    expect(result.pages.map((p) => p.page)).toEqual([1, 3]);
+    expect(result).toMatchObject({
+      coverage: 'partial',
+      diagnostics: { reason: 'sampled_pages', expectedCount: 3, duplicateIds: 0 },
+    });
+    expect(h.page.goto).toHaveBeenCalledWith(kuaishouSite(key).bootstrap, expect.anything());
+    expect(h.page.evaluate.mock.calls.map((args) => args[1].operation)).toEqual([
+      kuaishouSite(key).campus ? 'projects' : 'dictionaries',
+      'list',
+      'list',
+    ]);
+    expect(h.page.close).toHaveBeenCalledOnce();
+  });
   it('only marks complete after all synthetic pages close and caps health to one', async () => {
     expect((await harness().run()).coverage).toBe('complete');
     const h = harness('kuaishou.social', { maximumPages: 1 });

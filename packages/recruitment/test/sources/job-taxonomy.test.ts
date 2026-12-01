@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { assertExamples } from '../../../../scripts/test/examples.js';
+import { describe, expect } from 'vitest';
 import { normalizeJobTaxonomy } from '../../src/sources/shared/normalization/job-taxonomy.js';
 
 describe('job taxonomy', () => {
-  it.each([
+  assertExamples([
     ['后端开发', '研发', '后端'],
     ['算法工程师', '研发', '算法'],
     ['前端开发', '研发', '前端'],

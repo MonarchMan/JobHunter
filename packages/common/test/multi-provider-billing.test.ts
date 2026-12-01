@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { calculateBilling } from './fixtures/calculate-model-billing.js';
 import { resolveCatalogPricing } from '../src/config/pricing-catalog.js';
@@ -54,7 +55,7 @@ describe('multi-provider cache pricing', () => {
     ).toBeNull();
   });
 
-  it.each([true, false])(
+  assertExamples([true, false])(
     'reads Kimi TTL headers while missing headers stay null (%s)',
     async (hasHeaders) => {
       const client = new OpenAiCompatibleModelClient({
@@ -93,12 +94,12 @@ describe('multi-provider cache pricing', () => {
       });
     },
   );
-  it.each([
+  assertExamples([
     ['glm-4-plus', 'open.bigmodel.cn', 4000],
     ['glm-5.3-flash', 'open.bigmodel.cn', 738],
     ['kimi-k2.6', 'api.moonshot.cn', 5960],
     ['minimax-m3', 'api.minimax.cn', 1932],
-  ])('prices %s cache reads without counting them twice', (model, host, cost) => {
+  ] as const)('prices %s cache reads without counting them twice', (model, host, cost) => {
     expect(calculateBilling({ ...usage, model, baseUrl: `https://${host}` }).totalCostMicros).toBe(
       cost,
     );
@@ -235,7 +236,7 @@ describe('multi-provider cache pricing', () => {
     });
   });
 
-  it.each([null, 0, 600])(
+  assertExamples([null, 0, 600])(
     'reads OpenAI-compatible top-level cache fields preserving %s',
     async (cached) => {
       const client = new OpenAiCompatibleModelClient({

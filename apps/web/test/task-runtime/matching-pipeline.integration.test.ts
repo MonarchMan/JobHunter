@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { SqliteProfileDerivedDataManager } from '@jobhunter/matching/persistence/profile-derived-data-manager';
 import { SqliteMatchingJobReader } from '@jobhunter/recruitment/persistence/matching-job-reader';
 import { SqliteProfileIdentityReader } from '@jobhunter/user/persistence/profile-identity-reader';
@@ -78,12 +79,14 @@ const resources: {
   readonly handle: SqliteDatabaseHandle;
 }[] = [];
 
-afterEach(async () => {
+/** 释放每个合成样本独立使用的夹具状态。 */
+async function resetExampleFixture(): Promise<void> {
   for (const resource of resources.splice(0)) {
     resource.handle.close();
     await resource.root.cleanup();
   }
-});
+}
+afterEach(resetExampleFixture);
 
 const companyId = parseId('018f0000-0000-7000-8000-00000000d001', 'Company');
 const sourceId = parseId('018f0000-0000-7000-8000-00000000d002', 'JobSource');
@@ -288,7 +291,7 @@ SELECT id,profile_id,version_no,resume_file_id,agent_run_id,content_hash,is_curr
 }
 
 describe('matching persistence pipeline', () => {
-  it.each(['enrichment', 'match', 'advice'] as const)(
+  assertExamples(['enrichment', 'match', 'advice'] as const, resetExampleFixture)(
     'locks before reading while saving %s and releases the lock after commit',
     async (kind) => {
       const fixture = await setup();

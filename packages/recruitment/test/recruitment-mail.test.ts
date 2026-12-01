@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import {
   AgentRunner,
   type AgentRunRecord,
@@ -202,7 +203,7 @@ function agentSchedule(
 }
 
 describe('recruitment mail classification', () => {
-  it.each([
+  assertExamples([
     '申请已收到',
     '感谢申请，您的投递成功',
     'Your application has been received',
@@ -236,7 +237,7 @@ describe('recruitment mail classification', () => {
     expect(result.candidate).toBe(true);
   });
 
-  it.each([
+  assertExamples([
     '验证码 123456',
     'Your verification code',
     '招聘宣讲会报名',
@@ -621,7 +622,7 @@ describe('recruitment mail classification', () => {
     expect(store.runs.size).toBe(0);
   });
 
-  it.each([
+  assertExamples([
     { eventType: 'unknown' },
     { confidence: 1.5 },
     { evidence: ['邮件中不存在的证据'] },

@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { expect, it, vi, type Mock } from 'vitest';
 import { parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
 import {
@@ -45,7 +46,7 @@ it('正常 Worker 领取不套用手动重连策略', () => {
   });
 });
 
-it.each(['boss', 'zhilian', '51job', 'liepin'] as const)(
+assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
   '%s 的失败获取任务手动重试显式重连',
   (provider) => {
     const handler = createPlatformTaskHandler(provider, { execute: vi.fn() });
@@ -66,7 +67,7 @@ import {
   platformProgressSchema,
 } from '@jobhunter/recruitment/platform-application/platform-progress';
 
-it.each([
+assertExamples([
   ['access_blocked', 'redirect_login'],
   ['access_blocked', 'redirect_challenge'],
   ['access_blocked', 'redirect_job'],
@@ -246,7 +247,7 @@ function batchFixture(
   return { repository, session, save, controller, events, detail, connect, next, resume, acquire };
 }
 
-it.each([true, false])('单轮逐批入库并在配置上限或末页结束，末页=%s', async (lastPage) => {
+assertExamples([true, false])('单轮逐批入库并在配置上限或末页结束，末页=%s', async (lastPage) => {
   const f = batchFixture(Date.now, lastPage ? 10 : 2);
   f.session.readNext
     .mockResolvedValueOnce({ candidates: [f.detail('1')], hasMore: true })
@@ -291,7 +292,7 @@ it('续批列表失败时保留前批累计进度并停止', async () => {
   );
 });
 
-it.each([
+assertExamples([
   [new PlatformJobPaused(), { skippedPaused: 1, skipped: 0 }, undefined],
   [new PlatformCompanyIdentityUnavailable(), { skipped: 1 }, 1],
 ] as const)('跳过不可保存的单条详情并继续后续候选 %#', async (error, skipped, missing) => {
@@ -373,7 +374,7 @@ it('上下文观察回调保留当前任务进度，更新后才同任务继续'
   expect(f.session.readNext).toHaveBeenCalledTimes(1);
 });
 
-it.each(['context_unchanged', 'resume_expired', 'auth_binding_changed'])(
+assertExamples(['context_unchanged', 'resume_expired', 'auth_binding_changed'])(
   '恢复 %s 保留原始脱敏请求摘要',
   async (reason) => {
     const f = batchFixture();
@@ -409,7 +410,7 @@ it('详情 37 后立即检查上下文并同任务续跑，不重抓已提交职
   expect(f.session.disconnect).not.toHaveBeenCalled();
 });
 
-it.each(['context_unchanged', 'context_read_failed', 'auth_binding_changed'])(
+assertExamples(['context_unchanged', 'context_read_failed', 'auth_binding_changed'])(
   '上下文检查 %s 不重新请求职位，诊断保留具体原因',
   async (reason) => {
     const f = batchFixture();
@@ -483,7 +484,7 @@ it('自动与显式恢复共享五次预算，未更新检查不占额度', asyn
   expect(f.repository.recordProgress.mock.calls.at(-1)?.[2]).toMatchObject({ resumeCount: 5 });
 });
 
-it.each(['cancelled', 'generation_changed', 'expired'] as const)(
+assertExamples(['cancelled', 'generation_changed', 'expired'] as const)(
   '上下文校验过程中 %s 时禁止自动续跑',
   async (mode) => {
     let now = 1000;
@@ -502,7 +503,7 @@ it.each(['cancelled', 'generation_changed', 'expired'] as const)(
   },
 );
 
-it.each(['network_error', 'parse_changed'] as const)(
+assertExamples(['network_error', 'parse_changed'] as const)(
   '非 37 的 %s 不触发上下文恢复',
   async (category) => {
     const f = batchFixture();
@@ -683,7 +684,7 @@ it('恢复再次失败后拒绝旧任务引用，换代不能继续旧批次', a
   await expect(fixture.resume()).rejects.toMatchObject({ category: 'session_unavailable' });
 });
 
-it.each(['expired', 'cancelled'] as const)('恢复 %s 时不请求剩余详情', async (mode) => {
+assertExamples(['expired', 'cancelled'] as const)('恢复 %s 时不请求剩余详情', async (mode) => {
   let now = 1000;
   const fixture = batchFixture(() => now);
   await fixture.connect();
@@ -961,7 +962,7 @@ it('订阅时已经断线不能宣称连接成功', async () => {
   );
 });
 
-it.each(['list', 'detail'] as const)(
+assertExamples(['list', 'detail'] as const)(
   '在 %s 等待期间断线拒绝迟到结果，不提交或覆盖不可用状态',
   async (stage) => {
     const fixture = batchFixture();
@@ -1006,7 +1007,7 @@ it.each(['list', 'detail'] as const)(
   },
 );
 
-it.each(['cancel', 'generation'] as const)(
+assertExamples(['cancel', 'generation'] as const)(
   'rejects a late detail after %s before saving or requesting more',
   async (mode) => {
     const fixture = batchFixture();

@@ -67,13 +67,14 @@
 
 ## 可重复验证
 
-测试文件：`apps/web/test/task-runtime/official-source-wave-two.online.test.ts`。默认跳过，显式选择公司后执行。每家公司仅请求首页、末页和一条详情；官网初始化所需的字典与会话请求不计作列表页，不会遍历其余职位。
+早期协议探针已由生产适配器在线测试取代。测试默认跳过，显式选择社招来源后执行；每个来源仅采样首页、末页和一条详情，不全量遍历。
 
 ```sh
-JOBHUNTER_ONLINE_SOURCES=1 JOBHUNTER_ONLINE_SOURCE=kuaishou,bilibili pnpm exec vitest run --project online apps/web/test/task-runtime/official-source-wave-two.online.test.ts
+JOBHUNTER_ONLINE_SOURCES=1 JOBHUNTER_ONLINE_SOURCE=kuaishou.social pnpm exec vitest run --project online apps/web/test/task-runtime/kuaishou.online.test.ts
+JOBHUNTER_ONLINE_SOURCES=1 JOBHUNTER_ONLINE_SOURCE=bilibili-social pnpm exec vitest run --project online apps/web/test/task-runtime/bilibili-social.online.test.ts
 ```
 
-本次显式使用系统 Google Chrome（通过 `BROWSER_EXECUTABLE` 指定），无持久化 profile。2026-09-11 11:50 CST，正式测试 2/2 通过，耗时 8.18 秒。输出只包含时间、总数、采样页、页长、样本数、详情 ID、`partial + sampled_pages`，不输出请求凭据。
+历史协议探针于 2026-09-11 11:50 CST 使用系统 Google Chrome（通过 `BROWSER_EXECUTABLE` 指定）运行，无持久化 profile，2/2 通过，耗时 8.18 秒。输出只包含时间、总数、采样页、页长、样本数、详情 ID、`partial + sampled_pages`，不输出请求凭据。
 
 上述研究结论仅覆盖两个社招协议的边界样本，不证明全量完整性、长期稳定性或另外四个招聘渠道。
 

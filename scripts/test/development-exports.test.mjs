@@ -183,8 +183,14 @@ describe('workspace development exports', () => {
         specifier: '@jobhunter/recruitment/catalog-data',
         forbidden: [
           '/packages/recruitment/src/sources/catalog/registry.ts',
+          '/packages/recruitment/src/sources/catalog/runtime.ts',
+          '/packages/recruitment/src/sources/catalog/default-runtime.ts',
           '/packages/recruitment/src/sources/companies/',
+          '/packages/recruitment/src/sources/shared/',
+          '/packages/recruitment/src/tasks/',
         ],
+        // 行业包可组合公司的纯目录，但不得由目录继续加载适配器或运行时。
+        allowCompanyCatalog: true,
       },
       {
         cwd: 'apps/web',
@@ -226,8 +232,10 @@ describe('workspace development exports', () => {
           resolve(specifier, context, nextResolve) {
             const resolved = nextResolve(specifier, context);
             const normalized = resolved.url.replaceAll('\\\\', '/');
+            const companyCatalog = ${JSON.stringify(item.allowCompanyCatalog ?? false)} &&
+              new RegExp('/packages/recruitment/src/sources/companies/[^/]+/catalog[.]ts$').test(new URL(normalized).pathname);
             const match = forbidden.find((part) => normalized.includes(part));
-            if (match) throw new Error(${JSON.stringify(item.specifier)} + ' loaded ' + match);
+            if (match && !companyCatalog) throw new Error(${JSON.stringify(item.specifier)} + ' loaded ' + match);
             return resolved;
           }
         });

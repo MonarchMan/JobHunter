@@ -19,6 +19,7 @@ export type SourcePageCollectionResponseShape =
   | 'kuaishou-jobs'
   | 'didi-moka'
   | 'didi-moka-detail'
+  | 'dji-moka'
   | 'netease-jobs';
 
 /** 来源适配器使用的数据结构或契约。 */

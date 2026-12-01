@@ -1,10 +1,11 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { scanTaskProjection } from '@jobhunter/recruitment/persistence/scan-task-sql';
 import { SqliteJobScoreReader } from '@jobhunter/matching/persistence/job-score-reader';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, it } from 'vitest';
+import { expect } from 'vitest';
 import {
   PlatformBrowsingService,
   createPlatformTaskHandler,
@@ -31,7 +32,7 @@ import {
 } from '@jobhunter/recruitment/platform-connectors';
 
 /** 合成 HTTP 响应通过真实 Worker／SQLite，不访问平台或用户浏览器。 */
-it.each(['selection', 'recommendation'] as const)(
+assertExamples(['selection', 'recommendation'] as const)(
   'saves a Zhilian job through isolated worker tasks: %s',
   async (mode) => {
     const root = await mkdtemp(path.join(tmpdir(), 'zhilian-selection-test-'));

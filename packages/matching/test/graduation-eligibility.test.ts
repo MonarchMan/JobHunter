@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { parseCandidateProfile } from '@jobhunter/user/contracts';
 import { parseNormalizedJob } from '@jobhunter/recruitment/contracts/domain';
 import { describe, expect, it } from 'vitest';
@@ -70,7 +71,7 @@ describe('MCH-023 graduation eligibility', () => {
       }).filterStatus,
     ).toBe('eligible');
   });
-  it.each([
+  assertExamples([
     ['面向2027届毕业生（2026年9月-2027年8月期间毕业）', ['2026-09'], 'eligible'],
     ['2026-09至2027-08毕业', ['2027-08'], 'eligible'],
     ['2026-09至2027-08毕业', ['2026-08'], 'excluded'],

@@ -33,8 +33,12 @@ describe('compiled industry plugins', () => {
     ).toBe('3526e3170105293d17940eff9fe2f1b4170b00dd8aa4632c65b5f4f582423a43');
     const runtime = createFirstPartySourceComposition();
     expect(runtime.catalog).toEqual(firstPartySourceCatalog);
-    expect(runtime.registry.keys()).toHaveLength(82);
-    expect(physicalSourceCatalog(runtime.catalog)).toHaveLength(83);
+    expect(runtime.registry.keys()).toEqual(
+      physicalSourceCatalog(runtime.catalog)
+        .filter(({ source }) => source.supportStatus !== 'blocked')
+        .map(({ source }) => source.adapterKey)
+        .sort(),
+    );
   });
 
   it('composes two real adapters in stable package order and permits repeated industry labels', () => {

@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import {
   communityQuestionFingerprint,
@@ -75,7 +76,7 @@ describe('community interview research', () => {
     expect(() => normalizePublicResearchUrl('file:///etc/passwd')).toThrow(/public HTTP URL/u);
   });
 
-  it.each([
+  assertExamples([
     'https://placeholder.invalid/result',
     'https://research.example/result',
     'https://research.test/result',

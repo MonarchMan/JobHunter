@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
@@ -220,7 +221,7 @@ describe('agent runtime', () => {
       cause: expect.objectContaining({ errors: [original, persistenceError] }) as unknown,
     });
   });
-  it.each([false, true])(
+  assertExamples([false, true])(
     'preserves tool failures even when failure recording also fails (%s)',
     async (recordFails) => {
       const store = new MemoryStore();

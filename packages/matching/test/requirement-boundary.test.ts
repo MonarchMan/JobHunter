@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { parseNormalizedJob } from '@jobhunter/recruitment/contracts/domain';
 import { requirementStatements } from '../src/scoring/requirement-language.js';
@@ -24,7 +25,7 @@ function extract(description: string): string[] {
 }
 
 describe('v3.1 introduction boundary', () => {
-  it.each([
+  assertExamples([
     '1、参与Java接口开发',
     '1. 负责Python服务开发',
     '（一）掌握TypeScript',

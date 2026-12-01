@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../scripts/test/examples.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { processSingleton } from '../src/server/process-singleton.js';
 import { register } from '../instrumentation.js';
@@ -5,10 +6,12 @@ import { register } from '../instrumentation.js';
 const mocked = vi.hoisted(() => ({ getWebContainer: vi.fn() }));
 vi.mock('../src/server/container.js', () => mocked);
 
-afterEach(() => {
+/** 释放每个合成样本独立使用的夹具状态。 */
+function resetExampleFixture(): void {
   vi.unstubAllEnvs();
   vi.clearAllMocks();
-});
+}
+afterEach(resetExampleFixture);
 
 /** 构造正式 Node 宿主环境；不提供真实数据目录或连接数据库。 */
 function productionEnvironment(): void {
@@ -20,13 +23,16 @@ function productionEnvironment(): void {
 }
 
 describe('production Web initialization', () => {
-  it.each([
-    ['NEXT_RUNTIME', 'edge'],
-    ['NODE_ENV', 'development'],
-    ['TASK_HOST_TOKEN', ''],
-    ['NEXT_PHASE', 'phase-production-build'],
-    ['JOBHUNTER_BROWSER_TEST_RUN_ID', 'fixture'],
-  ])('does not initialize the application for %s=%s', async (name, value) => {
+  assertExamples(
+    [
+      ['NEXT_RUNTIME', 'edge'],
+      ['NODE_ENV', 'development'],
+      ['TASK_HOST_TOKEN', ''],
+      ['NEXT_PHASE', 'phase-production-build'],
+      ['JOBHUNTER_BROWSER_TEST_RUN_ID', 'fixture'],
+    ],
+    resetExampleFixture,
+  )('does not initialize the application for %s=%s', async (name, value) => {
     productionEnvironment();
     vi.stubEnv(name, value);
     await register();

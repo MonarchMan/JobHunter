@@ -1,3 +1,4 @@
+import { assertExamples } from '../../../../scripts/test/examples.js';
 import { readFile } from 'node:fs/promises';
 import { parseId } from '@jobhunter/common/domain';
 import {
@@ -71,14 +72,15 @@ describe('Ctrip production protocol (SWT-018)', () => {
       sourceUrl: ctripUrl(key, job.fromId),
       raw: job,
     };
-    for (const test of defineSourceContractSuite(() => createCtripAdapter(key), {
-      context: context(key),
-      expectedExternalJobIds: [job.fromId],
-      expectedCoverage: 'complete',
-      normalizationCases: [{ discovered, detail: null }],
-      fixtureText: text,
-    }))
-      it(`${key}: ${test.name}`, () => test.run());
+    assertExamples(
+      defineSourceContractSuite(() => createCtripAdapter(key), {
+        context: context(key),
+        expectedExternalJobIds: [job.fromId],
+        expectedCoverage: 'complete',
+        normalizationCases: [{ discovered, detail: null }],
+        fixtureText: text,
+      }),
+    )(`${key}: shared source contract ($name)`, (test) => test.run());
     it(`${key}: uses official filters, stable URLs and language preference only`, async () => {
       const ctx = context(key);
       const request = ctripRequest(key, ctx, 2);
@@ -106,7 +108,7 @@ describe('Ctrip production protocol (SWT-018)', () => {
       expect(parseCtripDetail(envelope([job]), key, job.fromId)).toEqual(job);
     });
   }
-  it.each([
+  assertExamples([
     ['complete', 21, (p: number) => envelope(rows((p - 1) * 10, p === 3 ? 1 : 10), 21), null],
     ['complete', 21, (p: number) => envelope(rows((p - 1) * 10, p === 3 ? 0 : 10), 21), null],
     ['complete', 21, (p: number) => envelope(rows(0, p === 3 ? 1 : 10), 21), null],
@@ -122,7 +124,7 @@ describe('Ctrip production protocol (SWT-018)', () => {
     );
     expect(result.completion).toMatchObject({ coverage, diagnostics: { reason } });
   });
-  it.each([2, 3])(
+  assertExamples([2, 3])(
     'samples at most %s pages including first and last, never complete',
     async (maximumPages) => {
       const requested: number[] = [];
