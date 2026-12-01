@@ -9,6 +9,8 @@ export interface ToolExecutionContext {
 export interface ToolDefinition<TInput, TOutput> {
   readonly key: string;
   readonly description: string;
+  /** 依赖外部内容快照时，用其摘要隔离步骤恢复。 */
+  readonly contentHash?: string;
   readonly readOnly: boolean;
   readonly inputSchema: z.ZodType<TInput>;
   readonly outputSchema: z.ZodType<TOutput>;

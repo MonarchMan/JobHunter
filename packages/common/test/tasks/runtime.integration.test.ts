@@ -7,7 +7,7 @@ import { voidTaskOutputSchema } from '@jobhunter/common/tasks';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { ThreadTaskExecutor } from '../../src/tasks/execution/thread-executor.js';
 import { AsyncSemaphore } from '../../src/tasks/concurrency/async-semaphore.js';
-import { defineAgent } from '../../src/agent/index.js';
+import { defineAgent, skillToolId } from '../../src/agent/index.js';
 import type { TaskRuntimeContext } from '../../src/tasks/host/runtime.js';
 
 it('persists a running request before a model response crosses the concurrency limiter', async () => {
@@ -43,6 +43,11 @@ it('persists a running request before a model response crosses the concurrency l
     },
     [
       (context) => {
+        context.agentSkills.register({
+          id: 'interview',
+          description: '模拟面试追问',
+          file: new URL('../fixtures/interview-skill/SKILL.md', import.meta.url),
+        });
         context.agentTools.register({
           key: 'fixture_lookup',
           description: 'Read a synthetic record.',
@@ -72,7 +77,7 @@ it('persists a running request before a model response crosses the concurrency l
       systemPrompt: 'Synthetic observer fixture',
       inputSchema: z.object({}),
       outputSchema: z.object({ ok: z.boolean() }),
-      toolIds: ['fixture_lookup'],
+      toolIds: ['fixture_lookup', skillToolId('interview')],
       limits: {
         timeoutMs: 10000,
         maxSteps: 1,
@@ -81,12 +86,14 @@ it('persists a running request before a model response crosses the concurrency l
         maxEstimatedCostMicros: 1000,
       },
     }),
-    authorizedToolIds: ['fixture_lookup'],
+    authorizedToolIds: ['fixture_lookup', skillToolId('interview')],
     value: {},
     signal: new AbortController().signal,
   });
   try {
     await started;
+    expect(fetcher.mock.calls[0]?.[1]?.body).toEqual(expect.stringContaining('模拟面试追问'));
+    expect(fetcher.mock.calls[0]?.[1]?.body).not.toEqual(expect.stringContaining('具体决策'));
     expect(fetcher.mock.calls[0]?.[1]?.body).toEqual(expect.stringContaining('"required":["id"]'));
     const request = client.prepare('SELECT id,state FROM model_requests').get() as {
       id: string;

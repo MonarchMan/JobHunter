@@ -44,7 +44,10 @@ export async function cleanWorkspace(workspaceRoot, { cacheOnly = false } = {}) 
     if (error?.code !== 'ENOENT') throw error;
   }
   for (const entry of webEntries) {
-    if (/^\.next-browser-fixture(?:-[a-zA-Z0-9-]+)?$/.test(entry.name))
+    if (
+      /^\.next-browser-fixture(?:-[a-zA-Z0-9-]+)?$/.test(entry.name) ||
+      /^\.next-host-test-[a-zA-Z0-9-]+$/.test(entry.name)
+    )
       targets.push(path.join(web, entry.name));
   }
   targets.push(

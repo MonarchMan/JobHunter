@@ -11,6 +11,7 @@ import type { TaskHostRuntime } from './host-bridge.js';
 import {
   AgentRunner,
   ModelClientError,
+  SkillRegistry,
   ToolRegistry,
   type ModelClient,
 } from '../../agent/index.js';
@@ -52,6 +53,7 @@ export interface TaskRuntimeContext {
   readonly registry: HandlerRegistry;
   /** 业务工厂在装配阶段登记自身工具，由本宿主的全部 Runner 共享。 */
   readonly agentTools: Pick<ToolRegistry, 'register'>;
+  readonly agentSkills: Pick<SkillRegistry, 'register'>;
   readonly tasks: TaskService;
   readonly schedules: ScheduleService;
   readonly clock: Clock;
@@ -164,6 +166,7 @@ export function createTaskRuntime(
     database,
     registry,
     agentTools,
+    agentSkills: new SkillRegistry(agentTools),
     tasks,
     schedules,
     ids,

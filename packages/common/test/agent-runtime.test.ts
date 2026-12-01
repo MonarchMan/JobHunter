@@ -6,6 +6,8 @@ import {
   AgentRuntimeError,
   ModelClientError,
   PromptRegistry,
+  SkillRegistry,
+  skillToolId,
   ToolRegistry,
   assertPromptMatchesDefinition,
   canonicalJson,
@@ -204,6 +206,40 @@ function runner(store: MemoryStore, model: ModelClient, tools?: ToolRegistry): A
 }
 
 describe('agent runtime', () => {
+  it('loads only an authorized skill on demand and isolates recovery by its contents', async () => {
+    const id = 'interview';
+    const key = skillToolId(id);
+    const call: ModelResponse = {
+      kind: 'tool_calls',
+      calls: [{ id: 'load', toolKey: key, input: {} }],
+      usage,
+    };
+    const model = new QueueModel([call, call, output('done'), output('updated')]);
+    const store = new MemoryStore();
+    const request = {
+      definition: definition({ toolIds: [key] }),
+      value: { text: 'interview' },
+      signal: new AbortController().signal,
+      execution: { taskId: 'interview', stepKey: 'prepare', resourceKey: 'project' },
+    };
+    const authorized = { ...request, authorizedToolIds: [key] };
+    const host = (file: URL): AgentRunner => {
+      const tools = new ToolRegistry();
+      new SkillRegistry(tools).register({ id, description: '模拟面试追问', file });
+      return runner(store, model, tools);
+    };
+    const runtime = host(new URL('./fixtures/interview-skill/SKILL.md', import.meta.url));
+    await expect(runtime.runStep(request)).rejects.toMatchObject({ category: 'tool_error' });
+    expect(model.requests[0]?.tools).toEqual([]);
+    await runtime.runStep(authorized);
+    expect(model.requests[2]?.toolResults[0]?.output).toContain('具体决策');
+    expect(JSON.stringify(store.toolCalls)).not.toContain('具体决策');
+    expect((await runtime.runStep(authorized)).cacheHit).toBe(true);
+    const updated = host(new URL('./fixtures/interview-skill/revised.md', import.meta.url));
+    expect((await updated.runStep(authorized)).output).toEqual({ answer: 'updated' });
+    expect(model.requests).toHaveLength(4);
+  });
+
   it('retains execution failure when persisting the final failed state also fails', async () => {
     const store = new MemoryStore();
     const original = new ModelClientError('temporary', 'synthetic model failure', true);

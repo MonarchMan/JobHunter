@@ -12,7 +12,7 @@ export default defineConfig({
   testDir: './test/browser',
   fullyParallel: false,
   workers: 1,
-  reporter: 'line',
+  reporter: [['line'], ['./test/browser/cleanup-reporter.ts', { runId }]],
   globalSetup: './test/browser/global-setup.ts',
   metadata: { fixtureRunId: runId },
   use: {

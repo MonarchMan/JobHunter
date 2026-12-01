@@ -4,6 +4,7 @@ import { requestTaskService, taskHostConfiguration } from '@jobhunter/common/tas
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
+import { rm } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
@@ -33,6 +34,8 @@ it.each(shutdownModes)(
   async (mode) => {
     const root = await createTemporaryDataRoot('jobhunter-web-host-');
     const port = await availablePort();
+    const webDirectory = path.resolve(import.meta.dirname, '..');
+    const buildDirectoryName = `.next-host-test-${randomUUID()}`;
     const database = openSqliteDatabase({ dataRoot: root.path });
     const queue = new SqliteTaskRepository(database.client);
     const taskId = parseId('018f0000-0000-7000-8000-00000000e201', 'Task');
@@ -56,7 +59,7 @@ it.each(shutdownModes)(
       process.execPath,
       ['--conditions=development', '--import', 'tsx', 'src/server/main.ts'],
       {
-        cwd: path.resolve(import.meta.dirname, '..'),
+        cwd: webDirectory,
         // IPC 通道用于跨平台请求优雅关闭：Windows 的 child.kill 直接终止进程，子进程收不到信号。
         stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
         // 强杀测试单独创建进程组，避免信号发送给测试进程。
@@ -71,7 +74,7 @@ it.each(shutdownModes)(
           PORT: String(port),
           HOST: '127.0.0.1',
           NODE_ENV: 'development',
-          NEXT_DIST_DIR: `.next-host-test-${randomUUID()}`,
+          NEXT_DIST_DIR: buildDirectoryName,
         },
       },
     );
@@ -162,22 +165,31 @@ it.each(shutdownModes)(
         })
         .toBe(true);
     } finally {
-      if (child.exitCode === null && !child.killed) child.kill('SIGTERM');
-      // 强杀用例若回归，遗留的 Next 可能仍持有输出管道，避免阻塞测试清理。
-      if (mode !== 'group-kill') await closed;
-      // 等待共享服务释放自己的资源后再删除临时数据目录。
-      await expect
-        .poll(async () => {
-          try {
-            await requestTaskService({ ...serviceInput, method: 'ping', timeoutMs: 100 });
-            return false;
-          } catch {
-            return true;
-          }
-        })
-        .toBe(true);
-      database.close();
-      await root.cleanup();
+      try {
+        if (child.exitCode === null && !child.killed) child.kill('SIGTERM');
+        // 强杀用例若回归，遗留的 Next 可能仍持有输出管道，避免阻塞测试清理。
+        if (mode !== 'group-kill') await closed;
+        // 等待共享服务释放自己的资源后再删除临时数据目录。
+        await expect
+          .poll(async () => {
+            try {
+              await requestTaskService({ ...serviceInput, method: 'ping', timeoutMs: 100 });
+              return false;
+            } catch {
+              return true;
+            }
+          })
+          .toBe(true);
+        database.close();
+        await root.cleanup();
+      } finally {
+        // 即使退出断言失败也清理本次构建，其他用例使用各自的目录。
+        await rm(path.join(webDirectory, buildDirectoryName), {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+        });
+      }
     }
   },
   180_000,

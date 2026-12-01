@@ -1,5 +1,7 @@
 # 008 轻量 Agent 运行时设计
 
+模块在任务工厂通过 `agentSkills.register({ id, description, file })` 登记随模块分发的 UTF-8 Markdown 文件。宿主装配时固定正文快照，并将其摘要纳入工具定义哈希。每项 Skill 对应一个无参数只读工具，Agent 与用例使用 `skillToolId(id)` 分别声明和授权。面试模块可以仅在模拟面试任务中授权，并预留至少两轮模型调用，分别用于选择 Skill 和生成回答。
+
 错误归一化不复制未知 Error.message，避免 SyntaxError/ZodError 原文逃逸至外层消息和持久化摘要。请求失败收尾若 observer 写入失败，以 ModelRequestPersistenceError 包装 AggregateError，分别保留调用异常、账本异常和请求身份。任务宿主及线程存储标记均在扫描 SQLite 原因前检查不可重试 Agent 边界。
 
 AgentRuntimeError/ModelClientError 接受 ErrorOptions；模型边界保留原异常。ModelRequestPersistenceError 带 requestId/phase 与 cause；Runner 先记录工具故障，再尝试持久化失败记录，双故障用 AggregateError 保留。公开摘要与重试语义保持独立。

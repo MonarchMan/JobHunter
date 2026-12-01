@@ -41,6 +41,7 @@ export function agentDefinitionHash<TInput, TOutput>(
     tools: tools.map((tool) => ({
       key: tool.key,
       description: tool.description,
+      ...(tool.contentHash === undefined ? {} : { contentHash: tool.contentHash }),
       input: z.toJSONSchema(tool.inputSchema, { io: 'input' }),
       output: z.toJSONSchema(tool.outputSchema, { unrepresentable: 'any' }),
       execute: tool.execute.toString(),
