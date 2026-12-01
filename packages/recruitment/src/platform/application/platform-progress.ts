@@ -67,6 +67,7 @@ const reasonSchema = z.enum([
   'request_template',
   'template_required',
   'query_changed',
+  'extension_disabled',
   'query_required',
   'query_invalid',
   'query_too_broad',
@@ -255,6 +256,7 @@ const failureByReason: Partial<
     title: '平台关键词搜索暂不可用',
     message: '该平台的关键词搜索协议尚未通过真实验收；本次没有改用推荐流，请等待搜索能力接入。',
   },
+  extension_disabled: { title: '扩展已停用', message: '请在扩展页启用该平台，再开始新的采集。' },
   query_changed: {
     title: '搜索条件已改变',
     message: '搜索条件已改变，请显式重新连接；旧批次不会混入新查询。',

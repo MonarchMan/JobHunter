@@ -41,6 +41,8 @@ export async function POST(
       },
     );
   } catch (error) {
+    if (error instanceof TypeError && error.message === '该平台扩展已禁用。')
+      return badRequestResponse(error.message);
     if (error instanceof ZodError || error instanceof TypeError || error instanceof SyntaxError)
       return badRequestResponse('平台操作参数无效。');
     return errorResponse(error, request);

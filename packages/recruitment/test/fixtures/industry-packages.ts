@@ -20,6 +20,7 @@ export function overlappingIndustries(): IndustrySourceRuntime[] {
     return {
       manifest: {
         key,
+        version: '0.1.0',
         industry: key === 'smart-auto' ? '智能汽车' : '互联网科技',
         companies: [member],
       },
@@ -71,7 +72,12 @@ export function fixtureIndustry(key: string, sequence: number): IndustrySourceRu
       },
     ],
   };
-  const manifest: IndustrySourcePackage = { key, industry: key, companies: [member] };
+  const manifest: IndustrySourcePackage = {
+    key,
+    version: '0.1.0',
+    industry: key,
+    companies: [member],
+  };
   return {
     manifest,
     companies: [

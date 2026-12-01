@@ -109,7 +109,10 @@ function currentJob(row: CurrentJobRow): CurrentJobRecord {
 export class SqliteSyncRepository implements SyncRepository {
   readonly #client: Database.Database;
 
-  public constructor(client: Database.Database) {
+  public constructor(
+    client: Database.Database,
+    private readonly blockedSources?: () => ReadonlySet<string>,
+  ) {
     this.#client = client;
   }
 
@@ -133,6 +136,7 @@ export class SqliteSyncRepository implements SyncRepository {
       )
       .get(sourceId) as SourceRow | undefined;
     if (!row) return null;
+    const extensionDisabled = this.blockedSources?.().has(row.id) ?? false;
     return {
       id: parseId(row.id, 'JobSource'),
       companyId: parseId(row.company_id, 'Company'),
@@ -140,7 +144,8 @@ export class SqliteSyncRepository implements SyncRepository {
       config: JSON.parse(row.config_json) as unknown,
       syncPolicyVersion: row.sync_policy_version,
       syncPolicy: syncPolicySchema.parse(JSON.parse(row.sync_policy_json) as unknown),
-      enabled: row.enabled === 1,
+      enabled: row.enabled === 1 && !extensionDisabled,
+      ...(extensionDisabled ? { extensionDisabled: true } : {}),
       cursor: row.cursor_out_json === null ? null : (JSON.parse(row.cursor_out_json) as unknown),
       consecutiveFailures: row.consecutive_failures,
       healthStatus: row.health_status,

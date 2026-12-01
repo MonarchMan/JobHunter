@@ -53,7 +53,7 @@ export class SourceScheduleReconciliationService {
     ];
     const hasAggregatePair =
       kuaishouInternSources.length === 2 &&
-      kuaishouInternSources.every((source) => !overrides[source.id]);
+      kuaishouInternSources.every((source) => !overrides[source.id] && !source.extensionDisabled);
     const canAggregate =
       hasAggregatePair && kuaishouInternSources.every((source) => source.effectiveEnabled);
     for (const source of sources) {

@@ -35,6 +35,7 @@ export class SourceHealthCheckService {
   public async check(sourceId: string, signal: AbortSignal): Promise<SourceHealth> {
     const source = this.#sources.getSource(parseId(sourceId, 'JobSource'));
     if (!source) throw new TypeError('Source not found.');
+    if (source.extensionDisabled) throw new TypeError('所属扩展已禁用。');
     const result = (await this.#checker.check([source], signal))[0];
     if (!result) throw new TypeError('Source health check returned no result.');
     this.#writer.record(source.id, result.health);

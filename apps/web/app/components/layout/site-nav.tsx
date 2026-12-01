@@ -17,6 +17,7 @@ const primaryLinks = [
 const secondaryLinks = [
   { href: '/sources', label: '来源', icon: 'sources' },
   { href: '/tasks', label: '任务', icon: 'tasks' },
+  { href: '/extensions', label: '扩展', icon: 'extension' },
   { href: '/settings', label: '设置', icon: 'settings' },
 ] as const;
 

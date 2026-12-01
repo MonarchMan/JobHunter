@@ -110,6 +110,7 @@ export class PlatformBrowsingService {
   #session: PlatformSession | null = null;
   #generation: number | null = null;
   #busy = false;
+  #sessionEpoch = 0;
   #failed = false;
   #profileVersionId: string | null = null;
   #searchKeywords: readonly string[] = [];
@@ -128,6 +129,10 @@ export class PlatformBrowsingService {
     private readonly profiles?: PlatformProfileSearchPlanProvider,
     private readonly batchesPerRun = 1,
     private readonly batchIntervalMs = 0,
+    private readonly activation: () => { enabled: boolean; epoch: number } = () => ({
+      enabled: true,
+      epoch: 0,
+    }),
   ) {}
 
   /** Worker 停止时立即取消网络并释放凭据。 */
@@ -163,6 +168,10 @@ export class PlatformBrowsingService {
     signal: AbortSignal,
   ): Promise<PlatformResult> {
     if (this.#busy) throw new PlatformError('session_unavailable');
+    const permit = this.activation();
+    if (this.#session && this.#sessionEpoch !== permit.epoch) this.close();
+    if (!permit.enabled && command.action !== 'disconnect')
+      throw new PlatformError('session_unavailable', null, 'extension_disabled');
     // 旧客户端动作不得销毁当前有效连接。
     if (
       command.action !== 'connect' &&
@@ -264,7 +273,12 @@ export class PlatformBrowsingService {
           session.disconnect();
           throw new PlatformError('session_unavailable');
         }
+        if (this.activation().epoch !== permit.epoch) {
+          session.disconnect();
+          throw new PlatformError('session_unavailable', null, 'extension_disabled');
+        }
         this.#session = session;
+        this.#sessionEpoch = permit.epoch;
         this.#profileVersionId = plan?.profileVersionId ?? null;
         this.#searchKeywords = plan?.keywords ?? [];
         this.repository.setStatus(generation, 'connected', this.now());
@@ -334,10 +348,10 @@ export class PlatformBrowsingService {
           progress.batchLimit = this.batchesPerRun;
         }
         report();
-        // 续批按平台配置等待；猎聘在连接器内独立安排翻页及详情等待。
-        if (batchNumber > 1 && this.batchIntervalMs > 0)
-          await delay(this.batchIntervalMs, undefined, { signal });
         signal.throwIfAborted();
+        // 只在批次边界结束停用，当前批已经保存的职位仍可查询。
+        if (this.activation().epoch !== permit.epoch)
+          throw new PlatformError('session_unavailable', null, 'extension_disabled');
         if (
           this.repository.generation() !== generation ||
           (command.action === 'next' && this.#connectionFailed())
@@ -541,7 +555,16 @@ export class PlatformBrowsingService {
           if (this.#pending) this.#pending.processed = progress.processed - processedBeforeBatch;
         }
         this.#pending = null;
-        if (acquire && result.hasMore && batchNumber < this.batchesPerRun) continue;
+        // 2.c、批间等待结束后复核许可；停用仍交回刚完成的批次统计。
+        if (
+          acquire &&
+          result.hasMore &&
+          batchNumber < this.batchesPerRun &&
+          this.activation().epoch === permit.epoch
+        ) {
+          if (this.batchIntervalMs > 0) await delay(this.batchIntervalMs, undefined, { signal });
+          if (this.activation().epoch === permit.epoch) continue;
+        }
         progress.stage = 'complete';
         report();
         this.repository.setStatus(generation, 'available', this.now());
@@ -612,6 +635,7 @@ export class PlatformBrowsingService {
       throw error;
     } finally {
       this.#busy = false;
+      if (this.#generation !== null && this.activation().epoch !== permit.epoch) this.close();
     }
   }
 }

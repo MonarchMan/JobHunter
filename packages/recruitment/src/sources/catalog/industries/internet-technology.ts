@@ -24,6 +24,36 @@ import { companySourceMember as company19 } from '../../companies/mihoyo/catalog
 export const internetTechnologyIndustryPackage: IndustrySourcePackage = {
   key: 'internet-technology',
   industry: '互联网/科技',
+  version: '0.1.0',
+  extension: {
+    media: {
+      'industry.internet-technology': 'technology.svg',
+      'company.tencent': 'tencent.png',
+      'company.alibaba': 'alibaba.png',
+      'company.baidu': 'baidu.png',
+      'company.bytedance': 'bytedance.svg',
+      'company.pinduoduo': 'pinduoduo.png',
+      'company.meituan': 'meituan.png',
+      'company.dewu': 'dewu.png',
+      'company.xiaohongshu': 'xiaohongshu.ico',
+      'company.jd': 'jd.ico',
+      'company.huawei': 'huawei.png',
+      'company.xiaomi': 'xiaomi.ico',
+      'company.vivo': 'vivo.png',
+      'company.oppo': 'oppo.svg',
+      'company.qihoo360': 'qihoo360.png',
+      'company.netease': 'netease.ico',
+      'company.kuaishou': 'kuaishou.ico',
+      'company.bilibili': 'bilibili.ico',
+      'company.didi': 'didi.ico',
+      'company.ctrip': 'ctrip.ico',
+      'company.mihoyo': 'mihoyo.ico',
+    },
+    description:
+      '互联网与科技行业涵盖在线服务、游戏和智能终端。不同业务里的研发工作各有侧重：在线服务关注系统和数据，游戏团队涉及引擎与图形开发，手机等终端产品则需要软硬件协同。\n\n' +
+      '这个来源包把互联网和科技公司的招聘官网汇集在一处，既有腾讯、美团等互联网企业，也有小米、vivo 等消费电子厂商和米哈游等游戏公司。适合已经有目标公司，或想看看同一类岗位在不同行业有哪些机会的人。\n\n' +
+      '例如，找研发实习时，可以在「来源」里查看目标公司已接入的实习渠道，选择要同步的来源。同步后到「职位」查看各家公司发布的岗位说明，感兴趣的职位可以沿原始链接回到招聘官网。',
+  },
   companies: [
     company0,
     company1,

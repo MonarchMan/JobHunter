@@ -11,6 +11,7 @@ import { internetTechnologyIndustryPackage } from '../../src/sources/catalog/ind
 import { composeSourceRuntime } from '../../src/sources/catalog/runtime.js';
 import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
 import { fixtureIndustry, overlappingIndustries } from '../fixtures/industry-packages.js';
+import { composePluginMedia } from '../../src/extensions/media.js';
 
 /** 固定键序后比较迁移前完整目录，包含 ID、配置、默认启停和限流。 */
 function stable(value: unknown): unknown {
@@ -25,6 +26,23 @@ function stable(value: unknown): unknown {
 }
 
 describe('compiled industry plugins', () => {
+  it('两个行业声明同一公司 Logo 时，名称和别名都指向先扫描到的资源', () => {
+    const packages = overlappingIndustries().map(({ manifest }) => ({
+      ...manifest,
+      extension: { description: '', media: { 'company.didi': manifest.key + '.png' } },
+    }));
+    for (const order of [packages, packages.toReversed()]) {
+      const first = order[0];
+      if (!first) throw new Error('缺少冲突测试插件');
+      const media = composePluginMedia(order);
+      expect(media.files.get('company.didi')).toBe(
+        `sources/catalog/industries/${first.key}/media/${first.key}.png`,
+      );
+      expect(media.companyLogos['滴滴']).toBe('/plugin-media/company.didi');
+      expect(media.companyLogos.DiDi).toBe(media.companyLogos['滴滴']);
+    }
+  });
+
   it('preserves the full pre-plugin catalog and registers all executable sources', () => {
     expect(
       createHash('sha256')

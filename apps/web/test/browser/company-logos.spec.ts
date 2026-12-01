@@ -35,7 +35,7 @@ test('renders wave-two company logos from local files (UIR-016)', async ({ page 
           .filter({ has: page.getByRole('heading', { name, exact: true }) });
         if ((await card.count()) === 0) continue;
         found.add(name);
-        const image = card.locator(`img[src="/assets/company-logos/${slug}.ico"]`);
+        const image = card.locator(`img[src^="/plugin-media/company.${slug}?hash="]`);
         await expect(image).toBeVisible();
         await expect(image).toHaveAttribute('alt', '');
         await expect

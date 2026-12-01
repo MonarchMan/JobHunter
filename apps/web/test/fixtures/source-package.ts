@@ -3,6 +3,7 @@ import { type IndustrySourcePackage } from '@jobhunter/recruitment/catalog-data'
 /** 浏览器隔离夹具的公司插件，播种和 Web 装配共用身份，不豁免来源校验。 */
 export const browserSourcePackage: IndustrySourcePackage = {
   key: 'browser-fixture',
+  version: '0.1.0',
   industry: '测试',
   companies: [
     {

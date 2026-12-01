@@ -21,6 +21,7 @@ const sourcePackages: readonly IndustrySourcePackage[] = [
   ...firstPartyIndustryPackages,
   {
     key: 'web-fixture',
+    version: '0.1.0',
     industry: '测试',
     companies: [
       {
@@ -69,10 +70,6 @@ const catalogCounts = {
   companies: new Set(firstPartySourceCatalog.map((entry) => entry.company.id)).size,
   channels: firstPartySourceCatalog.length,
   sources: firstPartySourceCatalog.flatMap((entry) => entry.sources).length,
-  enabled: firstPartySourceCatalog
-    .filter((entry) => entry.channel.enabledByDefault)
-    .flatMap((entry) => entry.sources)
-    .filter((source) => source.enabledByDefault).length,
 };
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
@@ -490,14 +487,47 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
               .pluck()
               .get(),
           ).toBe(catalogCounts.sources + 1);
-          expect(
+          // 按实际入选的实习来源核对；一个聚合计划可以包含两个物理来源。
+          const expectedIds = sourcePackages.flatMap((pack) =>
+            pack.companies.flatMap((member) =>
+              member.catalog
+                .filter(
+                  (entry) =>
+                    entry.channel.type === 'intern' &&
+                    entry.sources.some((source) => source.supportStatus === 'supported'),
+                )
+                .flatMap((entry) =>
+                  entry.sources
+                    .filter((source) => source.enabledByDefault)
+                    .map((source) => source.id),
+                ),
+            ),
+          );
+          const scheduledIds = schedules.client
+            .prepare(
+              `SELECT member.value FROM ${periodicConfigProjection} s,
+            json_each(COALESCE(s.payload_json -> '$.sourceIds', json_array(json_extract(s.payload_json,'$.sourceId')))) member
+            WHERE s.task_type='source.sync' AND s.enabled=1 ORDER BY member.value`,
+            )
+            .pluck()
+            .all();
+          expect(scheduledIds).toEqual([...new Set(expectedIds)].sort());
+          // 扩展开关和计划一起提交，重新启用恢复原渠道选择。
+          const scheduleEnabled = (): unknown =>
             schedules.client
-              .prepare(
-                `SELECT count(*) FROM ${periodicConfigProjection} WHERE task_type = 'source.sync' AND enabled = 1`,
-              )
+              .prepare(`SELECT enabled FROM ${periodicConfigProjection} WHERE schedule_key=?`)
               .pluck()
-              .get(),
-          ).toBe(catalogCounts.enabled);
+              .get(`source.sync:${sourceId}`);
+          container.services.extensions.set('industry.web-fixture', false);
+          expect(scheduleEnabled()).toBe(0);
+          expect(() =>
+            container.services.sources.enqueueSync({ sourceIds: [parseId(sourceId, 'JobSource')] }),
+          ).toThrow(/disabled/);
+          expect(
+            container.services.webSources.list().find((source) => source.id === sourceId),
+          ).toMatchObject({ enabled: true, effectiveEnabled: false });
+          container.services.extensions.set('industry.web-fixture', true);
+          expect(scheduleEnabled()).toBe(1);
         } finally {
           schedules.close();
         }

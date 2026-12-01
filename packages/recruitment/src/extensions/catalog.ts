@@ -1,0 +1,115 @@
+import { platformDefinitions, platformProviderKeys } from '../platform/contracts/catalog.js';
+import type { IndustrySourcePackage } from '../sources/catalog/industry-package.js';
+import { pluginMediaUrl } from '../contracts/extensions.js';
+import { composePluginMedia } from './media.js';
+
+export { composePluginMedia, type PluginMediaDirectory } from './media.js';
+
+/** 已装配扩展的详情投影，属性与正文由同一插件定义提供。 */
+export interface ExtensionItem {
+  readonly id: string;
+  readonly version: string;
+  readonly name: string;
+  readonly kind: 'platform' | 'industry';
+  readonly presentation: {
+    readonly description: string;
+    readonly icon?: { readonly asset: string };
+  };
+  readonly values: readonly string[];
+  readonly enabled: boolean;
+  readonly stopping: boolean;
+}
+
+/** 扩展状态缺省启用；每次禁用递增代次，使旧连接在重新启用后依然失效。 */
+export interface Activation {
+  readonly enabled: boolean;
+  readonly epoch: number;
+}
+
+/** 招聘扩展的配置端口，写入与相关调度对账共同提交。 */
+export interface ExtensionPreferences {
+  states(): Readonly<Record<string, Activation>>;
+  set(id: string, enabled: boolean, reconcile: () => void): void;
+  draining(id: string, sourceIds: readonly string[]): boolean;
+}
+
+/** 仅枚举当前宿主的纯目录；按实际物理来源身份记录多行业归属。 */
+export class ExtensionService {
+  readonly #items: Omit<ExtensionItem, 'enabled' | 'stopping'>[];
+  readonly #owners = new Map<string, Set<string>>();
+  public constructor(
+    private readonly preferences: ExtensionPreferences,
+    packages: readonly IndustrySourcePackage[],
+  ) {
+    const { files } = composePluginMedia(packages);
+    /** 页面只接收解析后的公开地址，文件名和资源归属留在插件目录中。 */
+    function presentation(id: string, description: string): ExtensionItem['presentation'] {
+      return files.has(id) ? { description, icon: { asset: pluginMediaUrl(id) } } : { description };
+    }
+    this.#items = platformProviderKeys.map((key) => {
+      const platform = platformDefinitions[key];
+      const id = 'platform.' + key;
+      return {
+        id,
+        version: platform.version,
+        kind: 'platform' as const,
+        name: platform.label,
+        values: platform.modes.map((mode) => (mode === 'browser' ? '网页' : 'HTTP')),
+        presentation: presentation(id, platform.extension.description),
+      };
+    });
+    for (const pack of packages) {
+      const id = 'industry.' + pack.key;
+      const companies = pack.companies.flatMap((member) => {
+        for (const channel of member.catalog) {
+          for (const source of channel.sources) {
+            const owners = this.#owners.get(source.id) ?? new Set<string>();
+            owners.add(id);
+            this.#owners.set(source.id, owners);
+          }
+        }
+        return member.catalog[0]?.company.name ?? [];
+      });
+      this.#items.push({
+        id,
+        name: pack.industry,
+        version: pack.version,
+        kind: 'industry',
+        values: companies,
+        presentation: presentation(id, pack.extension?.description ?? ''),
+      });
+    }
+  }
+
+  /** 1、同一份快照计算每个物理来源，尚有启用所有者的来源继续工作。 */
+  public blockedSources(states = this.preferences.states()): ReadonlySet<string> {
+    const blocked = new Set<string>();
+    if (!Object.entries(states).some(([id, state]) => id.startsWith('industry.') && !state.enabled))
+      return blocked;
+    for (const [source, owners] of this.#owners)
+      if ([...owners].every((id) => states[id]?.enabled === false)) blocked.add(source);
+    return blocked;
+  }
+
+  /** 2、仅为已禁用项检查尚未完成的任务或专用连接。 */
+  public list(): ExtensionItem[] {
+    const states = this.preferences.states();
+    const blocked = this.blockedSources(states);
+    return this.#items.map((item) => {
+      const enabled = states[item.id]?.enabled !== false;
+      const stopping =
+        !enabled &&
+        this.preferences.draining(
+          item.id,
+          [...blocked].filter((source) => this.#owners.get(source)?.has(item.id)),
+        );
+      return { ...item, enabled, stopping };
+    });
+  }
+
+  /** 3、只接受本宿主已安装的插件，重试相同目标值不会再次撤销连接。 */
+  public set(id: string, enabled: boolean, reconcile: () => void): void {
+    if (!this.#items.some((item) => item.id === id)) throw new TypeError('扩展不存在。');
+    this.preferences.set(id, enabled, reconcile);
+  }
+}

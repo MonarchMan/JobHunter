@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
+import { SqliteExtensionPreferences } from '@jobhunter/recruitment/persistence/extension-preferences';
 import {
   platformCommandSchema,
   platformDefinitions,
@@ -52,6 +53,12 @@ async function run(): Promise<void> {
     });
     const database = openSqliteDatabase({ dataRoot: config.bootstrap.dataRoot.value });
     try {
+      if (
+        taskType !== 'platform.retention' &&
+        parsed.action !== 'disconnect' &&
+        !new SqliteExtensionPreferences(database.client).platform(provider()).enabled
+      )
+        throw new Error('该平台扩展已禁用。');
       await ensureConfiguredTaskHost(config, {
         entry: new URL(
           import.meta.url.endsWith('.ts') ? './task-thread-main.ts' : './task-thread-main.js',

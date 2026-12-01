@@ -1,0 +1,131 @@
+import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
+
+/** 跨文档导航后检查真实传输量，避免把已显示图片或 HTTP 304 误判成本地缓存命中。 */
+test('切换页面再返回时直接复用插件 Logo', async ({ page }) => {
+  const logo = '/plugin-media/platform.liepin';
+  const firstLoad = page.waitForResponse((response) => new URL(response.url()).pathname === logo);
+  await page.goto('/extensions');
+  const first = await firstLoad;
+  expect(first.status()).toBe(200);
+  await first.finished();
+  const hash = createHash('sha256')
+    .update(await first.body())
+    .digest('hex');
+  const hashedLogo = `${logo}?hash=${hash}`;
+  expect(new URL(first.url()).search).toBe(`?hash=${hash}`);
+  expect(await first.headerValue('cache-control')).toContain('immutable');
+  await page.goto('/jobs');
+  await page.goto('/extensions');
+  const transfer = await page
+    .locator(`img[src="${hashedLogo}"]`)
+    .first()
+    .evaluate(async (image) => {
+      const img = image as HTMLImageElement;
+      await img.decode();
+      const [entry] = performance.getEntriesByName(img.currentSrc) as PerformanceResourceTiming[];
+      return { transferred: entry?.transferSize, decoded: entry?.decodedBodySize };
+    });
+  expect(transfer.decoded).toBeGreaterThan(0);
+  expect(transfer.transferred).toBe(0);
+
+  const etag = await first.headerValue('etag');
+  if (!etag) throw new Error('插件图片缺少缓存校验标记');
+  const revalidated = await page.request.get(logo, { headers: { 'If-None-Match': etag } });
+  expect(revalidated.status()).toBe(304);
+  expect((await revalidated.body()).byteLength).toBe(0);
+  const wrongHash = await page.request.get(`${logo}?hash=${'0'.repeat(64)}`);
+  expect(wrongHash.status()).toBe(404);
+  expect(wrongHash.headers()['cache-control']).toBe('no-store');
+});
+
+/** 验证搜索、空结果与清空后的列表恢复。 */
+test('搜索扩展时按名称筛选并显示对应详情', async ({ page }) => {
+  await page.goto('/extensions');
+  const search = page.getByRole('searchbox', { name: '搜索扩展' });
+  const rows = page.getByRole('list', { name: '已安装扩展' }).getByRole('listitem');
+  const total = await rows.count();
+  await search.fill(' boss ');
+  await expect(rows).toHaveCount(1);
+  await expect(page.locator('#extension-detail h2')).toHaveText('BOSS 直聘');
+  await search.fill('没有这个插件');
+  await expect(rows).toHaveCount(0);
+  await expect(page.getByText('没有匹配的扩展')).toBeVisible();
+  await search.fill('');
+  await expect(rows).toHaveCount(total);
+});
+
+/** 在较矮的桌面视口验证滚轮可以浏览到列表末尾，并保持详情位置。 */
+test('扩展列表溢出时可独立滚动', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 360 });
+  await page.goto('/extensions');
+  const list = page.getByRole('list', { name: '已安装扩展' });
+  const last = list.getByRole('listitem').last();
+  const heading = page.locator('#extension-detail h2');
+  const sidebar = await list.locator('..').boundingBox();
+  const title = await page.locator('main > header').boundingBox();
+  const menu = await page.getByRole('banner').boundingBox();
+  if (!sidebar || !title || !menu) throw new Error('扩展双栏布局不可见');
+  expect(sidebar.y).toBeCloseTo(title.y + title.height);
+  expect(sidebar.y + sidebar.height).toBeCloseTo(menu.y + menu.height);
+  await list.hover();
+  const top = await heading.evaluate((el) => el.getBoundingClientRect().top);
+  await expect(last).not.toBeInViewport();
+  await page.mouse.wheel(0, 1500);
+  await expect(last).toBeInViewport();
+  expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  expect(await heading.evaluate((el) => el.getBoundingClientRect().top)).toBe(top);
+});
+
+/** 使用隔离数据库验证管理页能改变真实采集准入，并保留所选详情与移动端焦点。 */
+test('扩展展示 Logo、属性与介绍，并持久化独立启停开关', async ({ page }) => {
+  await page.goto('/extensions');
+  const detail = page.locator('#extension-detail');
+  const switcher = page.getByRole('switch', { name: '启用猎聘' });
+  const liepin = page.getByRole('button', { name: /^猎聘 招聘平台/ });
+  await liepin.click();
+  await expect(detail.getByRole('heading', { name: '猎聘' })).toBeVisible();
+  await expect(detail.getByText('v0.1.0', { exact: true })).toBeVisible();
+  await expect(detail.getByText('获取方式')).toBeVisible();
+  const facts = detail.locator('dl');
+  const paragraphs = detail.locator('p');
+  const body = paragraphs.first();
+  await expect(body).toContainText('猎聘面向中高端人才招聘');
+  await expect(paragraphs.last()).toContainText('翻页位置');
+  expect(await facts.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+    await body.evaluate((el) => el.getBoundingClientRect().top),
+  );
+  expect(await facts.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeLessThan(
+    await body.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+  );
+  for (const img of [liepin.locator('img'), detail.locator('img')]) {
+    await expect(img).toHaveAttribute(
+      'src',
+      /^\/plugin-media\/platform\.liepin\?hash=[a-f0-9]{64}$/u,
+    );
+    await expect
+      .poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+      .toBeGreaterThan(0);
+  }
+  await switcher.click();
+  try {
+    await expect(switcher).not.toBeChecked();
+    await page.reload();
+    await expect(switcher).not.toBeChecked();
+    await page.goto('/sources?channel=platform&provider=liepin');
+    await expect(page.getByRole('button', { name: '获取职位', exact: true })).toBeDisabled();
+    await expect(page.getByText('扩展已禁用', { exact: true })).toBeVisible();
+  } finally {
+    await page.goto('/extensions');
+    if (!(await switcher.isChecked())) await switcher.click();
+    await expect(switcher).toBeChecked();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fallback = page.getByRole('button', { name: '测试 行业', exact: true });
+  await expect(fallback.locator('svg')).toBeVisible();
+  await fallback.click();
+  await expect(detail.getByRole('heading', { name: '测试' })).toBeVisible();
+  await expect(detail.locator('svg[aria-hidden="true"]').last()).toBeVisible();
+  await detail.getByRole('button', { name: '扩展列表' }).click();
+  await expect(fallback).toBeFocused();
+});

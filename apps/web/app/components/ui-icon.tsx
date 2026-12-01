@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import styles from './ui-icon.module.css';
 
 export type IconName =
+  | 'extension'
   | 'dashboard'
   | 'jobs'
   | 'profile'
@@ -34,6 +35,9 @@ export type IconName =
   | 'eyeOff';
 
 const paths: Readonly<Record<IconName, ReactElement>> = {
+  extension: (
+    <path d="M4 5h5V4a2 2 0 0 1 4 0v1h5v5h1a2 2 0 0 1 0 4h-1v5h-5v-1a2 2 0 0 0-4 0v1H4v-5h1a2 2 0 0 0 0-4H4z" />
+  ),
   dashboard: (
     <>
       <rect x="3" y="3" width="7" height="7" rx="1" />

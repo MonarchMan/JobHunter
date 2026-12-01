@@ -477,6 +477,13 @@
       "when": 1793836800020,
       "tag": "0067_job_category_published_index",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1793836800021,
+      "tag": "0068_platform_connection_keys",
+      "breakpoints": true
     }
   ]
 }

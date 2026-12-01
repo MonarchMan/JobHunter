@@ -2,6 +2,8 @@ import { queryLogFiles, type LogQuery, type LogQueryResult } from '@jobhunter/co
 import { createAiReplyHandler } from '@jobhunter/user/ai/handler';
 import { SqliteProfileDerivedDataManager } from '@jobhunter/matching/persistence/profile-derived-data-manager';
 import { agentDefinitionHash } from '@jobhunter/common/agent';
+import { ExtensionService } from '@jobhunter/recruitment/extensions';
+import { SqliteExtensionPreferences } from '@jobhunter/recruitment/persistence/extension-preferences';
 import { SqliteMatchingJobReader } from '@jobhunter/recruitment/persistence/matching-job-reader';
 import { SqliteProfileIdentityReader } from '@jobhunter/user/persistence/profile-identity-reader';
 import { SqliteJobScoreReader } from '@jobhunter/matching/persistence/job-score-reader';
@@ -258,15 +260,22 @@ export function createLocalCliContainer(
       new SqliteProfileDerivedDataManager(database.client),
     );
     const jobIntakePolicy = new ProfileJobIntakePolicy(profileRepository);
+    const extensions = new ExtensionService(
+      new SqliteExtensionPreferences(database.client),
+      options.sourcePackages ?? firstPartyIndustryPackages,
+    );
+    const sourceRepository = new SqliteSourceManagementRepository(database.client, () =>
+      extensions.blockedSources(),
+    );
     const sources = new SourceManagementService({
-      sources: new SqliteSourceManagementRepository(database.client),
+      sources: sourceRepository,
       tasks,
       ids,
       jobIntakePolicy,
       activeChannel: () => systemSettings.get().sourceSync.channel,
     });
     new SourceScheduleReconciliationService({
-      sources: new SqliteSourceManagementRepository(database.client),
+      sources: sourceRepository,
       schedules,
       jobIntakePolicy,
       activeChannel: () => systemSettings.get().sourceSync.channel,

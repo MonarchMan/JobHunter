@@ -4,6 +4,7 @@ export type SourceSyncChannel = 'intern' | 'campus' | 'social';
 
 /** 应用层数据结构或端口契约。 */
 export interface SourceOverview {
+  readonly extensionDisabled?: boolean;
   readonly id: JobSourceId;
   readonly companyId: CompanyId;
   readonly channelId: SourceChannelId;

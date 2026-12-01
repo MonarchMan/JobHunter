@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import type { ExtensionPresentation } from '../../contracts/extensions.js';
 import type {
   FirstPartyPhysicalSourceSeed,
   FirstPartySourceChannelSeed,
@@ -12,6 +13,8 @@ export interface CompanySourceMember {
 }
 /** 官网行业插件的纯清单；名称用于展示，稳定键标识行业。 */
 export interface IndustrySourcePackage {
+  readonly version: string;
+  readonly extension?: ExtensionPresentation;
   readonly key: string;
   readonly industry: string;
   readonly companies: readonly CompanySourceMember[];

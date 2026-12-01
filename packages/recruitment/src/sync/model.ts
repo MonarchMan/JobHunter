@@ -26,6 +26,7 @@ export interface SourceSyncPolicy {
 
 /** 应用层数据结构或端口契约。 */
 export interface SyncSourceRecord {
+  readonly extensionDisabled?: boolean;
   readonly id: JobSourceId;
   readonly companyId: CompanyId;
   readonly adapterKey: string;

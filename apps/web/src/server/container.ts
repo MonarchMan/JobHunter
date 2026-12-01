@@ -118,17 +118,21 @@ import { mailConnectorMetadata } from '@jobhunter/recruitment/mail-metadata';
 import path from 'node:path';
 import { processSingleton } from './process-singleton.js';
 import { browserFixtureIdentity } from './browser-test-isolation.js';
+import { getWebSourcePackages } from './plugin-media.js';
 import {
   ensureConfiguredTaskHost,
   requestTaskService,
   taskHostConfiguration,
 } from '@jobhunter/common/task-host-runtime';
 import { pathToFileURL } from 'node:url';
+import { ExtensionService } from '@jobhunter/recruitment/extensions';
+import { SqliteExtensionPreferences } from '@jobhunter/recruitment/persistence/extension-preferences';
 
 /** 模块数据结构或契约。 */
 export interface WebApplicationServices extends Readonly<
   Record<PlatformProviderKey, WebPlatformService>
 > {
+  readonly extensions: Pick<ExtensionService, 'list'> & { set(id: string, enabled: boolean): void };
   readonly platformActivity: PlatformActivityService;
   readonly dashboard: DashboardQueryService;
   readonly jobs: JobQueryService;
@@ -192,9 +196,11 @@ export function createLocalWebContainer(
     ...(options.migrationsFolder ? { migrationsFolder: options.migrationsFolder } : {}),
   });
   try {
-    const sourceCatalog = composeIndustryCatalog(
-      options.sourcePackages ?? firstPartyIndustryPackages,
-    );
+    const sourcePackages = options.sourcePackages ?? firstPartyIndustryPackages;
+    const sourceCatalog = composeIndustryCatalog(sourcePackages);
+    const preferences = new SqliteExtensionPreferences(database.client);
+    const extensions = new ExtensionService(preferences, sourcePackages);
+    const blockedSources = (): ReadonlySet<string> => extensions.blockedSources();
     assertSourceCatalogAvailable(database.client, sourceCatalog);
     seedSourceCatalog(database.client, sourceCatalog);
     const ids = new SystemIdGenerator();
@@ -339,7 +345,7 @@ export function createLocalWebContainer(
       jobs: jobRepository,
       companies: new SqliteCompanyLookupRepository(database.client),
     });
-    const sourceRepository = new SqliteSourceManagementRepository(database.client);
+    const sourceRepository = new SqliteSourceManagementRepository(database.client, blockedSources);
     const jobIntakePolicy = new ProfileJobIntakePolicy(profileRepository);
     const sources = new SourceManagementService({
       sources: sourceRepository,
@@ -368,11 +374,25 @@ export function createLocalWebContainer(
           tasks,
           key,
           platformProfiles,
+          () => preferences.platform(key).enabled,
         ),
       ]),
     ) as Record<PlatformProviderKey, WebPlatformService>;
     const services: WebApplicationServices = {
       ...platformServices,
+      extensions: {
+        list: () => extensions.list(),
+        set: (id, enabled) => {
+          extensions.set(id, enabled, () => {
+            // 行业开关与计划同事务提交；平台断开在 Worker 同平台队列中串行执行。
+            const provider = platformProviderKeys.find((key) => id === 'platform.' + key);
+            if (provider) {
+              if (!enabled)
+                platformServices[provider].release(preferences.platform(provider).epoch);
+            } else sourceSchedules.reconcile();
+          });
+        },
+      },
       platformActivity: new PlatformActivityService(
         new SqlitePlatformActivityRepository(database.client),
       ),
@@ -390,7 +410,7 @@ export function createLocalWebContainer(
       }),
       sources,
       webSources: new WebSourceService({
-        repository: new SqliteWebSourceRepository(database.client),
+        repository: new SqliteWebSourceRepository(database.client, blockedSources),
         sources,
         tasks,
         configureSchedule: (sourceId, value) => {
@@ -512,12 +532,7 @@ async function loadSharedContainer(): Promise<WebApplicationContainer> {
   const workspaceRoot = process.env.JOBHUNTER_WORKSPACE_ROOT ?? process.cwd();
   const config = await loadRuntimeAppConfig({ workspaceRoot, platformProviderKeys });
   // 1、隔离夹具显式声明模拟插件；正式数据目录仍只使用默认行业清单。
-  const sourcePackages = browserFixtureIdentity(process.env)
-    ? [
-        ...firstPartyIndustryPackages,
-        (await import('../../test/fixtures/source-package.js')).browserSourcePackage,
-      ]
-    : firstPartyIndustryPackages;
+  const sourcePackages = await getWebSourcePackages();
   return createLocalWebContainer(config, {
     migrationsFolder: path.join(workspaceRoot, 'packages', 'common', 'migrations', 'legacy'),
     sourcePackages,

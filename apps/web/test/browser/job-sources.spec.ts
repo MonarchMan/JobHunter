@@ -58,7 +58,10 @@ test('jobs default to official and isolate platform provider, categories and pag
   ] as const) {
     const item = platformMenu.getByRole('option', { name: label, exact: true });
     const logoImage = item.locator('img');
-    await expect(logoImage).toHaveAttribute('src', `/assets/company-logos/${logo}.jpg`);
+    await expect(logoImage).toHaveAttribute(
+      'src',
+      new RegExp(`^/plugin-media/platform\\.${logo}\\?hash=[a-f0-9]{64}$`, 'u'),
+    );
     await expect
       .poll(() =>
         logoImage.evaluate((image) => (image instanceof HTMLImageElement ? image.naturalWidth : 0)),
@@ -138,6 +141,9 @@ test('platform empty recovery and filter clearing preserve the selected provider
     });
     await expect(
       page.getByRole('combobox', { name: '招聘平台选择' }).locator('img'),
-    ).toHaveAttribute('src', `/assets/company-logos/${provider}.jpg`);
+    ).toHaveAttribute(
+      'src',
+      new RegExp(`^/plugin-media/platform\\.${provider}\\?hash=[a-f0-9]{64}$`, 'u'),
+    );
   }
 });

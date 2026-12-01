@@ -1,5 +1,6 @@
 import { canonicalJson, type UtcInstant } from '@jobhunter/common/domain';
 import type Database from 'better-sqlite3';
+import { activationSchema, extensionPreferenceKey } from '../contracts/extensions.js';
 import { z } from 'zod';
 import { platformRetentionStateSchema } from '../platform/application/platform-retention.js';
 import { PersistenceError } from '@jobhunter/common/persistence/errors';
@@ -47,6 +48,7 @@ export class SettingsRegistry {
 
 /** 系统默认设置注册表。 */
 export const defaultSettingsRegistry = new SettingsRegistry([
+  { key: extensionPreferenceKey, schemaVersion: '1', schema: activationSchema },
   { key: 'sources.scheduleOverrides', schemaVersion: '1', schema: sourceScheduleOverridesSchema },
   { key: 'platform.retention', schemaVersion: '1', schema: platformRetentionStateSchema },
   {

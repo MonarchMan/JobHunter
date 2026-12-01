@@ -6,6 +6,16 @@ const config: NextConfig = {
   agentRules: false,
   poweredByHeader: false,
   reactStrictMode: true,
+  // 保留迁移前的本地图片地址，新页面统一使用插件媒体键。
+  rewrites() {
+    return Promise.resolve([
+      { source: '/assets/company-logos/:slug.jpg', destination: '/plugin-media/platform.:slug' },
+      {
+        source: '/assets/company-logos/:slug.:ext(ico|png|svg)',
+        destination: '/plugin-media/company.:slug',
+      },
+    ]);
+  },
 };
 
 export default config;

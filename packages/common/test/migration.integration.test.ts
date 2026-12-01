@@ -974,6 +974,10 @@ describe('SQLite migrations and capabilities', () => {
       )
       .run('018f0000-0000-7000-8000-000000000001', 'fixture', 'Fixture');
     const dataRoot = first.dataRoot;
+    const migrationCount = first.client
+      .prepare('SELECT count(*) FROM __drizzle_migrations')
+      .pluck()
+      .get();
     first.close();
     handles.splice(handles.indexOf(first), 1);
 
@@ -983,33 +987,37 @@ describe('SQLite migrations and capabilities', () => {
       reopened.client.prepare('SELECT name FROM companies WHERE slug = ?').pluck().get('fixture'),
     ).toBe('Fixture');
     expect(reopened.client.prepare('SELECT count(*) FROM __drizzle_migrations').pluck().get()).toBe(
-      67,
+      migrationCount,
     );
   });
 
-  it('expands provider isolation without changing the existing BOSS connection', async () => {
+  it('保留四个平台的连接记录，并允许第五个平台初始化第一代连接', async () => {
     const root = await createTemporaryDataRoot('platform-provider-upgrade-');
     dataRoots.push(root);
-    const folder = await migrationsBefore(root.path, 'before-provider-isolation', 35);
+    const folder = await migrationsBefore(root.path, 'before-platform-connection-keys', 68);
     const legacy = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
-    legacy.client
-      .prepare("INSERT INTO platform_connections VALUES ('boss',7,'available',123)")
-      .run();
+    handles.push(legacy);
+    legacy.client.exec(`
+      INSERT INTO platform_connections (provider_key,generation,status,updated_at) VALUES
+        ('boss',7,'available',123), ('zhilian',4,'access_blocked',241),
+        ('51job',2,'disconnected',310), ('liepin',9,'rate_limited',425)
+    `);
+    const readConnections = 'SELECT * FROM platform_connections ORDER BY provider_key';
+    const before = legacy.client.prepare(readConnections).all();
     legacy.close();
     const upgraded = openSqliteDatabase({ dataRoot: root.path });
     handles.push(upgraded);
+    expect(upgraded.client.prepare(readConnections).all()).toEqual(before);
+    const initialize = upgraded.client.prepare(
+      "INSERT INTO platform_connections (provider_key,generation,status,updated_at) VALUES (?,1,'disconnected',500)",
+    );
+    initialize.run('example');
     expect(
-      upgraded.client.prepare("SELECT * FROM platform_connections WHERE provider_key='boss'").get(),
-    ).toEqual({ provider_key: 'boss', generation: 7, status: 'available', updated_at: 123 });
-    for (const key of ['zhilian', '51job', 'liepin'])
       upgraded.client
-        .prepare("INSERT INTO platform_connections VALUES (?,1,'disconnected',123)")
-        .run(key);
-    expect(() =>
-      upgraded.client
-        .prepare("INSERT INTO platform_connections VALUES ('unknown',1,'disconnected',123)")
-        .run(),
-    ).toThrow();
+        .prepare("SELECT * FROM platform_connections WHERE provider_key='example'")
+        .get(),
+    ).toEqual({ provider_key: 'example', generation: 1, status: 'disconnected', updated_at: 500 });
+    expect(() => initialize.run('bad/key')).toThrow(/CHECK constraint/iu);
     expect(upgraded.client.pragma('foreign_key_check')).toEqual([]);
   });
 

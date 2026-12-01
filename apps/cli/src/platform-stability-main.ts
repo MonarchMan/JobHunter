@@ -6,6 +6,7 @@ import {
 import path from 'node:path';
 import { Command, Option } from 'commander';
 import { createPlatformTaskHandler } from '@jobhunter/recruitment/platform-application/platforms';
+import { SqliteExtensionPreferences } from '@jobhunter/recruitment/persistence/extension-preferences';
 import { HandlerRegistry, TaskService } from '@jobhunter/common/tasks';
 import { observePlatformRound } from '@jobhunter/recruitment/platform-application/platform-observation';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
@@ -69,6 +70,8 @@ async function main(): Promise<void> {
     await withTaskServiceOwnership(hostConfig.bootstrap.dataRoot.value, async () => {
       const database = openSqliteDatabase({ dataRoot: options.dataRoot, runMigrations: false });
       try {
+        if (!new SqliteExtensionPreferences(database.client).platform(options.provider).enabled)
+          throw new Error('平台扩展已禁用。');
         const workspaceRoot = path.resolve(import.meta.dirname, '../../..');
         const config = await loadRuntimeConfig({ argv: process.argv.slice(2), workspaceRoot });
         await ensureConfiguredTaskHost(config, {
@@ -128,6 +131,7 @@ async function main(): Promise<void> {
 await main().catch((error: unknown) => {
   const allowed = [
     'Invalid observation bounds.',
+    '平台扩展已禁用。',
     'Outside observation window.',
     'Previous observation did not complete; observation stopped.',
   ];

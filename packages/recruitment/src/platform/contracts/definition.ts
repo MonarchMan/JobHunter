@@ -1,3 +1,5 @@
+import type { ExtensionPresentation } from '../../contracts/extensions.js';
+
 /** 官网传输模式及选择连接上下文的方式。 */
 export const platformModes = ['http', 'browser'] as const;
 /** 命令行、队列和连接器共用的传输方式。 */
@@ -12,6 +14,8 @@ export interface ConnectionMode {
 
 /** 插件的纯描述；首个模式为默认模式。 */
 interface PlatformDefinition {
+  readonly version: string;
+  readonly extension: ExtensionPresentation;
   label: string;
   taskLabel: string;
   baseUrl: string;

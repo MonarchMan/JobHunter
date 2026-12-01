@@ -13,6 +13,8 @@ import { NavigationLink } from '../components/layout/navigation-pending.js';
 import styles from './boss-browser.module.css';
 import { Icon } from '../components/ui-icon.js';
 import { PlatformSelect } from './platform-select.js';
+import { pluginMediaUrl } from '@jobhunter/recruitment/contracts/extensions';
+import { PluginMediaImage } from '../components/plugin-media.js';
 
 const statusLabels: Record<string, string> = {
   connected: '已连接',
@@ -57,7 +59,8 @@ export function PlatformBrowser({
   const active = state.task?.status === 'pending' || state.task?.status === 'running';
   const usable =
     state.connection?.status === 'connected' || state.connection?.status === 'available';
-  const disabled = busy || active || readError || intent.current !== null;
+  const disabled =
+    !!state.extensionDisabled || busy || active || readError || intent.current !== null;
   const frozen =
     !usable &&
     !!generation &&
@@ -189,9 +192,9 @@ export function PlatformBrowser({
     <section className={styles.workspace} aria-labelledby={`${provider}-title`}>
       <header className={styles.header}>
         <div className={styles.title}>
-          <img
+          <PluginMediaImage
             className={styles.logo}
-            src={`/assets/company-logos/${provider}.jpg`}
+            src={pluginMediaUrl(`platform.${provider}`)}
             alt=""
             width={32}
             height={32}
@@ -202,7 +205,9 @@ export function PlatformBrowser({
             role="status"
             data-state={usable ? 'available' : state.connection?.status}
           >
-            {statusLabels[state.connection?.status ?? 'disconnected']}
+            {state.extensionDisabled
+              ? '扩展已禁用'
+              : statusLabels[state.connection?.status ?? 'disconnected']}
           </span>
         </div>
         <a className={styles.link} href={website} target="_blank" rel="noreferrer noopener">

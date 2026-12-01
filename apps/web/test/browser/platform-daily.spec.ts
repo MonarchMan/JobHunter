@@ -41,7 +41,7 @@ for (const provider of ['boss', 'zhilian', '51job', 'liepin']) {
     await expect(page.getByRole('button', { name: '获取职位' })).toHaveCount(0);
     await page.goto(`/sources?channel=platform&provider=${provider}`);
     await expect(
-      page.locator(`header img[src="/assets/company-logos/${provider}.jpg"]`),
+      page.locator(`header img[src^="/plugin-media/platform.${provider}?hash="]`),
     ).toBeVisible();
     await expect(page.getByLabel('调试描述文件绝对路径')).not.toBeVisible();
     await expect(page.getByLabel('目标标签页 ID')).toHaveCount(0);

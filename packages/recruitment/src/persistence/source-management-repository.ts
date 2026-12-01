@@ -46,7 +46,7 @@ const query = `
   )`;
 
 /** 数据库查询结果对应的行结构。 */
-function overview(row: SourceOverviewRow): SourceOverview {
+function overview(row: SourceOverviewRow, blocked?: ReadonlySet<string>): SourceOverview {
   return {
     id: parseId(row.id, 'JobSource'),
     companyId: parseId(row.company_id, 'Company'),
@@ -57,7 +57,12 @@ function overview(row: SourceOverviewRow): SourceOverview {
     adapterKey: row.adapter_key,
     coverageRole: row.coverage_role,
     enabled: row.enabled === 1,
-    effectiveEnabled: row.enabled === 1 && row.company_enabled === 1 && row.channel_enabled === 1,
+    ...(blocked?.has(row.id) ? { extensionDisabled: true } : {}),
+    effectiveEnabled:
+      !blocked?.has(row.id) &&
+      row.enabled === 1 &&
+      row.company_enabled === 1 &&
+      row.channel_enabled === 1,
     supportStatus: row.support_status,
     healthStatus: row.health_status,
     lastRun:
@@ -116,7 +121,10 @@ function aggregateHealth(
 export class SqliteSourceManagementRepository implements SourceManagementRepository {
   readonly #client: Database.Database;
 
-  public constructor(client: Database.Database) {
+  public constructor(
+    client: Database.Database,
+    private readonly blockedSources?: () => ReadonlySet<string>,
+  ) {
     this.#client = client;
   }
 
@@ -125,14 +133,15 @@ export class SqliteSourceManagementRepository implements SourceManagementReposit
     const rows = this.#client
       .prepare(`${query} ORDER BY company.name, source.id`)
       .all() as SourceOverviewRow[];
-    return rows.map(overview);
+    const blocked = this.blockedSources?.();
+    return rows.map((row) => overview(row, blocked));
   }
 
   /** 执行数据库组件对外暴露的操作。 */
   public get(id: Parameters<SourceManagementRepository['get']>[0]): SourceOverview | null {
     const row = this.#client.prepare(`${query} WHERE source.id = ?`).get(id) as
       SourceOverviewRow | undefined;
-    return row ? overview(row) : null;
+    return row ? overview(row, this.blockedSources?.()) : null;
   }
 
   /** 执行数据库组件对外暴露的操作。 */
@@ -163,7 +172,10 @@ export class SqliteSourceManagementRepository implements SourceManagementReposit
         slug: row.slug,
         channel: row.channel,
         enabled: row.enabled === 1,
-        effectiveEnabled: row.enabled === 1 && row.company_enabled === 1,
+        effectiveEnabled:
+          row.enabled === 1 &&
+          row.company_enabled === 1 &&
+          (members.length === 0 || members.some((source) => !source.extensionDisabled)),
         supportNote: row.support_note,
         supportStatus: aggregateSupport(members),
         healthStatus: aggregateHealth(members),

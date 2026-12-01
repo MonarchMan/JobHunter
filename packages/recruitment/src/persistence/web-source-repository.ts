@@ -73,7 +73,7 @@ function recruitmentChannels(channel: SourceRow['channel']): WebSource['recruitm
 }
 
 /** 执行数据库结果的解析、转换或持久化辅助逻辑。 */
-function source(row: SourceRow): WebSource {
+function source(row: SourceRow, blocked?: ReadonlySet<string>): WebSource {
   const recruitmentType = row.channel === 'social' ? 'social' : 'campus';
   return webSourceSchema.parse({
     id: row.id,
@@ -87,7 +87,12 @@ function source(row: SourceRow): WebSource {
     recruitmentType,
     recruitmentChannels: recruitmentChannels(row.channel),
     enabled: row.enabled === 1,
-    effectiveEnabled: row.enabled === 1 && row.company_enabled === 1 && row.channel_enabled === 1,
+    ...(blocked?.has(row.id) ? { extensionDisabled: true } : {}),
+    effectiveEnabled:
+      !blocked?.has(row.id) &&
+      row.enabled === 1 &&
+      row.company_enabled === 1 &&
+      row.channel_enabled === 1,
     supportStatus: row.support_status,
     healthStatus: row.health_status,
     consecutiveFailures: row.consecutive_failures,
@@ -160,7 +165,10 @@ function channelHealth(sources: readonly WebSource[]): WebSourceChannel['healthS
 export class SqliteWebSourceRepository implements WebSourceRepository {
   readonly #client: Database.Database;
 
-  public constructor(client: Database.Database) {
+  public constructor(
+    client: Database.Database,
+    private readonly blockedSources?: () => ReadonlySet<string>,
+  ) {
     this.#client = client;
   }
 
@@ -183,16 +191,17 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
 
   /** 执行数据库组件对外暴露的操作。 */
   public list(): readonly WebSource[] {
+    const blocked = this.blockedSources?.();
     return (
       this.#client.prepare(`${selection} ORDER BY company.name, source.id`).all() as SourceRow[]
-    ).map(source);
+    ).map((row) => source(row, blocked));
   }
 
   /** 执行数据库组件对外暴露的操作。 */
   public get(id: JobSourceId): WebSource | null {
     const row = this.#client.prepare(`${selection} WHERE source.id = ?`).get(id) as
       SourceRow | undefined;
-    return row ? source(row) : null;
+    return row ? source(row, this.blockedSources?.()) : null;
   }
 
   /** 执行数据库组件对外暴露的操作。 */
@@ -232,7 +241,10 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
         slug: row.slug,
         channel: row.channel,
         enabled: row.enabled === 1,
-        effectiveEnabled: row.enabled === 1 && row.company_enabled === 1,
+        effectiveEnabled:
+          row.enabled === 1 &&
+          row.company_enabled === 1 &&
+          (sources.length === 0 || sources.some((source) => !source.extensionDisabled)),
         supportNote: row.support_note,
         supportStatus: channelSupport(sources),
         healthStatus: channelHealth(sources),

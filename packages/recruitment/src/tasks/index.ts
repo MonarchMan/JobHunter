@@ -1,4 +1,6 @@
 import type { TaskRuntimeContext, TaskCapability } from '@jobhunter/common/task-runtime';
+import { ExtensionService } from '@jobhunter/recruitment/extensions';
+import { SqliteExtensionPreferences } from '@jobhunter/recruitment/persistence/extension-preferences';
 import type { JobIntakePolicy } from '../contracts/job-intake.js';
 import type { PlatformProfileSearchPlanProvider } from '../contracts/profile-search.js';
 import type { ResourceReferenceReader } from '@jobhunter/common/resource-references';
@@ -185,7 +187,10 @@ export function createRecruitmentTasks(
       });
   };
   const removeMailboxReconciler = scheduleService.registerReconciler(reconcileMailboxes);
-  const uow = new SqliteUnitOfWork(database.client);
+  const preferences = new SqliteExtensionPreferences(database.client);
+  const extensions = new ExtensionService(preferences, input.sourceComposition.packages);
+  const blockedSources = (): ReadonlySet<string> => extensions.blockedSources();
+  const uow = new SqliteUnitOfWork(database.client, blockedSources);
   const localRateLimit = new TokenBucketSourceRateLimitGate(sourcePolicies);
   const sourceRateLimit: SourceRateLimitGate = {
     async beforeRequest(request) {
@@ -237,6 +242,7 @@ export function createRecruitmentTasks(
       input.searchProvider,
       input.platformBatchesPerRun,
       batchPacing === 'service' ? requestIntervalMs : 0,
+      () => preferences.platform(key),
     );
     registry.register(createPlatformTaskHandler(key, service, logResponse));
     return service;
@@ -266,7 +272,7 @@ export function createRecruitmentTasks(
     ),
   );
   const sourceHealth = new SourceHealthCheckService({
-    sources: new SqliteSyncRepository(database.client),
+    sources: new SqliteSyncRepository(database.client, blockedSources),
     checker: new OnlineSourceHealthService({
       registry: adapters,
       createContext: (source, parsedConfig, signal) => ({
@@ -354,7 +360,7 @@ export function createRecruitmentTasks(
       }
       settings.applySourceSyncChannelSelection();
       new SourceScheduleReconciliationService({
-        sources: new SqliteSourceManagementRepository(database.client),
+        sources: new SqliteSourceManagementRepository(database.client, blockedSources),
         schedules: scheduleService,
         jobIntakePolicy: input.jobIntakePolicy,
         activeChannel: () => settings.get().sourceSync.channel,

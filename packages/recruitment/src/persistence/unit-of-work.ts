@@ -9,10 +9,10 @@ export class SqliteUnitOfWork implements UnitOfWork {
   readonly #transaction: <TResult>(work: () => TResult) => TResult;
   readonly #repositories: RepositorySet;
 
-  public constructor(client: Database.Database) {
+  public constructor(client: Database.Database, blockedSources?: () => ReadonlySet<string>) {
     this.#repositories = {
       jobs: new SqliteJobRepository(client),
-      sync: new SqliteSyncRepository(client),
+      sync: new SqliteSyncRepository(client, blockedSources),
       tasks: new SqliteTaskRepository(client),
     };
     // 1、读取前预留写入权，避免调度连接提交后，旧 WAL 读快照升级写入时报 SQLITE_BUSY_SNAPSHOT。

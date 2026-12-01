@@ -40,6 +40,7 @@ export const webSourceSchema = z
       .max(3),
     enabled: z.boolean(),
     effectiveEnabled: z.boolean(),
+    extensionDisabled: z.boolean().optional(),
     supportStatus: z.enum(['experimental', 'supported', 'blocked']),
     healthStatus: z.enum(['unknown', 'healthy', 'degraded', 'unhealthy']),
     consecutiveFailures: z.number().int().nonnegative(),

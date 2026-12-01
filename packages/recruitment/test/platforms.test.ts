@@ -212,6 +212,7 @@ function batchFixture(
   now: () => number = Date.now,
   batchesPerRun = 1,
   batchIntervalMs = 0,
+  activation?: () => { enabled: boolean; epoch: number },
 ): BatchFixture {
   let generation = 0;
   let browserRecovered = false;
@@ -264,6 +265,7 @@ function batchFixture(
     undefined,
     batchesPerRun,
     batchIntervalMs,
+    activation,
   );
   const controller = new AbortController();
   const connect = (): Promise<PlatformResult> =>
@@ -308,6 +310,22 @@ assertExamples([true, false])('单轮逐批入库并在配置上限或末页结�
   });
   expect(f.session.readNext).toHaveBeenCalledTimes(2);
   expect(f.events).toEqual(['detail:1', 'save:1', 'detail:2', 'save:2']);
+});
+
+it('扩展停用等待当前批次落库，随后释放会话并拒绝排队的采集', async () => {
+  let enabled = true;
+  const fixture = batchFixture(Date.now, 3, 0, () => ({ enabled, epoch: enabled ? 0 : 1 }));
+  fixture.session.readDetail.mockImplementationOnce((id) => {
+    enabled = false;
+    return Promise.resolve(fixture.detail(id));
+  });
+  await expect(fixture.acquire()).resolves.toMatchObject({
+    savedCount: 3,
+    progress: { batchNumber: 1 },
+  });
+  expect(fixture.session.readNext).toHaveBeenCalledTimes(1);
+  expect(fixture.session.disconnect).toHaveBeenCalledTimes(1);
+  await expect(fixture.acquire()).rejects.toMatchObject({ reason: 'extension_disabled' });
 });
 
 it('批间等待可取消，保留已入库职位且不再翻页', async () => {

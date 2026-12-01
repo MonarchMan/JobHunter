@@ -96,7 +96,8 @@ export class WebSourceService {
   public mutate(input: WebSourceMutation): WebSourceMutationResult {
     const mutation = webSourceMutationSchema.parse(input);
     const sourceId = parseId(mutation.sourceId, 'JobSource');
-    if (!this.#repository.get(sourceId)) throw new TypeError('Source not found.');
+    const source = this.#repository.get(sourceId);
+    if (!source) throw new TypeError('Source not found.');
     switch (mutation.kind) {
       case 'sync': {
         const result = this.#sources.enqueueSync({
@@ -107,6 +108,7 @@ export class WebSourceService {
         return { kind: 'task', task: this.#task(result) };
       }
       case 'health': {
+        if (source.extensionDisabled) throw new TypeError('所属扩展已禁用。');
         const result = this.#tasks.enqueue({
           taskType: 'source.health-check',
           payload: { sourceId },

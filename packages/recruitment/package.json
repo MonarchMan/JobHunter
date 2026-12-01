@@ -59,6 +59,16 @@
       "types": "./dist/contracts/web.d.ts",
       "import": "./dist/contracts/web.js"
     },
+    "./contracts/extensions": {
+      "development": "./src/contracts/extensions.ts",
+      "types": "./dist/contracts/extensions.d.ts",
+      "import": "./dist/contracts/extensions.js"
+    },
+    "./extensions": {
+      "development": "./src/extensions/catalog.ts",
+      "types": "./dist/extensions/catalog.d.ts",
+      "import": "./dist/extensions/catalog.js"
+    },
     "./settings": {
       "development": "./src/settings/system-settings-service.ts",
       "types": "./dist/settings/system-settings-service.d.ts",

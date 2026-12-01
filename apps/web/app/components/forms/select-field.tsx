@@ -4,6 +4,7 @@ import * as SelectPrimitive from '@radix-ui/react-select';
 import type { CSSProperties, ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../ui-icon.js';
+import { PluginMediaImage } from '../plugin-media.js';
 import styles from './select-field.module.css';
 
 const valuePrefix = 'jobhunter-select:';
@@ -187,7 +188,7 @@ export function SelectField({
                   <SelectPrimitive.ItemText>
                     {'iconSrc' in option && typeof option.iconSrc === 'string' ? (
                       <span className={styles.optionLabel}>
-                        <img src={option.iconSrc} alt="" width={22} height={22} />
+                        <PluginMediaImage src={option.iconSrc} alt="" width={22} height={22} />
                         {option.label}
                       </span>
                     ) : (

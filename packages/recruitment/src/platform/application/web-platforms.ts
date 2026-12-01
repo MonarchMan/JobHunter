@@ -13,6 +13,7 @@ import type { PlatformProfileSearchPlanProvider } from '../../contracts/profile-
 
 /** 页面状态仅含非敏感连接信息、资料词集及受验证的批次结果。 */
 export interface WebPlatformSnapshot {
+  extensionDisabled?: boolean;
   connection: { generation: number; status: string } | null;
   batch: PlatformResult | null;
   targets?: PlatformResult['targets'];
@@ -49,6 +50,7 @@ export class WebPlatformService {
     private readonly tasks: TaskService,
     private readonly providerKey: PlatformProviderKey = 'boss',
     private readonly profiles?: PlatformProfileSearchPlanProvider,
+    private readonly enabled: () => boolean = () => true,
   ) {
     this.mutationSchema = webPlatformMutationSchema.extend({
       command: platformCommandSchema(providerKey),
@@ -104,6 +106,7 @@ export class WebPlatformService {
       }
     }
     return {
+      ...(!this.enabled() ? { extensionDisabled: true } : {}),
       connection,
       ...(profileSearch ? { profileSearch } : {}),
       ...(current.success &&
@@ -131,10 +134,23 @@ export class WebPlatformService {
     };
   }
 
+  /** 停用时只释放当时代次，旧命令无法关闭后来重新建立的连接。 */
+  public release(epoch: number): void {
+    const connection = this.repository.snapshot();
+    if (!connection || connection.status === 'disconnected') return;
+    this.tasks.enqueue({
+      taskType: `platform.${this.providerKey}`,
+      payload: { action: 'disconnect', generation: connection.generation },
+      idempotencyKey: `extension:release:${this.providerKey}:${String(epoch)}`,
+    });
+  }
+
   /** Web 只入队，调试连接和上游调用均留在 Worker。 */
   public mutate(input: unknown): { kind: EnqueueTaskResult['kind']; taskId: string } {
     // 1、边界严格校验，重试同一令牌时由队列返回原任务。
     const mutation = this.mutationSchema.parse(input);
+    if (mutation.command.action !== 'disconnect' && !this.enabled())
+      throw new TypeError('该平台扩展已禁用。');
     const result = this.tasks.enqueue({
       taskType: `platform.${this.providerKey}`,
       payload: mutation.command,

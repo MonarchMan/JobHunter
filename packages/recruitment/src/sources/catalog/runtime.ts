@@ -19,6 +19,7 @@ export interface IndustrySourceRuntime {
 }
 /** 宿主一次组合的执行上下文，Worker 不再自行选择默认行业。 */
 export interface SourceComposition extends IndustryDirectory {
+  readonly packages: readonly IndustrySourcePackage[];
   readonly registry: AdapterRegistry;
   readonly rateLimits: ReadonlyMap<
     string,
@@ -29,7 +30,8 @@ export interface SourceComposition extends IndustryDirectory {
 export function composeSourceRuntime(
   packages: readonly IndustrySourceRuntime[],
 ): SourceComposition {
-  const directory = composeIndustryDirectory(packages.map((value) => value.manifest));
+  const manifests = packages.map((value) => value.manifest);
+  const directory = composeIndustryDirectory(manifests);
   const registry = new AdapterRegistry();
   const owners = new Map<string, ((registry: AdapterRegistry) => void) | undefined>();
   // 1、校验每个公司自己的注册集合，防止由另一个插件偶然补齐缺失实现。
@@ -74,5 +76,5 @@ export function composeSourceRuntime(
       source.defaultRateLimit,
     ]),
   );
-  return { ...directory, registry, rateLimits };
+  return { ...directory, packages: manifests, registry, rateLimits };
 }
