@@ -1,8 +1,9 @@
 import { scanTaskProjection } from './scan-task-sql.js';
-import { currentJobContentSql } from './current-job-sql.js';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import type {
+  DashboardJobDisplay,
+  DashboardJobSnapshot,
   RecruitmentDashboardReader,
   RecruitmentDashboardSnapshot,
 } from '../contracts/dashboard.js';
@@ -12,29 +13,7 @@ export class SqliteRecruitmentDashboardReader implements RecruitmentDashboardRea
   public constructor(private readonly client: Database.Database) {}
 
   public snapshot(): RecruitmentDashboardSnapshot {
-    // 1、通过职位修订索引获取最新身份；未形成修订的职位仍计入职位总数。
-    const rows = z
-      .array(
-        z.object({
-          id: z.string(),
-          companyName: z.string(),
-          title: z.string(),
-          locations: z.string(),
-          status: z.string(),
-          latestRevisionId: z.string().nullable(),
-          publishedAt: z.number().nullable(),
-          updatedAt: z.number(),
-          firstSeenAt: z.number(),
-        }),
-      )
-      .parse(
-        this.client
-          .prepare(
-            `SELECT j.id, c.name AS companyName, j.title, j.locations_json AS locations, j.status, (SELECT r.id FROM ${currentJobContentSql} r WHERE r.job_id=j.id ORDER BY r.revision_no DESC LIMIT 1) AS latestRevisionId, j.published_at AS publishedAt, j.updated_at AS updatedAt, j.first_seen_at AS firstSeenAt FROM jobs j JOIN companies c ON c.id=j.company_id`,
-          )
-          .all(),
-      );
-    // 2、分别读取来源计数与最近完成同步，所有查询均保持只读。
+    // 1、在数据库内汇总状态，避免为计数读取职位正文和地点。
     const count = (sql: string): number => Number(this.client.prepare(sql).pluck().get());
     const latest = z
       .object({ sourceName: z.string(), status: z.string(), finishedAt: z.number() })
@@ -47,7 +26,7 @@ export class SqliteRecruitmentDashboardReader implements RecruitmentDashboardRea
           .get(),
       );
     return {
-      activeJobs: rows.filter((row) => row.status === 'active').length,
+      activeJobs: count("SELECT count(*) FROM jobs WHERE status='active'"),
       sources: {
         healthy: count(
           "SELECT count(*) FROM job_sources WHERE enabled=1 AND health_status='healthy'",
@@ -57,10 +36,59 @@ export class SqliteRecruitmentDashboardReader implements RecruitmentDashboardRea
       latestSync: latest
         ? { ...latest, finishedAt: new Date(latest.finishedAt).toISOString() }
         : null,
-      jobs: rows.map((row) => ({
-        ...row,
-        locations: z.array(z.string()).parse(JSON.parse(row.locations) as unknown),
-      })),
     };
+  }
+  /** 有评分的修订全部参与计数；未评分职位分数相同，只需读取最新的有限候选。 */
+  public candidates(
+    revisions: readonly string[],
+    cutoff: number,
+    limit: number,
+  ): DashboardJobSnapshot[] {
+    // 1、排除过期修订，并按原始行顺序交付，以维持同分同时间时的稳定顺序。
+    const rows = this.client
+      .prepare(
+        `WITH scored(id) AS (SELECT value FROM json_each(@ids)),
+      fallback AS (SELECT rowid FROM jobs WHERE status='active' AND content_id IS NOT NULL
+        AND (first_seen_at >= @cutoff OR updated_at >= @cutoff) AND content_id NOT IN scored
+        ORDER BY first_seen_at DESC, updated_at DESC, rowid LIMIT @limit)
+      SELECT id, content_id AS latestRevisionId, status, first_seen_at AS firstSeenAt, updated_at AS updatedAt
+      FROM jobs WHERE content_id IN scored OR rowid IN fallback ORDER BY rowid`,
+      )
+      .all({ ids: JSON.stringify(revisions), cutoff, limit });
+    return z
+      .array(
+        z.object({
+          id: z.string(),
+          latestRevisionId: z.string(),
+          status: z.string(),
+          firstSeenAt: z.number(),
+          updatedAt: z.number(),
+        }),
+      )
+      .parse(rows);
+  }
+
+  /** 对入选卡片批量补齐展示字段，避免逐职位读取公司或解析地点。 */
+  public displayJobs(ids: readonly string[]): DashboardJobDisplay[] {
+    // 1、按职位主键读取入选记录，并在仓储边界校验地点数组。
+    const rows = this.client
+      .prepare(
+        `SELECT j.id,c.name AS companyName,j.title,j.locations_json AS locations,j.published_at AS publishedAt
+      FROM jobs j JOIN companies c ON c.id=j.company_id WHERE j.id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(ids));
+    return z
+      .array(
+        z.object({
+          id: z.string(),
+          companyName: z.string(),
+          title: z.string(),
+          locations: z
+            .string()
+            .transform((value) => z.array(z.string()).parse(JSON.parse(value) as unknown)),
+          publishedAt: z.number().nullable(),
+        }),
+      )
+      .parse(rows);
   }
 }

@@ -1,5 +1,26 @@
 import { expect, test } from '@playwright/test';
 
+for (const delayed of ['dashboard-calendar', 'dashboard-overview']) {
+  test(`工作台在 ${delayed} 等待时显示外框及另一数据区`, async ({ page }) => {
+    // 1、从职位页点击导航，分别延迟日历和概览，验证真实路由切换顺序。
+    await page.goto('/jobs');
+    await page.setExtraHTTPHeaders({ 'x-jobhunter-test-delay-section': delayed });
+    await page
+      .getByRole('navigation', { name: '主导航' })
+      .getByRole('link', { name: '工作台' })
+      .click();
+    await expect(page.locator('#dashboard-title')).toBeVisible();
+    const calendar = page.getByRole('region', { name: '日程' });
+    const overview = page.getByRole('heading', { name: '工作台概览' });
+    const delayingCalendar = delayed === 'dashboard-calendar';
+    await expect(delayingCalendar ? overview : calendar).toBeVisible();
+    await expect(
+      page.getByRole('status', { name: delayingCalendar ? '正在加载日程' : '正在加载工作台概览' }),
+    ).toBeVisible();
+    await expect(delayingCalendar ? calendar : overview).toBeVisible();
+  });
+}
+
 test('job list and detail show the target before delayed data', async ({ page }) => {
   await page.goto('/');
   const origin = await page.evaluate(() => performance.timeOrigin);

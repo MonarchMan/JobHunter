@@ -109,6 +109,33 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       );
       handle.client.exec("UPDATE jobs SET status='closed' WHERE id='job-1'");
       expect(createDashboardReadModel(handle.client).snapshot().highlightJobs).toEqual([]);
+
+      // 3、较早的已评分职位仍优先于较新的未评分职位；只截断后者不能影响总数。
+      handle.client.exec("UPDATE jobs SET status='active' WHERE id='job-1'");
+      const insertCandidate = handle.client.prepare(`
+        INSERT INTO jobs (id,company_id,source_id,external_job_id,title,description,locations_json,
+          detail_url,apply_url,status,missing_count,content_hash,content_id,
+          first_seen_at,last_seen_at,created_at,updated_at)
+        SELECT @id,company_id,source_id,@id,title,description,locations_json,
+          detail_url,apply_url,status,0,content_hash,@revision,@time,@time,@time,@time
+        FROM jobs WHERE id='job-1'`);
+      for (let index = 2; index <= 8; index++) {
+        insertCandidate.run({
+          id: `job-${String(index)}`,
+          revision: `unscored-${String(index)}`,
+          time: now + index,
+        });
+      }
+      const mixed = createDashboardReadModel(handle.client).snapshot();
+      expect(mixed.activeJobs).toBe(8);
+      expect(mixed.currentMatches).toBe(1);
+      expect(mixed.highlightJobs.map((job) => job.id)).toEqual([
+        'job-1',
+        'job-8',
+        'job-7',
+        'job-6',
+        'job-5',
+      ]);
     } finally {
       handle.close();
       await root.cleanup();

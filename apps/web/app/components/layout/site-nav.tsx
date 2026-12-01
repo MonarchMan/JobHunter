@@ -36,7 +36,11 @@ function isCurrentPath(pathname: string, href: string): boolean {
 
 /** 仅对已有加载边界的动态入口预取轻量外壳。 */
 function shellPrefetch(href: string): false | null {
-  return href === '/jobs' || href === '/my' || href === '/tasks' || href === '/settings'
+  return href === '/' ||
+    href === '/jobs' ||
+    href === '/my' ||
+    href === '/tasks' ||
+    href === '/settings'
     ? null
     : false;
 }

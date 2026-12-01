@@ -17,11 +17,12 @@ export class DashboardSnapshotReader implements DashboardReadModel {
   public snapshot(): WebDashboard {
     // 1、分别取得所有者快照，再将招聘事实交给匹配投影进行关联。
     const recruitment = this.recruitment.snapshot();
-    const matching = this.matching.snapshot(recruitment.jobs);
+    const matching = this.matching.snapshot(this.recruitment);
     const tasks = this.tasks.summary();
     // 2、按首次配置、来源、失败任务、新匹配的既定优先级生成行动提示。
     let nextAction: WebDashboardNextAction | null = null;
-    if (!this.profiles.hasProfiles())
+    const hasProfile = this.profiles.hasProfiles();
+    if (!hasProfile)
       nextAction = { type: 'create_profile', message: '建立简历画像是第一步', href: '/profile' };
     else if (!recruitment.sources.total)
       nextAction = { type: 'enable_sources', message: '启用至少一个招聘来源', href: '/sources' };
@@ -43,7 +44,7 @@ export class DashboardSnapshotReader implements DashboardReadModel {
     else if (matching.currentMatches > 0)
       nextAction = { type: 'all_good', message: '工作台运行正常，继续关注新职位' };
     return {
-      hasProfile: this.profiles.hasProfiles(),
+      hasProfile,
       activeJobs: recruitment.activeJobs,
       currentMatches: matching.currentMatches,
       sources: recruitment.sources,
