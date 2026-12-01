@@ -76,7 +76,7 @@ function requireValue<T>(value: T | undefined): T {
 }
 
 describe('smart-auto industry (AUTO-001..005)', () => {
-  it('composes six independent companies and 18 opt-in channels without Xiaomi or Huawei', () => {
+  it('composes six independent companies and 18 supported channels without Xiaomi or Huawei', () => {
     const runtime = composeSourceRuntime([smartAutoRuntime]);
     expect(runtime.catalog).toHaveLength(18);
     expect(runtime.registry.keys()).toHaveLength(19);
@@ -91,8 +91,8 @@ describe('smart-auto industry (AUTO-001..005)', () => {
     expect(
       runtime.catalog.every(
         (e) =>
-          !e.channel.enabledByDefault &&
-          e.sources.every((s) => !s.enabledByDefault && s.supportStatus === 'experimental'),
+          e.channel.enabledByDefault &&
+          e.sources.every((s) => s.enabledByDefault && s.supportStatus === 'supported'),
       ),
     ).toBe(true);
     const all = createFirstPartySourceComposition();
