@@ -1,10 +1,10 @@
 # 招聘平台来源与按需浏览架构
 
-2026-09-30 的日常获取目标改为[资料意向岗位逐词搜索](../adr/0053-profile-driven-platform-search.md)：应用层从默认第一份资料新增的 `intendedRoles` 冻结具体意向词，原 `targetRoles` 职位类别与官网同步职责不变，不作为平台缺词时的替代。一个逻辑平台连接维护多个词级搜索游标；每次显式获取每词至多一批，按平台职位身份合并后补齐详情。四平台旧推荐／已打开页面批次仍是历史能力，不可作为新搜索能力的验收证据。搜索连接器未逐家真实通过前，日常入口须明确报告能力未就绪，不能默默退回推荐。
+2026-09-30 的日常获取目标改为[028 招聘平台规格](../../specs/028-recruitment-platforms/spec.md)：应用层从默认第一份资料新增的 `intendedRoles` 冻结具体意向词，原 `targetRoles` 职位类别与官网同步职责不变，不作为平台缺词时的替代。一个逻辑平台连接维护多个词级搜索游标；日常获取按配置推进各词游标，显式单批调试每词至多一页，按平台职位身份合并后补齐详情。四平台旧推荐／已打开页面批次仍是历史能力，不可作为新搜索能力的验收证据。搜索连接器未逐家真实通过前，日常入口须明确报告能力未就绪，不能默默退回推荐。
 
-当前有效决策分见 [职位生命周期与任务](../adr/0045-platform-job-lifecycle-and-tasks.md)、[浏览器会话与窗口](../adr/0046-platform-browser-session-and-windows.md)、[智联／前程无忧 HTTP 初始化](../adr/0047-platform-http-protocol-initialization.md)、[BOSS 默认 browser](../adr/0048-boss-browser-default-and-page-lifecycle.md) 和 [BOSS 显式 HTTP 恢复](../adr/0049-boss-http-recovery-and-retries.md)。下文保留部分历史实验记录；遇到旧默认值、旧重试语义时，以这五份整合 ADR 和当前 028 规格为准。
+职位生命周期见 [ADR-0045](../adr/0045-platform-job-lifecycle-and-tasks.md)，共享浏览器传输见 [ADR-0054](../adr/0054-worker-shared-cdp-transport.md)。各平台协议与当前验收范围见 [028 设计](../../specs/028-recruitment-platforms/design.md) 和 [028 规格](../../specs/028-recruitment-platforms/spec.md)。
 
-前程无忧 Worker 自建页的后续批次分页责任由 [ADR-0050](../adr/0050-job51-owned-page-pagination.md) 补充：仅在用户显式获取下一批时执行一次官网普通分页，官网产生签名模板，职位事实仍由独立 HTTP 获取；借用页不自动操作。
+前程无忧 Worker 自建页的后续批次分页责任由 [028 招聘平台设计](../../specs/028-recruitment-platforms/design.md) 补充：仅在用户显式获取下一批时执行一次官网普通分页，官网产生签名模板，职位事实仍由独立 HTTP 获取；借用页不自动操作。
 
 2026-09-28 隔离在线验收：显式 HTTP 在同一批两次详情 37 后均通过自有后台页的一次正常官网动作更新会话，最终 10 条有效职位全由 Node HTTP 取得正文并入隔离库；未验证跨批或长期稳定，不将此结果归入默认 browser 模式。
 
@@ -26,15 +26,15 @@
 
 猎聘复用既有一次 CDP 初始化和独立 HTTP 机制：当前支持学生首页推荐模板，首次 LOGIN、续批 UP；CLI／Web／Worker 和统一职位页已装配。外部 Chrome 原生 CDP 的真实限量验收通过：首批 39 条中 24 条有效职位全部补齐详情并入隔离库，15 条缺少公司 ID 排除计数；同会话续批返回有效末批，26 次独立 HTTP 最小间隔 5000ms。首批经过真实 CLI、生产 Worker 和 Web 应用查询，续批直接调用同一生产会话；不等同于线上 Web UI、多轮非空分页或长期稳定验收。内置浏览器现已暴露完整 CDP，但猎聘页面检测命中后主动跳转 about:blank，其兼容问题仍未解决；外部 Chrome 是用户明确允许的替代路径，不禁用官网检测。详见 028 的 PLT-T022，平台保持 experimental。
 
-BOSS 当前按 [ADR-0048](../adr/0048-boss-browser-default-and-page-lifecycle.md) 默认使用 browser：官网正常操作维护会话并产生 JSON，Worker 观察专用页实际响应，复用协议校验及批次入库，不导出 Cookie 或重复发独立 HTTP。下一批仅由明确获取动作的一次正常滚动加载，详情只操作当前批次职位链接；节奏由配置决定。显式 HTTP 保留诊断用途，失败不自动切换。
+BOSS 当前按 [028 招聘平台设计](../../specs/028-recruitment-platforms/design.md) 默认使用 browser：官网正常操作维护会话并产生 JSON，Worker 观察专用页实际响应，复用协议校验及批次入库，不导出 Cookie 或重复发独立 HTTP。下一批仅由明确获取动作的一次正常滚动加载，详情只操作当前批次职位链接；节奏由配置决定。显式 HTTP 保留诊断用途，失败不自动切换。
 
 按 [ADR-0045](../adr/0045-platform-job-lifecycle-and-tasks.md)，一次显式批次获取自动串行补齐所有候选的必需详情，完整职位逐条入库；异常停止后续请求，已提交数据保留。统一“职位”页按来源类型及 provider 查询，默认官网；平台默认全部招聘类别。来源页仅保留连接、批次动作和结果摘要，不再承担另一套职位列表。无需迁移，网络与短事务边界、平台缺失不下架、原清理策略均不变。
 
-前程无忧使用 [ADR-0047](../adr/0047-platform-http-protocol-initialization.md) 的官网辅助模式：所选页面持续只读监听，用户实际翻页提供原始签名模板，显式读取时独立 HTTP；不修改签名或自动翻页。完整列表正文可直接供详情入库，持久化仍走通用应用和仓储。该例外不改变其他平台初始化后 detach 的机制。
+前程无忧使用 [028 招聘平台设计](../../specs/028-recruitment-platforms/design.md) 的官网辅助模式：所选页面持续只读监听，用户实际翻页提供原始签名模板，显式读取时独立 HTTP；不修改签名或自动翻页。完整列表正文可直接供详情入库，持久化仍走通用应用和仓储。该例外不改变其他平台初始化后 detach 的机制。
 
-智联连接采用 [ADR-0047](../adr/0047-platform-http-protocol-initialization.md)：校园或显式调试页沿用已观察模板；日常自建主站页只从首页自然请求取得认证，搜索条件由应用提供。后续列表和详情均独立 HTTP，节奏由配置决定；查询变更须显式重新连接。
+智联连接采用 [028 招聘平台设计](../../specs/028-recruitment-platforms/design.md)：校园或显式调试页沿用已观察模板；日常自建主站页只从首页自然请求取得认证，搜索条件由应用提供。后续列表和详情均独立 HTTP，节奏由配置决定；查询变更须显式重新连接。
 
-多平台隔离与可见详情交互采用 [ADR-0045](../adr/0045-platform-job-lifecycle-and-tasks.md) 和 [ADR-0046](../adr/0046-platform-browser-session-and-windows.md)：provider 绑定连接、任务和身份命名空间；Web 通过应用端口记录真实本地交互，自动清理仍由 Worker 执行。未实现连接器不暴露可用能力。
+多平台隔离与可见详情交互采用 [ADR-0045](../adr/0045-platform-job-lifecycle-and-tasks.md) 和 [ADR-0054](../adr/0054-worker-shared-cdp-transport.md)：provider 绑定连接、任务和身份命名空间；Web 通过应用端口记录真实本地交互，自动清理仍由 Worker 执行。未实现连接器不暴露可用能力。
 
 官网：计划触发 → 完整或部分同步 → 统一职位写入 → 仅完整覆盖时允许缺失判断。
 
@@ -68,13 +68,13 @@ BOSS 当前按 [ADR-0048](../adr/0048-boss-browser-default-and-page-lifecycle.md
 
 ## 4. 最小会话借用
 
-按 [ADR-0054](../adr/0054-worker-shared-cdp-transport.md)，浏览器级连接由 Worker 创建的管理器统一拥有，四个平台及多个搜索词复用同一 Chrome 端点的 CDP WebSocket。页面与业务会话仍独立，基础设施按命令 ID／sessionId 分发；单平台释放不关闭共享传输，已授权空闲连接保留至 Worker 退出。底层断线广播失效但不自动重连，不改变应用端口、认证内存边界或职位传输选择。下文及 ADR-0046 的 Socket 释放规则以本决策为准。
+按 [ADR-0054](../adr/0054-worker-shared-cdp-transport.md)，浏览器级连接由 Worker 创建的管理器统一拥有，四个平台及多个搜索词复用同一 Chrome 端点的 CDP WebSocket。页面与业务会话仍独立，基础设施按命令 ID／sessionId 分发；单平台释放不关闭共享传输，已授权空闲连接保留至 Worker 退出。底层断线广播失效但不自动重连，不改变应用端口、认证内存边界或职位传输选择。
 
 连接必须由用户明确发起；日常自动定位本机默认 Chrome 配置并创建 Worker 专用页，显式借用目标页仅用于调试。CDP 仅连接已核验的本机回环端点，按允许域名选择页面和 Cookie；不读取其他网站、完整 LocalStorage 或浏览器磁盘 Cookie 数据库。必要数据由逐平台协议实验确定，不将实验 Cookie 集合宣称为最小集合。
 
 会话凭据保存在 Worker 内存，由 sessionRef 与 sessionGeneration 引用；不写任务 payload/result、SQLite、事件、日志、异常、备份或模型输入。持久配置仅含非敏感连接选项和脱敏状态。请求中的个性化期望标识与职位访问参数也留在有界内存工作集中，原始 URL 的敏感查询参数不得作为来源链接保存。
 
-认证会话、查询上下文与单职位访问参数三者分离。按 [ADR-0046](../adr/0046-platform-browser-session-and-windows.md)，浏览器提供必要认证与初始化上下文后 detach 页面，保留本次授权的空闲 CDP WebSocket，直到显式断开、替换或 Worker 退出。HTTP 使用列表实际返回的访问参数读取详情，不默认复用旧页面参数；HTTP 失败冻结请求，不自动重连。浏览器退出或连接异常使当前会话失效、清除 HTTP 凭据，但不等于平台账号已登出；不保证浏览器登出后 Cookie 立即撤销。显式断开使 generation 失效、取消在途请求、清除工作集和凭据；迟到结果提交前必须再次核对 generation。已经正式保存的职位不随断开删除。
+认证会话、查询上下文与单职位访问参数三者分离。按 [ADR-0054](../adr/0054-worker-shared-cdp-transport.md)，浏览器提供必要认证与初始化上下文后 detach 页面，保留本次授权的空闲 CDP WebSocket，直到显式断开、替换或 Worker 退出。HTTP 使用列表实际返回的访问参数读取详情，不默认复用旧页面参数；HTTP 失败冻结请求，不自动重连。浏览器退出或连接异常使当前会话失效、清除 HTTP 凭据，但不等于平台账号已登出；不保证浏览器登出后 Cookie 立即撤销。显式断开使 generation 失效、取消在途请求、清除工作集和凭据；迟到结果提交前必须再次核对 generation。已经正式保存的职位不随断开删除。
 
 连接状态为 disconnected、available、login_required、verification_required、cooldown、unavailable。浏览器控制是否可用是独立诊断。状态来源于实际响应，不能把 Cookie 存在当成认证成功，也不能把网络失败或未知业务码归为未登录。
 
@@ -82,7 +82,7 @@ BOSS 当前按 [ADR-0048](../adr/0048-boss-browser-default-and-page-lifecycle.md
 
 ## 5. 浏览与详情短任务
 
-按 [ADR-0049](../adr/0049-boss-http-recovery-and-retries.md)，BOSS 显式 HTTP 详情 37 的剩余批次可在原 Worker、任务与代次内保留十分钟；稳定失败 ID 写入脱敏进度，私有访问参数只留连接器内存。认证绑定不变且安全上下文更新后才允许同任务续跑，同批最多五次有效恢复。自有页的受限普通点击只用于官网会话更新，Node HTTP 仍负责职位事实；取消、断线、换代、重启、非 37 错误或次数耗尽即停止。
+按 [028 招聘平台设计](../../specs/028-recruitment-platforms/design.md)，BOSS 显式 HTTP 详情 37 的剩余批次可在原 Worker、任务与代次内保留十分钟；稳定失败 ID 写入脱敏进度，私有访问参数只留连接器内存。认证绑定不变且安全上下文更新后才允许同任务续跑，同批最多五次有效恢复。自有页的受限普通点击只用于官网会话更新，Node HTTP 仍负责职位事实；取消、断线、换代、重启、非 37 错误或次数耗尽即停止。
 
 能力按 search、recommend、next、detail 独立验证和记录 supported 状态；supported 是协议能力，不是当前账号状态。BOSS 首版从 recommend 开始，智联后续验证；不得由搜索成功推断推荐可用。
 
@@ -113,3 +113,7 @@ HTTP 请求有超时、响应大小上限和严格域名允许列表，不自动
 离线验证覆盖迁移、幂等、正文门槛、代次隔离、取消、异常分类和清理竞态。在线只做两至三批列表和少量详情；动态推荐不具备稳定末页时不套用官网首尾页门禁。需要详情能使用本次 HTTP 列表参数闭环，并核验身份与正文；业务码 37 未分类前不能将 BOSS detail 晋级 supported。
 
 任务运行边界采用 [ADR-0065](../adr/0065-single-host-dynamic-thread-pool.md)：会话固定所属工作线程并阻止空闲缩容，随宿主退出失效。Web/CLI 按数据目录互斥，跨 CLI 命令不能继承上一次已退出宿主的内存会话。
+
+### 招聘平台内置插件
+
+入口依据招聘模块的纯描述选择平台。任务执行侧按平台装配会话工厂和独立仓储，复用 CDP 租约管理器与采集用例。各站点适配器拥有目标校验、页面操作和等待策略。参见 [ADR-0072](../adr/0072-builtin-platform-plugins.md)。

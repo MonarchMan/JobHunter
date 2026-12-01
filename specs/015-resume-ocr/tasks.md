@@ -1,6 +1,6 @@
 # 015 简历图片 OCR 任务
 
-> 状态：In Progress
+> 状态：Implemented
 
 - [x] **OCR-T001** 扩展 JPEG/PNG 内容探测、图片解析状态与本地中英文 OCR 引擎，并用参考简历验证稳定文字锚点。（OCR-001、OCR-003、OCR-004、OCR-006、OCR-Q03、OCR-Q04）
 - [x] **OCR-T002** 增加 Artifact 只读端口与 ResumeDocument OCR 状态更新，扩展画像 Handler 在 Worker 中完成 OCR 后复用现有 Agent。（OCR-002、OCR-004、OCR-Q01、OCR-Q02、OCR-Q03）

@@ -117,7 +117,7 @@ match.compute:{profileVersionId}:{jobRevisionId}:{jobEnrichmentIdOrNone}:{rulese
 
 任务诊断使用 tasks 上的批次与重试根派生字段，由数据库迁移回填、插入触发器维护；
 执行输入与重试关联不因重试改变，private_state 中的恢复检查点按提交门控更新。普通任务及来源运行详情通过诊断仓储批量投影，
-不暴露 payload。详见 [ADR-0019](../adr/0019-task-diagnostic-projection.md)。
+不暴露 payload。详见 [003 任务诊断设计](../../specs/003-task-worker/design.md)。
 
 中央调度服务驱动 SQLite 维护子进程；数据库维护标记与连接级写保护协调入口和所有工作线程的短暂写入窗口。
 详见 [ADR-0020](../adr/0020-sqlite-automatic-maintenance.md)，应用端口仍由数据库基础设施实现。

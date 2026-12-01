@@ -11,7 +11,7 @@
 
 1. 提供 `IndustrySourcePackage`：稳定包 key、显示名称及公司成员数组。同一公司在一个包内声明一次，可被其他包按原公司 ID 引用。用 `composeIndustryDirectory(packages).companyIdsByIndustry.get(key)` 查询成员，不以 `company.industry` 判断归属。
 2. 提供 `IndustrySourceRuntime`：引用纯 manifest，并按相同顺序组合公司 runtime。
-3. 在 `industry-packages.ts` 的 `firstPartyIndustryPackages` 加入 manifest；在 `default-runtime.ts` 的 `availableRuntimes` 加入运行时供应。启用选择只有前一个清单；后者不会自动启用未选择行业。Web、CLI 和生产 Worker 共用这份选择。
+3. 在 `industry-packages.ts` 的 `firstPartyIndustryPackages` 加入 manifest；在 `default-runtime.ts` 的 `availableRuntimes` 加入运行时供应。装配范围由 manifest 清单决定，扩展启停偏好单独控制运行准入。Web、CLI 和生产 Worker 共用这份选择。
 4. 执行公司目录、行业组合、真实 Worker 同步及来源页面查询回归。测试也可直接调用 `composeSourceRuntime` 并通过 `sourceComposition` 注入 Worker，Web/CLI 通过 `sourcePackages` 注入同一组 manifest。
 
 ## 数据与执行边界
@@ -21,7 +21,7 @@
 - `createRecruitmentTasks` 必须接收 `sourceComposition`，空集合保持空，不自动注册默认行业。Worker 初始化使用该目录进行幂等种子写入和限流装配。
 - 公司、渠道、来源身份冲突，以及运行时缺失、额外注册和配置不合法都会阻止组合。来源状态、用户启停和历史职位不因目录迁移被重置。
 - 本阶段只支持编译期接入，需要重新构建并重启。已有数据库中包含未声明的官网来源时拒绝启动并指出来源，不能通过删清单卸载；不自动删除、禁用或重置历史数据。
-- 招聘平台继续使用独立连接器与生命周期，平台插件化属于后续工作。
+- 招聘平台使用独立的静态插件与会话生命周期，见 [ADR-0072](../../docs/adr/0072-builtin-platform-plugins.md)。行业包与平台在 [扩展管理](../038-extensions/design.md) 共用启停入口和媒体查找规则。
 
 ## 验收入口
 
