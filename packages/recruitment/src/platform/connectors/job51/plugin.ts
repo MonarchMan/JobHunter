@@ -23,13 +23,12 @@ export class Job51CdpSessionProvider extends CdpSessionProvider {
       readonly connections?: CdpConnectionManager;
     } = {},
   ) {
-    super(true, options.requestIntervalMs, options.connections);
+    super('51job', true, options.requestIntervalMs, options.connections);
   }
   /** 固定前程无忧允许的搜索入口、页面范围及观察周期。 */
   protected override plan(input: PlatformConnectInput): PlatformPagePlan {
-    // 1、在借用页面前拒绝不支持的输入组合。
+    // 1、从插件描述取官网搜索页入口。
     const { entryUrl } = platformDefinitions['51job'];
-    if (input.acquisitionMode !== undefined) throw new PlatformError('session_unavailable');
     // 2、同一会话只观察本次选定的官网页面。
     return {
       entryUrl: input.search

@@ -106,7 +106,7 @@ it('猎聘 HTTP 批次自动入库，官网和其他平台查询保持隔离', a
   const web = new WebPlatformService(repository, tasks, 'liepin');
   const submitted = tasks.enqueue({
     taskType: 'platform.liepin',
-    payload: { action: 'connect', portFile, targetId: 'fixture' },
+    payload: { action: 'connect', portFile, targetId: 'fixture', acquisitionMode: 'http' },
     idempotencyKey: randomUUID(),
   });
   /** 通过发布与租约执行，测试不直接写职位表。 */

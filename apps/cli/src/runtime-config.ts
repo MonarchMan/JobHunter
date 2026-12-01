@@ -1,4 +1,5 @@
 import { loadRuntimeAppConfig, type AppConfig } from '@jobhunter/common/config/index';
+import { platformProviderKeys } from '@jobhunter/recruitment/contracts/platform';
 
 /** 读取命令行选项的下一个参数。 */
 function optionValue(argv: readonly string[], name: string): string | undefined {
@@ -17,6 +18,7 @@ export async function loadRuntimeConfig(input: {
 }): Promise<AppConfig> {
   const dataRoot = optionValue(input.argv, '--data-root');
   return loadRuntimeAppConfig({
+    platformProviderKeys,
     workspaceRoot: input.workspaceRoot ?? input.cwd ?? process.cwd(),
     cli: {
       ...(dataRoot ? { dataRoot } : {}),

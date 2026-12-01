@@ -145,6 +145,22 @@ describe('workspace dotenv configuration', () => {
     ).toEqual({ value: { boss: 0, liepin: 1000 }, source: 'environment' });
   });
 
+  it('按装配的平台键读取间隔覆盖值，忽略未注册的环境变量', () => {
+    const config = resolveAppConfig({
+      bootstrap: resolveBootstrapConfig({ environment: {} }),
+      platformProviderKeys: ['example', '51job'],
+      environment: {
+        PLATFORM_REQUEST_INTERVAL_MS_EXAMPLE: '0',
+        PLATFORM_REQUEST_INTERVAL_MS_51JOB: '250',
+        PLATFORM_REQUEST_INTERVAL_MS_UNKNOWN: 'invalid',
+      },
+    });
+    expect(config.platforms.requestIntervalMsByProvider).toEqual({
+      value: { example: 0, '51job': 250 },
+      source: 'environment',
+    });
+  });
+
   it('读取单轮批数并拒绝超出支持范围的配置', () => {
     const bootstrap = resolveBootstrapConfig({ environment: {} });
     expect(resolveAppConfig({ bootstrap, environment: {} }).platforms.batchesPerRun.value).toBe(10);

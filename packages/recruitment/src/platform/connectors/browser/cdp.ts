@@ -1,6 +1,8 @@
 import path from 'node:path';
 import {
   PlatformError,
+  platformConnectionIssue,
+  type PlatformProviderKey,
   type PlatformSession,
   type PlatformSessionProvider,
 } from '@jobhunter/recruitment/platform-contracts';
@@ -49,6 +51,7 @@ export interface PlatformPageContext {
 /** 共享宿主只分配浏览器连接和页面租约，站点协议由子类提供。 */
 export abstract class CdpSessionProvider implements PlatformSessionProvider {
   public constructor(
+    private readonly providerKey: PlatformProviderKey,
     protected readonly backgroundWindow = true,
     protected readonly requestIntervalMs = 0,
     private readonly connections?: CdpConnectionManager,
@@ -63,8 +66,8 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
     callerSignal: AbortSignal,
   ): Promise<PlatformSession> {
     // 1、先校验调用者和目标范围，再接触浏览器。
-    if (input.search && input.targetId)
-      throw new PlatformError('session_unavailable', null, 'query_changed');
+    const issue = platformConnectionIssue(this.providerKey, input);
+    if (issue) throw new PlatformError('session_unavailable', null, issue.reason);
     const { entryUrl: ownedEntryUrl, keepObservation, acceptsTarget } = this.plan(input);
     const portFile = input.portFile ?? chromePortFile();
     if (

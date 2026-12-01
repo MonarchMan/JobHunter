@@ -79,19 +79,28 @@ it('isolates four providers with identical external IDs, task keys and generatio
       services.push(service);
       registry.register(createPlatformTaskHandler(key, service));
       const web = new WebPlatformService(repository, tasks, key);
+      // 同时指定关键词与标签必须在任务写入前失败，同一令牌仍能提交合法命令。
+      expect(() =>
+        web.mutate({
+          command: { action: 'connect', targetId: key, search: { keyword: '工程师' } },
+          idempotencyToken: token,
+        }),
+      ).toThrow('个人资料、关键词和指定标签只能选择一种');
+      expect(web.snapshot().task).toBeNull();
       const mutation = {
-        command: { action: 'connect', portFile: '/fixture', targetId: key },
+        command: {
+          action: 'connect' as const,
+          portFile: '/fixture',
+          targetId: key,
+          ...(key === 'liepin' ? { acquisitionMode: 'http' as const } : {}),
+        },
         idempotencyToken: token,
       };
       const taskId = web.mutate(mutation).taskId;
       expect(web.mutate(mutation)).toMatchObject({ taskId, kind: 'idempotent' });
       expect(web.snapshot().task?.id).toBe(taskId);
       const signal = new AbortController().signal;
-      const connection = await service.execute(
-        { action: 'connect', portFile: '/fixture', targetId: key },
-        taskId,
-        signal,
-      );
+      const connection = await service.execute(mutation.command, taskId, signal);
       expect(connection.generation).toBe(1);
       db.client
         .prepare("UPDATE tasks SET status='running',lease_expires_at=10000 WHERE id=?")

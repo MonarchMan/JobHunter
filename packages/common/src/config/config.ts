@@ -7,8 +7,6 @@ import { resolveLegacyDomesticPricing } from './legacy-domestic-pricing.js';
 export { normalizeModelPricingId } from './pricing-catalog.js';
 import { resolve } from 'node:path';
 import { z } from 'zod';
-/** 运行配置中允许覆盖请求间隔的来源标识。 */
-type PlatformProviderKey = 'boss' | 'zhilian' | '51job' | 'liepin';
 
 /** 应用层使用的类型约束。 */
 export type ConfigSource = 'cli' | 'environment' | 'default';
@@ -65,7 +63,7 @@ export interface AppConfig {
     readonly batchesPerRun: SourcedValue<number>;
     readonly requestIntervalMs: SourcedValue<number>;
     readonly requestIntervalMsByProvider: SourcedValue<
-      Readonly<Partial<Record<PlatformProviderKey, number | undefined>>>
+      Readonly<Record<string, number | undefined>>
     >;
   };
   readonly worker: {
@@ -269,6 +267,7 @@ export function resolveBootstrapConfig(input: {
 
 /** 合并 CLI、环境和默认值，生成最终应用配置。 */
 export function resolveAppConfig(input: {
+  readonly platformProviderKeys?: readonly string[];
   // 1、应用命令行和环境配置；2、解析并校验并发和模型参数；3、返回来源标记。
   readonly bootstrap: BootstrapConfig;
   readonly cli?: ConfigOverrides;
@@ -357,29 +356,27 @@ export function resolveAppConfig(input: {
     environmentInteger(environment.PLATFORM_REQUEST_INTERVAL_MS, 'platform request interval'),
     0,
   );
+  const intervalPrefix = 'PLATFORM_REQUEST_INTERVAL_MS_';
+  // 应用只读取已注册平台；独立配置调用方未注入目录时沿用按环境变量读取覆盖值的行为。
+  const providerKeys =
+    input.platformProviderKeys ??
+    Object.keys(environment)
+      .filter((name) => name.startsWith(intervalPrefix) && name.length > intervalPrefix.length)
+      .map((name) => name.slice(intervalPrefix.length).toLowerCase());
   const requestIntervalMsByProviderRecord = Object.fromEntries(
-    (
-      [
-        ['boss', 'BOSS'],
-        ['zhilian', 'ZHILIAN'],
-        ['51job', '51JOB'],
-        ['liepin', 'LIEPIN'],
-      ] as const satisfies readonly (readonly [PlatformProviderKey, string])[]
-    )
-      .map(([provider, suffix]) => {
+    providerKeys
+      .map((provider) => {
         const interval = environmentInteger(
-          environment[`PLATFORM_REQUEST_INTERVAL_MS_${suffix}`],
+          environment[intervalPrefix + provider.toUpperCase()],
           `${provider} platform request interval`,
         );
         return interval === undefined
           ? null
-          : [provider, z.number().int().min(0).max(60_000).parse(interval)];
+          : ([provider, z.number().int().min(0).max(60_000).parse(interval)] as const);
       })
       .filter((entry) => entry !== null),
-  ) as Partial<Record<PlatformProviderKey, number>>;
-  const requestIntervalMsByProvider: SourcedValue<
-    Readonly<Partial<Record<PlatformProviderKey, number | undefined>>>
-  > = {
+  );
+  const requestIntervalMsByProvider: AppConfig['platforms']['requestIntervalMsByProvider'] = {
     value: requestIntervalMsByProviderRecord,
     source: Object.keys(requestIntervalMsByProviderRecord).length > 0 ? 'environment' : 'default',
   };

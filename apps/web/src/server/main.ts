@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { loadRuntimeAppConfig } from '@jobhunter/common/config/index';
+import { platformProviderKeys } from '@jobhunter/recruitment/contracts/platform';
 import {
   startConfiguredTaskHost,
   acquireTaskServiceLock,
@@ -16,7 +17,7 @@ const config = resolveWebServerConfig({
   ...(process.argv.includes('--production') ? { NODE_ENV: 'production' } : {}),
 });
 const workspaceRoot = path.resolve(import.meta.dirname, '../../../..');
-const runtimeConfig = await loadRuntimeAppConfig({ workspaceRoot });
+const runtimeConfig = await loadRuntimeAppConfig({ workspaceRoot, platformProviderKeys });
 // 1.a、Web 外层持锁直到 Next 进程树和任务线程全部退出，桥关闭不能提前释放写入所有权。
 const releaseHost = acquireTaskServiceLock(runtimeConfig.bootstrap.dataRoot.value, 'web');
 if (!releaseHost) {

@@ -30,14 +30,12 @@ export class LiepinCdpSessionProvider extends CdpSessionProvider {
       readonly connections?: CdpConnectionManager;
     } = {},
   ) {
-    super(true, options.requestIntervalMs, options.connections);
+    super('liepin', true, options.requestIntervalMs, options.connections);
   }
   /** 固定猎聘允许的搜索入口、页面范围及观察周期。 */
   protected override plan(input: PlatformConnectInput): PlatformPagePlan {
-    // 1、在借用页面前拒绝不支持的输入组合。
+    // 1、按搜索条件选择官网入口，以插件默认模式决定是否保留观察器。
     const { entryUrl, modes } = platformDefinitions.liepin;
-    if ((input.acquisitionMode ?? modes[0]) === 'browser' && !input.search)
-      throw new PlatformError('session_unavailable', null, 'query_required');
     // 2、同一会话只观察本次选定的官网页面。
     return {
       entryUrl: input.search

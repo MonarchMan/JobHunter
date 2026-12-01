@@ -28,14 +28,12 @@ export class BossCdpSessionProvider extends CdpSessionProvider {
       readonly connections?: CdpConnectionManager;
     } = {},
   ) {
-    super(options.backgroundWindow ?? true, options.requestIntervalMs, options.connections);
+    super('boss', options.backgroundWindow ?? true, options.requestIntervalMs, options.connections);
   }
   /** 固定BOSS 直聘允许的搜索入口、页面范围及观察周期。 */
   protected override plan(input: PlatformConnectInput): PlatformPagePlan {
-    // 1、在借用页面前拒绝不支持的输入组合。
+    // 1、从插件描述取官网入口，显式关键词只加入搜索页地址。
     const { entryUrl } = platformDefinitions.boss;
-    if (input.search && input.acquisitionMode === 'http')
-      throw new PlatformError('session_unavailable', null, 'search_unsupported');
     // 2、同一会话只观察本次选定的官网页面。
     return {
       entryUrl: input.search

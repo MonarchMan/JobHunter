@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { PlatformProviderKey } from '@jobhunter/recruitment/platform-contracts';
+import { platformCommandSchema } from '../contracts/commands.js';
 import { bossCommandSchema, bossResultSchema, type BossResult } from './platforms.js';
 import type { TaskService } from '@jobhunter/common/tasks';
 import type { TaskStatus, EnqueueTaskResult } from '@jobhunter/common/tasks';
@@ -41,12 +42,18 @@ export const webBossMutationSchema = z
 
 /** 平台页面的任务发布与安全结果投影。 */
 export class WebPlatformService {
+  private readonly mutationSchema;
+
   public constructor(
     private readonly repository: PlatformConnectionReader,
     private readonly tasks: TaskService,
     private readonly providerKey: PlatformProviderKey = 'boss',
     private readonly profiles?: PlatformProfileSearchPlanProvider,
-  ) {}
+  ) {
+    this.mutationSchema = webBossMutationSchema.extend({
+      command: platformCommandSchema(providerKey),
+    });
+  }
 
   /** 从有限历史恢复最近一批；刷新页面不会执行网络采集。 */
   public snapshot(): WebBossSnapshot {
@@ -127,7 +134,7 @@ export class WebPlatformService {
   /** Web 只入队，调试连接和上游调用均留在 Worker。 */
   public mutate(input: unknown): { kind: EnqueueTaskResult['kind']; taskId: string } {
     // 1、边界严格校验，重试同一令牌时由队列返回原任务。
-    const mutation = webBossMutationSchema.parse(input);
+    const mutation = this.mutationSchema.parse(input);
     const result = this.tasks.enqueue({
       taskType: `platform.${this.providerKey}`,
       payload: mutation.command,

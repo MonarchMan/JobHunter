@@ -7,7 +7,7 @@ test('Liepin API isolates tasks and rejects credentials', async ({ request, base
   const command = {
     action: 'connect',
     portFile: '/fixture/DevToolsActivePort',
-    targetId: 'fixture',
+    search: { keyword: '研发' },
   };
   const data = { command, idempotencyToken: crypto.randomUUID() };
   expect((await request.post('/api/platforms/liepin', { data })).status()).toBe(403);
@@ -16,6 +16,11 @@ test('Liepin API isolates tasks and rejects credentials', async ({ request, base
     .parse(await (await request.get('/api/csrf')).json());
   if (!baseURL) throw new Error('Missing base URL');
   const headers = { Origin: baseURL, 'x-jobhunter-csrf': csrf.data.token };
+  const invalidTarget = await request.post('/api/platforms/liepin', {
+    headers,
+    data: { ...data, command: { action: 'connect', targetId: 'fixture' } },
+  });
+  expect(invalidTarget.status()).toBe(400);
   expect(
     (
       await request.post('/api/platforms/liepin', {

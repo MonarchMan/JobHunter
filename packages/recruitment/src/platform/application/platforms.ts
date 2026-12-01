@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { platformCommandSchema, type BossCommand } from '../contracts/commands.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   PlatformCompanyIdentityUnavailable,
@@ -26,60 +27,7 @@ import {
   type PlatformProgress,
 } from '@jobhunter/recruitment/platform-application/platform-progress';
 
-/** 四平台只接受显式普通查询；不从实验记录或用户原标签页推断意图。 */
-const platformSearchSchema = z
-  .object({
-    keyword: z.string().trim().min(1).max(200),
-    city: z
-      .string()
-      .regex(/^\d{0,12}$/)
-      .default(''),
-  })
-  .strict();
-/** 任务只保存非敏感连接选择和稳定职位身份，不接受 URL、Cookie 或私有游标。 */
-export const bossCommandSchema = z.discriminatedUnion('action', [
-  z
-    .object({
-      action: z.literal('connect'),
-      portFile: z.string().min(1).optional(),
-      targetId: z.string().min(1).optional(),
-      acquisitionMode: z.enum(['http', 'browser']).optional(),
-      search: platformSearchSchema.optional(),
-      profileSearch: z.literal(true).optional(),
-    })
-    .strict(),
-  z
-    .object({
-      action: z.literal('acquire'),
-      generation: z.number().int().positive().nullable(),
-      reconnect: z.literal(true).optional(),
-      search: platformSearchSchema.optional(),
-      profileSearch: z.literal(true).optional(),
-      targetId: z
-        .string()
-        .regex(/^[\w-]{1,128}$/)
-        .optional(),
-    })
-    .strict(),
-  z.object({ action: z.literal('next'), generation: z.number().int().positive() }).strict(),
-  z
-    .object({
-      action: z.literal('resume'),
-      generation: z.number().int().positive(),
-      sourceTaskId: z.uuid(),
-      browserRecovered: z.literal(true),
-    })
-    .strict(),
-  z
-    .object({
-      action: z.literal('detail'),
-      generation: z.number().int().positive(),
-      externalJobId: z.string().min(1).max(512),
-    })
-    .strict(),
-  z.object({ action: z.literal('disconnect'), generation: z.number().int().positive() }).strict(),
-]);
-export type BossCommand = z.infer<typeof bossCommandSchema>;
+export { bossCommandSchema, type BossCommand } from '../contracts/commands.js';
 
 /** 对外结果经过白名单校验，禁止将连接上下文混入任务结果。 */
 export const bossResultSchema = z
@@ -676,17 +624,18 @@ export function createPlatformTaskHandler(
   service: Pick<PlatformBrowsingService, 'execute'>,
   logResponse?: PlatformResponseLog,
 ): TaskHandler<BossCommand, BossResult> {
+  const payloadSchema = platformCommandSchema(providerKey);
   return {
     executionAffinity: `platform:${providerKey}`,
     releasesExecutionAffinity: (output) =>
       output.status === 'disconnected' || output.status === 'selection_required',
     taskType: `platform.${providerKey}`,
-    payloadSchema: bossCommandSchema,
+    payloadSchema,
     outputSchema: bossResultSchema,
     defaultMaxAttempts: 1,
     manualRetryPayload: (payload) => {
       // 1、失败任务的手动重试显式重连；普通 Worker 领取不得重建连接。
-      const command = bossCommandSchema.parse(payload);
+      const command = payloadSchema.parse(payload);
       return command.action === 'acquire' ? { ...command, reconnect: true } : command;
     },
     leaseDurationMs: 60_000,

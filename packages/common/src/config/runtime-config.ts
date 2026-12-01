@@ -10,6 +10,8 @@ import {
 
 /** 运行时配置加载参数；工作区根目录同时约束 `.env` 和默认数据目录的位置。 */
 export interface RuntimeAppConfigInput {
+  /** 应用传入注册键以限定环境变量范围，独立调用可省略以按前缀读取。 */
+  readonly platformProviderKeys?: readonly string[];
   readonly workspaceRoot: string;
   readonly cli?: ConfigOverrides;
   readonly environment?: Readonly<Record<string, string | undefined>>;
@@ -44,6 +46,7 @@ export async function loadRuntimeAppConfig(input: RuntimeAppConfigInput): Promis
   });
   // 3、复用唯一优先级规则完成校验，密钥仍由 SecretString 封装后返回。
   return resolveAppConfig({
+    ...(input.platformProviderKeys ? { platformProviderKeys: input.platformProviderKeys } : {}),
     bootstrap,
     environment,
     ...(input.cli ? { cli: input.cli } : {}),

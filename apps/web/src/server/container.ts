@@ -510,7 +510,7 @@ export function createLocalWebContainer(
 /** 按需构造实例；启动预初始化与请求入口使用同一工厂和保护流程。 */
 async function loadSharedContainer(): Promise<WebApplicationContainer> {
   const workspaceRoot = process.env.JOBHUNTER_WORKSPACE_ROOT ?? process.cwd();
-  const config = await loadRuntimeAppConfig({ workspaceRoot });
+  const config = await loadRuntimeAppConfig({ workspaceRoot, platformProviderKeys });
   // 1、隔离夹具显式声明模拟插件；正式数据目录仍只使用默认行业清单。
   const sourcePackages = browserFixtureIdentity(process.env)
     ? [
@@ -549,7 +549,7 @@ export async function getWebMutationContainer(): Promise<WebApplicationContainer
     if (!process.env.TASK_HOST_TOKEN)
       throw new Error('请通过 Web 启动器运行，页面进程不能创建任务宿主。');
     const workspaceRoot = process.env.JOBHUNTER_WORKSPACE_ROOT ?? process.cwd();
-    const config = await loadRuntimeAppConfig({ workspaceRoot });
+    const config = await loadRuntimeAppConfig({ workspaceRoot, platformProviderKeys });
     await ensureConfiguredTaskHost(config, {
       entry: pathToFileURL(path.join(workspaceRoot, 'apps/web/src/server/task-thread-main.ts')),
     });

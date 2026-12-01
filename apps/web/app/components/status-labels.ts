@@ -1,3 +1,8 @@
+import {
+  platformDefinitions,
+  platformProviderKeys,
+} from '@jobhunter/recruitment/contracts/platform';
+
 export const jobStatusLabels = {
   active: '在招',
   stale: '待确认',
@@ -21,10 +26,9 @@ export const agentRunStatusLabels = {
 } as const;
 
 export const taskTypeLabels: Readonly<Record<string, string>> = {
-  'platform.boss': 'BOSS 平台浏览',
-  'platform.51job': '前程无忧',
-  'platform.zhilian': '智联平台浏览',
-  'platform.liepin': '猎聘平台浏览',
+  ...Object.fromEntries(
+    platformProviderKeys.map((key) => [`platform.${key}`, platformDefinitions[key].taskLabel]),
+  ),
   'platform.retention': '平台数据保留清理',
   'source.sync': '来源同步',
   'source.health-check': '来源健康检查',

@@ -115,7 +115,7 @@ assertExamples(pacingCases)('生产统一间隔 %s 与平台覆盖分别传递',
         taskType: `platform.${provider}`,
         payload: {
           action: 'connect',
-          ...(provider === 'zhilian' ? { search: { keyword: '研发', city: '' } } : {}),
+          search: { keyword: '研发', city: '' },
         },
         idempotencyKey: `${provider}:${String(interval)}`,
       });

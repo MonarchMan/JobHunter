@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
 import {
+  platformCommandSchema,
   platformDefinitions,
+  platformModes,
   platformProviderKeys,
+  type PlatformMode,
   type PlatformProviderKey,
 } from '@jobhunter/recruitment/contracts/platform';
 import path from 'node:path';
 import { Command, Option } from 'commander';
-import {
-  bossCommandSchema,
-  createPlatformTaskHandler,
-} from '@jobhunter/recruitment/platform-application/platforms';
+import { createPlatformTaskHandler } from '@jobhunter/recruitment/platform-application/platforms';
 import { HandlerRegistry, TaskService } from '@jobhunter/common/tasks';
 import {
   platformRetentionCommandSchema,
@@ -45,7 +45,7 @@ async function run(): Promise<void> {
     const parsed =
       taskType === 'platform.retention'
         ? platformRetentionCommandSchema.parse(payload)
-        : bossCommandSchema.parse(payload);
+        : platformCommandSchema(provider()).parse(payload);
     const config = await loadRuntimeConfig({
       argv: process.argv.slice(2),
       workspaceRoot: path.resolve(import.meta.dirname, '../../..'),
@@ -101,12 +101,11 @@ async function run(): Promise<void> {
     .option('--port-file <path>')
     .option('--target-id <id>')
     .option('--keyword <text>', '调试单个搜索关键词，覆盖本次资料词集')
-    .option('--city <code>', '智联城市编号，省略表示不限城市')
+    .option('--city <code>', '支持城市条件的平台可指定城市编号')
     .addOption(
-      new Option(
-        '--acquisition-mode <mode>',
-        'BOSS／猎聘：默认 browser 使用官网页面；http 仅供显式调试',
-      ).choices(['http', 'browser']),
+      new Option('--acquisition-mode <mode>', '对支持模式切换的平台显式选择连接模式').choices([
+        ...platformModes,
+      ]),
     )
     .action(
       async (options: {
@@ -114,21 +113,15 @@ async function run(): Promise<void> {
         targetId?: string;
         keyword?: string;
         city?: string;
-        acquisitionMode?: 'http' | 'browser';
+        acquisitionMode?: PlatformMode;
       }) => {
-        // 1、BOSS 和猎聘由连接器默认选择浏览器模式，独立 HTTP 须显式选择。
-        if (options.acquisitionMode && platformDefinitions[provider()].modes.length === 1)
-          throw new Error('acquisition-mode is only available for BOSS and Liepin');
-        // 2、日常从资料取得词集；显式调试词不能与借用旧标签页混用。
+        // 命令行单独接受城市选项，转换时不能静默丢弃缺少关键词的城市。
         const { keyword, city, ...connection } = options;
-        if ((keyword !== undefined || city !== undefined) && options.targetId)
-          throw new Error('Search options require automatic connection');
-        if (provider() === 'liepin' && options.targetId && options.acquisitionMode !== 'http')
-          throw new Error('Liepin --target-id requires --acquisition-mode http');
-        if (city !== undefined && (provider() !== 'zhilian' || keyword === undefined))
-          throw new Error('--city requires Zhilian --keyword');
-        if (provider() === 'boss' && options.acquisitionMode === 'http' && keyword !== undefined)
-          throw new Error('BOSS keyword search requires browser mode');
+        if (
+          city !== undefined &&
+          (keyword === undefined || !platformDefinitions[provider()].supportsCity)
+        )
+          throw new Error('--city requires --keyword and a platform with city support');
         await submit({
           action: 'connect',
           ...connection,
@@ -196,7 +189,6 @@ async function run(): Promise<void> {
     .requiredOption('--browser-recovered', '明确确认官网已经恢复正常')
     .action(
       async (options: { generation: string; sourceTaskId: string; browserRecovered: boolean }) => {
-        if (provider() !== 'boss') throw new Error('resume is only available for BOSS');
         await submit({
           action: 'resume',
           generation: Number(options.generation),

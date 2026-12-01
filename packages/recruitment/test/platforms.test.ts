@@ -2,6 +2,10 @@ import { assertExamples } from '../../../scripts/test/examples.js';
 import { expect, it, vi, type Mock } from 'vitest';
 import { parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
 import {
+  platformCommandSchema,
+  platformProviderKeys,
+} from '@jobhunter/recruitment/contracts/platform';
+import {
   PlatformCompanyIdentityUnavailable,
   PlatformError,
   PlatformJobPaused,
@@ -17,6 +21,46 @@ import {
   type BossResult,
   type PlatformRepository,
 } from '@jobhunter/recruitment/platform-application/platforms';
+
+const search = { keyword: '工程师', city: '' };
+assertExamples([
+  ['boss', { search }, true],
+  ['boss', { search, acquisitionMode: 'http' }, false],
+  ['boss', { profileSearch: true, acquisitionMode: 'http' }, false],
+  ['liepin', { targetId: 'page' }, false],
+  ['liepin', { targetId: 'page', acquisitionMode: 'http' }, true],
+  ['liepin', { profileSearch: true }, true],
+  ['zhilian', { search: { ...search, city: '530' } }, true],
+  ['zhilian', { search, acquisitionMode: 'http' }, false],
+  ['51job', { search: { ...search, city: '530' } }, false],
+  ['51job', { search, targetId: 'page' }, false],
+  ['51job', { profileSearch: true, targetId: 'page' }, false],
+  ['boss', { search, profileSearch: true }, false],
+] as const)('%s 的插件连接参数 %j 在任务发布与领取时遵守同一规则', (key, options, accepted) => {
+  const command = { action: 'connect', ...options };
+  expect(platformCommandSchema(key).safeParse(command).success).toBe(accepted);
+  const handler = createPlatformTaskHandler(key, { execute: vi.fn() });
+  if (accepted) expect(handler.payloadSchema.parse(command)).toMatchObject(command);
+  else expect(() => handler.payloadSchema.parse(command)).toThrow();
+});
+
+it('各平台均可复用已有代次，手动恢复只对支持它的插件开放', () => {
+  const resume = {
+    action: 'resume',
+    generation: 1,
+    sourceTaskId: new SystemIdGenerator().generate(),
+    browserRecovered: true,
+  };
+  for (const key of platformProviderKeys) {
+    const schema = platformCommandSchema(key);
+    expect(schema.safeParse({ action: 'acquire', generation: 1 }).success).toBe(true);
+    expect(schema.safeParse(resume).success).toBe(key === 'boss');
+    expect(
+      schema.safeParse({ action: 'acquire', generation: null, profileSearch: true, search })
+        .success,
+    ).toBe(false);
+  }
+});
 
 it('平台任务包装入库异常时保留日志所需的原始 cause', async () => {
   const failure = new Error('fixture storage error');

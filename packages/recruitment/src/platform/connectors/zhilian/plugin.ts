@@ -23,7 +23,7 @@ export class ZhilianCdpSessionProvider extends CdpSessionProvider {
       readonly connections?: CdpConnectionManager;
     } = {},
   ) {
-    super(true, options.requestIntervalMs, options.connections);
+    super('zhilian', true, options.requestIntervalMs, options.connections);
   }
   /** 固定智联招聘允许的搜索入口、页面范围及观察周期。 */
   protected override plan(input: PlatformConnectInput): PlatformPagePlan {
@@ -31,7 +31,6 @@ export class ZhilianCdpSessionProvider extends CdpSessionProvider {
     const { entryUrl } = platformDefinitions.zhilian;
     if (!input.targetId && !zhilianHomeSearchSchema.safeParse(input.search).success)
       throw new PlatformError('session_unavailable', null, 'query_required');
-    if (input.acquisitionMode !== undefined) throw new PlatformError('session_unavailable');
     // 2、同一会话只观察本次选定的官网页面。
     return {
       entryUrl: entryUrl,

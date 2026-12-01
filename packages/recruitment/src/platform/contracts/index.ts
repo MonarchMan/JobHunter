@@ -1,47 +1,5 @@
-/** 纯平台目录；来源身份永久稳定，传输模式首项为默认模式。 */
-export const platformDefinitions = {
-  boss: {
-    label: 'BOSS 直聘',
-    baseUrl: 'https://www.zhipin.com/web/geek/jobs',
-    entryUrl: 'https://www.zhipin.com/web/geek/jobs',
-    sourceId: '018f0000-0000-7000-8300-000000000001',
-    modes: ['browser', 'http'],
-  },
-  zhilian: {
-    label: '智联招聘',
-    baseUrl: 'https://www.zhaopin.com',
-    entryUrl: 'https://www.zhaopin.com/jobs',
-    sourceId: '018f0000-0000-7000-8300-000000000002',
-    modes: ['http'],
-  },
-  '51job': {
-    label: '前程无忧',
-    baseUrl: 'https://www.51job.com',
-    entryUrl: 'https://we.51job.com/pc/search',
-    sourceId: '018f0000-0000-7000-8300-000000000003',
-    modes: ['http'],
-  },
-  liepin: {
-    label: '猎聘',
-    baseUrl: 'https://www.liepin.com',
-    entryUrl: 'https://c.liepin.com/',
-    sourceId: '018f0000-0000-7000-8300-000000000004',
-    modes: ['browser', 'http'],
-  },
-} as const;
-
-/** 从受信任的静态目录推导对外平台身份。 */
-export type PlatformProviderKey = keyof typeof platformDefinitions;
-
-/** 目录按产品展示顺序声明，供入口枚举及边界校验。 */
-export const platformProviderKeys = Object.freeze(
-  Object.keys(platformDefinitions) as PlatformProviderKey[],
-);
-
-/** 对来自路由或筛选参数的值，只接受目录自身的键。 */
-export function isPlatformProviderKey(value: unknown): value is PlatformProviderKey {
-  return typeof value === 'string' && Object.hasOwn(platformDefinitions, value);
-}
+export * from './catalog.js';
+import type { PlatformMode } from './definition.js';
 
 /** 平台失败分类不把未知业务码等同于登录失效。 */
 export type PlatformErrorCategory =
@@ -162,7 +120,7 @@ export interface PlatformSessionProvider {
       readonly portFile?: string | undefined;
       readonly targetId?: string | undefined;
       /** BOSS 与猎聘默认使用浏览器，独立 HTTP 仅显式选择。 */
-      readonly acquisitionMode?: 'http' | 'browser' | undefined;
+      readonly acquisitionMode?: PlatformMode | undefined;
       /** 单个词的非敏感搜索条件；认证字段只能来自浏览器内存。 */
       readonly search?: { readonly keyword: string; readonly city: string } | undefined;
     },

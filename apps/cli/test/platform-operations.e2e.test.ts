@@ -26,6 +26,29 @@ async function execute(
   return promisify(execFile)(file, [...args], { env: environment, timeout: 120_000 });
 }
 
+it('猎聘 CLI 在创建任务前拒绝浏览器模式借用标签', async () => {
+  const root = await createTemporaryDataRoot('platform-connect-cli-');
+  const db = openSqliteDatabase({ dataRoot: root.path });
+  try {
+    await expect(
+      execute(process.execPath, [
+        path.resolve(import.meta.dirname, '../dist/platform-main.js'),
+        '--data-root',
+        root.path,
+        '--provider',
+        'liepin',
+        'connect',
+        '--target-id',
+        'page',
+      ]),
+    ).rejects.toThrow('Platform command failed');
+    expect(db.client.prepare('SELECT count(*) FROM tasks').pluck().get()).toBe(0);
+  } finally {
+    db.close();
+    await root.cleanup();
+  }
+});
+
 it('BOSS 恢复 CLI 必须显式确认并保留原失败任务引用，其他平台不得发布', async () => {
   const root = await createTemporaryDataRoot('platform-resume-cli-');
   const db = openSqliteDatabase({ dataRoot: root.path });
