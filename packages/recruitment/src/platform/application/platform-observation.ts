@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { PlatformProviderKey } from '@jobhunter/recruitment/platform-contracts';
-import { bossResultSchema, type BossResult } from './platforms.js';
+import { platformResultSchema, type PlatformResult } from './platforms.js';
 import type { TaskService } from '@jobhunter/common/tasks';
 import type { TaskRecord } from '@jobhunter/common/tasks';
 
@@ -12,7 +12,7 @@ export async function observePlatformRound(input: {
   deadline: number;
   tasks: Pick<TaskService, 'enqueue' | 'get' | 'list' | 'cancel'>;
   connection: () => { generation: number; status: string } | null;
-  verifySaved: (result: BossResult, task: TaskRecord) => void;
+  verifySaved: (result: PlatformResult, task: TaskRecord) => void;
   now?: () => number;
   wait?: () => Promise<void>;
 }): Promise<{
@@ -37,8 +37,8 @@ export async function observePlatformRound(input: {
     }
   };
   /** 只承认本平台同代次整批保存，旧单详情结果不能作为观察成功。 */
-  const validate = (task: TaskRecord): BossResult => {
-    const result = bossResultSchema.parse(task.result);
+  const validate = (task: TaskRecord): PlatformResult => {
+    const result = platformResultSchema.parse(task.result);
     if (
       task.taskType !== taskType ||
       task.status !== 'succeeded' ||
@@ -54,7 +54,7 @@ export async function observePlatformRound(input: {
   };
   const summary = (
     task: TaskRecord,
-    result: BossResult,
+    result: PlatformResult,
   ): Awaited<ReturnType<typeof observePlatformRound>> => ({
     provider: input.provider,
     round: input.round,

@@ -118,7 +118,10 @@ describe('BOSS HTTP 会话', () => {
       // 1、HTTP 仍负责列表、失败详情及恢复后的完整正文。
       await client.readNext(signal);
       now += 1_000;
-      await expect(client.readDetail('a', signal)).rejects.toMatchObject({ businessCode: 37 });
+      await expect(client.readDetail('a', signal)).rejects.toMatchObject({
+        businessCode: 37,
+        recovery: 'check_context',
+      });
       await client.resume(signal, { waitForChange: true });
       expect(renewContext).toHaveBeenCalledTimes(1);
       expect(fetcher).toHaveBeenCalledTimes(2);
@@ -757,7 +760,11 @@ describe('BOSS HTTP 会话', () => {
     const error: unknown = await client
       .readNext(new AbortController().signal)
       .catch((e: unknown) => e);
-    expect(error).toMatchObject({ category: 'access_blocked', businessCode: 37 });
+    expect(error).toMatchObject({
+      category: 'access_blocked',
+      businessCode: 37,
+      recovery: undefined,
+    });
     expect(error instanceof Error ? error.message : '').not.toContain('test-secret');
     expect(error instanceof Error ? error.message : '').toMatch(/bytes=\d+;sha256=[0-9a-f]{16}/);
     await expect(client.readNext(new AbortController().signal)).rejects.toMatchObject({

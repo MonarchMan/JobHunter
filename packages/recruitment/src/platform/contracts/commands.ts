@@ -17,7 +17,7 @@ const platformSearchSchema = z
   })
   .strict();
 /** 任务只保存非敏感连接选择和稳定职位身份，不接受 URL、Cookie 或私有游标。 */
-export const bossCommandSchema = z.discriminatedUnion('action', [
+export const platformCommandPayloadSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('connect'),
@@ -59,11 +59,13 @@ export const bossCommandSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('disconnect'), generation: z.number().int().positive() }).strict(),
 ]);
-export type BossCommand = z.infer<typeof bossCommandSchema>;
+export type PlatformCommand = z.infer<typeof platformCommandPayloadSchema>;
 
 /** 按任务所属平台校验连接能力，保持队列和客户端原有的负载格式。 */
-export function platformCommandSchema(key: PlatformProviderKey): typeof bossCommandSchema {
-  return bossCommandSchema.superRefine((command, ctx) => {
+export function platformCommandSchema(
+  key: PlatformProviderKey,
+): typeof platformCommandPayloadSchema {
+  return platformCommandPayloadSchema.superRefine((command, ctx) => {
     if (command.action === 'resume' && !platformDefinitions[key].supportsResume)
       ctx.addIssue({
         code: 'custom',

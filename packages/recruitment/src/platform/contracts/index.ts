@@ -30,6 +30,8 @@ export class PlatformError extends Error {
     public readonly businessCode: number | null = null,
     public readonly reason: string | null = null,
     public readonly evidence?: PlatformErrorEvidence,
+    /** 插件确认当前详情仍有恢复上下文时设置，仅供当前进程决定是否保留工作集。 */
+    public readonly recovery?: 'check_context',
   ) {
     super(
       `Platform request failed: ${category}${businessCode === null ? '' : ` (${String(businessCode)})`}`,

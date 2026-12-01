@@ -3,11 +3,11 @@
 import {
   platformDefinitions,
   type PlatformProviderKey,
+  type PlatformCommand,
 } from '@jobhunter/recruitment/contracts/platform';
 
 import { useEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react';
-import type { BossCommand } from '@jobhunter/recruitment/platform-application/platforms';
-import type { WebBossSnapshot } from '@jobhunter/recruitment/platform-application/web-platforms';
+import type { WebPlatformSnapshot } from '@jobhunter/recruitment/platform-application/web-platforms';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import styles from './boss-browser.module.css';
@@ -28,7 +28,7 @@ export function PlatformBrowser({
   initial,
   provider,
 }: {
-  readonly initial: WebBossSnapshot;
+  readonly initial: WebPlatformSnapshot;
   readonly provider: PlatformProviderKey;
 }): ReactElement {
   const { label, entryUrl: website } = platformDefinitions[provider];
@@ -41,7 +41,7 @@ export function PlatformBrowser({
   const [readError, setReadError] = useState(false);
   const [fieldError, setFieldError] = useState<'portFile' | null>(null);
   const portInput = useRef<HTMLInputElement>(null);
-  const intent = useRef<{ command: BossCommand; idempotencyToken: string } | null>(null);
+  const intent = useRef<{ command: PlatformCommand; idempotencyToken: string } | null>(null);
   const submitting = useRef(false);
   const lifetime = useRef<AbortController | null>(null);
   const mutationVersion = useRef(0);
@@ -84,7 +84,7 @@ export function PlatformBrowser({
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
         });
         if (!response.ok) throw new Error('state unavailable');
-        const result = (await response.json()) as { data: WebBossSnapshot };
+        const result = (await response.json()) as { data: WebPlatformSnapshot };
         if (!cancelled() && version === mutationVersion.current && !submitting.current) {
           setState(result.data);
           setReadError(false);
@@ -110,7 +110,7 @@ export function PlatformBrowser({
   }, [endpoint]);
 
   /** 提交结果不明时保留同一令牌，恢复确认不能重复创建任务。 */
-  const submit = async (command?: BossCommand): Promise<void> => {
+  const submit = async (command?: PlatformCommand): Promise<void> => {
     if (submitting.current) return;
     // 1、四平台日常动作由 Worker 读取默认资料；页面不复制关键词形成另一份真相。
     if (command?.action === 'connect' || command?.action === 'acquire')

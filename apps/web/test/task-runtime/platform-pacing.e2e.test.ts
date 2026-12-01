@@ -2,15 +2,21 @@ import { assertExamples } from '../../../../scripts/test/examples.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { z } from 'zod';
 import { expect, it, vi } from 'vitest';
 import {
+  builtinPlatformPlugins,
   BossCdpSessionProvider,
   ZhilianCdpSessionProvider,
   Job51CdpSessionProvider,
   LiepinCdpSessionProvider,
 } from '@jobhunter/recruitment/platform-connectors';
 import { HandlerRegistry, TaskService } from '@jobhunter/common/tasks';
-import type { PlatformCandidate } from '@jobhunter/recruitment/platform-contracts';
+import {
+  platformDefinitions,
+  platformProviderKeys,
+  type PlatformCandidate,
+} from '@jobhunter/recruitment/platform-contracts';
 import { createPlatformTaskHandler } from '@jobhunter/recruitment/platform-application/platforms';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { SqliteTaskRepository } from '@jobhunter/common/persistence/tasks';
@@ -49,6 +55,60 @@ it('启动新的执行线程时保留宿主中所有平台的连接代次和状�
   } finally {
     await host.close();
     db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('已注册插件经真实任务入口校验，取消连接时释放刚返回的会话', async () => {
+  expect(Object.keys(builtinPlatformPlugins).sort()).toEqual([...platformProviderKeys].sort());
+  expect(new Set(platformProviderKeys.map((key) => platformDefinitions[key].sourceId)).size).toBe(
+    platformProviderKeys.length,
+  );
+
+  // 1、在真实注册项上替换连接实现，控制插件交回资源的时刻。
+  const ready = Promise.withResolvers<undefined>();
+  const release = vi.fn();
+  const readNext = vi.fn();
+  const connect = vi
+    .spyOn(builtinPlatformPlugins.liepin.Provider.prototype, 'connect')
+    .mockImplementation(async () => {
+      await ready.promise;
+      return { disconnect: release, readNext, readDetail: vi.fn() };
+    });
+  const root = await mkdtemp(path.join(tmpdir(), 'platform-contract-'));
+  const worker = createProductionTaskApplication({ dataRoot: root, periodicEnabled: false });
+  try {
+    const request = worker.request;
+    if (!request) throw new Error('缺少生产任务入口');
+    const command = { taskType: 'platform.liepin', idempotencyKey: 'plugin-contract' };
+    expect(() =>
+      request('enqueue', { ...command, payload: { action: 'connect', targetId: 'page' } }),
+    ).toThrow();
+    const task = z.object({ taskId: z.uuid() }).parse(
+      request('enqueue', {
+        ...command,
+        payload: { action: 'connect', search: { keyword: '研发' } },
+      }),
+    );
+
+    // 2、任务取消与连接完成交错时，宿主须释放会话且不能消费职位。
+    const running = worker.engine.runOnce(command.taskType);
+    try {
+      await vi.waitFor(() => {
+        expect(connect).toHaveBeenCalledOnce();
+      });
+      request('cancel', task);
+    } finally {
+      ready.resolve(undefined);
+      await running;
+    }
+    expect(request('query', task)).toMatchObject({ status: 'cancelled' });
+    expect(release).toHaveBeenCalledOnce();
+    expect(readNext).not.toHaveBeenCalled();
+  } finally {
+    ready.resolve(undefined);
+    await worker.close();
+    connect.mockRestore();
     await rm(root, { recursive: true, force: true });
   }
 });

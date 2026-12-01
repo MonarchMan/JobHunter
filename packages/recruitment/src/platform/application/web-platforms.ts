@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { PlatformProviderKey } from '@jobhunter/recruitment/platform-contracts';
-import { platformCommandSchema } from '../contracts/commands.js';
-import { bossCommandSchema, bossResultSchema, type BossResult } from './platforms.js';
+import { platformCommandPayloadSchema, platformCommandSchema } from '../contracts/commands.js';
+import { platformResultSchema, type PlatformResult } from './platforms.js';
 import type { TaskService } from '@jobhunter/common/tasks';
 import type { TaskStatus, EnqueueTaskResult } from '@jobhunter/common/tasks';
 import {
@@ -12,10 +12,10 @@ import {
 import type { PlatformProfileSearchPlanProvider } from '../../contracts/profile-search.js';
 
 /** 页面状态仅含非敏感连接信息、资料词集及受验证的批次结果。 */
-export interface WebBossSnapshot {
+export interface WebPlatformSnapshot {
   connection: { generation: number; status: string } | null;
-  batch: BossResult | null;
-  targets?: BossResult['targets'];
+  batch: PlatformResult | null;
+  targets?: PlatformResult['targets'];
   saved: Record<string, string>;
   /** 仅投影默认资料的搜索词及修正提示，不传递简历正文。 */
   profileSearch?: { keywords: readonly string[]; error: string | null };
@@ -33,9 +33,9 @@ export interface PlatformConnectionReader {
 }
 
 /** 幂等令牌避免提交响应丢失后重复发起上游动作。 */
-export const webBossMutationSchema = z
+export const webPlatformMutationSchema = z
   .object({
-    command: bossCommandSchema,
+    command: platformCommandPayloadSchema,
     idempotencyToken: z.uuid(),
   })
   .strict();
@@ -50,22 +50,22 @@ export class WebPlatformService {
     private readonly providerKey: PlatformProviderKey = 'boss',
     private readonly profiles?: PlatformProfileSearchPlanProvider,
   ) {
-    this.mutationSchema = webBossMutationSchema.extend({
+    this.mutationSchema = webPlatformMutationSchema.extend({
       command: platformCommandSchema(providerKey),
     });
   }
 
   /** 从有限历史恢复最近一批；刷新页面不会执行网络采集。 */
-  public snapshot(): WebBossSnapshot {
+  public snapshot(): WebPlatformSnapshot {
     // 1、仅投影当前代次结果，不返回原始 payload、调试路径或任务内部字段。
     const connection = this.repository.snapshot();
     const recent = this.tasks.list({ taskType: `platform.${this.providerKey}`, limit: 100 });
-    let batch: BossResult | null = null;
+    let batch: PlatformResult | null = null;
     const saved = new Map<string, string>();
     for (const task of recent) {
       if (task.status !== 'succeeded') continue;
-      const result = bossResultSchema.safeParse(task.result);
-      const command = bossCommandSchema.safeParse(task.payload);
+      const result = platformResultSchema.safeParse(task.result);
+      const command = platformCommandPayloadSchema.safeParse(task.payload);
       if (!result.success || result.data.generation !== connection?.generation) continue;
       if (batch === null && result.data.candidates) batch = result.data;
       if (
@@ -83,13 +83,13 @@ export class WebPlatformService {
       limit: 1,
     })[0];
     const latest = active ?? recent[0];
-    const current = bossResultSchema.safeParse(latest?.result);
+    const current = platformResultSchema.safeParse(latest?.result);
     const progress =
       current.success && current.data.generation === connection?.generation
         ? (current.data.progress ?? null)
         : null;
     // 3、只投影可搜索的意向词或固定修正说明，绝不传递原始简历正文。
-    let profileSearch: WebBossSnapshot['profileSearch'];
+    let profileSearch: WebPlatformSnapshot['profileSearch'];
     if (this.profiles) {
       try {
         profileSearch = {
@@ -145,4 +145,8 @@ export class WebPlatformService {
 }
 
 /** 保留 BOSS 页面调用兼容，其他平台需要显式独立装配。 */
-export { WebPlatformService as WebBossService };
+export {
+  WebPlatformService as WebBossService,
+  webPlatformMutationSchema as webBossMutationSchema,
+  type WebPlatformSnapshot as WebBossSnapshot,
+};

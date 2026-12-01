@@ -18,7 +18,7 @@ import {
   BossPlatformService,
   createBossPlatformTaskHandler,
   createPlatformTaskHandler,
-  type BossResult,
+  type PlatformResult,
   type PlatformRepository,
 } from '@jobhunter/recruitment/platform-application/platforms';
 
@@ -196,10 +196,15 @@ interface BatchFixture {
   controller: AbortController;
   events: string[];
   detail: (id: string) => PlatformJobDetail;
-  connect: () => Promise<BossResult>;
-  next: () => Promise<BossResult>;
-  resume: (sourceTaskId?: string, taskId?: string) => Promise<BossResult>;
-  acquire: (expectedGeneration?: number, reconnect?: true) => Promise<BossResult>;
+  connect: () => Promise<PlatformResult>;
+  next: () => Promise<PlatformResult>;
+  resume: (sourceTaskId?: string, taskId?: string) => Promise<PlatformResult>;
+  acquire: (expectedGeneration?: number, reconnect?: true) => Promise<PlatformResult>;
+}
+
+/** 模拟插件已保留当前详情的恢复上下文，业务码只用于诊断。 */
+function recoverableDetail(code = 37): PlatformError {
+  return new PlatformError('access_blocked', code, 'security_check', undefined, 'check_context');
 }
 
 /** 有界批次替身，不接触浏览器或真实平台。 */
@@ -261,15 +266,15 @@ function batchFixture(
     batchIntervalMs,
   );
   const controller = new AbortController();
-  const connect = (): Promise<BossResult> =>
+  const connect = (): Promise<PlatformResult> =>
     service.execute(
       { action: 'connect', portFile: '/fixture/DevToolsActivePort', targetId: 'test' },
       'task',
       controller.signal,
     );
-  const next = (): Promise<BossResult> =>
+  const next = (): Promise<PlatformResult> =>
     service.execute({ action: 'next', generation }, 'task', controller.signal);
-  const resume = async (sourceTaskId = 'task', taskId = 'resume-task'): Promise<BossResult> => {
+  const resume = async (sourceTaskId = 'task', taskId = 'resume-task'): Promise<PlatformResult> => {
     browserRecovered = true;
     // 只有本次显式校验成功；后续再遇 37 时仍需另一个新上下文。
     try {
@@ -282,7 +287,7 @@ function batchFixture(
       browserRecovered = false;
     }
   };
-  const acquire = (expectedGeneration = generation, reconnect?: true): Promise<BossResult> =>
+  const acquire = (expectedGeneration = generation, reconnect?: true): Promise<PlatformResult> =>
     service.execute(
       { action: 'acquire', generation: expectedGeneration, ...(reconnect ? { reconnect } : {}) },
       'task',
@@ -394,7 +399,7 @@ it('当前代次失败后显式重连获取，不沿用冻结会话', async () =
 it('上下文观察回调保留当前任务进度，更新后才同任务继续', async () => {
   const f = batchFixture();
   await f.connect();
-  f.session.readDetail.mockRejectedValueOnce(new PlatformError('access_blocked', 37));
+  f.session.readDetail.mockRejectedValueOnce(recoverableDetail(901));
   f.session.resume.mockImplementation((_signal, options) => {
     expect(options?.waitForChange).toBe(true);
     options?.onContextCheck?.('unchanged');
@@ -423,7 +428,7 @@ assertExamples(['context_unchanged', 'resume_expired', 'auth_binding_changed'])(
   async (reason) => {
     const f = batchFixture();
     await f.connect();
-    const original = new PlatformError('access_blocked', 37, 'security_check');
+    const original = recoverableDetail();
     original.message +=
       ' [boss:http:detail;request=6;priorCode0=5;check=seed+name+ts;browserState=unknown]';
     f.session.readDetail.mockRejectedValueOnce(original);
@@ -442,7 +447,7 @@ it('详情 37 后立即检查上下文并同任务续跑，不重抓已提交职
   f.session.readDetail.mockImplementation((id) => {
     if (id === '2' && !blocked) {
       blocked = true;
-      return Promise.reject(new PlatformError('access_blocked', 37));
+      return Promise.reject(recoverableDetail());
     }
     return Promise.resolve(f.detail(id));
   });
@@ -459,7 +464,7 @@ assertExamples(['context_unchanged', 'context_read_failed', 'auth_binding_change
   async (reason) => {
     const f = batchFixture();
     await f.connect();
-    f.session.readDetail.mockRejectedValue(new PlatformError('access_blocked', 37));
+    f.session.readDetail.mockRejectedValue(recoverableDetail());
     f.session.resume.mockRejectedValue(new PlatformError('session_unavailable', null, reason));
     await expect(f.next()).rejects.toMatchObject({
       reason,
@@ -474,7 +479,7 @@ assertExamples(['context_unchanged', 'context_read_failed', 'auth_binding_change
 it('自动恢复最多五次，额度耗尽不再检查或请求，保留累计次数', async () => {
   const f = batchFixture();
   await f.connect();
-  f.session.readDetail.mockRejectedValue(new PlatformError('access_blocked', 37));
+  f.session.readDetail.mockRejectedValue(recoverableDetail());
   f.session.resume.mockResolvedValue(undefined);
   await expect(f.next()).rejects.toMatchObject({ businessCode: 37 });
   expect(f.session.resume).toHaveBeenCalledTimes(5);
@@ -493,9 +498,7 @@ it('跨候选累计恢复次数，不因当前详情成功而重置预算', asyn
     const count = (attempts.get(id) ?? 0) + 1;
     attempts.set(id, count);
     // 1、每条详情前两次失败，使第三条触及跨候选共享的五次额度。
-    return count <= 2
-      ? Promise.reject(new PlatformError('access_blocked', 37))
-      : Promise.resolve(f.detail(id));
+    return count <= 2 ? Promise.reject(recoverableDetail()) : Promise.resolve(f.detail(id));
   });
   await expect(f.next()).rejects.toMatchObject({ businessCode: 37 });
   expect(f.session.resume).toHaveBeenCalledTimes(5);
@@ -515,7 +518,7 @@ it('跨候选累计恢复次数，不因当前详情成功而重置预算', asyn
 it('自动与显式恢复共享五次预算，未更新检查不占额度', async () => {
   const f = batchFixture();
   await f.connect();
-  f.session.readDetail.mockRejectedValue(new PlatformError('access_blocked', 37));
+  f.session.readDetail.mockRejectedValue(recoverableDetail());
   f.session.resume
     .mockResolvedValue(undefined)
     .mockResolvedValueOnce(undefined)
@@ -534,7 +537,7 @@ assertExamples(['cancelled', 'generation_changed', 'expired'] as const)(
     let now = 1000;
     const f = batchFixture(() => now);
     await f.connect();
-    f.session.readDetail.mockRejectedValue(new PlatformError('access_blocked', 37));
+    f.session.readDetail.mockRejectedValue(recoverableDetail());
     f.session.resume.mockImplementation(() => {
       if (mode === 'cancelled') f.controller.abort();
       else if (mode === 'generation_changed') f.repository.reset(now);
@@ -547,13 +550,14 @@ assertExamples(['cancelled', 'generation_changed', 'expired'] as const)(
   },
 );
 
-assertExamples(['network_error', 'parse_changed'] as const)(
-  '非 37 的 %s 不触发上下文恢复',
+assertExamples(['network_error', 'parse_changed', 'access_blocked'] as const)(
+  '插件未标记的 %s 不触发自动或手动恢复',
   async (category) => {
     const f = batchFixture();
     await f.connect();
-    f.session.readDetail.mockRejectedValue(new PlatformError(category));
+    f.session.readDetail.mockRejectedValue(new PlatformError(category, 37));
     await expect(f.next()).rejects.toMatchObject({ category });
+    await expect(f.resume()).rejects.toMatchObject({ category: 'session_unavailable' });
     expect(f.session.resume).not.toHaveBeenCalled();
   },
 );
@@ -598,7 +602,7 @@ it('日常获取拒绝旧代次，37 冻结后不能通过自动连接重置工�
   await fixture.connect();
   await expect(fixture.acquire(99)).rejects.toBeInstanceOf(PlatformError);
   expect(fixture.session.readNext).not.toHaveBeenCalled();
-  fixture.session.readDetail.mockRejectedValueOnce(new PlatformError('access_blocked', 37));
+  fixture.session.readDetail.mockRejectedValueOnce(recoverableDetail());
   await expect(fixture.acquire()).rejects.toMatchObject({ businessCode: 37 });
   await expect(fixture.acquire()).rejects.toBeInstanceOf(PlatformError);
   expect(fixture.session.readNext).toHaveBeenCalledTimes(1);
@@ -694,9 +698,7 @@ it('显式恢复只处理未提交候选，原列表和已保存详情不再请�
   const fixture = batchFixture();
   await fixture.connect();
   fixture.session.readDetail.mockImplementation((id) =>
-    id === '2'
-      ? Promise.reject(new PlatformError('access_blocked', 37, 'security_check'))
-      : Promise.resolve(fixture.detail(id)),
+    id === '2' ? Promise.reject(recoverableDetail()) : Promise.resolve(fixture.detail(id)),
   );
   await expect(fixture.next()).rejects.toMatchObject({ businessCode: 37 });
   fixture.session.resume.mockRejectedValueOnce(
@@ -719,7 +721,7 @@ it('显式恢复只处理未提交候选，原列表和已保存详情不再请�
 it('恢复再次失败后拒绝旧任务引用，换代不能继续旧批次', async () => {
   const fixture = batchFixture();
   await fixture.connect();
-  fixture.session.readDetail.mockRejectedValue(new PlatformError('access_blocked', 37));
+  fixture.session.readDetail.mockRejectedValue(recoverableDetail());
   await expect(fixture.next()).rejects.toThrow();
   await expect(fixture.resume()).rejects.toThrow();
   await expect(fixture.resume()).rejects.toMatchObject({ category: 'session_unavailable' });
@@ -732,7 +734,7 @@ assertExamples(['expired', 'cancelled'] as const)('恢复 %s 时不请求剩余�
   let now = 1000;
   const fixture = batchFixture(() => now);
   await fixture.connect();
-  fixture.session.readDetail.mockRejectedValue(new PlatformError('access_blocked', 37));
+  fixture.session.readDetail.mockRejectedValue(recoverableDetail());
   await expect(fixture.next()).rejects.toThrow();
   if (mode === 'expired') now += 600_000;
   else fixture.controller.abort();
@@ -760,9 +762,7 @@ it('多段恢复仅补剩余职位，每条只提交一次，不重复读取列�
   await f.connect();
   let blocked = '2';
   f.session.readDetail.mockImplementation((id) =>
-    id === blocked
-      ? Promise.reject(new PlatformError('access_blocked', 37))
-      : Promise.resolve(f.detail(id)),
+    id === blocked ? Promise.reject(recoverableDetail()) : Promise.resolve(f.detail(id)),
   );
   await expect(f.next()).rejects.toThrow();
   blocked = '3';
@@ -781,7 +781,7 @@ it('多段恢复仅补剩余职位，每条只提交一次，不重复读取列�
 it('五次恢复耗尽后拒绝第六次，未更新检查不消耗有效次数', async () => {
   const f = batchFixture();
   await f.connect();
-  f.session.readDetail.mockRejectedValue(new PlatformError('access_blocked', 37));
+  f.session.readDetail.mockRejectedValue(recoverableDetail());
   await expect(f.next()).rejects.toThrow();
   f.session.resume.mockRejectedValueOnce(
     new PlatformError('session_unavailable', null, 'context_unchanged'),
@@ -802,7 +802,7 @@ it('恢复不能延长原批次十分钟期限', async () => {
   let now = 1000;
   const f = batchFixture(() => now);
   await f.connect();
-  f.session.readDetail.mockRejectedValue(new PlatformError('access_blocked', 37));
+  f.session.readDetail.mockRejectedValue(recoverableDetail());
   await expect(f.next()).rejects.toThrow();
   now += 590000;
   await expect(f.resume('task', 'r1')).rejects.toThrow();
@@ -814,7 +814,7 @@ it('恢复不能延长原批次十分钟期限', async () => {
 it('恢复中的网络错误不能继续沿用 37 恢复链', async () => {
   const f = batchFixture();
   await f.connect();
-  f.session.readDetail.mockRejectedValueOnce(new PlatformError('access_blocked', 37));
+  f.session.readDetail.mockRejectedValueOnce(recoverableDetail());
   await expect(f.next()).rejects.toThrow();
   f.session.readDetail.mockRejectedValueOnce(new PlatformError('network_error'));
   await expect(f.resume('task', 'r1')).rejects.toMatchObject({ category: 'network_error' });

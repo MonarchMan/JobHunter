@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { platformCommandSchema, type BossCommand } from '../contracts/commands.js';
+import { platformCommandSchema, type PlatformCommand } from '../contracts/commands.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   PlatformCompanyIdentityUnavailable,
@@ -27,10 +27,16 @@ import {
   type PlatformProgress,
 } from '@jobhunter/recruitment/platform-application/platform-progress';
 
-export { bossCommandSchema, type BossCommand } from '../contracts/commands.js';
+// 旧客户端仍可通过 BOSS 命名的入口读取同一份命令与结果。
+export { platformResultSchema as bossResultSchema, type PlatformResult as BossResult };
+export {
+  platformCommandPayloadSchema as bossCommandSchema,
+  type PlatformCommand,
+  type PlatformCommand as BossCommand,
+} from '../contracts/commands.js';
 
 /** 对外结果经过白名单校验，禁止将连接上下文混入任务结果。 */
-export const bossResultSchema = z
+export const platformResultSchema = z
   .object({
     generation: z.number().int().positive(),
     status: z.enum(['connected', 'available', 'disconnected', 'saved', 'selection_required']),
@@ -77,7 +83,7 @@ export const bossResultSchema = z
       .optional(),
   })
   .strict();
-export type BossResult = z.infer<typeof bossResultSchema>;
+export type PlatformResult = z.infer<typeof platformResultSchema>;
 
 /** 平台持久化端口负责代次及取消的事务内复核，并复用正式职位模型。 */
 export interface PlatformRepository {
@@ -152,10 +158,10 @@ export class PlatformBrowsingService {
 
   /** 执行一次用户动作，网络结束后再次检查取消与连接代次。 */
   public async execute(
-    command: BossCommand,
+    command: PlatformCommand,
     taskId: string,
     signal: AbortSignal,
-  ): Promise<BossResult> {
+  ): Promise<PlatformResult> {
     if (this.#busy) throw new PlatformError('session_unavailable');
     // 旧客户端动作不得销毁当前有效连接。
     if (
@@ -319,7 +325,7 @@ export class PlatformBrowsingService {
         return { generation, status: 'saved', jobId };
       }
       const savedCompanies = new Map<string, string>();
-      const keywordTotals = new Map<string, NonNullable<BossResult['searchBatches']>[number]>();
+      const keywordTotals = new Map<string, NonNullable<PlatformResult['searchBatches']>[number]>();
       for (let batchNumber = 1; ; batchNumber++) {
         const processedBeforeBatch = progress.processed;
         progress.stage = 'list';
@@ -446,12 +452,11 @@ export class PlatformBrowsingService {
                 report();
                 continue candidates;
               }
-              // 2.a.ii、仅详情 37 立即检查上下文；网络错误仍由连接器独立处理。
+              // 2.a.ii、仅插件明确保留了恢复上下文的详情可继续原批次。
               const pending = this.#pending;
               if (
                 !(error instanceof PlatformError) ||
-                error.category !== 'access_blocked' ||
-                error.businessCode !== 37 ||
+                error.recovery !== 'check_context' ||
                 !pending ||
                 !this.#session.resume ||
                 signal.aborted ||
@@ -491,7 +496,13 @@ export class PlatformBrowsingService {
                   recoveryError instanceof PlatformError &&
                   recoveryError.reason === 'context_unchanged'
                 ) {
-                  const blocked = new PlatformError('access_blocked', 37, 'context_unchanged');
+                  const blocked = new PlatformError(
+                    error.category,
+                    error.businessCode,
+                    'context_unchanged',
+                    error.evidence,
+                    error.recovery,
+                  );
                   blocked.message = `${error.message} [recovery=context_unchanged]`;
                   throw blocked;
                 }
@@ -561,7 +572,7 @@ export class PlatformBrowsingService {
           targets: [...error.targets],
         };
       }
-      // 4、仅批次详情 37 或未更新上下文保留待办；取消和其他错误不能恢复。
+      // 4、仅插件标记的详情或原恢复检查的未更新上下文保留待办。
       if (
         signal.aborted ||
         this.repository.generation() !== this.#generation ||
@@ -570,10 +581,12 @@ export class PlatformBrowsingService {
         !(
           ((command.action === 'next' || command.action === 'resume') &&
             progress.stage === 'detail' &&
-            error.businessCode === 37 &&
+            error.recovery === 'check_context' &&
             this.#pending !== null &&
             this.#pending.resumes < 5) ||
-          (command.action === 'resume' && error.reason === 'context_unchanged')
+          (command.action === 'resume' &&
+            progress.stage === 'list' &&
+            error.reason === 'context_unchanged')
         )
       )
         this.#pending = null;
@@ -607,7 +620,7 @@ export class PlatformBrowsingService {
 export function createBossPlatformTaskHandler(
   service: Pick<PlatformBrowsingService, 'execute'>,
   logResponse?: PlatformResponseLog,
-): TaskHandler<BossCommand, BossResult> {
+): TaskHandler<PlatformCommand, PlatformResult> {
   return createPlatformTaskHandler('boss', service, logResponse);
 }
 
@@ -623,7 +636,7 @@ export function createPlatformTaskHandler(
   providerKey: PlatformProviderKey,
   service: Pick<PlatformBrowsingService, 'execute'>,
   logResponse?: PlatformResponseLog,
-): TaskHandler<BossCommand, BossResult> {
+): TaskHandler<PlatformCommand, PlatformResult> {
   const payloadSchema = platformCommandSchema(providerKey);
   return {
     executionAffinity: `platform:${providerKey}`,
@@ -631,7 +644,7 @@ export function createPlatformTaskHandler(
       output.status === 'disconnected' || output.status === 'selection_required',
     taskType: `platform.${providerKey}`,
     payloadSchema,
-    outputSchema: bossResultSchema,
+    outputSchema: platformResultSchema,
     defaultMaxAttempts: 1,
     manualRetryPayload: (payload) => {
       // 1、失败任务的手动重试显式重连；普通 Worker 领取不得重建连接。
@@ -645,7 +658,8 @@ export function createPlatformTaskHandler(
       const taskId = context.taskId;
       if (!taskId) throw new TaskExecutionError('invalid_config', 'Platform task ID is required.');
       try {
-        const execute = (): Promise<BossResult> => service.execute(payload, taskId, context.signal);
+        const execute = (): Promise<PlatformResult> =>
+          service.execute(payload, taskId, context.signal);
         return await (logResponse
           ? withPlatformResponseDiagnostics(execute, async (response) => {
               try {

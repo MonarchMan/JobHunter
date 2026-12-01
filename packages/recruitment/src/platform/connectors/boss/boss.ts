@@ -132,6 +132,7 @@ function transientReason(error: unknown): string | undefined {
 /** 安全检查的脱敏现场；不持有上游正文、凭据或服务端未公开的根因判断。 */
 class BossSecurityCheckError extends PlatformError {
   public constructor(input: {
+    readonly detailPaused: boolean;
     readonly transport: 'http' | 'browser';
     readonly endpoint: 'list' | 'detail';
     readonly request: number;
@@ -140,7 +141,13 @@ class BossSecurityCheckError extends PlatformError {
     readonly responseBytes: number;
     readonly responseDigest: string;
   }) {
-    super('access_blocked', 37, 'security_check');
+    super(
+      'access_blocked',
+      37,
+      'security_check',
+      undefined,
+      input.detailPaused ? 'check_context' : undefined,
+    );
     // 1、只输出固定字段存在性，禁止拼接任意上游键、message 或检查参数值。
     const fields = ['seed', 'name', 'ts'].filter(
       (key) =>
@@ -727,6 +734,7 @@ export class BossHttpSession {
         this.#token = undefined;
       }
       throw new BossSecurityCheckError({
+        detailPaused: this.#isPaused(),
         transport: this.#browserResponse ? 'browser' : 'http',
         endpoint:
           url.pathname === listPath || url.pathname === '/wapi/zpgeek/search/joblist.json'
