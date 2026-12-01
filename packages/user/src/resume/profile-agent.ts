@@ -19,7 +19,7 @@ export const resumeProfileAgentDefinition = defineAgent({
   systemPrompt: resumeProfilePrompt.text,
   inputSchema: resumeProfileAgentInputSchema,
   outputSchema: resumeProfileAgentOutputSchema,
-  tools: [],
+  toolIds: [],
   limits: {
     timeoutMs: 240_000,
     maxSteps: 2,

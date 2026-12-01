@@ -53,7 +53,9 @@ workspace 只匹配 `apps/*` 和 `packages/*`。`packages/sources/<company>` 是
 
 ## 产物清理
 
-`scripts/clean.mjs` 使用显式目录白名单：根及 workspace 的测试报告、coverage，Web 的 `.next/cache`、`.next/dev/cache` 和 `.next-browser-fixture`／带运行 ID 的测试目录。缓存模式保留正式编译结果；完整模式额外移除 `.next`、各包 `dist` 和 `tsconfig.tsbuildinfo`。删除前验证绝对路径在仓库内，并拒绝路径上的符号链接或 junction，避免影响外部目录。不存在的目标可重复清理。不会自动停止服务，也不会在开发或测试运行中自动清理。
+Playwright 的退出钩子在夹具服务停止后删除本轮 `.next-browser-fixture-<运行 ID>`。宿主测试用例在退出清理中删除自己的 `.next-host-test-<运行 ID>`。两种自动清理均按本轮运行 ID 定位，保留其他运行的构建目录和测试报告。
+
+`scripts/clean.mjs` 使用显式目录白名单：根及 workspace 的测试报告、coverage，Web 的 `.next/cache`、`.next/dev/cache`、`.next-browser-fixture` 和两类带运行 ID 的测试目录。缓存模式保留正式编译结果；完整模式额外移除 `.next`、各包 `dist` 和 `tsconfig.tsbuildinfo`。删除前验证绝对路径在仓库内，并拒绝路径上的符号链接或 junction。不存在的目标可重复清理。手动命令由开发者在服务和测试均停止后运行。
 
 ## 文档检查
 

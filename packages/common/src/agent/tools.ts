@@ -9,6 +9,8 @@ export interface ToolExecutionContext {
 export interface ToolDefinition<TInput, TOutput> {
   readonly key: string;
   readonly description: string;
+  /** 依赖外部内容快照时，用其摘要隔离步骤恢复。 */
+  readonly contentHash?: string;
   readonly readOnly: boolean;
   readonly inputSchema: z.ZodType<TInput>;
   readonly outputSchema: z.ZodType<TOutput>;
@@ -26,11 +28,12 @@ export class ToolRegistry {
     for (const tool of tools) this.register(tool);
   }
 
-  public register(tool: ToolDefinition<unknown, unknown>): void {
+  public register<TInput, TOutput>(tool: ToolDefinition<TInput, TOutput>): void {
     if (!tool.key.trim()) throw new TypeError('Tool key is required.');
     if (!tool.readOnly) throw new TypeError(`Tool ${tool.key} must be read-only.`);
     if (this.#tools.has(tool.key)) throw new TypeError(`Duplicate tool: ${tool.key}.`);
-    this.#tools.set(tool.key, tool);
+    // Runner 按同一定义校验输入和输出，再传给执行器与摘要函数。
+    this.#tools.set(tool.key, Object.freeze(tool) as ToolDefinition<unknown, unknown>);
   }
 
   /** 执行模块组件对外暴露的操作。 */

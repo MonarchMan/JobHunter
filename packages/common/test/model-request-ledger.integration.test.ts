@@ -56,7 +56,7 @@ assertExamples([true, false])(
           if (!output.valid)
             throw new AgentRuntimeError('invalid_output', 'safe validation issue '.repeat(30));
         },
-        tools: [],
+        toolIds: [],
         limits: {
           timeoutMs: 10000,
           maxSteps: 2,
@@ -150,7 +150,7 @@ assertExamples([true, false])(
               .strict(),
           })
           .strict(),
-        tools: [],
+        toolIds: [],
         limits: {
           timeoutMs: 10000,
           maxSteps: 2,
@@ -269,7 +269,7 @@ it('persists each negotiation attempt before the next HTTP and retains the ledge
       systemPrompt: 'Synthetic',
       inputSchema: z.object({}),
       outputSchema: z.object({ ok: z.boolean() }),
-      tools: [],
+      toolIds: [],
       limits: {
         maxSteps: 2,
         timeoutMs: 10000,
@@ -356,7 +356,7 @@ it('persists zero run cost for a failed request while keeping its per-call cost 
       systemPrompt: 'Synthetic',
       inputSchema: z.object({}),
       outputSchema: z.object({ ok: z.boolean() }),
-      tools: [],
+      toolIds: [],
       limits: {
         maxSteps: 1,
         timeoutMs: 10000,

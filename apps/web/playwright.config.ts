@@ -15,7 +15,7 @@ export default defineConfig({
   // 开发夹具首次访问会编译页面和 API；超时预算不作为导航性能断言。
   timeout: 90_000,
   expect: { timeout: 15_000 },
-  reporter: 'line',
+  reporter: [['line'], ['./test/browser/cleanup-reporter.ts', { runId }]],
   globalSetup: './test/browser/global-setup.ts',
   metadata: { fixtureRunId: runId },
   use: {

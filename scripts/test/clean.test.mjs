@@ -20,6 +20,7 @@ test('缓存清理保留编译产物，完整清理保留源码、依赖和数�
     'apps/web/.next/dev/cache/a',
     'apps/web/.next-browser-fixture/a',
     'apps/web/.next-browser-fixture-test-1/a',
+    'apps/web/.next-host-test-123/a',
     'apps/web/test-results/a',
     'coverage/a',
   ];

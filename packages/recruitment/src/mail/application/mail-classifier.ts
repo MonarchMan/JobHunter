@@ -103,7 +103,7 @@ accepted 仅用于事件明确、confidence >= 0.85 且 companyName 非空；oth
   inputSchema: recruitmentMailAgentInputSchema,
   outputSchema: recruitmentMailAgentOutputSchema,
   validateOutput: validateAgentOutput,
-  tools: [],
+  toolIds: [],
   limits: {
     // 总时限覆盖初次输出和一次修复，避免慢速推理模型在修复开始后立即超时。
     timeoutMs: 180_000,

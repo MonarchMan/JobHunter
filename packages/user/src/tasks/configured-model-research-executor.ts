@@ -36,7 +36,7 @@ const configuredResearchAgentDefinition = defineAgent({
 问题和非空答案摘录必须逐字来自对应来源正文。不得联网、调用工具、补写答案或输出 Schema 之外的字段。`,
   inputSchema: configuredResearchInputSchema,
   outputSchema: communityResearchBundleSchema,
-  tools: [],
+  toolIds: [],
   limits: {
     timeoutMs: 15 * 60_000,
     maxSteps: 2,

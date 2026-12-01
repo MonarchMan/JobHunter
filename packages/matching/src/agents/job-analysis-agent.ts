@@ -140,7 +140,7 @@ export const jobAnalysisAgentDefinition: AgentDefinition<
   validateOutput: (output, input) => {
     parseJobAnalysisOutput(output, input);
   },
-  tools: [],
+  toolIds: [],
   limits: {
     timeoutMs: 240_000,
     maxSteps: 2,

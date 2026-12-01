@@ -84,6 +84,6 @@ describe('job analysis output sections', () => {
         ).toThrow(/evidence/);
     }
     expect(jobAnalysisAgentDefinition.key).toBe('job-analysis');
-    expect(jobAnalysisAgentDefinition.tools).toEqual([]);
+    expect(jobAnalysisAgentDefinition.toolIds).toEqual([]);
   });
 });

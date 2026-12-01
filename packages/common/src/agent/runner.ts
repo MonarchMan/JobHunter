@@ -17,7 +17,7 @@ import type {
   ModelUsage,
 } from './model-client.js';
 import type { AgentRunRecord, AgentRunStore, AgentRunUsage, AgentExecution } from './store.js';
-import { ToolRegistry } from './tools.js';
+import { ToolRegistry, type ToolDefinition } from './tools.js';
 
 /** 模块数据结构或契约。 */
 export interface AgentRunnerResult<TOutput> {
@@ -91,6 +91,8 @@ interface AgentCall<TInput, TOutput> {
   readonly value: unknown;
   readonly signal: AbortSignal;
   readonly execution?: AgentExecution;
+  /** 由调用用例授权，不能从模型调用或用户负载直接传入。默认无授权。 */
+  readonly authorizedToolIds?: readonly string[];
 }
 /** 普通调用只记录诊断；显式步骤调用才持久化恢复结果。 */
 export class AgentRunner {
@@ -98,6 +100,7 @@ export class AgentRunner {
   readonly #model: ModelClient;
   readonly #createId: () => string;
   readonly #now: () => number;
+  readonly #tools: ToolRegistry;
 
   /** 执行模块组件对外暴露的操作。 */
   public constructor(input: {
@@ -105,11 +108,13 @@ export class AgentRunner {
     readonly model: ModelClient;
     readonly createId: () => string;
     readonly now?: () => number;
+    readonly tools?: ToolRegistry;
   }) {
     this.#store = input.store;
     this.#model = input.model;
     this.#createId = input.createId;
     this.#now = input.now ?? Date.now;
+    this.#tools = input.tools ?? new ToolRegistry();
   }
 
   /** 即时调用不保存输出正文，不恢复或共享其他执行的结果。 */
@@ -148,7 +153,15 @@ export class AgentRunner {
     }
     const inputHash = sha256(canonicalInput);
     const modelConfigHash = hashCanonical(this.#model.metadata);
-    const definitionHash = agentDefinitionHash(definition);
+    const authorized = new Set(input.authorizedToolIds);
+    const tools = definition.toolIds
+      .filter((id) => authorized.has(id))
+      .map((id) => {
+        const tool = this.#tools.get(id);
+        if (!tool) throw new AgentRuntimeError('configuration', `Unregistered agent tool: ${id}.`);
+        return tool;
+      });
+    const definitionHash = agentDefinitionHash(definition, tools);
     const reusableCacheKey = sha256(
       canonicalJson([
         definition.key,
@@ -223,7 +236,7 @@ export class AgentRunner {
     };
     // 3、执行 Agent 并将最终输出原子写入运行记录；并发竞争时使用胜者结果。
     try {
-      const output = await this.#execute(definition, parsedInput, runId, signal, totals);
+      const output = await this.#execute(definition, tools, parsedInput, runId, signal, totals);
       const outputHash = sha256(canonicalJson(output));
       const completion = this.#store.completeSucceeded({
         id: runId,
@@ -300,13 +313,19 @@ export class AgentRunner {
 
   async #execute<TInput, TOutput>(
     definition: AgentDefinition<TInput, TOutput>,
+    authorizedTools: readonly ToolDefinition<unknown, unknown>[],
     parsedInput: TInput,
     runId: string,
     signal: AbortSignal,
     totals: Totals,
   ): Promise<TOutput> {
-    // 1、初始化工具注册表和输出 Schema，随后按步数上限进入模型循环。
-    const tools = new ToolRegistry(definition.tools);
+    // 1、只使用本轮授权快照生成模型声明并查找执行器。
+    const tools = new Map(authorizedTools.map((tool) => [tool.key, tool]));
+    const toolSpecs = authorizedTools.map((tool) => ({
+      key: tool.key,
+      description: tool.description,
+      inputJsonSchema: z.toJSONSchema(tool.inputSchema, { io: 'input' }),
+    }));
     const outputJsonSchema = z.toJSONSchema(definition.outputSchema, { unrepresentable: 'any' });
     const toolResults: ModelToolResult[] = [];
     const sequenceStart = this.#store.nextToolSequence(runId);
@@ -328,7 +347,7 @@ export class AgentRunner {
           ...(definition.limits.maxOutputTokens === undefined
             ? {}
             : { maxOutputTokens: definition.limits.maxOutputTokens }),
-          tools: definition.tools.map((tool) => ({ key: tool.key, description: tool.description })),
+          tools: toolSpecs,
           toolResults,
         },
         signal,

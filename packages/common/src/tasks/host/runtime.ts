@@ -8,7 +8,13 @@ import {
 } from '../../domain/index.js';
 import { z } from 'zod';
 import type { TaskHostRuntime } from './host-bridge.js';
-import { AgentRunner, ModelClientError, type ModelClient } from '../../agent/index.js';
+import {
+  AgentRunner,
+  ModelClientError,
+  SkillRegistry,
+  ToolRegistry,
+  type ModelClient,
+} from '../../agent/index.js';
 import { createConfiguredModelClient } from '../../models/index.js';
 import { SqliteAgentRunStore } from '../../persistence/agent-run-store.js';
 import { openSqliteDatabase, type SqliteDatabaseHandle } from '../../persistence/connection.js';
@@ -45,6 +51,9 @@ export interface TaskRuntimeContext {
   readonly dataRoot: string;
   readonly database: SqliteDatabaseHandle;
   readonly registry: HandlerRegistry;
+  /** 业务工厂在装配阶段登记自身工具，由本宿主的全部 Runner 共享。 */
+  readonly agentTools: Pick<ToolRegistry, 'register'>;
+  readonly agentSkills: Pick<SkillRegistry, 'register'>;
   readonly tasks: TaskService;
   readonly schedules: ScheduleService;
   readonly clock: Clock;
@@ -128,6 +137,7 @@ export function createTaskRuntime(
   const ids = new SystemIdGenerator();
   const clock: Clock = { now: () => utcInstant(Date.now()) };
   const registry = new HandlerRegistry();
+  const agentTools = new ToolRegistry();
   const queue = new SqliteTaskRepository(
     database.client,
     (taskType) => (registry.has(taskType) ? registry.get(taskType).defaultMaxAttempts : 1),
@@ -142,6 +152,7 @@ export function createTaskRuntime(
     input.model
       ? new AgentRunner({
           store: new SqliteAgentRunStore(database.client),
+          tools: agentTools,
           model: limitModel(
             createConfiguredModelClient({ ...input.model, ...(timeoutMs ? { timeoutMs } : {}) }),
             networkSemaphore,
@@ -154,6 +165,8 @@ export function createTaskRuntime(
     dataRoot: input.dataRoot,
     database,
     registry,
+    agentTools,
+    agentSkills: new SkillRegistry(agentTools),
     tasks,
     schedules,
     ids,

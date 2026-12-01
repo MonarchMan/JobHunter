@@ -7,6 +7,9 @@ import {
   AgentRuntimeError,
   ModelClientError,
   PromptRegistry,
+  SkillRegistry,
+  skillToolId,
+  ToolRegistry,
   assertPromptMatchesDefinition,
   canonicalJson,
   defineAgent,
@@ -177,7 +180,7 @@ function definition(
     systemPrompt: 'Return a structured answer using only the supplied input.',
     inputSchema: z.object({ text: z.string() }).strict(),
     outputSchema: z.object({ answer: z.string() }).strict(),
-    tools: [],
+    toolIds: [],
     limits: {
       timeoutMs: 1_000,
       maxSteps: 3,
@@ -192,17 +195,52 @@ function definition(
 let nextId = 0;
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
-function runner(store: MemoryStore, model: ModelClient): AgentRunner {
+function runner(store: MemoryStore, model: ModelClient, tools?: ToolRegistry): AgentRunner {
   let now = 1_000;
   return new AgentRunner({
     store,
     model,
+    ...(tools ? { tools } : {}),
     createId: () => `id-${String(++nextId)}`,
     now: () => ++now,
   });
 }
 
 describe('agent runtime', () => {
+  it('loads only an authorized skill on demand and isolates recovery by its contents', async () => {
+    const id = 'interview';
+    const key = skillToolId(id);
+    const call: ModelResponse = {
+      kind: 'tool_calls',
+      calls: [{ id: 'load', toolKey: key, input: {} }],
+      usage,
+    };
+    const model = new QueueModel([call, call, output('done'), output('updated')]);
+    const store = new MemoryStore();
+    const request = {
+      definition: definition({ toolIds: [key] }),
+      value: { text: 'interview' },
+      signal: new AbortController().signal,
+      execution: { taskId: 'interview', stepKey: 'prepare', resourceKey: 'project' },
+    };
+    const authorized = { ...request, authorizedToolIds: [key] };
+    const host = (file: URL): AgentRunner => {
+      const tools = new ToolRegistry();
+      new SkillRegistry(tools).register({ id, description: '模拟面试追问', file });
+      return runner(store, model, tools);
+    };
+    const runtime = host(new URL('./fixtures/interview-skill/SKILL.md', import.meta.url));
+    await expect(runtime.runStep(request)).rejects.toMatchObject({ category: 'tool_error' });
+    expect(model.requests[0]?.tools).toEqual([]);
+    await runtime.runStep(authorized);
+    expect(model.requests[2]?.toolResults[0]?.output).toContain('具体决策');
+    expect(JSON.stringify(store.toolCalls)).not.toContain('具体决策');
+    expect((await runtime.runStep(authorized)).cacheHit).toBe(true);
+    const updated = host(new URL('./fixtures/interview-skill/revised.md', import.meta.url));
+    expect((await updated.runStep(authorized)).output).toEqual({ answer: 'updated' });
+    expect(model.requests).toHaveLength(4);
+  });
+
   it('retains execution failure when persisting the final failed state also fails', async () => {
     const store = new MemoryStore();
     const original = new ModelClientError('temporary', 'synthetic model failure', true);
@@ -245,8 +283,9 @@ describe('agent runtime', () => {
         execute: () => Promise.reject(original),
       };
       await expect(
-        runner(store, model).run({
-          definition: definition({ tools: [tool] }),
+        runner(store, model, new ToolRegistry([tool])).run({
+          definition: definition({ toolIds: [tool.key] }),
+          authorizedToolIds: [tool.key],
           value: { text: 'fixture' },
           signal: new AbortController().signal,
         }),
@@ -654,14 +693,52 @@ describe('agent runtime', () => {
       summarizeOutput: () => ({ fields: ['detail'] }),
       execute: () => Promise.resolve({ detail: 'sensitive output' }),
     };
-    await runner(store, model).run({
-      definition: definition({ tools: [tool] }),
+    await runner(store, model, new ToolRegistry([tool])).run({
+      definition: definition({ toolIds: [tool.key] }),
+      authorizedToolIds: [tool.key],
       value: { text: 'tool' },
       signal: new AbortController().signal,
     });
     expect(store.toolCalls).toHaveLength(1);
     expect(JSON.stringify(store.toolCalls)).not.toContain('secret-id');
     expect(JSON.stringify(store.toolCalls)).not.toContain('sensitive output');
+  });
+
+  it('isolates both tool visibility and step recovery by call authorization', async () => {
+    const tools = new ToolRegistry();
+    const tool = {
+      key: 'lookup',
+      description: 'Read a synthetic record.',
+      readOnly: true,
+      inputSchema: z.object({ id: z.string() }).strict(),
+      outputSchema: z.object({ id: z.string() }),
+      summarizeInput: () => ({}),
+      summarizeOutput: () => ({}),
+      execute: (value: { id: string }) => Promise.resolve(value),
+    };
+    tools.register(tool);
+    tools.register({ ...tool, key: 'other' });
+    const model = new QueueModel([
+      output('authorized'),
+      {
+        kind: 'tool_calls',
+        calls: [{ id: 'call-1', toolKey: 'lookup', input: { id: 'x' } }],
+        usage,
+      },
+    ]);
+    const store = new MemoryStore();
+    const runtime = runner(store, model, tools);
+    const request = {
+      definition: definition({ toolIds: ['lookup'] }),
+      value: { text: 'same' },
+      signal: new AbortController().signal,
+      execution: { taskId: 'task-1', stepKey: 'step-1', resourceKey: 'resource-1' },
+    };
+    await runtime.runStep({ ...request, authorizedToolIds: ['lookup', 'other'] });
+    await expect(runtime.runStep(request)).rejects.toMatchObject({ category: 'tool_error' });
+    expect(model.requests[0]?.tools.map((entry) => entry.key)).toEqual(['lookup']);
+    expect(model.requests[1]?.tools).toEqual([]);
+    expect(store.toolCalls).toHaveLength(0);
   });
 
   it('terminates repeated tool calls at the step budget', async () => {
@@ -681,8 +758,12 @@ describe('agent runtime', () => {
       execute: () => Promise.resolve({ value: 'x' }),
     };
     await expect(
-      runner(new MemoryStore(), new QueueModel([call, call])).run({
-        definition: definition({ tools: [tool], limits: { ...definition().limits, maxSteps: 2 } }),
+      runner(new MemoryStore(), new QueueModel([call, call]), new ToolRegistry([tool])).run({
+        definition: definition({
+          toolIds: [tool.key],
+          limits: { ...definition().limits, maxSteps: 2 },
+        }),
+        authorizedToolIds: [tool.key],
         value: { text: 'loop' },
         signal: new AbortController().signal,
       }),

@@ -17,7 +17,7 @@ const definition = defineAgent({
   systemPrompt: 'Synthetic stream fixture',
   inputSchema: z.object({}),
   outputSchema: z.object({ ok: z.boolean() }),
-  tools: [],
+  toolIds: [],
   limits: {
     maxSteps: 2,
     timeoutMs: 10000,

@@ -2,6 +2,8 @@
 
 ModelRequestPersistenceError 使用 storage 分类并保留请求身份及 cause。任务错误映射对账本错误保留存储语义及 retryable=false；账本写入失败按 permanent 提交本轮失败，不能包装成 invalid_config，也不能从底层 SQLite 原因触发自动重放。
 
+模块在任务工厂通过 `agentSkills.register({ id, description, file })` 登记随模块分发的 UTF-8 Markdown 文件。宿主装配时固定正文快照，并将其摘要纳入工具定义哈希。每项 Skill 对应一个无参数只读工具，Agent 与用例使用 `skillToolId(id)` 分别声明和授权。面试模块可以仅在模拟面试任务中授权，并预留至少两轮模型调用，分别用于选择 Skill 和生成回答。
+
 错误归一化不复制未知 Error.message，避免 SyntaxError/ZodError 原文逃逸至外层消息和持久化摘要。请求失败收尾若 observer 写入失败，以 ModelRequestPersistenceError 包装 AggregateError，分别保留调用异常、账本异常和请求身份。任务宿主及线程存储标记均在扫描 SQLite 原因前检查不可重试 Agent 边界。
 
 AgentRuntimeError/ModelClientError 接受 ErrorOptions；模型边界保留原异常。ModelRequestPersistenceError 带 requestId/phase 与 cause；Runner 先记录工具故障，再尝试持久化失败记录，双故障用 AggregateError 保留。公开摘要与重试语义保持独立。
@@ -116,3 +118,7 @@ Agent 开始、完成和失败事件绑定 agentRunId，模型请求诊断绑定
 ## 流式用量收尾
 
 传输层在每个包含 usage 的完整 SSE 事件到达时，将累计快照交给所属协议适配器校验、归一化和计价，再通过原观察器按请求 ID 幂等更新账本。usage 事件是累计快照，更新不能相加；空值不覆盖先前已知分项。正常响应与中断快照共用适配器计价逻辑。终态沿用取消、超时、网络或协议错误分类，保留 HTTP 状态和安全原因；没有协议终止事件时不能提交业务成功。账本保存失败仍显式失败。只保存用量，不保存流正文，不延长取消或后台继续请求上游。
+
+## 共享工具目录
+
+任务运行时创建共享目录，业务模块通过任务工厂的 `agentTools.register` 登记工具。CLI 与 Web 使用同一装配契约。Agent 调用取 `toolIds` 与用例传入的 `authorizedToolIds` 的交集，默认无授权。可恢复步骤将本轮工具定义纳入恢复身份，避免跨授权复用。

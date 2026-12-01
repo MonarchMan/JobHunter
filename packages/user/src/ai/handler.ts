@@ -21,7 +21,7 @@ export const aiReplyAgent = defineAgent({
     messages: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string() })),
   }),
   outputSchema: z.object({ content: z.string().trim().min(1).max(20_000) }).strict(),
-  tools: [],
+  toolIds: [],
   limits: {
     timeoutMs: 90_000,
     maxSteps: 1,
