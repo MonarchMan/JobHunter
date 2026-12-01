@@ -57,3 +57,5 @@ ADR 一经 Accepted 通常不直接改写历史结论；后续决策变更通过
 - [ADR-0069：编译期可组合招聘行业来源包](./0069-compiled-industry-source-packages.md)
 - [ADR-0070：职位分页的数据库内评分组合](./0070-page-bounded-job-scores.md)
 - [ADR-0071：行业插件共享公司与官网来源](./0071-shared-industry-members.md)
+
+- [ADR-0072：招聘平台作为静态内置插件发布](./0072-builtin-platform-plugins.md)

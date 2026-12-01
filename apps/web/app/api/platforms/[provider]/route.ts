@@ -1,3 +1,4 @@
+import { isPlatformProviderKey } from '@jobhunter/recruitment/contracts/platform';
 import { ZodError } from 'zod';
 import { getWebContainer, getWebMutationContainer } from '../../../../src/server/container.js';
 import { verifyMutationRequest } from '../../../../src/server/csrf.js';
@@ -14,13 +15,7 @@ export async function GET(
   context: { params: Promise<{ provider: string }> },
 ): Promise<Response> {
   const { provider } = await context.params;
-  if (
-    provider !== 'boss' &&
-    provider !== 'zhilian' &&
-    provider !== '51job' &&
-    provider !== 'liepin'
-  )
-    return new Response(null, { status: 404 });
+  if (!isPlatformProviderKey(provider)) return new Response(null, { status: 404 });
   try {
     return dataResponse((await getWebContainer()).services[provider].snapshot(), {
       headers: { 'Cache-Control': 'no-store' },
@@ -37,13 +32,7 @@ export async function POST(
 ): Promise<Response> {
   if (!verifyMutationRequest(request)) return forbiddenResponse();
   const { provider } = await context.params;
-  if (
-    provider !== 'boss' &&
-    provider !== 'zhilian' &&
-    provider !== '51job' &&
-    provider !== 'liepin'
-  )
-    return new Response(null, { status: 404 });
+  if (!isPlatformProviderKey(provider)) return new Response(null, { status: 404 });
   try {
     return dataResponse(
       (await getWebMutationContainer()).services[provider].mutate(await request.json()),

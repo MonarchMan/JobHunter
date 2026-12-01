@@ -7,7 +7,7 @@ import {
   ZhilianCdpSessionProvider,
   Job51CdpSessionProvider,
   LiepinCdpSessionProvider,
-} from '../../src/platform/connectors/browser/cdp.js';
+} from '../../src/platform/connectors/index.js';
 import type { PlatformSession } from '@jobhunter/recruitment/platform-contracts';
 import { zhilianSearchFixture as fixture } from './fixtures/zhilian-search-fixture.js';
 import { LiepinBrowserNavigation } from '../../src/platform/connectors/liepin/liepin-browser.js';
@@ -134,7 +134,9 @@ class FakeSocket extends EventTarget {
             : request.params?.expression?.includes("window.dispatchEvent(new Event('scroll'))")
               ? true
               : request.params?.expression?.includes('next.click()')
-                ? true
+                ? request.params.expression.includes('.list-pagination-box .ant-pagination')
+                  ? 'button'
+                  : true
                 : request.params?.expression?.includes('link.click()')
                   ? !FakeSocket.bossMissingLink
                   : request.params?.expression?.includes('window._PAGE')
@@ -323,9 +325,14 @@ it('猎聘使用独立后台窗口读取详情，并在原搜索页点击下一�
   await vi.advanceTimersByTimeAsync(34_999);
   expect(socket.methods).not.toContain('Runtime.evaluate');
   await vi.advanceTimersByTimeAsync(1);
-  expect(
-    socket.commands.find((command) => command.method === 'Runtime.evaluate')?.params?.expression,
-  ).toContain('next.click()');
+  // 按钮布局先只读识别控件，再由已安装响应观察器的第二次求值点击一次。
+  const controls = socket.commands
+    .filter((command) => command.method === 'Runtime.evaluate')
+    .map((command) => command.params?.expression);
+  expect(controls).toEqual([
+    expect.stringContaining('if (false) next.click()'),
+    expect.stringContaining('if (true) next.click()'),
+  ]);
   expect(socket.methods.filter((method) => method === 'Page.navigate')).toHaveLength(2);
   list(1);
   await expect(next).resolves.toMatchObject({

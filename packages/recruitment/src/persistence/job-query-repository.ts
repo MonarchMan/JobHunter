@@ -1,3 +1,4 @@
+import { platformProviderKeys } from '@jobhunter/recruitment/contracts/platform';
 import { currentJobContentSql } from './current-job-sql.js';
 import type {
   CompanyLookupRepository,
@@ -17,7 +18,7 @@ const id = z.uuidv7();
 const filterSchema = z
   .object({
     sourceKind: z.enum(['official', 'platform']).optional(),
-    providerKey: z.enum(['boss', 'zhilian', '51job', 'liepin']).optional(),
+    providerKey: z.enum(platformProviderKeys).optional(),
     search: z.string().trim().min(1).max(200).optional(),
     companyIds: z.array(id).max(100).optional(),
     companySelectors: z.array(z.string().trim().min(1).max(100)).max(20).optional(),

@@ -41,6 +41,8 @@ interface Navigation {
   readonly reject: (error: PlatformError) => void;
   documentId?: string;
   loaderId?: string;
+  readonly requireNewDocument: boolean;
+  sawDifferentPage?: boolean;
   requestId?: string;
   template?: string;
   status?: number;
@@ -88,17 +90,46 @@ export class LiepinBrowserNavigation {
     let onAbort: () => void = () => undefined;
     try {
       operation.throwIfAborted();
+      // 2.a、先识别原搜索页布局，再为即将发生的唯一翻页动作安装观察器。
+      const control =
+        list && list.page > 0 ? await this.#paginationControl(list, false, operation) : undefined;
+      operation.throwIfAborted();
+      let documentUrl = url;
+      if (control === 'address' && list) {
+        const address = new URL(url);
+        address.searchParams.set('curPage', String(list.page));
+        documentUrl = address.href;
+      }
       const response = new Promise<PageResponse>((resolve, reject) => {
-        this.#pending = { url, list, signal: operation, resolve, reject };
+        const pending: Navigation = {
+          url: documentUrl,
+          list,
+          requireNewDocument: control === 'address',
+          signal: operation,
+          resolve,
+          reject,
+        };
+        this.#pending = pending;
         onAbort = () => {
-          reject(new PlatformError('session_unavailable', null, 'browser_response_timeout'));
+          // 2.b、若官网仅发出错误页码，不允许把首页当作续批结果。
+          let reason = 'browser_response_timeout';
+          if (pending.requireNewDocument && !pending.requestId) {
+            if (pending.sawDifferentPage) {
+              reject(new PlatformError('parse_changed', null, 'list_pagination'));
+              return;
+            }
+            reason = pending.loaderId
+              ? 'liepin_page_request_timeout'
+              : 'liepin_page_document_timeout';
+          }
+          reject(new PlatformError('session_unavailable', null, reason));
         };
         operation.addEventListener('abort', onAbort, { once: true });
       });
       const navigate =
-        list && list.page > 0
-          ? this.#turnPage(list, operation)
-          : this.input.call('Page.navigate', { url }, operation).then((raw) => {
+        control === 'button' && list
+          ? this.#paginationControl(list, true, operation)
+          : this.input.call('Page.navigate', { url: documentUrl }, operation).then((raw) => {
               const result = z.object({ errorText: z.string().optional() }).parse(raw);
               if (result.errorText)
                 throw new PlatformError('network_error', null, 'browser_request_failed');
@@ -111,26 +142,44 @@ export class LiepinBrowserNavigation {
     }
   }
 
-  /** 用官网分页控件续页，并校验当前页及关键词，避免重复导航到首页。 */
-  async #turnPage(list: NonNullable<Navigation['list']>, signal: AbortSignal): Promise<void> {
+  /** 判断原搜索页的翻页方式。旧按钮只在观察器安装后点击一次。 */
+  async #paginationControl(
+    list: NonNullable<Navigation['list']>,
+    click: boolean,
+    signal: AbortSignal,
+  ): Promise<'button' | 'address'> {
     const expression = `(() => {
+      // 1、只操作当前关键词的官网搜索页，搜索页与详情页各自保留位置。
       const url = new URL(location.href);
       if (url.origin !== 'https://www.liepin.com' || url.pathname !== '/zhaopin/' ||
           url.searchParams.get('key') !== ${JSON.stringify(list.keyword)}) return false;
-      const pager = document.querySelector('.list-pagination-box .ant-pagination');
-      const current = pager?.querySelector('.ant-pagination-item-active');
-      const next = pager?.querySelector('.ant-pagination-next button:not([disabled])');
-      if (current?.getAttribute('title') !== ${JSON.stringify(String(list.page))} || !next) return false;
-      next.click();
-      return true;
+      const visible = (element) => element.getClientRects().length > 0;
+      const pagers = [...document.querySelectorAll('.list-pagination-box .ant-pagination')].filter(visible);
+      if (pagers.length) {
+        // 2.a、按钮布局核对当前页；歧义、禁用或末页时终止本次动作。
+        if (pagers.length !== 1) return false;
+        const current = pagers[0].querySelector('.ant-pagination-item-active');
+        const next = pagers[0].querySelector('.ant-pagination-next:not([aria-disabled="true"]) button:not([disabled]):not([aria-disabled="true"])');
+        if (current?.getAttribute('title') !== ${JSON.stringify(String(list.page))} || !next || !visible(next)) return false;
+        if (${JSON.stringify(click)}) next.click();
+        return 'button';
+      }
+      // 2.b、带哨兵的新版列表在原窗口使用官网页码地址，后台无需派发滚动事件。
+      const lists = [...document.querySelectorAll('.job-list-box')].filter(visible);
+      if (${JSON.stringify(click)} || lists.length !== 1) return false;
+      const box = lists[0];
+      if (!box.querySelector(':scope > .job-list-item') ||
+          box.querySelectorAll(':scope > .job-list-sentinel').length !== 1) return false;
+      return 'address';
     })()`;
     const result = z
-      .object({ result: z.object({ value: z.boolean() }) })
+      .object({ result: z.object({ value: z.enum(['button', 'address']) }) })
       .safeParse(
         await this.input.call('Runtime.evaluate', { expression, returnByValue: true }, signal),
       );
-    if (!result.success || !result.data.result.value)
+    if (!result.success || (click && result.data.result.value !== 'button'))
       throw new PlatformError('session_unavailable', null, 'liepin_pagination_control');
+    return result.data.result.value;
   }
 
   /** 区分主文档、目标列表和无关资源，遇到官网验证及登录立即停止。 */
@@ -174,6 +223,7 @@ export class LiepinBrowserNavigation {
       if (pending.list) {
         if (
           pending.requestId ||
+          (pending.requireNewDocument && !pending.loaderId) ||
           (pending.loaderId && params.loaderId !== pending.loaderId) ||
           request.method !== 'POST' ||
           request.url !== pending.list.endpoint ||
@@ -181,11 +231,11 @@ export class LiepinBrowserNavigation {
         )
           return;
         const conditions = searchConditions(request.postData);
-        if (
-          conditions?.key !== pending.list.keyword ||
-          conditions.currentPage !== pending.list.page
-        )
+        if (conditions?.key !== pending.list.keyword) return;
+        if (conditions.currentPage !== pending.list.page) {
+          pending.sawDifferentPage = true;
           return;
+        }
         pending.template = request.postData;
         pending.requestId = requestId;
       } else if (requestId === pending.documentId) pending.requestId = requestId;

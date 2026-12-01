@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import {
+  platformProviderKeys,
+  type PlatformProviderKey,
+} from '@jobhunter/recruitment/contracts/platform';
 import path from 'node:path';
 import { Command, Option } from 'commander';
 import { createPlatformTaskHandler } from '@jobhunter/recruitment/platform-application/platforms';
@@ -15,16 +19,12 @@ import {
   acquireTaskServiceLock,
   withTaskServiceOwnership,
 } from '@jobhunter/common/task-host-runtime';
-/** 与应用观察端口共享平台键，不在入口复制平台身份定义。 */
-type PlatformProviderKey = Parameters<typeof observePlatformRound>[0]['provider'];
 
 /** 单轮观察只提交所选平台任务，各平台分别调度、分别停止，不建立 CDP。 */
 async function main(): Promise<void> {
   const program = new Command()
     .addOption(
-      new Option('--provider <provider>')
-        .choices(['boss', 'zhilian', '51job', 'liepin'])
-        .default('boss'),
+      new Option('--provider <provider>').choices([...platformProviderKeys]).default('boss'),
     )
     .requiredOption('--data-root <path>')
     .requiredOption('--generation <number>')

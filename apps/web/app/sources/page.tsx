@@ -1,3 +1,4 @@
+import { isPlatformProviderKey } from '@jobhunter/recruitment/contracts/platform';
 import { listPageSize } from '../../src/server/job-query.js';
 import type { Metadata } from 'next';
 import type { ReactElement } from 'react';
@@ -25,10 +26,7 @@ export default async function SourcesPage({
 }: SourcesPageProperties): Promise<ReactElement> {
   const parameters = await searchParams;
   const selectedProvider = firstSearchParameter(parameters, 'provider');
-  const provider =
-    selectedProvider === 'zhilian' || selectedProvider === '51job' || selectedProvider === 'liepin'
-      ? selectedProvider
-      : 'boss';
+  const provider = isPlatformProviderKey(selectedProvider) ? selectedProvider : 'boss';
   const channel: SourceChannel =
     firstSearchParameter(parameters, 'channel') === 'platform' ? 'platform' : 'official';
   const requestedPage = Number(firstSearchParameter(parameters, 'page') ?? '1');

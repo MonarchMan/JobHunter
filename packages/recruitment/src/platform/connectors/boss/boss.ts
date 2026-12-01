@@ -14,7 +14,8 @@ import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { PlatformRequestPacer } from '../browser/request-pacing.js';
-import { cookieHeaderForUrl, type BrowserCookie } from '../browser/cookies.js';
+import type { BrowserCookie } from '../browser/cookies.js';
+import { cookieHeaderForUrl } from './cookies.js';
 import type { BossPageLifecycle } from './boss-page-lifecycle.js';
 
 const origin = 'https://www.zhipin.com';
@@ -50,7 +51,20 @@ const detailSchema = z.object({
     jobName: text,
     postDescription: z.string().trim().min(1).max(200_000),
   }),
+  // 同标题的历史响应可省略公司块；只在采用详情补充标题时要求完整公司证据。
+  brandComInfo: z.unknown().optional(),
 });
+const detailBrandSchema = z.object({ encryptBrandId: identifier, brandName: text });
+
+/** 详情可以在完整卡片标题后追加一组括号说明，括号内必须有实际文字。 */
+function hasBossTitleQualifier(listTitle: string, detailTitle: string): boolean {
+  // 1、保留卡片标题的所有字符，只在其末尾识别半角或全角的配对括号。
+  if (!detailTitle.startsWith(listTitle)) return false;
+  const suffix = detailTitle.slice(listTitle.length).trimStart();
+  const match = /^(?:（([^（）()\r\n]+)）|\(([^（）()\r\n]+)\))$/u.exec(suffix);
+  // 2、空说明、嵌套或多组括号无法作为本次观察到的同一标题变体。
+  return Boolean((match?.[1] ?? match?.[2])?.trim());
+}
 const allowedQuery = new Set([
   'page',
   'pageSize',
@@ -446,15 +460,27 @@ export class BossHttpSession {
       url.searchParams.set('securityId', context.securityId);
       url.searchParams.set('lid', context.lid);
       url.searchParams.set('_', String(this.#now()));
-      // 2、身份、标题、正文均通过后才返回可用于入库的事实。
+      // 2、详情必须有非空正文，且与本批卡片指向同一稳定职位。
       const result = detailSchema.safeParse(await this.#request(url, signal, externalJobId));
-      if (
-        !result.success ||
-        result.data.jobInfo.encryptId !== externalJobId ||
-        result.data.jobInfo.jobName !== context.candidate.title
-      )
-        throw new PlatformError('parse_changed');
-      return { ...context.candidate, description: result.data.jobInfo.postDescription };
+      if (!result.success) throw new PlatformError('parse_changed', null, 'detail_posting_schema');
+      const { jobInfo, brandComInfo } = result.data;
+      const { candidate } = context;
+      if (jobInfo.encryptId !== externalJobId)
+        throw new PlatformError('parse_changed', null, 'detail_job_id');
+      if (jobInfo.jobName !== candidate.title) {
+        // 2.a、仅为卡片省略的括号说明接受不同标题，并用详情的两项公司字段交叉核验。
+        if (!hasBossTitleQualifier(candidate.title, jobInfo.jobName))
+          throw new PlatformError('parse_changed', null, 'detail_title');
+        const brand = detailBrandSchema.safeParse(brandComInfo);
+        if (
+          !brand.success ||
+          brand.data.encryptBrandId !== candidate.externalCompanyId ||
+          brand.data.brandName !== candidate.company
+        )
+          throw new PlatformError('parse_changed', null, 'detail_company');
+      }
+      // 3、正式职位采用已核对的官网完整标题和详情正文。
+      return { ...candidate, title: jobInfo.jobName, description: jobInfo.postDescription };
     });
   }
 

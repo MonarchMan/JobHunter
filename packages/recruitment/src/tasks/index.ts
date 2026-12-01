@@ -5,10 +5,8 @@ import type { ResourceReferenceReader } from '@jobhunter/common/resource-referen
 import { createPlatformRetentionTaskHandler } from '@jobhunter/recruitment/platform-application/platform-retention';
 import { writePlatformResponseLog } from '../platform/persistence/response-log.js';
 import {
-  BossPlatformService,
   PlatformBrowsingService,
   createPlatformTaskHandler,
-  createBossPlatformTaskHandler,
 } from '@jobhunter/recruitment/platform-application/platforms';
 import type { AsyncSemaphore } from '@jobhunter/common/tasks';
 import { AsyncSemaphoreCancelledError } from '@jobhunter/common/tasks';
@@ -44,12 +42,13 @@ import {
   recruitmentMailMessageRefId,
 } from '@jobhunter/recruitment/persistence/sqlite-recruitment-mail-repository';
 import {
-  BossCdpSessionProvider,
+  builtinPlatformPlugins,
   CdpConnectionManager,
-  ZhilianCdpSessionProvider,
-  Job51CdpSessionProvider,
-  LiepinCdpSessionProvider,
 } from '@jobhunter/recruitment/platform-connectors';
+import {
+  platformProviderKeys,
+  type PlatformProviderKey,
+} from '@jobhunter/recruitment/contracts/platform';
 import {
   FetchSourceHttpClient,
   SourceError,
@@ -148,7 +147,7 @@ export function createRecruitmentTasks(
     readonly platformRequestIntervalMs?: number;
     readonly platformBatchesPerRun?: number;
     readonly platformRequestIntervalMsByProvider?: Readonly<
-      Partial<Record<'boss' | 'zhilian' | '51job' | 'liepin', number | undefined>>
+      Partial<Record<PlatformProviderKey, number | undefined>>
     >;
     readonly jobIntakePolicy: JobIntakePolicy;
     readonly searchProvider: PlatformProfileSearchPlanProvider;
@@ -226,57 +225,22 @@ export function createRecruitmentTasks(
   // 1、浏览器传输属于 Worker；平台和关键词只借用隔离的页面租约。
   const cdpConnections = new CdpConnectionManager();
   const logResponse = writePlatformResponseLog.bind(null, context.dataRoot);
-  /** 自动续批和连接器共用平台的有效间隔，平台覆盖值优先。 */
-  const intervalFor = (provider: 'boss' | 'zhilian' | '51job' | 'liepin'): number =>
-    input.platformRequestIntervalMsByProvider?.[provider] ?? input.platformRequestIntervalMs ?? 0;
-  const boss = new BossPlatformService(
-    new BossCdpSessionProvider({
-      connections: cdpConnections,
-      requestIntervalMs: intervalFor('boss'),
-    }),
-    new SqlitePlatformRepository(database.client),
-    Date.now,
-    input.searchProvider,
-    input.platformBatchesPerRun,
-    intervalFor('boss'),
-  );
-  registry.register(createBossPlatformTaskHandler(boss, logResponse));
-  const zhilian = new PlatformBrowsingService(
-    new ZhilianCdpSessionProvider({
-      connections: cdpConnections,
-      requestIntervalMs: intervalFor('zhilian'),
-    }),
-    new SqlitePlatformRepository(database.client, 'zhilian'),
-    Date.now,
-    input.searchProvider,
-    input.platformBatchesPerRun,
-    intervalFor('zhilian'),
-  );
-  registry.register(createPlatformTaskHandler('zhilian', zhilian, logResponse));
-  const job51 = new PlatformBrowsingService(
-    new Job51CdpSessionProvider({
-      connections: cdpConnections,
-      requestIntervalMs: intervalFor('51job'),
-    }),
-    new SqlitePlatformRepository(database.client, '51job'),
-    Date.now,
-    input.searchProvider,
-    input.platformBatchesPerRun,
-    intervalFor('51job'),
-  );
-  registry.register(createPlatformTaskHandler('51job', job51, logResponse));
-  const liepin = new PlatformBrowsingService(
-    new LiepinCdpSessionProvider({
-      connections: cdpConnections,
-      // 1、每个平台优先采用自身配置；缺失时沿用统一间隔，避免连接器隐藏常量。
-      requestIntervalMs: intervalFor('liepin'),
-    }),
-    new SqlitePlatformRepository(database.client, 'liepin'),
-    Date.now,
-    input.searchProvider,
-    input.platformBatchesPerRun,
-  );
-  registry.register(createPlatformTaskHandler('liepin', liepin, logResponse));
+  const platforms = platformProviderKeys.map((key) => {
+    // 1.a、静态工厂和平台仓储使用同一身份，处理器的并发域与既有任务一致。
+    const { Provider, batchPacing } = builtinPlatformPlugins[key];
+    const requestIntervalMs =
+      input.platformRequestIntervalMsByProvider?.[key] ?? input.platformRequestIntervalMs ?? 0;
+    const service = new PlatformBrowsingService(
+      new Provider({ connections: cdpConnections, requestIntervalMs }),
+      new SqlitePlatformRepository(database.client, key),
+      Date.now,
+      input.searchProvider,
+      input.platformBatchesPerRun,
+      batchPacing === 'service' ? requestIntervalMs : 0,
+    );
+    registry.register(createPlatformTaskHandler(key, service, logResponse));
+    return service;
+  });
   registry.register(
     createPlatformRetentionTaskHandler(
       new SqlitePlatformRetentionRepository(database.client, input.references),
@@ -365,10 +329,7 @@ export function createRecruitmentTasks(
     initialize() {
       seedSourceCatalog(database.client, catalog, { now: clock.now() });
       // 仅调度宿主启动时重置旧会话；执行线程扩容不能作废其他线程的代次。
-      boss.initialize();
-      zhilian.initialize();
-      job51.initialize();
-      liepin.initialize();
+      for (const platform of platforms) platform.initialize();
       scheduleService.upsert({
         id: ids.generate(),
         // 保留旧键以原位替换小时计划，避免重启后出现重复清理任务。
@@ -404,10 +365,7 @@ export function createRecruitmentTasks(
     async close() {
       removeMailboxReconciler();
       // 3、先取消平台初始化，再等待自建浏览器租约释放。
-      boss.close();
-      zhilian.close();
-      job51.close();
-      liepin.close();
+      for (const platform of platforms) platform.close();
       await cdpConnections.close();
     },
   };

@@ -1,3 +1,4 @@
+import { platformProviderKeys } from '@jobhunter/recruitment/contracts/platform';
 import { z } from 'zod';
 import { jobAdviceSchema } from './job-advice.js';
 import { ruleOutcomeSchema, scoreComponentSchema } from '../model.js';
@@ -7,7 +8,7 @@ import { webPaginationSchema } from '@jobhunter/common/web-contracts';
 export const webJobQuerySchema = z
   .object({
     sourceKind: z.enum(['official', 'platform']).default('official'),
-    providerKey: z.enum(['boss', 'zhilian', '51job', 'liepin']).optional(),
+    providerKey: z.enum(platformProviderKeys).optional(),
     search: z.string().trim().min(1).max(200).optional(),
     companies: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
     statuses: z

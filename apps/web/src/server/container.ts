@@ -1,3 +1,7 @@
+import {
+  platformProviderKeys,
+  type PlatformProviderKey,
+} from '@jobhunter/recruitment/contracts/platform';
 import { SqliteResumePolishSuggestionStore } from '@jobhunter/user/persistence/resume-polish-suggestion-store';
 import { NodeResearchDelivery } from '@jobhunter/user/persistence/research-delivery';
 import { AiSessionService } from '@jobhunter/user/ai/service';
@@ -13,10 +17,7 @@ import { SqliteProfileIdentityReader } from '@jobhunter/user/persistence/profile
 import { SqliteJobScoreReader } from '@jobhunter/matching/persistence/job-score-reader';
 import { SqliteJobHistoryReader } from '@jobhunter/recruitment/persistence/job-history-reader';
 import { SqliteTaskRelationStatusReader } from '@jobhunter/common/persistence/task-relation-status-reader';
-import {
-  WebBossService,
-  WebPlatformService,
-} from '@jobhunter/recruitment/platform-application/web-platforms';
+import { WebPlatformService } from '@jobhunter/recruitment/platform-application/web-platforms';
 import { PlatformActivityService } from '@jobhunter/recruitment/platform-application/platform-activity';
 import { createPlatformTaskHandler } from '@jobhunter/recruitment/platform-application/platforms';
 import { createPlatformRetentionTaskHandler } from '@jobhunter/recruitment/platform-application/platform-retention';
@@ -125,12 +126,10 @@ import {
 import { pathToFileURL } from 'node:url';
 
 /** 模块数据结构或契约。 */
-export interface WebApplicationServices {
+export interface WebApplicationServices extends Readonly<
+  Record<PlatformProviderKey, WebPlatformService>
+> {
   readonly platformActivity: PlatformActivityService;
-  readonly boss: WebBossService;
-  readonly zhilian: WebPlatformService;
-  readonly '51job': WebPlatformService;
-  readonly liepin: WebPlatformService;
   readonly dashboard: DashboardQueryService;
   readonly jobs: JobQueryService;
   readonly webJobs: WebJobQueryService;
@@ -233,7 +232,7 @@ export function createLocalWebContainer(
         },
       }),
     );
-    for (const provider of ['boss', 'zhilian', '51job', 'liepin'] as const)
+    for (const provider of platformProviderKeys)
       registry.register(
         createPlatformTaskHandler(provider, {
           execute: () => Promise.reject(new Error('Web process cannot connect to platforms.')),
@@ -359,31 +358,21 @@ export function createLocalWebContainer(
       overrides: () => settings.sourceScheduleOverrides(),
     });
     sourceSchedules.reconcile();
+    // 每个平台只装配本地投影和任务发布端口，读取快照不会创建浏览器会话。
+    const platformProfiles = new ProfilePlatformSearchProvider(profileRepository);
+    const platformServices = Object.fromEntries(
+      platformProviderKeys.map((key) => [
+        key,
+        new WebPlatformService(
+          new SqlitePlatformRepository(database.client, key),
+          tasks,
+          key,
+          platformProfiles,
+        ),
+      ]),
+    ) as Record<PlatformProviderKey, WebPlatformService>;
     const services: WebApplicationServices = {
-      boss: new WebBossService(
-        new SqlitePlatformRepository(database.client),
-        tasks,
-        'boss',
-        new ProfilePlatformSearchProvider(profileRepository),
-      ),
-      liepin: new WebPlatformService(
-        new SqlitePlatformRepository(database.client, 'liepin'),
-        tasks,
-        'liepin',
-        new ProfilePlatformSearchProvider(profileRepository),
-      ),
-      '51job': new WebPlatformService(
-        new SqlitePlatformRepository(database.client, '51job'),
-        tasks,
-        '51job',
-        new ProfilePlatformSearchProvider(profileRepository),
-      ),
-      zhilian: new WebPlatformService(
-        new SqlitePlatformRepository(database.client, 'zhilian'),
-        tasks,
-        'zhilian',
-        new ProfilePlatformSearchProvider(profileRepository),
-      ),
+      ...platformServices,
       platformActivity: new PlatformActivityService(
         new SqlitePlatformActivityRepository(database.client),
       ),

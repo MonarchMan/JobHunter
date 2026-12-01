@@ -8,7 +8,7 @@ import {
 import {
   BossCdpSessionProvider,
   Job51CdpSessionProvider,
-} from '../../src/platform/connectors/browser/cdp.js';
+} from '../../src/platform/connectors/index.js';
 
 vi.mock('node:fs/promises', () => ({ readFile: vi.fn() }));
 

@@ -1,5 +1,10 @@
 'use client';
 
+import {
+  platformDefinitions,
+  type PlatformProviderKey,
+} from '@jobhunter/recruitment/contracts/platform';
+
 import { useEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react';
 import type { BossCommand } from '@jobhunter/recruitment/platform-application/platforms';
 import type { WebBossSnapshot } from '@jobhunter/recruitment/platform-application/web-platforms';
@@ -24,16 +29,9 @@ export function PlatformBrowser({
   provider,
 }: {
   readonly initial: WebBossSnapshot;
-  readonly provider: 'boss' | 'zhilian' | '51job' | 'liepin';
+  readonly provider: PlatformProviderKey;
 }): ReactElement {
-  const label =
-    provider === 'boss'
-      ? 'BOSS 直聘'
-      : provider === '51job'
-        ? '前程无忧'
-        : provider === 'liepin'
-          ? '猎聘'
-          : '智联招聘';
+  const { label, entryUrl: website } = platformDefinitions[provider];
   const endpoint = `/api/platforms/${provider}`;
   const [state, setState] = useState(initial);
   const [portFile, setPortFile] = useState('');
@@ -66,12 +64,6 @@ export function PlatformBrowser({
     (state.connection?.status === 'access_blocked' ||
       state.connection?.status === 'rate_limited' ||
       (state.connection?.status === 'unavailable' && progress?.stage !== 'connect'));
-  const website = {
-    boss: 'https://www.zhipin.com/web/geek/jobs',
-    zhilian: 'https://www.zhaopin.com/jobs',
-    '51job': 'https://we.51job.com/pc/search',
-    liepin: 'https://c.liepin.com/',
-  }[provider];
 
   useEffect(() => {
     // 1、串行轮询本地数据库；卸载中止请求，不自动触发采集或连接。

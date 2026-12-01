@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
+import {
+  platformDefinitions,
+  platformProviderKeys,
+  type PlatformProviderKey,
+} from '@jobhunter/recruitment/contracts/platform';
 import path from 'node:path';
 import { Command, Option } from 'commander';
 import {
@@ -29,12 +34,12 @@ async function run(): Promise<void> {
     .option('--data-root <path>')
     .addOption(
       new Option('--provider <provider>', '招聘平台（默认按第一份个人资料的具体意向岗位搜索）')
-        .choices(['boss', 'zhilian', '51job', 'liepin'])
+        .choices([...platformProviderKeys])
         .default('boss'),
     );
   /** Commander 白名单校验后的平台键；默认兼容旧 BOSS 命令。 */
-  const provider = (): 'boss' | 'zhilian' | '51job' | 'liepin' =>
-    program.opts<{ provider: 'boss' | 'zhilian' | '51job' | 'liepin' }>().provider;
+  const provider = (): PlatformProviderKey =>
+    program.opts<{ provider: PlatformProviderKey }>().provider;
   const submit = async (payload: unknown, taskType = `platform.${provider()}`): Promise<void> => {
     // 1、先校验输入，再使用统一配置打开数据库。
     const parsed =
@@ -112,7 +117,7 @@ async function run(): Promise<void> {
         acquisitionMode?: 'http' | 'browser';
       }) => {
         // 1、BOSS 和猎聘由连接器默认选择浏览器模式，独立 HTTP 须显式选择。
-        if (options.acquisitionMode && provider() !== 'boss' && provider() !== 'liepin')
+        if (options.acquisitionMode && platformDefinitions[provider()].modes.length === 1)
           throw new Error('acquisition-mode is only available for BOSS and Liepin');
         // 2、日常从资料取得词集；显式调试词不能与借用旧标签页混用。
         const { keyword, city, ...connection } = options;

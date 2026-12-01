@@ -1,5 +1,6 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, expect, it, vi, type Mock } from 'vitest';
+import type { PlatformJobDetail } from '@jobhunter/recruitment/platform-contracts';
 import { BossBrowserSession } from '../../src/platform/connectors/boss/boss-browser.js';
 import type { BossPageState } from '../../src/platform/connectors/boss/boss-page-state.js';
 
@@ -447,9 +448,59 @@ assertExamples(['wrong-job', 'empty-body'], resetExampleFixture)(
     now += 6000;
     await expect(f.session.readDetail('a', signal())).rejects.toMatchObject({
       category: 'parse_changed',
+      reason: kind === 'wrong-job' ? 'detail_job_id' : 'detail_posting_schema',
     });
   },
 );
+
+const detailBrand = { encryptBrandId: row.encryptBrandId, brandName: row.brandName };
+
+/** 用合成卡片和同次官网详情事件验证标题差异；不保留真实职位或访问参数。 */
+async function readTitledDetail(
+  title: string,
+  brandComInfo?: typeof detailBrand,
+): Promise<PlatformJobDetail> {
+  // 1、列表只公布短标题，详情可附带岗位说明与独立的公司身份。
+  const f = fixture({
+    code: 0,
+    zpData: { jobInfo: { ...detail.zpData.jobInfo, jobName: title }, brandComInfo },
+  });
+  try {
+    // 2、经实际浏览器会话解析接口消费本批候选，确保观察到的详情经过相同校验。
+    await f.emit(listUrl, list);
+    await f.session.readNext(signal());
+    return await f.session.readDetail(row.encryptJobId, signal());
+  } finally {
+    f.session.disconnect();
+  }
+}
+
+assertExamples(['测试职位（研发方向）', '测试职位 (研发方向)'])(
+  '职位和公司身份相符时保留完整的详情标题 %s',
+  async (title) => {
+    await expect(readTitledDetail(title, detailBrand)).resolves.toMatchObject({
+      title,
+      description: detail.zpData.jobInfo.postDescription,
+      externalJobId: row.encryptJobId,
+      externalCompanyId: row.encryptBrandId,
+    });
+  },
+);
+
+assertExamples([
+  ['测试职位（研发方向）', undefined, 'detail_company'],
+  ['测试职位（研发方向）', { ...detailBrand, encryptBrandId: 'other' }, 'detail_company'],
+  ['测试职位（研发方向）', { ...detailBrand, brandName: '另一家公司' }, 'detail_company'],
+  ['测试职位主管（研发方向）', detailBrand, 'detail_title'],
+  ['测试职位（   ）', detailBrand, 'detail_title'],
+  ['测试职位（研发方向)', detailBrand, 'detail_title'],
+  ['测试职位（研发方向）（工作地）', detailBrand, 'detail_title'],
+] as const)('标题或公司证据不符时拒绝详情 %s', async (title, brand, reason) => {
+  await expect(readTitledDetail(title, brand)).rejects.toMatchObject({
+    category: 'parse_changed',
+    reason,
+  });
+});
 
 it('忽略其他标签页，首次跳页和过期响应拒绝消费', async () => {
   const f = fixture();
