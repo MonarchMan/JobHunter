@@ -33,14 +33,19 @@ export async function loadRuntimeAppConfig(input: RuntimeAppConfigInput): Promis
 
   // 1、固定从工作区根目录读取 `.env`；显式进程环境覆盖文件值且不修改全局 process.env。
   const environmentText = await readOptionalText(resolve(workspaceRoot, '.env'));
+  return resolveRuntimeText(input, environmentText ?? '');
+}
+
+/** 从同一文件快照解析有效值，供运行入口与设置写入前校验共用。 */
+export function resolveRuntimeText(input: RuntimeAppConfigInput, text: string): AppConfig {
   const environment = {
-    ...(environmentText === null ? {} : parseEnv(environmentText)),
+    ...parseEnv(text),
     ...(input.environment ?? process.env),
   };
 
   // 2、Bootstrap 只解析数据目录和邮箱专属存储路径，普通运行参数全部来自环境变量。
   const bootstrap = resolveBootstrapConfig({
-    cwd: workspaceRoot,
+    cwd: resolve(input.workspaceRoot),
     environment,
     ...(input.cli ? { cli: input.cli } : {}),
   });

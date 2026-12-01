@@ -27,6 +27,82 @@
   font-size: 1rem;
 }
 
+.panelTitle {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.settingGroup.runtimeGroup {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: stretch;
+}
+
+.runtimeGroup form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem 1rem;
+}
+
+.runtimeGroup label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  color: var(--muted-ink);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.runtimeGroup input {
+  min-width: 0;
+  width: 100%;
+}
+
+.runtimeGroup input[type='number'] {
+  width: 6rem;
+}
+
+.runtimeGroup .fieldHelp {
+  flex-basis: 100%;
+}
+
+.runtimeGroup .modelFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+
+.modelFields > :first-child,
+.modelFields > :last-child {
+  grid-column: 1 / -1;
+}
+
+.storagePaths dt {
+  font-weight: 650;
+}
+
+.storagePaths {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.5rem 1rem;
+}
+
+.feedback,
+.storagePaths {
+  margin: 0;
+  color: var(--muted-ink);
+  font-size: 0.875rem;
+}
+
+.storagePaths dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.feedback:empty {
+  display: none;
+}
+
 .sectionHeading {
   min-width: 0;
   max-width: 42rem;

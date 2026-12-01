@@ -85,7 +85,8 @@ test('扩展展示 Logo、属性与介绍，并持久化独立启停开关', asy
   const liepin = page.getByRole('button', { name: /^猎聘 招聘平台/ });
   await liepin.click();
   await expect(detail.getByRole('heading', { name: '猎聘' })).toBeVisible();
-  await expect(detail.getByText('v0.1.0', { exact: true })).toBeVisible();
+  const tags = detail.locator('h2 + span > small');
+  await expect(tags).toHaveText(['v0.1.0', '内置', '招聘平台']);
   await expect(detail.getByText('获取方式')).toBeVisible();
   const facts = detail.locator('dl');
   const paragraphs = detail.locator('p');
@@ -125,6 +126,7 @@ test('扩展展示 Logo、属性与介绍，并持久化独立启停开关', asy
   await expect(fallback.locator('svg')).toBeVisible();
   await fallback.click();
   await expect(detail.getByRole('heading', { name: '测试' })).toBeVisible();
+  await expect(tags).toHaveText(['v0.1.0', '内置', '行业']);
   await expect(detail.locator('svg[aria-hidden="true"]').last()).toBeVisible();
   await detail.getByRole('button', { name: '扩展列表' }).click();
   await expect(fallback).toBeFocused();

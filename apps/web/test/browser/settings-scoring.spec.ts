@@ -126,3 +126,22 @@ for (const width of [1600, 1280, 390]) {
     });
   });
 }
+
+test('saves platform limits independently and tests the saved fixture model', async ({ page }) => {
+  await page.goto('/settings');
+  const settings = page.getByRole('region', { name: '运行设置' });
+  const collection = settings.getByRole('group', { name: '平台采集', exact: true });
+  const notifications = page.getByRole('region', { name: '通知', exact: true });
+  await expect(settings.getByRole('combobox', { name: '平台连接浏览器' })).toBeVisible();
+  await expect(settings.getByLabel('同时运行的网络任务上限')).toBeVisible();
+  await expect(page.getByRole('button', { name: '预览清理范围' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '立即备份' })).toBeVisible();
+  await collection.getByLabel('每次采集批数').fill('3');
+  await collection.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(notifications).toContainText('已保存');
+  await page.reload();
+  await expect(collection.getByLabel('每次采集批数')).toHaveValue('3');
+  await expect(settings.getByLabel('API 密钥')).toHaveValue('');
+  await settings.getByRole('button', { name: '测试已保存模型' }).click();
+  await expect(notifications).toContainText('连接成功');
+});

@@ -11,8 +11,42 @@ import {
   SecretString,
 } from '../src/config/index.js';
 import { resolveModelPricing } from '../src/config/model-pricing.js';
+import { saveEditableSettings } from '../src/config/editable-settings.js';
 
 describe('workspace dotenv configuration', () => {
+  it('reloads edited settings without moving an existing credential to a new model service', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'jobhunter-settings-'));
+    const input = { workspaceRoot: root, environment: {} };
+    try {
+      await writeFile(
+        join(root, '.env'),
+        'API_KEY=old-secret\nPLATFORM_REQUEST_INTERVAL_MS_LIEPIN=1750\n',
+      );
+      const change = {
+        group: 'model',
+        baseUrl: 'https://models.example.test/v1',
+        model: 'example',
+      };
+      expect(() => saveEditableSettings(input, change)).toThrow('重新配置密钥');
+      const saved = saveEditableSettings(input, { ...change, apiKey: 'new-#secret' });
+      expect(JSON.stringify(saved)).not.toContain('secret');
+      saveEditableSettings(input, { group: 'collection', batches: 2, intervalMs: 500 });
+      expect(() =>
+        saveEditableSettings(
+          { ...input, environment: { API_KEY: 'external-secret' } },
+          { ...change, baseUrl: 'http://localhost:9000', apiKey: 'new-key' },
+        ),
+      ).toThrow();
+      const config = await loadRuntimeAppConfig(input);
+      expect(config.model.apiKey.value?.reveal()).toBe('new-#secret');
+      expect(config.model.baseUrl.value).toBe(change.baseUrl);
+      expect(config.platforms.batchesPerRun.value).toBe(2);
+      expect(config.platforms.requestIntervalMsByProvider.value.liepin).toBe(1750);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('normalizes model IDs and applies explicit pricing overrides', () => {
     expect(normalizeModelPricingId('OpenAI/gpt-5.4:free')).toBe('gpt-5.4');
     const bootstrap = resolveBootstrapConfig({ environment: {} });

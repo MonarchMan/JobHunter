@@ -7,7 +7,7 @@ import {
   type PlatformSessionProvider,
 } from '@jobhunter/recruitment/platform-contracts';
 import { z } from 'zod';
-import { chromePortFile } from './browser-discovery.js';
+import { browserPortFile } from './browser-discovery.js';
 import { CdpConnectionManager, type CdpConnectionLease } from './cdp-connection.js';
 
 /** 调用方可指定已授权的调试目标和搜索条件；协议校验由平台负责。 */
@@ -69,7 +69,7 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
     const issue = platformConnectionIssue(this.providerKey, input);
     if (issue) throw new PlatformError('session_unavailable', null, issue.reason);
     const { entryUrl: ownedEntryUrl, keepObservation, acceptsTarget } = this.plan(input);
-    const portFile = input.portFile ?? chromePortFile();
+    const portFile = input.portFile ?? browserPortFile(this.connections?.browser);
     if (
       !path.isAbsolute(portFile) ||
       path.basename(portFile) !== 'DevToolsActivePort' ||

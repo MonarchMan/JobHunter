@@ -14,6 +14,7 @@ interface PendingCommand {
 
 /** Worker 拥有的浏览器连接表，不使用跨进程或模块级单例。 */
 export class CdpConnectionManager {
+  public constructor(public readonly browser: 'auto' | 'chrome' | 'edge' = 'auto') {}
   readonly #connections = new Map<string, CdpConnection>();
   #closed = false;
 

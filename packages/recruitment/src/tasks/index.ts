@@ -148,6 +148,7 @@ export function createRecruitmentTasks(
     readonly pageClient?: SourcePageClient;
     readonly platformRequestIntervalMs?: number;
     readonly platformBatchesPerRun?: number;
+    readonly platformBrowser?: 'auto' | 'chrome' | 'edge';
     readonly platformRequestIntervalMsByProvider?: Readonly<
       Partial<Record<PlatformProviderKey, number | undefined>>
     >;
@@ -228,7 +229,7 @@ export function createRecruitmentTasks(
     },
   });
   // 1、浏览器传输属于 Worker；平台和关键词只借用隔离的页面租约。
-  const cdpConnections = new CdpConnectionManager();
+  const cdpConnections = new CdpConnectionManager(input.platformBrowser);
   const logResponse = writePlatformResponseLog.bind(null, context.dataRoot);
   const platforms = platformProviderKeys.map((key) => {
     // 1.a、静态工厂和平台仓储使用同一身份，处理器的并发域与既有任务一致。

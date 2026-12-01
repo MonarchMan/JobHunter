@@ -83,10 +83,10 @@ test('Liepin UI keeps explicit batches and uses unified jobs', async ({ page }) 
   await expect(page.getByRole('heading', { name: '猎聘', exact: true })).toBeVisible();
   await expect(page.getByLabel('调试描述文件绝对路径')).toBeVisible();
   await page.getByRole('checkbox').check();
-  await page.getByRole('button', { name: '连接 Chrome' }).click();
+  await page.getByRole('button', { name: '连接浏览器' }).click();
   await expect(page.getByLabel('调试描述文件绝对路径')).toBeFocused();
   await page.getByLabel('调试描述文件绝对路径').fill('/fixture/DevToolsActivePort');
-  await page.getByRole('button', { name: '连接 Chrome' }).click();
+  await page.getByRole('button', { name: '连接浏览器' }).click();
   await page.getByRole('button', { name: '确认上次提交' }).focus();
   await page.keyboard.press('Enter');
   const next = page.getByRole('button', { name: '获取职位' });

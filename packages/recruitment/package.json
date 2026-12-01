@@ -169,6 +169,11 @@
       "types": "./dist/platform/contracts/index.d.ts",
       "import": "./dist/platform/contracts/index.js"
     },
+    "./platform-browser-discovery": {
+      "development": "./src/platform/connectors/browser/browser-discovery.ts",
+      "types": "./dist/platform/connectors/browser/browser-discovery.d.ts",
+      "import": "./dist/platform/connectors/browser/browser-discovery.js"
+    },
     "./platform-connectors": {
       "development": "./src/platform/connectors/index.ts",
       "types": "./dist/platform/connectors/index.d.ts",

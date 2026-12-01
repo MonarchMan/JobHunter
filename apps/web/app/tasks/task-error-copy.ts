@@ -48,8 +48,8 @@ const summaries: Readonly<Record<string, readonly [title: string, reason: string
 /** 旧平台记录可能只有通用异常文本，仍可从固定分类还原说明。 */
 const historicalPlatform: Readonly<Record<string, readonly [title: string, reason: string]>> = {
   session_unavailable: [
-    'Chrome 连接或平台会话不可用',
-    'JobHunter 未能建立或继续使用本次浏览器会话。请检查 Chrome 调试连接并重新连接。',
+    '浏览器连接或平台会话不可用',
+    'JobHunter 未能建立或继续使用本次浏览器会话。请检查所选浏览器的调试连接后重试。',
   ],
   access_blocked: ['招聘平台限制访问', '平台拒绝了请求，已停止本批获取。'],
   rate_limited: ['招聘平台请求过于频繁', '平台限制了请求频率，已停止本批获取。'],

@@ -30,6 +30,7 @@ export const taskTypeLabels: Readonly<Record<string, string>> = {
     platformProviderKeys.map((key) => [`platform.${key}`, platformDefinitions[key].taskLabel]),
   ),
   'platform.retention': '平台数据保留清理',
+  'maintenance.backup': '本地数据备份与校验',
   'source.sync': '来源同步',
   'source.health-check': '来源健康检查',
   'source.job-detail': '职位详情同步',

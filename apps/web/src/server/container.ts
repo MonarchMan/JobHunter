@@ -68,6 +68,7 @@ import { WebDiagnosticsService } from '@jobhunter/recruitment/diagnostics/web-di
 import { HandlerRegistry, ScheduleService, TaskService } from '@jobhunter/common/tasks';
 import { SystemSettingsService } from '@jobhunter/recruitment/settings';
 import { createCleanupTaskHandler } from '@jobhunter/common/operations/cleanup-handler';
+import { createBackupTaskHandler } from '@jobhunter/common/operations/backup-handler';
 import {
   createMailboxSyncRegistrationHandler,
   MailboxSettingsService,
@@ -162,6 +163,9 @@ export interface WebApplicationServices extends Readonly<
 
 /** 模块数据结构或契约。 */
 export interface WebApplicationContainer {
+  readonly dataRoot: string;
+  /** 写操作与当前宿主使用相同的启动配置，磁盘草稿在下次启动生效。 */
+  ensureTaskHost(): Promise<void>;
   readonly services: WebApplicationServices;
   readonly mailOAuth: {
     readonly gmail: {
@@ -230,6 +234,7 @@ export function createLocalWebContainer(
       createMailboxKey: () => ids.generate().replaceAll('-', '').slice(0, 16).toLowerCase(),
     });
     const registry = new HandlerRegistry();
+    registry.register(createBackupTaskHandler());
     registry.register(createAiReplyHandler({}));
     registry.register(
       createPlatformRetentionTaskHandler({
@@ -494,6 +499,16 @@ export function createLocalWebContainer(
     const microsoftClientId = config.mail.microsoftGraph.clientId.value;
     return {
       services,
+      dataRoot: config.bootstrap.dataRoot.value,
+      async ensureTaskHost() {
+        if (fixtureIdentity) return;
+        if (!process.env.TASK_HOST_TOKEN)
+          throw new Error('请通过 Web 启动器运行，页面进程不能创建任务宿主。');
+        const workspaceRoot = process.env.JOBHUNTER_WORKSPACE_ROOT ?? process.cwd();
+        await ensureConfiguredTaskHost(config, {
+          entry: pathToFileURL(path.join(workspaceRoot, 'apps/web/src/server/task-thread-main.ts')),
+        });
+      },
       mailOAuth: {
         gmail:
           gmailClientId === null
@@ -560,15 +575,7 @@ const localContainerSlot: { load?: () => Promise<WebApplicationContainer> } = {}
 export async function getWebMutationContainer(): Promise<WebApplicationContainer> {
   const container = await getWebContainer();
   // 独立临时浏览器夹具提供合成执行器，不能连接用户模型、邮箱或浏览器会话。
-  if (!browserFixtureIdentity(process.env)) {
-    if (!process.env.TASK_HOST_TOKEN)
-      throw new Error('请通过 Web 启动器运行，页面进程不能创建任务宿主。');
-    const workspaceRoot = process.env.JOBHUNTER_WORKSPACE_ROOT ?? process.cwd();
-    const config = await loadRuntimeAppConfig({ workspaceRoot, platformProviderKeys });
-    await ensureConfiguredTaskHost(config, {
-      entry: pathToFileURL(path.join(workspaceRoot, 'apps/web/src/server/task-thread-main.ts')),
-    });
-  }
+  await container.ensureTaskHost();
   return container;
 }
 

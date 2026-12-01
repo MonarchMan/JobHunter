@@ -1,0 +1,92 @@
+import { existsSync } from 'node:fs';
+import { loadRuntimeAppConfig, type RuntimeAppConfigInput } from '@jobhunter/common/config/index';
+import type { PlatformRetentionSummary } from '@jobhunter/recruitment/platform-application/platform-activity';
+import {
+  readEditableSettings,
+  type EditableSettings,
+  SettingsEditError,
+} from '@jobhunter/common/config/editable-settings';
+import { AnthropicModelClient, OpenAiCompatibleModelClient } from '@jobhunter/common/models';
+import { localBackupDirectory } from '@jobhunter/common/operations/backup-handler';
+import { BackupService } from '@jobhunter/common/operations/backup-service';
+import { SqliteBackupOperations } from '@jobhunter/common/persistence/backup-operations';
+import { browserPortFile } from '@jobhunter/recruitment/platform-browser-discovery';
+import { browserFixtureIdentity } from './browser-test-isolation.js';
+import { getWebContainer } from './container.js';
+
+/** 浏览器验收的可编辑文件位于独立夹具，正式运行遵循工作区 .env 约定。 */
+export function runtimeSettingsInput(): RuntimeAppConfigInput {
+  const workspaceRoot =
+    process.env.DATA_ROOT && browserFixtureIdentity(process.env)
+      ? process.env.DATA_ROOT
+      : (process.env.JOBHUNTER_WORKSPACE_ROOT ?? process.cwd());
+  return { workspaceRoot };
+}
+
+/** 供界面使用的磁盘设置与维护摘要，最近备份使用 ISO 时间。 */
+export interface SettingsOverview {
+  runtime: EditableSettings;
+  retention: PlatformRetentionSummary;
+  dataRoot: string;
+  directory: string;
+  latest: string | null;
+}
+
+/** 页面只接收常用字段、清理摘要和最近的本地备份时间。 */
+export async function settingsOverview(): Promise<SettingsOverview> {
+  const input = runtimeSettingsInput();
+  const container = await getWebContainer();
+  const dataRoot = container.dataRoot;
+  const directory = localBackupDirectory(dataRoot);
+  const backups = new BackupService(new SqliteBackupOperations(dataRoot));
+  const list = await backups.list(directory);
+  return {
+    runtime: readEditableSettings(input),
+    retention: container.services.platformActivity.retentionSummary(),
+    dataRoot,
+    directory,
+    latest: list[0]?.createdAt ?? null,
+  };
+}
+
+/** 检测文件不建立调试连接，避免为了查看配置弹出授权窗口。 */
+export function detectDebugFile(browser: 'auto' | 'edge' | 'chrome'): boolean {
+  return existsSync(browserPortFile(browser));
+}
+
+/** 用已保存的模型执行固定的短请求；丢弃正文及上游错误，拒绝跨地址重定向。 */
+export async function testSavedModel(signal: AbortSignal): Promise<void> {
+  const { model } = await loadRuntimeAppConfig(runtimeSettingsInput());
+  if (!model.modelName.value || !model.apiKey.value)
+    throw new SettingsEditError('请先保存模型名称和密钥。');
+  const Client =
+    model.provider.value === 'anthropic' ? AnthropicModelClient : OpenAiCompatibleModelClient;
+  const client = new Client({
+    baseUrl: model.baseUrl.value,
+    model: model.modelName.value,
+    apiKey: model.apiKey.value.reveal(),
+    timeoutMs: 12_000,
+    fetchImplementation: (address, init) => fetch(address, { ...init, redirect: 'error' }),
+  });
+  try {
+    await client.complete(
+      {
+        systemPrompt: 'Return {"ok":true}.',
+        input: 'ping',
+        outputSchemaName: 'connection_test',
+        outputJsonSchema: {
+          type: 'object',
+          properties: { ok: { type: 'boolean' } },
+          required: ['ok'],
+          additionalProperties: false,
+        },
+        maxOutputTokens: 32,
+        tools: [],
+        toolResults: [],
+      },
+      AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    );
+  } catch {
+    throw new SettingsEditError('模型连接失败，请检查服务地址、模型名称和密钥。');
+  }
+}

@@ -214,22 +214,22 @@ const failureByReason: Partial<
   Record<NonNullable<PlatformFailure['reason']>, PlatformFailureDiagnostic>
 > = {
   browser_not_found: {
-    title: '未能读取 Chrome 调试连接',
+    title: '未能读取浏览器调试连接',
     message:
-      'JobHunter 未能读取 Chrome 调试端口文件。请确认 Chrome 已开启远程调试，并检查启动 JobHunter 的应用是否能读取该文件。',
+      'JobHunter 未能读取浏览器调试端口文件。请确认浏览器已开启远程调试，并检查启动 JobHunter 的应用是否能读取该文件。',
   },
   browser_port_file_permission_denied: {
-    title: 'Chrome 调试端口文件读取受限',
+    title: '浏览器调试端口文件读取受限',
     message:
-      'JobHunter 无法读取 Chrome 调试端口文件。请检查启动 JobHunter 的应用是否获准访问该文件，或在高级连接设置中指定可读取的端口文件。',
+      'JobHunter 无法读取浏览器调试端口文件。请检查启动 JobHunter 的应用是否获准访问该文件，或在高级连接设置中指定可读取的端口文件。',
   },
   browser_disconnected: {
-    title: 'Chrome 调试连接中断',
-    message: 'Chrome 调试连接在任务进行中断开。请在 Chrome 保持平台页面打开，再重新连接。',
+    title: '浏览器调试连接中断',
+    message: '浏览器调试连接在任务进行中断开。请在浏览器中保持平台页面打开，再重新连接。',
   },
   platform_page_not_found: {
     title: '未找到平台页面',
-    message: '未找到该平台支持的页面。请在 Chrome 打开下方官网入口并登录，然后重新获取。',
+    message: '未找到该平台支持的页面。请在所选浏览器打开下方官网入口并登录，然后重新获取。',
   },
   too_many_targets: {
     title: '平台页面过多',
@@ -303,7 +303,7 @@ const failureByCategory: Record<PlatformFailure['category'], PlatformFailureDiag
     message: '请求发生网络异常，已停止请求。请检查网络及任务原因码。',
   },
   session_unavailable: {
-    title: 'Chrome 连接或平台会话不可用',
+    title: '浏览器连接或平台会话不可用',
     message: '浏览器连接或当前会话不可用。请确认所选页面，必要时显式重新连接；不代表账号已退出。',
   },
   cancelled: {

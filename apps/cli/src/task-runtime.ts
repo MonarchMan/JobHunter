@@ -35,6 +35,7 @@ export function createProductionTaskApplication(
         | 'sourceComposition'
         | 'pageClient'
         | 'platformBatchesPerRun'
+        | 'platformBrowser'
         | 'platformRequestIntervalMs'
         | 'platformRequestIntervalMsByProvider'
       >
@@ -129,6 +130,7 @@ export function createConfiguredTaskApplication(
           pageClient,
           platformRequestIntervalMs: config.platforms.requestIntervalMs.value,
           platformBatchesPerRun: config.platforms.batchesPerRun.value,
+          platformBrowser: config.platforms.browser?.value ?? 'auto',
           platformRequestIntervalMsByProvider: config.platforms.requestIntervalMsByProvider.value,
           mail: {
             modelMode: config.mail.classification.modelMode.value,

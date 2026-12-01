@@ -39,9 +39,9 @@ function ExtensionTags({
 }): ReactElement {
   return (
     <span className={styles.tags}>
+      {version && <small className={styles.version}>v{version}</small>}
       {version && <small>内置</small>}
       <small data-kind={kind}>{kind === 'platform' ? '招聘平台' : '行业'}</small>
-      {version && <small className={styles.version}>v{version}</small>}
     </span>
   );
 }

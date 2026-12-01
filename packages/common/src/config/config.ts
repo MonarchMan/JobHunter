@@ -60,6 +60,7 @@ export interface AppConfig {
   readonly consoleLogLevel?: SourcedValue<'debug' | 'info' | 'warn' | 'error'>;
   readonly logFormat?: SourcedValue<'auto' | 'pretty' | 'json'>;
   readonly platforms: {
+    readonly browser?: SourcedValue<'auto' | 'chrome' | 'edge'>;
     readonly batchesPerRun: SourcedValue<number>;
     readonly requestIntervalMs: SourcedValue<number>;
     readonly requestIntervalMsByProvider: SourcedValue<
@@ -408,6 +409,11 @@ export function resolveAppConfig(input: {
     },
     logFormat: { ...logFormat, value: z.enum(['auto', 'pretty', 'json']).parse(logFormat.value) },
     platforms: {
+      browser: choose(
+        undefined,
+        z.enum(['auto', 'chrome', 'edge']).optional().parse(nonEmpty(environment.PLATFORM_BROWSER)),
+        'auto',
+      ),
       batchesPerRun: choose(
         undefined,
         z

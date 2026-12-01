@@ -184,7 +184,7 @@ export function PlatformBrowser({
           setConsent(event.target.checked);
         }}
       />
-      允许自动连接本机 Chrome，创建平台专用页并使用登录态
+      允许自动连接本机浏览器，创建平台专用页并使用登录态
     </label>
   );
 
@@ -356,7 +356,7 @@ export function PlatformBrowser({
         <details className={styles.details}>
           <summary>高级连接设置</summary>
           {usable && connectionConsent}
-          <p id={`${provider}-help`}>自动连接失败时，可指定 Chrome 调试文件。</p>
+          <p id={`${provider}-help`}>自动连接失败时，可指定浏览器调试文件。</p>
           <form
             noValidate
             onSubmit={connect}
@@ -388,7 +388,7 @@ export function PlatformBrowser({
               disabled={disabled || !consent || !!state.profileSearch?.error}
               type="submit"
             >
-              {usable ? '重新连接' : '连接 Chrome'}
+              {usable ? '重新连接' : '连接浏览器'}
             </button>
           </form>
           <div className={styles.actions}>

@@ -59,16 +59,16 @@ test('BOSS browsing preserves results on failure and exposes saved jobs at narro
   await page.goto('/sources?channel=platform');
   await page.getByText('高级连接设置', { exact: true }).click();
   await expect(page.getByLabel('调试描述文件绝对路径')).toBeVisible();
-  await expect(page.getByRole('button', { name: '连接 Chrome' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '连接浏览器' })).toBeDisabled();
   await page.getByLabel('调试描述文件绝对路径').fill('/fixture/DevToolsActivePort');
   await page.getByRole('checkbox').check();
   await page.getByLabel('调试描述文件绝对路径').fill('relative');
-  await page.getByRole('button', { name: '连接 Chrome' }).click();
+  await page.getByRole('button', { name: '连接浏览器' }).click();
   await expect(page.getByLabel('调试描述文件绝对路径')).toBeFocused();
   await expect(page.locator('#boss-path-error')).toContainText('绝对文件路径');
   expect(commands).toHaveLength(0);
   await page.getByLabel('调试描述文件绝对路径').fill('/fixture/DevToolsActivePort');
-  await page.getByRole('button', { name: '连接 Chrome' }).click();
+  await page.getByRole('button', { name: '连接浏览器' }).click();
   await expect(page.getByRole('button', { name: '获取职位' })).toBeEnabled({
     timeout: 10000,
   });
