@@ -239,7 +239,7 @@ describe('first-party source catalog', () => {
       expect(record.source.baseUrl).toMatch(/^https:\/\//);
     }
     expect(new Set(firstPartyPhysicalSourceCatalog.map((record) => record.source.id)).size).toBe(
-      82,
+      83,
     );
     expect(
       firstPartySourceCatalog

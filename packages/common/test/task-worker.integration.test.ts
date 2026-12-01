@@ -184,7 +184,11 @@ describe('persistent task queue', () => {
     const task = enqueueSync(tasks, 'ledger-lock').task;
     const worker = engine(input, registry);
     await worker.runOnce();
-    expect(tasks.get(task.id)?.status).toBe('failed');
+    expect(tasks.get(task.id)).toMatchObject({
+      status: 'failed',
+      errorCategory: 'permanent',
+      errorSummary: '模型请求账本保存失败，请检查数据库存储。',
+    });
     await worker.runOnce();
     expect(execute).toHaveBeenCalledTimes(1);
   });

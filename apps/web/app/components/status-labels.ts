@@ -87,6 +87,7 @@ const agentErrorCategoryLabels: Readonly<Record<string, string>> = {
   invalid_output: '输出格式无效',
   tool_error: '工具调用失败',
   configuration: '配置错误',
+  storage: '存储错误',
   cache_race_resolved: '缓存冲突已处理',
   unknown: '未知错误',
 };

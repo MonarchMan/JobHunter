@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest';
+import { parseId } from '@jobhunter/common/domain';
+import type { DiscoveryEvent, SourcePageCollection } from '@jobhunter/recruitment/source-contracts';
+import { createFeishuChannelAdapter } from '../../src/sources/shared/feishu/adapter.js';
+import { autoFixtures } from '../fixtures/smart-auto.js';
+
+const types = {
+  intern: { id: '202', name: '实习', parent: { id: '2', name: '校招' } },
+  campus: { id: '201', name: '正式', parent: { id: '2', name: '校招' } },
+  social: { id: '101', name: '正式', parent: { id: '1', name: '社招' } },
+} as const;
+
+/** 合成两页混合门户：完整校招与空正文实习；总数保持原始门户口径。 */
+function collection(): { -readonly [K in keyof SourcePageCollection]: SourcePageCollection[K] } {
+  return {
+    coverage: 'complete',
+    pages: [
+      {
+        page: 1,
+        url: autoFixtures.feishu.detailUrl,
+        total: 2,
+        capturedAt: 0,
+        records: [{ ...autoFixtures.feishu, recruit_type: types.campus }],
+      },
+      {
+        page: 2,
+        url: autoFixtures.feishu.detailUrl,
+        total: 2,
+        capturedAt: 0,
+        records: [{ ...autoFixtures.feishu, id: '90002', description: '', requirement: '' }],
+      },
+    ],
+  };
+}
+
+/** 直接运行生产渠道视图；禁止任何真实网络访问，保留完成事件供覆盖断言。 */
+async function discover(
+  channel: keyof typeof types,
+  data: SourcePageCollection,
+  fail = false,
+): Promise<{
+  complete: Extract<DiscoveryEvent, { type: 'complete' }>;
+  jobs: Extract<DiscoveryEvent, { type: 'job' }>[];
+}> {
+  const adapter = createFeishuChannelAdapter({
+    company: { slug: 'nio', name: '蔚来' },
+    channel,
+    entryUrl: 'https://nio.jobs.feishu.cn/campus/position/list',
+  });
+  const events: DiscoveryEvent[] = [];
+  for await (const event of adapter.discover({
+    companyId: parseId('018f0000-0000-7000-8000-000000000121', 'Company'),
+    sourceId: parseId('018f0000-0000-7000-8000-000000000300', 'JobSource'),
+    requestId: 'coverage-test',
+    cursor: null,
+    signal: new AbortController().signal,
+    timeoutMs: 1000,
+    config: adapter.configSchema.parse({}),
+    http: { request: () => Promise.reject(new Error('Unexpected HTTP')) },
+    page: {
+      snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
+      collect: () => (fail ? Promise.reject(new Error('portal failed')) : Promise.resolve(data)),
+    },
+  }))
+    events.push(event);
+  const complete = events.find((event) => event.type === 'complete');
+  if (!complete) throw new Error('Missing completion');
+  return { complete, jobs: events.filter((event) => event.type === 'job') };
+}
+
+describe('Feishu logical channel coverage (AUTO-011)', () => {
+  it('keeps campus complete and internship partial for the same portal, without rewriting totals', async () => {
+    const data = collection();
+    const original = structuredClone(data);
+    expect((await discover('campus', data)).complete).toMatchObject({
+      coverage: 'complete',
+      pages: 2,
+      discoveredCount: 1,
+      diagnostics: { reason: null, absenceReliable: true },
+    });
+    expect((await discover('intern', data)).complete).toMatchObject({
+      coverage: 'partial',
+      discoveredCount: 0,
+      diagnostics: { reason: 'missing_official_body', absenceReliable: false },
+    });
+    expect(data).toEqual(original);
+  });
+
+  it.each(['intern', 'campus', 'social'] as const)(
+    'attributes missing bodies only to %s',
+    async (channel) => {
+      const data = collection();
+      data.pages = data.pages.map((page) => ({
+        ...page,
+        records: page.records.map((row) => ({ ...row, recruit_type: types[channel] })),
+      }));
+      expect((await discover(channel, data)).complete).toMatchObject({
+        coverage: 'partial',
+        diagnostics: { reason: 'missing_official_body', absenceReliable: false },
+      });
+      const other = channel === 'campus' ? 'intern' : 'campus';
+      expect((await discover(other, data)).complete).toMatchObject({
+        coverage: 'complete',
+        discoveredCount: 0,
+        diagnostics: { absenceReliable: true },
+      });
+    },
+  );
+
+  it('preserves upstream interruption and retry diagnostics even with a target missing body', async () => {
+    const data = collection();
+    data.coverage = 'partial';
+    data.diagnostics = { reason: 'maximum_pages_reached', retryable: true };
+    for (const channel of ['intern', 'campus'] as const)
+      expect((await discover(channel, data)).complete).toMatchObject({
+        coverage: 'partial',
+        diagnostics: { reason: 'maximum_pages_reached', retryable: true, absenceReliable: false },
+      });
+  });
+
+  it.each(['unknown', 'missing'] as const)(
+    'rejects %s category even when the body is empty',
+    async (mode) => {
+      const data = collection();
+      data.pages = data.pages.map((page) => ({
+        ...page,
+        records: page.records.map((row) => ({
+          ...row,
+          description: '',
+          requirement: '',
+          recruit_type: mode === 'unknown' ? { id: '999', name: '未知' } : null,
+        })),
+      }));
+      await expect(discover('campus', data)).rejects.toThrow('category is unknown');
+    },
+  );
+
+  it.each(['changed-total', 'count-mismatch', 'duplicate-empty', 'unreliable'] as const)(
+    'preserves original portal reliability for %s',
+    async (mode) => {
+      const data = collection();
+      if (mode === 'unreliable')
+        data.diagnostics = { reason: null, retryable: false, absenceReliable: false };
+      data.pages = data.pages.map((page) => ({
+        ...page,
+        total:
+          mode === 'count-mismatch' || (mode === 'changed-total' && page.page === 2)
+            ? 3
+            : page.total,
+        records:
+          mode === 'duplicate-empty'
+            ? [{ ...autoFixtures.feishu, description: '', requirement: '' }]
+            : page.records,
+      }));
+      const { complete } = await discover('campus', data);
+      expect(complete.diagnostics?.absenceReliable).toBe(false);
+      if (mode === 'duplicate-empty') expect(complete.coverage).toBe('partial');
+      if (mode === 'changed-total') expect(complete.diagnostics?.totalChanged).toBe(true);
+    },
+  );
+
+  it('propagates request failures instead of producing a complete empty channel', async () => {
+    await expect(discover('campus', collection(), true)).rejects.toThrow('portal failed');
+  });
+});

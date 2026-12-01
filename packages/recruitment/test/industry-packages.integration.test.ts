@@ -41,14 +41,24 @@ describe('industry plugin worker loop', () => {
           .prepare('SELECT count(*) FROM job_sources WHERE company_id IS NOT NULL')
           .pluck()
           .get(),
-      ).toBe(18);
+      ).toBe(19);
+      expect(
+        database.client
+          .prepare(
+            'SELECT adapter_key, coverage_role FROM job_sources WHERE channel_id = ? ORDER BY adapter_key',
+          )
+          .all('018f0000-0000-7000-8200-000000012401'),
+      ).toEqual([
+        { adapter_key: 'lixiang.intern', coverage_role: 'required' },
+        { adapter_key: 'lixiang.intern.social', coverage_role: 'required' },
+      ]);
       expect(
         database.client
           .prepare('SELECT count(*) FROM source_channels WHERE enabled=1')
           .pluck()
           .get(),
       ).toBe(0);
-      expect(new SqliteWebSourceRepository(database.client).list()).toHaveLength(18);
+      expect(new SqliteWebSourceRepository(database.client).list()).toHaveLength(19);
     } finally {
       database.close();
       await worker.close();

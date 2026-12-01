@@ -14,9 +14,13 @@ import { createFirstPartySourceComposition } from '../../src/sources/catalog/def
 import { smartAutoRuntime } from '../../src/sources/catalog/industries/smart-auto-runtime.js';
 import { composeSourceRuntime } from '../../src/sources/catalog/runtime.js';
 import { createBydAdapter, bydDetailUrl } from '../../src/sources/companies/byd/adapter.js';
-import { createLixiangAdapter } from '../../src/sources/companies/lixiang/adapter.js';
+import {
+  createLixiangAdapter,
+  createLixiangSocialInternAdapter,
+} from '../../src/sources/companies/lixiang/adapter.js';
 import { createHorizonAdapter } from '../../src/sources/companies/horizon/adapter.js';
 import { createNioInternAdapter } from '../../src/sources/companies/nio/adapter.js';
+import { createMomentaCampusAdapter } from '../../src/sources/companies/momenta/adapter.js';
 import { createFeishuChannelAdapter } from '../../src/sources/shared/feishu/adapter.js';
 import {
   requiredJsonConfigSchema,
@@ -74,7 +78,8 @@ function requireValue<T>(value: T | undefined): T {
 describe('smart-auto industry (AUTO-001..005)', () => {
   it('composes six independent companies and 18 opt-in channels without Xiaomi or Huawei', () => {
     const runtime = composeSourceRuntime([smartAutoRuntime]);
-    expect(runtime.registry.keys()).toHaveLength(18);
+    expect(runtime.catalog).toHaveLength(18);
+    expect(runtime.registry.keys()).toHaveLength(19);
     expect([...new Set(runtime.catalog.map((e) => e.company.slug))]).toEqual([
       'byd',
       'nio',
@@ -180,6 +185,103 @@ describe('smart-auto industry (AUTO-001..005)', () => {
     expect(() => a.normalize({ discovered: job, detail: null }, ctx)).toThrow();
     bad = true;
     await expect(requireValue(a.fetchDetail)(job, ctx)).rejects.toThrow();
+  });
+  it('registers two required physical sources under Li Auto internship (AUTO-010)', () => {
+    const runtime = composeSourceRuntime([smartAutoRuntime]);
+    const entry = requireValue(runtime.catalog.find((e) => e.channel.slug === 'lixiang-intern'));
+    expect(entry.sources.map((s) => [s.id, s.adapterKey, s.coverageRole])).toEqual([
+      ['018f0000-0000-7000-8000-000000000309', 'lixiang.intern', 'required'],
+      ['018f0000-0000-7000-8000-000000000318', 'lixiang.intern.social', 'required'],
+    ]);
+    for (const source of entry.sources) {
+      const { metadata } = runtime.registry.resolve(source.adapterKey, source.config);
+      expect(metadata.key).toBe(source.adapterKey);
+      expect(metadata.canonicalEntryUrl).toBe(source.baseUrl);
+      expect(metadata.recruitmentType).toBe(source.recruitmentType);
+    }
+  });
+  it('paginates social-portal internships independently and normalizes required details (AUTO-010)', async () => {
+    const adapter = createLixiangSocialInternAdapter();
+    const pages: number[] = [];
+    const internship = { ...f.li, hire_mode: 1, job_mode: '301' };
+    const ctx = context((request) => {
+      expect(request.sourceKey).toBe('lixiang.intern.social');
+      const url = new URL(request.url);
+      if (url.pathname.endsWith('/job/detail'))
+        return { code: 0, data: { ...internship, id: Number(url.searchParams.get('job_id')) } };
+      expect(url.pathname).toContain('/social/job-page');
+      const page = Number(url.searchParams.get('page'));
+      pages.push(page);
+      return liPage(
+        page === 1
+          ? [
+              internship,
+              {
+                ...f.li,
+                id: 90002,
+                hire_mode: 1,
+                job_mode: '101',
+                title: '实习字样不改变正式社招性质',
+              },
+              ...Array.from({ length: 8 }, (_, i) => ({ ...f.li, id: 90100 + i, job_mode: '201' })),
+            ]
+          : [{ ...internship, id: 90003 }],
+        11,
+        page,
+      );
+    });
+    const result = await collectDiscovery(adapter, ctx);
+    expect(pages).toEqual([1, 2]);
+    expect(result.jobs.map((job) => job.externalJobId)).toEqual(['90001', '90003']);
+    expect(result.complete).toMatchObject({
+      coverage: 'complete',
+      pages: 2,
+      discoveredCount: 2,
+      diagnostics: { absenceReliable: true },
+    });
+    for (const job of result.jobs) {
+      const detail = await requireValue(adapter.fetchDetail)(job, ctx);
+      const normalized = await adapter.normalize({ discovered: job, detail }, ctx);
+      expect(normalized.job.recruitmentCategory).toBe('internship');
+      expect(normalized.job.detailUrl).toBe(
+        `https://www.lixiang.com/employ/detail/${job.externalJobId}.html`,
+      );
+      expect(normalized.job.description).toContain('掌握合成训练流程');
+    }
+  });
+  it('keeps social-portal internship truncation and failures isolated (AUTO-010)', async () => {
+    const adapter = createLixiangSocialInternAdapter();
+    const ctx = context(() =>
+      liPage(
+        Array.from({ length: 10 }, (_, i) => ({ ...f.li, id: 90001 + i })),
+        20,
+      ),
+    );
+    ctx.config.maximumPages = 1;
+    expect((await collectDiscovery(adapter, ctx)).complete).toMatchObject({
+      coverage: 'partial',
+      diagnostics: { absenceReliable: false, reason: 'maximum_pages_reached' },
+    });
+    await expect(
+      collectDiscovery(
+        adapter,
+        context(() => ({ code: 1, data: null })),
+      ),
+    ).rejects.toThrow();
+    for (const [channel, portal] of [
+      ['intern', 'school'],
+      ['campus', 'school'],
+      ['social', 'social'],
+    ] as const) {
+      await collectDiscovery(
+        createLixiangAdapter(channel),
+        context((request) => {
+          expect(request.sourceKey).toBe(`lixiang.${channel}`);
+          expect(request.url).toContain(`/${portal}/job-page`);
+          return liPage([]);
+        }),
+      );
+    }
   });
   it('rejects wrong page echoes and bodies that are empty after HTML conversion', async () => {
     const a = createLixiangAdapter('intern');
@@ -377,6 +479,109 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       expect(visited).toEqual([
         'https://nio.jobs.feishu.cn/campus/position/list',
         'https://nio.jobs.feishu.cn/index/position/list',
+      ]);
+    },
+  );
+  it.each(['complete', 'partial', 'failure', 'empty-body', 'unrelated-empty-body', 'empty'])(
+    'merges Momenta campus portals with portal-specific fallbacks and propagates %s (AUTO-009)',
+    async (mode) => {
+      const adapter = createMomentaCampusAdapter();
+      const visited: string[] = [];
+      const campusType = { id: '201', name: '正式', parent: { id: '2', name: '校招' } };
+      const ctx = {
+        ...context(() => null),
+        config: adapter.configSchema.parse({}),
+        page: {
+          snapshot: () => Promise.reject(new Error('unused')),
+          collect: (request: SourcePageCollectionRequest) => {
+            visited.push(request.url);
+            expect(request.sourceKey).toBe('momenta.campus');
+            expect(request.minimumRequestIntervalMs).toBe(1000);
+            const intern = request.url.includes('/intern/');
+            if (intern && mode === 'failure')
+              return Promise.reject(new Error('intern portal failed'));
+            const rows = (
+              intern
+                ? [
+                    { ...f.feishu, id: '90001', recruit_type: campusType },
+                    { ...f.feishu, id: '90002', recruit_type: campusType },
+                    {
+                      ...f.feishu,
+                      id: '90003',
+                      recruit_type: null,
+                      ...(mode === 'unrelated-empty-body'
+                        ? { description: '', requirement: '' }
+                        : {}),
+                    },
+                    {
+                      ...f.feishu,
+                      id: '90004',
+                      ...(mode === 'unrelated-empty-body'
+                        ? { description: '', requirement: '' }
+                        : {}),
+                    },
+                    {
+                      ...f.feishu,
+                      id: '90005',
+                      recruit_type: campusType,
+                      ...(mode === 'empty-body' ? { description: '', requirement: '' } : {}),
+                    },
+                  ]
+                : [{ ...f.feishu, recruit_type: null }]
+            ).map((row) => ({
+              ...row,
+              detailUrl: `https://momenta.jobs.feishu.cn/${intern ? 'intern' : 'campus'}/position/${row.id}/detail`,
+            }));
+            return Promise.resolve({
+              coverage: intern && mode === 'partial' ? ('partial' as const) : ('complete' as const),
+              diagnostics: {
+                reason: intern && mode === 'partial' ? 'maximum_pages_reached' : null,
+                retryable: false,
+              },
+              pages: [
+                {
+                  page: 1,
+                  url: request.url,
+                  records: mode === 'empty' ? [] : rows,
+                  total: mode === 'empty' ? 0 : rows.length,
+                  capturedAt: 0,
+                },
+              ],
+            });
+          },
+        },
+      };
+      if (mode === 'failure') {
+        await expect(collectDiscovery(adapter, ctx)).rejects.toThrow('intern portal failed');
+      } else {
+        const result = await collectDiscovery(adapter, ctx);
+        expect(result.jobs.map((job) => job.externalJobId)).toEqual(
+          mode === 'empty'
+            ? []
+            : mode === 'empty-body'
+              ? ['90001', '90002']
+              : ['90001', '90002', '90005'],
+        );
+        const complete = mode !== 'partial' && mode !== 'empty-body';
+        expect(result.complete).toMatchObject({
+          pages: 2,
+          coverage: complete ? 'complete' : 'partial',
+          discoveredCount: result.jobs.length,
+          diagnostics: { absenceReliable: complete },
+        });
+        for (const job of result.jobs) {
+          const normalized = await adapter.normalize({ discovered: job, detail: null }, ctx);
+          expect(normalized.job.recruitmentCategory).toBe('campus');
+          expect(normalized.job.detailUrl).toContain(
+            job.externalJobId === '90001' ? '/campus/' : '/intern/',
+          );
+        }
+        if (mode === 'empty-body')
+          expect(result.complete.diagnostics?.reason).toBe('missing_official_body');
+      }
+      expect(visited).toEqual([
+        'https://momenta.jobs.feishu.cn/campus/position/list',
+        'https://momenta.jobs.feishu.cn/intern/position/list',
       ]);
     },
   );

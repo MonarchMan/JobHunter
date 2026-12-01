@@ -32,14 +32,14 @@ function category(row: z.infer<typeof rowSchema>): 'internship' | 'campus' | 'so
 }
 /** 理想公开接口不需要用户账号；固定 API 主机并通过宿主 HTTP 限流。 */
 async function request(
-  channel: SourceChannel,
+  sourceKey: string,
   context: SourceRequestContext<RequiredJsonConfig>,
   path: string,
 ): Promise<unknown> {
   return publicData(
     (
       await context.http.request({
-        sourceKey: `lixiang.${channel}`,
+        sourceKey,
         requestId: context.requestId,
         url: `${api}/${path}`,
         allowedHosts: ['api-web.lixiang.com'],
@@ -51,17 +51,38 @@ async function request(
     ).body,
   );
 }
-/** 校招与实习共用列表，记录级筛选；详情必须保留职责和要求。 */
+/** 原有三渠道保持来源身份；校园实习和校招共用校园列表。 */
 export function createLixiangAdapter(
   channel: SourceChannel,
 ): JobSourceAdapter<RequiredJsonConfig, InlineJobFields> {
-  const read = request.bind(null, channel);
+  return createPortalAdapter(
+    channel,
+    channel === 'social' ? 'social' : 'school',
+    `lixiang.${channel}`,
+  );
+}
+
+/** 社会门户实习是独立物理来源，不与正式社招或校园来源共享扫描身份。 */
+export function createLixiangSocialInternAdapter(): JobSourceAdapter<
+  RequiredJsonConfig,
+  InlineJobFields
+> {
+  return createPortalAdapter('intern', 'social', 'lixiang.intern.social');
+}
+
+/** 门户决定列表入口，渠道决定记录筛选；详情必须保留职责和要求。 */
+function createPortalAdapter(
+  channel: SourceChannel,
+  portal: 'school' | 'social',
+  key: string,
+): JobSourceAdapter<RequiredJsonConfig, InlineJobFields> {
+  const read = request.bind(null, key);
   const detailUrl = (id: string): string =>
     `https://www.lixiang.com/employ/detail/${encodeURIComponent(id)}.html`;
-  return createRequiredJsonAdapter({
+  const adapter = createRequiredJsonAdapter({
     company: { slug: 'lixiang', name: '理想' },
     channel,
-    entryUrl: `https://www.lixiang.com/employ/${channel === 'social' ? 'social' : 'campus'}/list.html`,
+    entryUrl: `https://www.lixiang.com/employ/${portal === 'social' ? 'social' : 'campus'}/list.html`,
     hosts: ['www.lixiang.com', 'api-web.lixiang.com'],
     pageSize: 10,
     detailUrl,
@@ -73,10 +94,7 @@ export function createLixiangAdapter(
           page: z.number().int(),
           page_size: z.literal(10),
         }),
-        await read(
-          context,
-          `${channel === 'social' ? 'social' : 'school'}/job-page?page=${String(page)}&page_size=10`,
-        ),
+        await read(context, `${portal}/job-page?page=${String(page)}&page_size=10`),
       );
       if (data.page !== page)
         throw new SourceError('parse_changed', 'Li Auto response page differs.');
@@ -119,4 +137,13 @@ export function createLixiangAdapter(
       };
     },
   });
+  return {
+    ...adapter,
+    metadata: {
+      ...adapter.metadata,
+      key,
+      recruitmentType:
+        channel === 'intern' && portal === 'social' ? 'mixed' : adapter.metadata.recruitmentType,
+    },
+  };
 }

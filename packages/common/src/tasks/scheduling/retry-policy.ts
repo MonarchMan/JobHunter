@@ -117,7 +117,7 @@ export class RetryPolicy {
 export function classifyTaskError(error: unknown): TaskExecutionError {
   if (error instanceof TaskExecutionError) return error;
   if (hasModelRequestPersistenceError(error))
-    return new TaskExecutionError('invalid_config', 'Unable to persist model request ledger.', {
+    return new TaskExecutionError('permanent', '模型请求账本保存失败，请检查数据库存储。', {
       cause: error,
       retryable: false,
     });

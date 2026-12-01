@@ -83,7 +83,7 @@ describe('model request telemetry (USG-006)', () => {
       if (!(error instanceof ModelRequestPersistenceError))
         throw new Error('Expected ledger failure');
       expect(error).toMatchObject({
-        category: 'configuration',
+        category: 'storage',
         retryable: false,
         phase: 'completed',
       });
@@ -114,7 +114,7 @@ describe('model request telemetry (USG-006)', () => {
         },
       }),
     ).rejects.toMatchObject({
-      category: 'configuration',
+      category: 'storage',
       phase: 'completed',
       requestId: expect.any(String) as unknown,
       cause: original,
@@ -166,7 +166,7 @@ describe('model request telemetry (USG-006)', () => {
         },
       }),
     ).rejects.toMatchObject({
-      category: 'configuration',
+      category: 'storage',
       retryable: false,
       cause: original,
       requestId: expect.any(String) as unknown,

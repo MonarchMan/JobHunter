@@ -34,6 +34,20 @@ export const companySourceMember: CompanySourceMember = {
           coverageRole: 'required',
           defaultRateLimit: { requestsPerMinute: 60, burst: 1 },
         },
+        {
+          id: '018f0000-0000-7000-8000-000000000318',
+          slug: 'lixiang-intern-social',
+          adapterKey: 'lixiang.intern.social',
+          recruitmentType: 'mixed',
+          baseUrl: 'https://www.lixiang.com/employ/social/list.html',
+          config: {},
+          enabledByDefault: false,
+          supportStatus: 'experimental',
+          supportNote:
+            '社会门户的实习物理来源，按官方招聘类型筛选；独立全量入库验收前保持实验状态。',
+          coverageRole: 'required',
+          defaultRateLimit: { requestsPerMinute: 60, burst: 1 },
+        },
       ],
     },
     {

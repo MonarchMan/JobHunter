@@ -13,6 +13,7 @@ export const agentErrorCategories = [
   'invalid_output',
   'tool_error',
   'configuration',
+  'storage',
   'cache_race_resolved',
   'unknown',
 ] as const;
@@ -60,7 +61,7 @@ export class ModelRequestPersistenceError extends AgentRuntimeError {
     public readonly phase?: 'running' | 'completed',
     options?: ErrorOptions,
   ) {
-    super('configuration', 'Unable to persist model request ledger.', false, options);
+    super('storage', '模型请求账本保存失败，请检查数据库存储。', false, options);
     this.name = 'ModelRequestPersistenceError';
   }
 }

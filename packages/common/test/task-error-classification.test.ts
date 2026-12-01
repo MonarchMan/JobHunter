@@ -47,13 +47,19 @@ it.each(['SQLITE_BUSY', 'SQLITE_LOCKED', sqliteMaintenanceMessage])(
     const ledgerError = new ModelRequestPersistenceError('request-1', 'completed', { cause });
     for (const error of [ledgerError, new Error('wrapped', { cause: ledgerError })]) {
       expect(classifyTaskError(error)).toMatchObject({
-        category: 'invalid_config',
+        category: 'permanent',
         retryable: false,
         cause: error,
       });
       expect(threadStorageFailure(error)).toBeUndefined();
+      expect(classifyTaskError(error).safeSummary).toContain('账本保存失败');
     }
     expect(ledgerError.cause).toBe(cause);
+    expect(mapAgentRuntimeError(ledgerError, '职位分析')).toMatchObject({
+      category: 'permanent',
+      retryable: false,
+      cause: ledgerError,
+    });
     expect(threadStorageFailure(cause)).toBe(code);
   },
 );

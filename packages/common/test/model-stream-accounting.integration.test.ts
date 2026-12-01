@@ -254,7 +254,7 @@ for (const protocol of ['openai', 'anthropic'] as const) {
           },
         },
       ),
-    ).rejects.toMatchObject({ name: 'ModelRequestPersistenceError', category: 'configuration' });
+    ).rejects.toMatchObject({ name: 'ModelRequestPersistenceError', category: 'storage' });
     expect(fetchImplementation).toHaveBeenCalledTimes(1);
   });
 }

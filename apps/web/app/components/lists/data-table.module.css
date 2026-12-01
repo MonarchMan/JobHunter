@@ -1,4 +1,5 @@
-.panel {
+/* 表格面板独占布局职责，高于全局 .panel，避免分块加载顺序将标题与分页排到两侧。 */
+.panel.panel {
   display: block;
   margin-bottom: 1.25rem;
 }

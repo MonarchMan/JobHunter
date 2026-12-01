@@ -12,6 +12,7 @@ const agentTaskErrors: Partial<
   cancelled: ['cancelled', '已取消。'],
   invalid_auth: ['invalid_config', '失败：模型配置或认证无效。'],
   configuration: ['invalid_config', '失败：模型配置或认证无效。'],
+  storage: ['permanent', '失败：模型请求账本保存失败，请检查数据库存储。'],
   invalid_output: ['validation_failed', '未生成符合要求的结果。'],
   budget_exceeded: ['validation_failed', '未生成符合要求的结果。'],
 };
@@ -22,5 +23,8 @@ export function mapAgentRuntimeError(
   operation: string,
 ): TaskExecutionError {
   const [category, message] = agentTaskErrors[error.category] ?? ['permanent', '失败。'];
-  return new TaskExecutionError(category, `${operation}${message}`, { cause: error });
+  return new TaskExecutionError(category, `${operation}${message}`, {
+    cause: error,
+    ...(error.category === 'storage' ? { retryable: false } : {}),
+  });
 }

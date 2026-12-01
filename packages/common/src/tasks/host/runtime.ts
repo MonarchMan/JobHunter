@@ -189,7 +189,9 @@ export function createTaskRuntime(
       }, 30_000);
       metrics.unref();
     }
-    database.client.pragma('busy_timeout = 100');
+    // 3、纯调度连接锁忙后由引擎异步退避；业务连接保留标准等待，容纳并发短事务。
+    // 将 100 ms 传播给工作线程会让已返回的模型结果和账本在短暂竞争时直接丢失。
+    if (input.executor && !input.executionOnly) database.client.pragma('busy_timeout = 100');
     const engine = new WorkerEngine({
       queue,
       registry,

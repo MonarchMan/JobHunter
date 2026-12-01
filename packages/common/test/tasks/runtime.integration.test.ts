@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { Worker } from 'node:worker_threads';
+import { createRequire } from 'node:module';
 import { z } from 'zod';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { createTaskRuntime } from '@jobhunter/common/task-runtime';
@@ -9,6 +10,124 @@ import { ThreadTaskExecutor } from '../../src/tasks/execution/thread-executor.js
 import { AsyncSemaphore } from '../../src/tasks/concurrency/async-semaphore.js';
 import { defineAgent } from '../../src/agent/index.js';
 import type { TaskRuntimeContext } from '../../src/tasks/host/runtime.js';
+
+it.each([true, false])(
+  'waits for real short writer contention without replaying a model call, executionOnly=%s',
+  async (executionOnly) => {
+    const root = await createTemporaryDataRoot('runtime-writer-contention-');
+    // 工作线程不得迁移；夹具先模拟宿主完成数据库初始化。
+    openSqliteDatabase({ dataRoot: root.path }).close();
+    let captured: TaskRuntimeContext | undefined;
+    vi.stubGlobal('fetch', () => fetchImplementation());
+    const application = createTaskRuntime(
+      {
+        dataRoot: root.path,
+        executionOnly,
+        periodicEnabled: false,
+        model: {
+          provider: 'openai-compatible',
+          baseUrl: 'https://fixture.test/v1',
+          apiKey: 'synthetic',
+          model: 'fixture',
+        },
+      },
+      [
+        (context) => {
+          captured = context;
+          return { close: () => Promise.resolve() };
+        },
+      ],
+    );
+    const context = captured;
+    if (!context?.runner) throw new Error('Missing fixture runner');
+    let writer: Worker | undefined;
+    const fetchImplementation = vi.fn(async () => {
+      // 1、响应就绪时让独立线程持写锁，释放不依赖被 SQLite 同步等待阻塞的事件循环。
+      writer = new Worker(
+        `
+        const { parentPort, workerData } = require('node:worker_threads');
+        const Database = require(workerData.driver);
+        const db = new Database(workerData.path);
+        db.exec('BEGIN IMMEDIATE');
+        parentPort.postMessage('locked');
+        setTimeout(() => { db.exec('ROLLBACK'); db.close(); parentPort.close(); }, 350);
+      `,
+        {
+          eval: true,
+          workerData: {
+            path: context.database.databasePath,
+            driver: createRequire(import.meta.url).resolve('better-sqlite3'),
+          },
+        },
+      );
+      await new Promise<void>((resolve, reject) => {
+        writer?.once('message', () => {
+          resolve();
+        });
+        writer?.once('error', reject);
+      });
+      return Response.json({
+        choices: [{ message: { content: '{"ok":true}' } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+      });
+    });
+    try {
+      expect(context.database.client.pragma('busy_timeout', { simple: true })).toBe(5_000);
+      // 2、模型只返回一次；账本和最终运行必须等到写锁释放后各自成功提交。
+      const result = await context.runner.run({
+        definition: defineAgent({
+          key: 'writer-contention',
+          outputSchemaVersion: '1',
+          outputSchemaName: 'Fixture',
+          systemPrompt: 'Synthetic contention fixture',
+          inputSchema: z.object({}),
+          outputSchema: z.object({ ok: z.boolean() }),
+          tools: [],
+          limits: {
+            timeoutMs: 10_000,
+            maxSteps: 1,
+            maxInputTokens: 100,
+            maxOutputTokens: 100,
+            maxEstimatedCostMicros: 1000,
+          },
+        }),
+        value: {},
+        signal: new AbortController().signal,
+      });
+      expect(result.run.status).toBe('succeeded');
+      expect(result.output).toEqual({ ok: true });
+      expect(fetchImplementation).toHaveBeenCalledTimes(1);
+      expect(
+        context.database.client.prepare('SELECT state,status_code FROM model_requests').all(),
+      ).toEqual([{ state: 'completed', status_code: 200 }]);
+    } finally {
+      await writer?.terminate();
+      vi.unstubAllGlobals();
+      await application.close();
+      await root.cleanup();
+    }
+  },
+);
+
+it('keeps short writer waits only for a scheduler that delegates execution', async () => {
+  const root = await createTemporaryDataRoot('scheduler-writer-wait-');
+  let captured: TaskRuntimeContext | undefined;
+  const application = createTaskRuntime(
+    { dataRoot: root.path, periodicEnabled: false, executor: { execute: () => Promise.resolve() } },
+    [
+      (context) => {
+        captured = context;
+        return { close: () => Promise.resolve() };
+      },
+    ],
+  );
+  try {
+    expect(captured?.database.client.pragma('busy_timeout', { simple: true })).toBe(100);
+  } finally {
+    await application.close();
+    await root.cleanup();
+  }
+});
 
 it('persists a running request before a model response crosses the concurrency limiter', async () => {
   const root = await createTemporaryDataRoot('jobhunter-runtime-model-observer-');
