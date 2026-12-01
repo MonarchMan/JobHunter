@@ -2,52 +2,14 @@
 
 > 状态：Implemented
 
-## 模块
+## 领域所有权
 
-`packages/domain` 按子域导出：
+recruitment 维护公司、来源、职位、观察与覆盖状态；user 维护画像、项目与简历事实；matching 维护条件判断、分数及输入身份；common 提供时钟、ID、错误和任务机制。业务类型随所属模块导出纯契约，入口装配跨模块查询。
 
-```text
-domain/
-├─ company/
-├─ job/
-├─ sync/
-├─ profile/
-├─ matching/
-├─ task/
-├─ shared/
-└─ index.ts
-```
+## 身份与状态
 
-各子目录只从 `shared` 导入；跨子域协作由 `packages/application` 完成，避免领域对象彼此形成大型依赖图。
+官网职位按来源与外部 ID 唯一。规范序列化后比较当前内容哈希，可靠观察可恢复已关闭职位；只有完整覆盖才累计缺失。画像确认和评分提交均复核输入身份。未知值与明确不满足分别处理。
 
-## 核心类型
+## 验证
 
-- Branded ID：`CompanyId`、`JobId` 等，运行时仍为 UUIDv7 文本。
-- 值对象：`SourceJobIdentity`、`CanonicalUrl`、`ContentHash`、`UtcInstant`、`RevisionNumber`。
-- 枚举：`JobStatus`、`SyncCoverage`、`SyncRunStatus`、`TaskStatus`、`HealthStatus`。
-- 领域结果：`JobMergeDecision`、`StatusTransition`、`ProfileMergeDecision`、`RuleOutcome`。
-
-`NormalizedJob` Zod Schema 与 TS 类型从同一声明导出。规范序列化器负责数组排序策略、空白规范化、空值表达和键排序；适配器不能自行计算最终内容哈希。
-
-## 规则服务
-
-- `decideJobMerge(current, incoming)`：产生 create/unchanged/revise 决策，不写库。
-- `decideMissingTransition(job, coverage, policy)`：计算缺失计数和状态事件。
-- `decideObservedTransition(job)`：恢复状态、更新末见时间。
-- `mergeProfileVersion(previous, extracted, lockedPaths, preferences)`：生成有效画像。
-- `buildMatchIdentity(profileVersion, jobRevision, enrichmentIdOrNone, ruleset)`：生成确定性匹配输入哈希；MatchAdvice 使用独立 Agent cache identity。
-
-状态转换返回意图，由应用层在一个事务中持久化 Job、Revision、Observation 和 StatusEvent。
-
-## 错误
-
-使用 `DomainError { code, message, details? }`。`details` 只包含非敏感结构化值。基础设施异常在应用边界映射为应用错误，不进入领域包。
-
-## 测试设计
-
-- 表驱动测试覆盖所有职位状态转移和阈值边界。
-- 属性测试验证规范序列化对键顺序和无意义空白稳定。
-- 固定时钟与固定 ID 验证事件结果。
-- profile merge 测试 JSON Pointer 父子锁定、缺失路径和类型变化。
-
-对应需求：DOM-001..010、DOM-Q01..03。
+用固定时钟、ID 和表驱动样本检验状态阈值、空值、输入等价性和迟到写入。[ADR-0074](../../docs/adr/0074-business-module-boundaries.md)

@@ -1,14 +1,11 @@
 # 032 四模块业务聚合
 
-> 状态：Ready
-
-> 中央调度服务为已确认、待实现目标，见 [ADR-0062](../../docs/adr/0062-central-task-scheduler.md)；原有已完成项不代表新增目标已经验收。
-
+> 状态：In Progress
 > 依赖：000, 001, 002, 003
 
-## 目标与当前状态
+## 目标
 
-共享包已收敛为 recruitment、user、matching、common 四个 workspace 包，旧包与临时转发入口已删除。模块、分层、数据所有权和契约加载边界由自动门禁验证，完成证据见 tasks.md 与验收报告。
+让共享生产代码、契约与数据按 recruitment、user、matching、common 四个模块归属。
 
 ## 功能需求
 
@@ -19,7 +16,7 @@
 - **BMC-005**：common 拥有通用配置、日志、Clock/ID、数据库连接与事务、文件存储机制、队列与调度、通用 Agent/模型和浏览器运行能力；不依赖三个业务模块，不拥有业务 Schema、业务 Prompt 或业务仓储。
 - **BMC-006**：允许的包依赖为 recruitment → common、user → common、matching → recruitment/contracts、user/contracts、common；recruitment 与 user 不直接互相依赖，也不反向依赖 matching。跨模块交互经公开契约和显式入口装配。
 - **BMC-007**：每个模块内部保持纯领域、用例端口和适配器的单向依赖；持久化实现与业务 Schema 随数据所有者迁移。采用单一 SQLite，迁移执行器接收入口注册的模块迁移清单，common 不导入业务模块。
-- **BMC-008**：CLI/Web 使用 common TaskClient 共用中央调度服务；apps 组合根装配业务处理器并提供内部服务/执行宿主，common 不导入业务实现。入口退出不停止共享任务；页面和命令只做协议适配，耗时任务、幂等与事务外网络约束保持。
+- **BMC-008**：CLI 与 Web 经 common 共用宿主和任务端口。同一数据目录只允许一个宿主；业务模块提供处理器，主线程调度，线程池执行。
 - **BMC-009**：按阶段替换导入、exports、TS references、边界检查和测试，完成后移除旧包及临时转发入口。历史迁移路径或数据需要变动时按破坏性更新处理；涉及重要数据须先提交具体方案并征求用户意见，不在本方案阶段操作运行数据。
 
 ## 质量需求
@@ -39,4 +36,4 @@
 
 ## 未解决问题
 
-无。实施阶段的数据处置需在检查具体影响后另行提交用户决定，不预设迁移授权。
+无。

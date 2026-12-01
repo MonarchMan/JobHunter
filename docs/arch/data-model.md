@@ -6,7 +6,7 @@
 
 > 面试准备与画像的新目标见 [034 规格](../../specs/034-ai-sessions-and-projects/spec.md) 与 [ADR-0063](../adr/0063-ai-sessions-and-local-projects.md)。会话/消息/元数据替代专用对话表，项目关联本地路径，研究结果写入指定 JSON 路径。旧表定义用于迁移来源说明，不代表新目标已落地。
 
-> 0056 已将 sync_runs 合并为扫描阶段任务，观测和已见集合外键转向 tasks；public_state/private_state 和周期设置迁移已实现，三个阶段验收与真实数据迁移已于 2026-11-06 完成。详见 [ADR-0062](../adr/0062-central-task-scheduler.md)。
+> 迁移 0056 将扫描及已见集合关联到分阶段任务。公开进度、私有检查点与周期调度见 [003 设计](../../specs/003-task-worker/design.md)。
 
 > 状态：Proposed
 > 版本：2.1.1

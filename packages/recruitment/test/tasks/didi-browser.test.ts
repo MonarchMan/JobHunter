@@ -64,7 +64,7 @@ function harness(overrides: Partial<SourcePageCollectionRequest> = {}): {
   return { page, run: () => collectDidiMoka(page as unknown as Page, request, {}) };
 }
 
-describe('Didi original browser lifecycle (ADR-0023, SWT-014)', () => {
+describe('Didi original browser lifecycle (SWT-014)', () => {
   it('requests only first/last, whitelists public records and closes the page', async () => {
     const h = harness();
     const value = await h.run();

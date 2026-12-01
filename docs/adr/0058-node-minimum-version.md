@@ -9,7 +9,7 @@ ADR-0007 的 Node 24 LTS 基线被实现为仅允许 24 主版本的安装阻断
 
 ## 决策
 
-Node.js 支持范围改为 >=24，由 package.json engines 声明最低版本，移除 preinstall 版本检查脚本。doctor 保留最低版本诊断，24 及以上均通过。本决策替代 ADR-0007 中仅支持 Node 24 的运行时约束，其他包边界决策保持有效。
+Node.js 支持范围改为 >=24，由 package.json engines 声明最低版本，移除 preinstall 版本检查脚本。doctor 保留最低版本诊断，24 及以上均通过。模块与端口归属见 [四模块决策](0074-business-module-boundaries.md)。
 
 ## 影响
 

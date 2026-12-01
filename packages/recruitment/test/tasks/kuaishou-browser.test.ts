@@ -109,7 +109,7 @@ function resetExampleFixture(): void {
 }
 afterEach(resetExampleFixture);
 
-describe('Kuaishou native browser lifecycle (ADR-0023)', () => {
+describe('Kuaishou native browser lifecycle (SWT-011)', () => {
   assertExamples(
     ['duplicates', 'total-change', 'sampled', 'truncated'] as const,
     resetExampleFixture,

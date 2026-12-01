@@ -170,8 +170,7 @@
    10～14ms 仅为批次聚合查询耗时，不能与整页 HTTP 耗时直接比较。curl 测量不包含浏览器 JavaScript 执行、布局与交互就绪时间。优化前后不是受控压力测试，结果用于记录当前本机观察到的改善，不作为其他环境的性能保证。
 
    - [Worker 功能规格](../../specs/003-task-worker/spec.md)：WRK-019、WRK-020。
-   - [Worker 设计](../../specs/003-task-worker/design.md)。
-   - [ADR-0019：任务诊断写入投影与批量读取](../adr/0019-task-diagnostic-projection.md)。
+   - [003 任务诊断设计](../../specs/003-task-worker/design.md)。
    - [诊断仓储实现](../../packages/recruitment/src/persistence/web-diagnostics-repository.ts)。
    - [任务诊断字段迁移](../../packages/common/migrations/legacy/0032_task_diagnostic_projection.sql)。
 

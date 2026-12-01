@@ -1,8 +1,8 @@
 # ADR-0056：邮箱凭据采用跨平台 AES-GCM 加密文件
 
-- 状态：Accepted
-- 日期：2026-10-15
-- 部分取代：[ADR-0055](./0055-recruitment-mail-ingestion-and-privacy-boundary.md) 第 8 条中的默认凭据后端决策。
+> 状态：Accepted
+> 日期：2026-10-15
+- 关联：[招聘邮件隐私边界](./0055-recruitment-mail-ingestion-and-privacy-boundary.md)。
 
 ## 背景
 

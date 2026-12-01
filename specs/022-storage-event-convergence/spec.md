@@ -1,21 +1,13 @@
 # 022 存储与事件模型收敛规格
 
 > 状态：In Progress
+> 依赖：002, 003, 007, 008, 012, 021
 
 ## 目标
 
 严格审计现有 SQLite 表，删除没有独立查询价值或仅为单一文档类型重复保存元数据的表；以通用事件流和通用文件—实体模型承接仍需保留的数据，并在迁移中无损保留现有本地数据。
 
-## 范围
-
-- 删除 `job_status_events`、`operation_audit_events`、`sync_item_failures`、`agent_tool_calls`，把仍有价值的历史迁入通用 `events`。
-- 删除 `file_artifacts`、`resume_documents`、`experience_documents`，以 `files`、`entities`、`file_entity_mappings` 保存逻辑文件、物理内容和最多五个内容版本。
-- 删除 `raw_job_records`；职位修订只保留来源内容哈希、来源 URL 和标准化快照，职位观察改为引用当时生效的修订。
-- 删除 `jobs_fts`、其内部 shadow tables 和同步触发器；关键词搜索直接查询 `jobs`。
-- 删除 `resume_polish_suggestions`；成功结果以既有 `agent_runs.output_json` 为唯一事实，任务保存结果定位信息。
-- 调整 Repository、诊断、清理、删除、备份和文档读取链路。
-
-## 非目标
+## 范围外
 
 - 不引入完整事件溯源；业务当前态仍保存在领域表中。
 - 不让通用事件替代需要外键约束、排序或聚合查询的领域实体。
@@ -36,7 +28,7 @@
 - **SEC-010**：迁移后不得存在被本规格删除的九张业务表及任何 FTS5 对象，数据库外键检查必须通过。
 - **SEC-011**：简历润色状态查询必须从 `tasks` 和 `agent_runs` 恢复成功结果，不再保存第三份结果副本。
 
-## 质量要求
+## 质量需求
 
 - **SEC-Q01**：迁移采用复制、校验、切换、删除顺序；不得先删除旧表再尝试恢复数据。
 - **SEC-Q02**：文件写入和移动不得发生在数据库事务内；数据库事务只登记元数据或切换引用。

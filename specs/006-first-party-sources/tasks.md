@@ -1,75 +1,29 @@
 # 006 首批企业官网来源任务
 
 > 状态：Implemented
-> 显式覆盖：FPS-001, FPS-002, FPS-003, FPS-004, FPS-005, FPS-006, FPS-007, FPS-008, FPS-009, FPS-010, FPS-011, FPS-012, FPS-013, FPS-014, FPS-015, FPS-016, FPS-017
 
-- [x] **FPS-T001** 建立来源目录模板、README 模板、support status 与公司/来源幂等 seed。（FPS-001,003）
-- [x] **FPS-T002** 完成腾讯 Spike、固定样本、适配器、契约和同步集成测试。（FPS-002..010）
-- [x] **FPS-T025** 兼容腾讯青云计划详情字段，并覆盖普通与青云详情归一化及缺失字段诊断。（FPS-019）
-- [x] **FPS-T003** 完成拼多多实习 Spike、固定样本、适配器、契约和同步集成测试。（FPS-002..010）
-  - 2026-08-20：已完成 Spike；公开前端列表请求要求风控 `anti_content`，项目不规避该机制，因此保持 `experimental` 且本任务未完成。
-  - 2026-08-21：`smoke-20260821-pinduoduo-02` 尝试受控浏览器匿名加载，页面超时且未取得 DOM/分页证据；不伪造 `anti_content` 或绕过验证码，保持 `experimental`，不创建适配器。
-  - 2026-08-21：补充只读浏览器复核仍在 30 秒内未取得可读 DOM，浏览器连接随页面加载重置；未点击验证码、未输入数据、未注入风控参数，继续保持 `experimental`。
-  - 2026-08-22：参考脚本的实习接口 `train/list` 匿名返回 2 条、1 页完整数据；稳定 ID、实习字段归一化和定向在线 Smoke 通过，晋级 `supported`。社招 `anti_content` 风控接口仍不接入。
-- [x] **FPS-T004** 复盘 Wave A，只有存在已验证公共协议时才提取复用层，并重新跑两套契约测试。
-  - 2026-08-21：腾讯/美团协议不相同，拼多多受 `anti_content` 风控约束；未提取 ATS 复用层，仅复用 source-core 公共能力；两套来源契约测试通过。
+- [x] **FPS-T001** 建立来源目录模板、README 模板、support status 与公司/来源幂等 seed。（FPS-001、FPS-003）
+- [x] **FPS-T002** 完成腾讯 Spike、固定样本、适配器、契约和同步集成测试。（FPS-002、FPS-003、FPS-004、FPS-005、FPS-006、FPS-007、FPS-008、FPS-009、FPS-010）
+- [x] **FPS-T003** 完成拼多多实习 Spike、固定样本、适配器、契约和同步集成测试。（FPS-002、FPS-003、FPS-004、FPS-005、FPS-006、FPS-007、FPS-008、FPS-009、FPS-010）
+- [x] **FPS-T004** 复盘 Wave A，只有存在已验证公共协议时才提取复用层，并重新跑两套契约测试。（FPS-002、FPS-004）
 - [x] **FPS-T005** 完成字节跳动 Spike 与适配器门禁；特别验证验证码/access_blocked。（FPS-006）
-  - 2026-08-21：匿名入口 HTTP 200 但页面包含 CAPTCHA/verify 资源和错误页脚本，未取得稳定职位集合；保持 `experimental`，不创建适配器。
-  - 2026-08-21：后续匿名 HTTP GET 返回 HTTP 404，未取得当前页面或职位证据；继续保持 `experimental`。
-  - 2026-08-22：匿名浏览器页面恢复正常，显示职位筛选、分页和约 10000 个职位；继续补充受控分页采集端口，不复制页面运行时签名。
-  - 2026-08-22：响应驱动采集验证 `data.job_post_list/count`、`limit/offset` 和动态签名会话；两页 Smoke 返回 200 条、稳定 ID 与官方详情 URL，晋级 `supported`。按用户要求不跑 100 页全量 Smoke。
-- [x] **FPS-T006** 完成美团 Spike 与适配器门禁。（FPS-002..010）
-  - 2026-08-21：完成公开 JSON 协议 Spike、运行时 Schema、脱敏样本、离线契约测试和 `smoke-20260821-meituan-01`（24 页/2349 条）；已晋级 `supported` 并注册默认 Registry。
-  - 2026-08-21：显式运行 `JOBHUNTER_ONLINE_SOURCES=1 pnpm test:online`，美团在线 Smoke 通过，保持 `complete`。
+- [x] **FPS-T006** 完成美团 Spike 与适配器门禁。（FPS-002、FPS-003、FPS-004、FPS-005、FPS-006、FPS-007、FPS-008、FPS-009、FPS-010）
 - [x] **FPS-T007** 完成小红书 Spike 与适配器门禁；特别验证验证码/access_blocked。（FPS-006）
-  - 2026-08-21：匿名入口 HTTP 200 仅返回“小红书”应用壳；公开 JS 暴露职位列表/详情路径但未取得可复现列表 Schema，且同一脚本包含 CAPTCHA 路径；保持 `experimental`，不猜测请求体、不创建适配器。
-  - 2026-08-21：后续匿名 HTTP GET 仍返回 200/约 4 KB 应用壳，初始 HTML 未出现验证关键词，但没有新增列表或详情证据；继续保持 `experimental`。
-  - 2026-08-22：按补充参考脚本接入校园 JSON 列表，在线 Smoke 完成 4 页/387 条、稳定 ID 和字段归一化；晋级 `supported`。离线响应已迁移到独立脱敏 fixture。
 - [x] **FPS-T008** 完成京东校园 Spike 与适配器门禁。（FPS-007）
-  - 2026-08-21：已完成匿名列表 Spike、运行时 Schema、脱敏样本、内联详情适配器、离线契约和 `jsessionid` 规范化测试；`smoke-20260821-jd-01` 发现 18 页返回 1751 条但含 4 条重复 `requirementId`，覆盖度安全降级为 `partial`，因此保持 `experimental`，未注册默认 Registry。
-  - 2026-08-21：同一显式在线回归中京东 Smoke 通过预期的 `partial` 门禁，未将重复 ID 误报为 `complete`。
-  - 2026-08-21：再次运行显式低频京东在线 Smoke，测试仍通过预期的 `partial` 门禁；重复 ID 问题尚未消失，继续保持 `experimental`。
-  - 2026-08-22：按校园脚本接入 `campus.jd.com/api/wx/position/page?type=present`，匿名返回 75 条、1 页完整数据；稳定 `publishId`、字段归一化和定向在线 Smoke 通过，晋级 `supported`。旧社招接口仍保持原状，不纳入本适配器。
-- [x] **FPS-T009** 完成阿里巴巴访问 Spike 和适配器门禁。（FPS-002,003）
-  - 2026-08-21：`smoke-20260821-alibaba-01` 复核 `/off-campus` 返回 HTTP 500，根页仅为空模板应用壳，未取得职位 DOM、稳定 ID 或分页证据；范围例外见 `FPS-EX-001`，保持 `blocked`，不创建适配器。
-- 2026-08-22：切换至当前校园实习入口 `campus-talent.alibaba.com/campus/position?batchId=100000560002`；匿名浏览器读取官网自身 `/position/search` 响应，完成 34 页/339 条、稳定 ID 唯一、字段归一化和 `complete` Smoke，晋级 `supported` 并启用默认 Registry。
-- 2026-09-03：腾讯实习/校招详情适配器升级为 `1.0.1`；兼容青云计划的 `topicDetail/topicRequirement`，并通过新版本幂等键重新派生曾由旧 Schema 误判失败的详情任务。
-- [x] **FPS-T010** 完成百度校园路由 Spike 和适配器门禁。（FPS-002,003）
-  - 2026-08-21：`smoke-20260821-baidu-01` 确认 `/jobs/social` 为校园页、`/social-list` 返回 `need-login`，匿名列表请求被拒绝；范围例外见 `FPS-EX-002`，保持 `blocked`，不创建适配器。
-  - 2026-08-22：确认校招列表使用匿名 form-urlencoded JSON 协议；`smoke-20260822-baidu-01` 完成实习与应届 31 页/617 条（458+159），稳定 `postId` 全部唯一，coverage `complete`，晋级 `supported` 并默认启用。
-  - 2026-08-22：复现浏览器打开页面后跳转 `about:blank`；同时确认 `/jobs/list?recruitType=GRADUATE` 的 SSR 数据与公开脚本协议。列表接口要求 form-urlencoded 且 `pageSize<=20`，使用正确参数后可匿名返回 `INTERN` 458 条、`GRADUATE` 159 条；进入适配器和分页门禁实现。
-- [x] **FPS-T011** 完成得物权威入口/飞书关系 Spike 和适配器门禁；若 blocked，提交范围例外且本任务不计交付完成。（FPS-002,003）
-  - 2026-08-21：`smoke-20260821-dewu-01` 确认官方社招页、独立校园入口、589 个职位/59 页和实习专区；裸 HTTP 需要官网前端签名，浏览器全量分页与资源门禁未完成，保持 `experimental`，暂不创建适配器。
-  - 2026-08-21：后续匿名 HTTP GET 复核原入口返回 HTTP 404，未取得当前页面 DOM 或列表证据；需重新发现官方入口，继续保持 `experimental`。
-  - 2026-08-21：已知校园入口 `https://campus.dewu.com` 复核同样返回 HTTP 404，未取得校招/实习职位线索；不猜测其他入口，继续保持 `experimental`。
-  - 2026-08-22：`poizon.jobs.feishu.cn/578078/position/list` 匿名浏览器页面恢复正常，显示校招/实习筛选和职位详情链接；继续补充受控分页采集端口，不复制页面运行时签名。
-  - 2026-08-22：响应驱动采集验证 `count=6`、`limit=100`、1 页完整覆盖、稳定 ID、官方详情 URL 与字段归一化，晋级 `supported`。
-- [x] **FPS-T012** 完成华为目标运行环境 Spike 和适配器门禁。（FPS-002,003）
-  - 2026-08-21：`smoke-20260821-huawei-01` 确认入口 HTTP 200 但旧职位列表接口重定向到 `/cn` 返回 HTML，受控浏览器仍为 `ERR_BLOCKED_BY_CLIENT`；范围例外见 `FPS-EX-003`，保持 `blocked`，不创建适配器。
-- 2026-08-22：切换至当前校园实习入口 `career.huawei.com/cn/campus-recruitment-job-list?recruitmentType=INTERN`；匿名浏览器读取官网网关响应，完成 4 页/31 条、稳定 `jobId` 唯一、字段归一化和 `complete` Smoke，晋级 `supported` 并启用默认 Registry。
-- [x] **FPS-T013** 为来源目录生成支持矩阵和发布日期记录；仅对 supported 来源运行受控在线 Smoke，未通过门禁的来源不得注册到默认 Registry。（FPS-003,009,010）
-  - 2026-08-20：腾讯 `smoke-20260820-tencent-01` 通过；其余来源按实际证据标记为 experimental/blocked。
-- [x] **FPS-T014** 在首个确需浏览器的来源中实现共享受控 BrowserPool，并验证超时、取消、资源回收、熔断及不影响其他来源；若 time-boxed Spike 证明收益不足，则记录降级结论而不引入浏览器依赖。（FPS-006,011）
-  - 2026-08-21：在 `packages/sources/src/browser/` 实现无浏览器 SDK 依赖的共享池与 `SourcePageClient` 适配器；fake session 覆盖并发上限、队列取消、超时回收、按来源熔断/冷却和其他来源隔离，5 项测试通过。
-- [x] **FPS-T015** 扩展 `SourcePageClient` 为同会话结构化分页采集端口，接入字节/得物适配器和 Worker 装配；完成响应驱动分页、稳定 ID、字段归一化、脱敏契约和匿名 Smoke。（FPS-006..011）
-  - 2026-08-22：新增 Playwright/Edge 浏览器入口；官网 JS 自行生成运行时签名，采集端只读取同会话 200 响应，不保存 Cookie、CSRF 或签名；Worker/CLI 默认装配浏览器端口，缺少浏览器时分类为 `access_blocked`。
-- [x] **FPS-T016** 补齐阿里、字节、得物、华为浏览器来源的逐来源运行时响应 Schema、独立脱敏分页 fixture 和公共契约套件，替代当前共享弱字段解析与测试内嵌样本。（FPS-004,005,008）
-  - 2026-08-22：共享适配器在 discover/normalize 边界调用逐来源 Zod 记录 Schema；阿里、字节、得物、华为和小红书均加入独立脱敏 fixture、SHA-256、公共来源契约测试及 `parse_changed` 回归。分页响应外壳继续由浏览器基础设施按 response shape 校验。
-- [x] **FPS-T017** 为阿里、字节、得物、华为增加通过 Worker 浏览器装配单独运行的在线 Smoke；默认测试必须继续保持离线。（FPS-009,011）
-- [x] **FPS-T018** 审计十家官网招聘类别映射，修复阿里“日常实习”及其他记录级实习被来源级 campus/social 默认值覆盖的问题，并增加固定样本断言。（FPS-005,013）
-  - 2026-08-23：scripted 来源改为记录级实习语义优先；阿里日常实习、华为 INTERN、字节/得物/小红书标题实习均归 `internship`，百度、拼多多、京东实习常量映射保持不变；迁移同步修复既有数据。
-- [x] **FPS-T019** 将目录扩展为公司 1:N 来源，补齐缺失的校招/实习 source slug、稳定 ID、adapter key 与幂等 seed；实习优先。（FPS-001,012）
-  - 2026-08-23：新增 `tencent-intern`、`meituan-intern` 与 `bytedance-intern` 稳定来源。补充使用正常匿名浏览器复核用户确认的字节校园入口，纠正裸 HTTP 404 的错误结论；该来源接入独立 `bytedance.campus` 适配器并晋级 supported。
-- [x] **FPS-T020** 对新增实习来源完成官方 JSON 协议 Spike、定向在线 Smoke 和支持门禁；浏览器来源严格使用首请求初始化加响应驱动 JSON 分页。（FPS-002..010,012,014）
-  - 2026-08-23：腾讯校园 JSON 返回 426 条实习职位，列表与详情协议通过定向验证；同步经简历/地域入口策略后入库 72 条。美团校园页只初始化匿名会话，后续将 JSON 请求体固定为 `jobType=2` 并按 `totalCount/pageSize` 分页，两页在线 Smoke 通过；定向同步入库 222 条。两者均晋级 supported 并启用。
-  - 2026-08-23：字节校园入口 `jobs.bytedance.com/campus/position` 在正常浏览器会话中返回 200；首个 JSON 请求使用 `portal_type=3`，当前 count=7444，项目筛选包含日常实习、ByteIntern、Seed 大模型人才实习招聘。两页响应驱动 JSON Smoke 通过，首条记录归一化为 internship。
-  - 2026-08-22：新增 Worker 侧 Playwright 在线测试，通过 `JOBHUNTER_BROWSER_ONLINE_SOURCE` 逐家选择；未显式选择时全部跳过，每次最多两页，验证匿名会话、分页响应、逐来源 Schema、稳定 ID、官方 URL 和归一化。
-  - 2026-08-22：显式选择 `dewu` 运行真实 Worker→Playwright→SourcePageClient 链路，在线 Smoke 通过（1 passed，其他 3 家按选择器跳过）；未运行四家批量或全量采集。
+- [x] **FPS-T009** 完成阿里巴巴访问 Spike 和适配器门禁。（FPS-002、FPS-003）
+- [x] **FPS-T010** 完成百度校园路由 Spike 和适配器门禁。（FPS-002、FPS-003）
+- [x] **FPS-T011** 完成得物权威入口/飞书关系 Spike 和适配器门禁；若 blocked，提交范围例外且本任务不计交付完成。（FPS-002、FPS-003）
+- [x] **FPS-T012** 完成华为目标运行环境 Spike 和适配器门禁。（FPS-002、FPS-003）
+- [x] **FPS-T013** 为来源目录生成支持矩阵和发布日期记录；仅对 supported 来源运行受控在线 Smoke，未通过门禁的来源不得注册到默认 Registry。（FPS-003、FPS-009、FPS-010）
+- [x] **FPS-T014** 在首个确需浏览器的来源中实现共享受控 BrowserPool，并验证超时、取消、资源回收、熔断及不影响其他来源；若 time-boxed Spike 证明收益不足，则记录降级结论而不引入浏览器依赖。（FPS-006、FPS-011）
+- [x] **FPS-T015** 扩展 `SourcePageClient` 为同会话结构化分页采集端口，接入字节/得物适配器和 Worker 装配；完成响应驱动分页、稳定 ID、字段归一化、脱敏契约和匿名 Smoke。（FPS-006、FPS-007、FPS-008、FPS-009、FPS-010、FPS-011、FPS-014）
+- [x] **FPS-T016** 补齐阿里、字节、得物、华为浏览器来源的逐来源运行时响应 Schema、独立脱敏分页 fixture 和公共契约套件，替代当前共享弱字段解析与测试内嵌样本。（FPS-004、FPS-005、FPS-008）
+- [x] **FPS-T017** 为阿里、字节、得物、华为增加通过 Worker 浏览器装配单独运行的在线 Smoke；默认测试必须继续保持离线。（FPS-009、FPS-011）
+- [x] **FPS-T018** 审计十家官网招聘类别映射，修复阿里“日常实习”及其他记录级实习被来源级 campus/social 默认值覆盖的问题，并增加固定样本断言。（FPS-005、FPS-013）
+- [x] **FPS-T019** 将目录扩展为公司 1:N 来源，补齐缺失的校招/实习 source slug、稳定 ID、adapter key 与幂等 seed；实习优先。（FPS-001、FPS-012）
+- [x] **FPS-T020** 对新增实习来源完成官方 JSON 协议 Spike、定向在线 Smoke 和支持门禁；浏览器来源严格使用首请求初始化加响应驱动 JSON 分页。（FPS-002、FPS-003、FPS-004、FPS-005、FPS-006、FPS-007、FPS-008、FPS-009、FPS-010）
 - [x] **FPS-T021** 补齐 macOS Chrome/Edge 标准路径自动探测、浏览器运行时安装说明和离线启动失败诊断测试；任务安全摘要不变，Worker 安全日志保留递归脱敏后的底层错误链。（FPS-015）
-  - 2026-08-27：在 Apple Silicon macOS 复现 Playwright 自带 Chromium 缺失导致的毫秒级同步失败；显式使用系统 Chrome 启动成功，据此补齐跨平台解析与诊断门禁。
 - [x] **FPS-T022** 修复社招文本包含“实习”导致的渠道误判，并迁移存量错误分类。（FPS-016）
-  - 2026-08-27：复现字节、美团、腾讯社招共 5 条误判；类别判断不再读取职责/要求，三套独立社招来源固定回退 `social`。
-- [x] **FPS-T023** 审计所有 supported 来源的岗位链接，修复列表入口伪装详情页并迁移存量 URL。（FPS-007,017）
-  - 2026-08-27：官网验证京东、小红书、阿里巴巴和华为的岗位级路由；其余 supported 来源已使用稳定岗位 ID 深链，无需修改。
-- [x] **FPS-T024** 美团实习完整分页中的重复岗位只去重并记录诊断，不再单独触发来源退化；补充覆盖异常回归。（FPS-008,018）
-  - 2026-08-28：现场运行抓取 39 页/383 条响应，发现 2 条跨页重复；修复后保留 `duplicateIds` 证据并输出 381 个唯一岗位，来源不再仅因重复 ID 退化。
+- [x] **FPS-T023** 审计所有 supported 来源的岗位链接，修复列表入口伪装详情页并迁移存量 URL。（FPS-007、FPS-017）
+- [x] **FPS-T024** 美团实习完整分页中的重复岗位只去重并记录诊断，不再单独触发来源退化；补充覆盖异常回归。（FPS-008）
+- [x] **FPS-T025** 兼容腾讯青云计划详情字段，并覆盖普通与青云详情归一化及缺失字段诊断。（FPS-019）
