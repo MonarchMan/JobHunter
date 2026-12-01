@@ -337,7 +337,7 @@ describe('first-party source catalog', () => {
     const socialSources = firstPartyPhysicalSourceCatalog.filter(
       (record) => record.channel.type === 'social',
     );
-    expect(socialSources).toHaveLength(32);
+    expect(socialSources).toHaveLength(33);
     for (const record of socialSources) {
       expect(record.source.recruitmentType).toBe('social');
     }

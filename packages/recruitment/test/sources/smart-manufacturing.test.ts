@@ -64,10 +64,10 @@ function hik(data: unknown): { status: number; success: boolean; data: unknown }
   return { status: 200, success: true, data };
 }
 
-describe('smart manufacturing public source contracts (MFG-001..006)', () => {
+describe('smart manufacturing public source contracts (MFG-001..007)', () => {
   it('registers six companies and preserves full bodies, verified categories and company-scoped details', async () => {
     expect(runtime.catalog).toHaveLength(18);
-    expect(runtime.registry.keys()).toHaveLength(17);
+    expect(runtime.registry.keys()).toHaveLength(20);
     expect(new Set(runtime.catalog.map((entry) => entry.company.slug))).toEqual(
       new Set(['dji', 'inovance', 'hikrobot', 'estun', 'lead', 'unitree']),
     );
@@ -75,15 +75,17 @@ describe('smart manufacturing public source contracts (MFG-001..006)', () => {
       runtime.catalog
         .filter((entry) => !entry.channel.enabledByDefault)
         .map((entry) => entry.channel.slug),
-    ).toEqual(['unitree-intern', 'unitree-campus']);
+    ).toEqual([]);
     for (const key of runtime.registry.keys()) {
       const adapter = runtime.registry.resolve(key, {}).adapter;
       expect(adapter.metadata.defaultRateLimit).toEqual({ requestsPerMinute: 60, burst: 1 });
       const channel = key.split('.')[1];
       const expected = channel === 'intern' ? 'internship' : channel;
       let ctx = context(key, (request) => {
-        if (/^(estun|lead)\./.test(key)) {
+        if (/^(estun|lead)\./.test(key) || key.endsWith('.beisen')) {
           const categoryId = channel === 'intern' ? '3' : channel === 'campus' ? '2' : '1';
+          expect(request.sourceKey).toBe(key);
+          expect(new URL(request.url).hostname).toBe(adapter.metadata.officialHosts[0]);
           expect(JSON.parse(request.body ?? '{}')).toMatchObject({
             PageIndex: 0,
             Category: [categoryId],
@@ -149,6 +151,14 @@ describe('smart manufacturing public source contracts (MFG-001..006)', () => {
       expect(normalized.job.description, key).toContain('任职要求');
       expect(normalized.job.recruitmentCategory, key).toBe(expected);
       expect(normalized.job.detailUrl).toMatch(/^https:\/\//);
+      if (key.endsWith('.beisen')) {
+        expect(adapter.metadata.company.slug).toBe('unitree');
+        expect(normalized.job.externalJobId).toBe(f.beisen.Id);
+        expect(normalized.provenance.recruitmentCategory).toBe('$.CategoryId');
+        expect(normalized.job.detailUrl).toBe(
+          `https://unitree.zhiye.com/${channel === 'campus' ? 'campus' : 'social'}/detail?jobAdId=${f.beisen.Id}`,
+        );
+      }
       if (key === 'unitree.social') {
         expect(adapter.metadata.recruitmentType).toBe('social');
         expect(normalized.sourcePrivateJson).toMatchObject({ officialRecruitmentType: '1,2' });
@@ -200,12 +210,71 @@ describe('smart manufacturing public source contracts (MFG-001..006)', () => {
     expect(JSON.stringify(detail)).not.toMatch(/其他主体正文|关闭分支正文/);
   });
 
+  it('keeps both Unitree social identities and consumes every Beisen page without title-based classification', async () => {
+    const social = runtime.catalog.find((entry) => entry.channel.slug === 'unitree-social');
+    expect(
+      social?.sources.map((source) => [source.adapterKey, source.id, source.coverageRole]),
+    ).toEqual([
+      ['unitree.social.beisen', '018f0000-0000-7000-8000-000000000420', 'required'],
+      ['unitree.social', '018f0000-0000-7000-8000-000000000417', 'required'],
+    ]);
+    // 1、同名且用工性质相同的广告仍依官方类别归类，跨页保留不同 UUID。
+    for (const [channel, categoryId] of [
+      ['intern', '3'],
+      ['campus', '2'],
+      ['social', '1'],
+    ] as const) {
+      const key = `unitree.${channel}.beisen`;
+      const pages: number[] = [];
+      const ctx = context(key, (request) => {
+        const body = JSON.parse(request.body ?? '{}') as { PageIndex: number };
+        pages.push(body.PageIndex);
+        return {
+          Code: 200,
+          Count: 21,
+          Data: Array.from({ length: body.PageIndex === 0 ? 20 : 1 }, (_, index) => ({
+            ...f.beisen,
+            Id: `00000000-0000-4000-8000-${String(body.PageIndex * 20 + index).padStart(12, '0')}`,
+            CategoryId: categoryId,
+          })),
+        };
+      });
+      const result = await discover(key, ctx);
+      expect(pages).toEqual([0, 1]);
+      expect(result.complete?.coverage).toBe('complete');
+      expect(new Set(result.jobs.map((job) => job.externalJobId)).size).toBe(21);
+      for (const job of result.jobs) {
+        const normalized = await runtime.registry
+          .resolve(key, {})
+          .adapter.normalize({ discovered: job, detail: null }, ctx);
+        expect(normalized.job.recruitmentCategory).toBe(
+          channel === 'intern' ? 'internship' : channel,
+        );
+      }
+      // 2、上游忽略类别过滤或丢失正文时必须失败，不能把全职或标题当作替代依据。
+      for (const row of [
+        { ...f.beisen, CategoryId: categoryId === '1' ? '2' : '1' },
+        { ...f.beisen, CategoryId: categoryId, Duty: null, Require: null },
+      ]) {
+        await expect(
+          discover(
+            key,
+            context(key, () => ({ Code: 200, Count: 1, Data: [row] })),
+          ),
+        ).rejects.toThrow();
+      }
+    }
+  });
+
   it('rejects upstream errors and identity drift, detects stalled pagination and excludes paused DJI jobs only after checking raw pages', async () => {
     for (const key of [
       'inovance.campus',
       'estun.campus',
       'lead.social',
       'unitree.social',
+      'unitree.intern.beisen',
+      'unitree.campus.beisen',
+      'unitree.social.beisen',
       'hikrobot.campus',
       'hikrobot.social',
     ]) {

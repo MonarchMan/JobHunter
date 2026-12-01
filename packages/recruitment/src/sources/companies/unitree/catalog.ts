@@ -1,6 +1,6 @@
 import type { CompanySourceMember } from '../../catalog/industry-package.js';
 
-/** 宇树科技纯目录：官网入口经用户核验为社招，北森实习和校招尚未接入。 */
+/** 宇树科技纯目录：北森覆盖三类招聘，官网社招保留独立来源与职位身份。 */
 export const companySourceMember: CompanySourceMember = {
   key: 'unitree',
   catalog: [
@@ -17,10 +17,24 @@ export const companySourceMember: CompanySourceMember = {
         id: '018f0000-0000-7000-8200-000000013201',
         slug: 'unitree-intern',
         type: 'intern',
-        enabledByDefault: false,
-        supportNote: '当前仅接入官网社招入口，北森实习招聘来源尚未接入。',
+        enabledByDefault: true,
+        supportNote: null,
       },
-      sources: [],
+      sources: [
+        {
+          id: '018f0000-0000-7000-8000-000000000418',
+          slug: 'unitree-intern-beisen',
+          adapterKey: 'unitree.intern.beisen',
+          recruitmentType: 'campus',
+          baseUrl: 'https://unitree.zhiye.com/social/jobs',
+          config: {},
+          enabledByDefault: true,
+          supportStatus: 'supported',
+          supportNote: null,
+          coverageRole: 'required',
+          defaultRateLimit: { requestsPerMinute: 60, burst: 1 },
+        },
+      ],
     },
     {
       company: {
@@ -35,10 +49,24 @@ export const companySourceMember: CompanySourceMember = {
         id: '018f0000-0000-7000-8200-000000013202',
         slug: 'unitree-campus',
         type: 'campus',
-        enabledByDefault: false,
-        supportNote: '当前仅接入官网社招入口，北森校园招聘来源尚未接入。',
+        enabledByDefault: true,
+        supportNote: null,
       },
-      sources: [],
+      sources: [
+        {
+          id: '018f0000-0000-7000-8000-000000000419',
+          slug: 'unitree-campus-beisen',
+          adapterKey: 'unitree.campus.beisen',
+          recruitmentType: 'campus',
+          baseUrl: 'https://unitree.zhiye.com/campus/jobs',
+          config: {},
+          enabledByDefault: true,
+          supportStatus: 'supported',
+          supportNote: null,
+          coverageRole: 'required',
+          defaultRateLimit: { requestsPerMinute: 60, burst: 1 },
+        },
+      ],
     },
     {
       company: {
@@ -54,9 +82,22 @@ export const companySourceMember: CompanySourceMember = {
         slug: 'unitree-social',
         type: 'social',
         enabledByDefault: true,
-        supportNote: '用户已核验官网 position 入口为社招，职位统一归为社招。',
+        supportNote: '官网 position 入口与北森社会招聘共同覆盖社招，分别保留来源身份。',
       },
       sources: [
+        {
+          id: '018f0000-0000-7000-8000-000000000420',
+          slug: 'unitree-social-beisen',
+          adapterKey: 'unitree.social.beisen',
+          recruitmentType: 'social',
+          baseUrl: 'https://unitree.zhiye.com/social/jobs',
+          config: {},
+          enabledByDefault: true,
+          supportStatus: 'supported',
+          supportNote: null,
+          coverageRole: 'required',
+          defaultRateLimit: { requestsPerMinute: 60, burst: 1 },
+        },
         {
           id: '018f0000-0000-7000-8000-000000000417',
           slug: 'unitree-social',
