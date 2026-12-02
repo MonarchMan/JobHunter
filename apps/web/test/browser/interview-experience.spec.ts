@@ -62,7 +62,11 @@ test.describe('个人面经导入', () => {
     await expect(page.getByRole('form', { name: '校对后再入库' })).toBeVisible();
     const answer = page.getByLabel('当时的回答（可留空）');
     await answer.fill('使用内容哈希、短事务和数据库唯一约束。');
+    const saved = page.waitForResponse(
+      (response) => response.url().endsWith('/draft') && response.request().method() === 'PUT',
+    );
     await page.getByRole('button', { name: '保存草稿' }).click();
+    expect((await saved).status()).toBe(200);
     await expect(
       page.getByLabel('通知').getByRole('status').filter({ hasText: '草稿已保存' }),
     ).toBeVisible();

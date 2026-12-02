@@ -263,13 +263,13 @@
   </g>
   <g>
     <rect x="30" y="90" width="220" height="96" rx="10" fill="#ffffff" stroke="#e5e7eb" />
-    <path d="M 40 91 H 240" stroke="#0891b2" stroke-width="3" />
+    <path d="M 40 91 H 240" stroke="#155e75" stroke-width="3" />
     <text x="46" y="128" fill="#111827" font-size="18" font-weight="600">Web 管理台</text>
     <text x="46" y="155" fill="#5b6472" font-size="10.5">Next.js · React</text>
   </g>
   <g>
     <rect x="30" y="280" width="220" height="96" rx="10" fill="#ffffff" stroke="#e5e7eb" />
-    <path d="M 40 281 H 240" stroke="#0891b2" stroke-width="3" />
+    <path d="M 40 281 H 240" stroke="#155e75" stroke-width="3" />
     <text x="46" y="318" fill="#111827" font-size="18" font-weight="600">命令行 CLI</text>
     <text x="46" y="345" fill="#5b6472" font-size="10.5">初始化 · 查询 · 诊断</text>
   </g>

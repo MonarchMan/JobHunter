@@ -32,3 +32,27 @@
 - 中芯国际 Logo 来自官方招聘门户静态资源；长江存储 Logo 来自官网页头，不使用招聘横幅或 WAF 返回的 HTML。
 - 两家 Logo 和原创芯片 SVG 作为插件本地资源提供，名称与别名共享内容哈希地址。桌面与窄屏均由实际浏览器确认可解码。
 - 真实 HTML、响应、验收数据库与一次性操作留在忽略的 `var/research/semiconductor/`，测试夹具只使用合成内容。
+
+## 第二批官网入口与分类
+
+| 公司 | 已核实入口 / 协议 | 分类依据与边界 |
+| --- | --- | --- |
+| 华虹集团 | `app.mokahr.com/campus-recruitment/huahong/78009#/jobs`，Moka | 官方校园入口；集团官网社会招聘栏目为空，成员企业社会招聘及独立实习入口尚未核实，不声称集团全部覆盖。 |
+| 中微公司 | Moka 实习站 `146254`、校园站 `4362`、社会站 `28371` | 实习项目与独立分区提供类别，正文优先列表，缺正文查同 ID 官方详情。 |
+| 长电科技 | `campus.51job.com/cdkj26/job.html`；`career15.sapsf.cn/career?company=JCET&career_ns=job_listing_summary` | 2027 校园专题内联岗位正文与投递 ID；用户确认 SAP 通用入口全部为社招。独立实习尚未核实。 |
+| 紫光展锐 | `wecruit.hotjob.cn`，大易校园套件 `SU629649680dcad452299568a2`、社会套件 `SU650d409e6202cc7d7a295264` | 官方 `recruitType=12/1/2` 对应实习/校园/社会，不按标题或 `workTypeStr` 猜测。 |
+| 豪威集团 | `ovt-omnivision.zhiye.com/social/jobs`、`campus/jobs`，北森 | 官方 `CategoryId=3/2/1` 对应实习/校园/社会；本次范围为集团官网指向的国内门户，不混入海外 Jobvite。 |
+| 澜起科技 | `www.montage-tech.com/cn/Open_Positions` | 官网完整 `jobData` 数组 `4/5` 对应社会/校园；前端分页只是切片。校园当前为空，独立实习未核实。 |
+| 海光信息 | `app.mokahr.com/social-recruitment/hygon/169938#/jobs`，Moka | 官网导航明确指向社会招聘；校园和实习入口未核实。 |
+| 寒武纪 | `app.mokahr.com/campus-recruitment/cambricon/44201#/jobs`、`apply/cambricon/1113#/jobs`，Moka | 校园集合依官方 commitment、项目分类分流实习/校园；独立社会站保留官方类别。 |
+
+### 协议校验
+
+- Moka 在同一匿名浏览器会话使用正常官网客户端分页，固定公开模块和站点白名单，不提取密钥或复用用户会话。先验证原始集合总数、唯一 ID、连续页号和终页，再分流招聘类别。
+- 大易复用共享适配器，按官网回显的页容量分页；地点兼容 `workPlaceStr` 与 `workPlaceList[].name`，正文允许职责与要求合并在一个官方字段中，但不允许两者均空。
+- 长电 SAP 匿名客户端每页 150 条，列表总数、页号与唯一身份均校验；详情仅使用数字 ID，不携带职位密钥。兼容大小写 HTML 标签，仅取主要职责、任职资格或英文对应章节，排除人才理念和无歧视模板。
+- 澜起的内嵌数据使用有限字面量解析，不执行官网 JavaScript；两类数组必须实际存在，才允许认定零岗位。
+
+### 缺正文决定
+
+用户允许第二批公司官方详情核实后仍无正文的岗位保留已见 ID、跳过入库并明确报告 `missing_official_body`。既有岗位保留观察语义，不创建空正文占位职位；覆盖状态保持 partial，禁止据此关闭未见岗位。分页、身份、协议与网络失败不在此例外内。准确数量及验收记录见第二批全量汇总。

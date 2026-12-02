@@ -1,26 +1,43 @@
 /* Route-local company source card and channel detail styles. */
 .company-source-card {
   --card-divider: var(--line-soft);
+  --company-health: var(--health-unknown);
 
   container-name: company-card;
   container-type: inline-size;
   min-width: 0;
   overflow: hidden;
   padding: 0;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--company-health) 35%, var(--line));
   border-radius: 6px;
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  /* 综合健康由内侧色轨和浅光晕表达，不额外增加状态卡片。 */
+  box-shadow:
+    inset 3px 0 0 var(--company-health),
+    0 0 0 2px color-mix(in srgb, var(--company-health) 8%, transparent),
+    var(--shadow-sm);
   transition:
     background-color var(--motion-fast) var(--ease-standard),
     border-color var(--motion-fast) var(--ease-standard);
+}
+
+.company-source-card[data-health-status='healthy'] {
+  --company-health: var(--health-healthy);
+}
+
+.company-source-card[data-health-status='degraded'] {
+  --company-health: var(--health-degraded);
+}
+
+.company-source-card[data-health-status='unhealthy'] {
+  --company-health: var(--health-unhealthy);
 }
 
 .company-source-card:hover,
 .company-source-card:has(:focus-visible) {
   --card-divider: color-mix(in srgb, var(--primary) 30%, var(--line));
 
-  border-color: var(--primary);
+  border-color: color-mix(in srgb, var(--company-health) 65%, var(--line));
   background: color-mix(in srgb, var(--primary-soft) 35%, var(--surface));
 }
 

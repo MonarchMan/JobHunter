@@ -4,7 +4,8 @@ test('edits a source schedule with weekly controls and restores global settings'
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 900 });
-  await page.goto('/sources?page=2');
+  // 行业扩展会改变公司分页位置，计划测试不依赖固定页号。
+  await page.goto('/sources?pageSize=100');
   const card = page
     .locator('[data-company-source-card]')
     .filter({ has: page.getByRole('heading', { name: '腾讯', exact: true }) });

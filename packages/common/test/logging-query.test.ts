@@ -18,7 +18,12 @@ describe('bounded diagnostic timeline', () => {
       await writeFile(join(root, 'logs/jobhunter.log'), `${row('2026-11-10T03:00:00Z', 'b')}\n`);
       await writeFile(join(root, 'logs/web-123-abcd.log'), `${row('2026-11-10T02:00:00Z', 'a')}\n`);
       await writeFile(join(root, 'private.txt'), row('2026-11-10T04:00:00Z', 'a'));
-      await symlink(join(root, 'private.txt'), join(root, 'logs/jobhunter.log.2'));
+      // Windows 普通用户可创建目录 junction；其他平台验证文件符号链接，均不得作为日志读取。
+      await symlink(
+        process.platform === 'win32' ? root : join(root, 'private.txt'),
+        join(root, 'logs/jobhunter.log.2'),
+        process.platform === 'win32' ? 'junction' : 'file',
+      );
       const result = await queryLogFiles(root, { taskId: 'a' });
       expect(result.events.map((event) => event.time)).toEqual([
         '2026-11-10T01:00:00Z',

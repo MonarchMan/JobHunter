@@ -31,8 +31,9 @@ export function parseWebJobQuery(source: SearchParameterSource): WebJobQuery {
   const pageText = firstSearchParameter(source, 'page');
   const sourceKind = firstSearchParameter(source, 'source');
   const direction = firstSearchParameter(source, 'direction');
+  const requestedSort = firstSearchParameter(source, 'sort');
   const sort =
-    firstSearchParameter(source, 'sort') ||
+    (requestedSort === '' ? undefined : requestedSort) ??
     (sourceKind === 'platform' ? 'updated_desc' : undefined);
   return webJobQuerySchema.parse({
     ...(sourceKind ? { sourceKind } : {}),

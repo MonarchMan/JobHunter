@@ -6,6 +6,9 @@ for (const width of [1440, 1024]) {
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/tasks?range=all&type=maintenance.sqlite');
+    // 真实操作确认页面水合并暂停刷新，受控时间推进不能触发后台重载替换悬停目标。
+    await page.getByRole('button', { name: '暂停自动刷新' }).click();
+    await expect(page.getByRole('button', { name: '恢复自动刷新' })).toBeVisible();
     const cell = page
       .getByRole('table', { name: '后台任务列表' })
       .locator('tbody tr')
@@ -17,6 +20,15 @@ for (const width of [1440, 1024]) {
     await expect(cell).not.toHaveAttribute('title');
     await expect(cell.locator('[title]')).toHaveCount(0);
     await expect(tooltip).toBeHidden();
+    // 先以键盘交互确认水合与焦点监听就绪，避免静态 HTML 上的悬停丢失。
+    await page.keyboard.press('Shift');
+    await trigger.focus();
+    await expect(tooltip).toBeVisible();
+    await trigger.blur();
+    await expect(tooltip).toBeHidden();
+    // 使用浏览器时钟验证一秒悬停语义，避免系统调度延迟被当成组件的计时误差。
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now() + 100));
     await trigger.evaluate((element) => {
       let enteredAt = 0;
       element.addEventListener(
@@ -35,8 +47,9 @@ for (const width of [1440, 1024]) {
       );
     });
     await trigger.hover();
-    await page.waitForTimeout(500);
+    await page.clock.runFor(500);
     await expect(tooltip).toBeHidden();
+    await page.clock.runFor(500);
     await expect(tooltip).toBeVisible();
     const delay = Number(await trigger.getAttribute('data-hover-delay'));
     expect(delay).toBeGreaterThanOrEqual(950);
@@ -56,9 +69,9 @@ for (const width of [1440, 1024]) {
     await expect(tooltip).toHaveCSS('color', 'rgb(255, 255, 255)');
     // 跨越触发值与面板间隙后停留，不能被旧的关闭计时器收起。
     await page.mouse.move(anchorBox.x + anchorBox.width / 2, tooltipBox.y - 3);
-    await page.waitForTimeout(100);
+    await page.clock.runFor(100);
     await tooltip.hover();
-    await page.waitForTimeout(350);
+    await page.clock.runFor(350);
     await expect(tooltip).toBeVisible();
     await expect(tooltip).toHaveCSS('user-select', 'text');
     await tooltip.click();
@@ -67,6 +80,7 @@ for (const width of [1440, 1024]) {
     // 点击面板可能令外层可聚焦文本获得焦点，先释放焦点再验证纯鼠标离开。
     await trigger.blur();
     await page.getByRole('heading', { name: '后台任务', exact: true }).hover();
+    await page.clock.runFor(350);
     await expect(tooltip).toBeHidden();
     await page.keyboard.press('Shift');
     await trigger.focus();

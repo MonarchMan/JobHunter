@@ -12,7 +12,8 @@ it('executes tsx-loaded Kuaishou runtime functions in Chromium without Node help
       'tsx',
       'apps/web/test/fixtures/kuaishou-runtime-harness.ts',
     ],
-    { timeout: 20_000 },
+    // 子进程必须完成真实浏览器退出，不能在官网运行时断言完成后误杀清理过程。
+    { timeout: 120_000 },
   );
   expect(stdout).toContain('kuaishou-runtime-ok');
-}, 25_000);
+}, 150_000);

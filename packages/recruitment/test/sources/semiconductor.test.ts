@@ -64,23 +64,63 @@ async function discover(
 }
 
 describe('semiconductor official source contracts (SEM-001..006)', () => {
-  it('composes two companies with six channels and shares local logos with company aliases', () => {
+  it('composes ten companies with verified sources and shares local logos with company aliases', () => {
     expect(firstPartyIndustryPackages.find((p) => p.key === 'semiconductor')?.industry).toBe(
       '半导体',
     );
-    expect(runtime.catalog).toHaveLength(6);
-    expect(runtime.registry.keys()).toEqual([
-      'smic.campus',
-      'smic.intern',
-      'smic.social',
-      'ymtc.campus',
-      'ymtc.intern',
-      'ymtc.social',
-    ]);
+    expect(runtime.catalog).toHaveLength(30);
+    expect(runtime.registry.keys()).toHaveLength(24);
+    expect(
+      runtime.catalog
+        .flatMap((entry) => entry.sources)
+        .every((source) => source.supportStatus === 'supported' && source.enabledByDefault),
+    ).toBe(true);
+    expect(
+      runtime.catalog.every((entry) => entry.channel.enabledByDefault === entry.sources.length > 0),
+    ).toBe(true);
+    expect(runtime.registry.keys()).toEqual(
+      expect.arrayContaining([
+        'smic.campus',
+        'smic.intern',
+        'smic.social',
+        'ymtc.campus',
+        'ymtc.intern',
+        'ymtc.social',
+        'huahong.campus',
+        'amec.intern',
+        'amec.campus',
+        'amec.social',
+        'jcet.campus',
+        'jcet.social',
+        'unisoc.intern',
+        'unisoc.campus',
+        'unisoc.social',
+        'omnivision.intern',
+        'omnivision.campus',
+        'omnivision.social',
+        'montage.campus',
+        'montage.social',
+        'hygon.social',
+        'cambricon.intern',
+        'cambricon.campus',
+        'cambricon.social',
+      ]),
+    );
     const media = composePluginMedia([semiconductorRuntime.manifest]);
     expect(media.companyLogos.SMIC).toBe(media.companyLogos['中芯国际']);
     expect(media.companyLogos.YMTC).toBe(media.companyLogos['长江存储']);
     expect(media.files.get('industry.semiconductor')).toContain('/semiconductor/media/chip.svg');
+    for (const member of semiconductorRuntime.manifest.companies) {
+      const company = member.catalog[0]?.company;
+      if (!company) throw new Error('Missing semiconductor company');
+      expect(media.files.has(`company.${company.slug}`)).toBe(true);
+      for (const alias of company.aliases)
+        expect(media.companyLogos[alias]).toBe(media.companyLogos[company.name]);
+    }
+    for (const entry of runtime.catalog.filter((e) => e.sources.length === 0)) {
+      expect(entry.channel.enabledByDefault).toBe(false);
+      expect(entry.channel.supportNote).toBeTruthy();
+    }
     for (const key of runtime.registry.keys())
       expect(runtime.registry.resolve(key, {}).metadata.defaultRateLimit).toEqual({
         requestsPerMinute: 60,

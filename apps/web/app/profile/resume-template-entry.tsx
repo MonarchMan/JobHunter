@@ -32,7 +32,9 @@ export function ResumeTemplateEntry({ profileId }: Readonly<{ profileId: string 
       if (!response.ok || !body.data?.draft?.id)
         throw new Error(body.error?.message ?? '无法打开简历制作页。');
       const href = `/resume-studio/${encodeURIComponent(body.data.draft.id)}`;
-      startNavigation(() => router.push(href));
+      startNavigation(() => {
+        router.push(href);
+      });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '无法打开简历制作页。');
     } finally {

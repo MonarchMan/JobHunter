@@ -22,9 +22,18 @@ it('publishes bounded result files atomically and rejects symlinks, directories 
   await rm(delivery.location(id));
   const outside = path.join(root, 'outside.json');
   await writeFile(outside, '{}');
-  await symlink(outside, delivery.location(id));
+  // Windows 使用不要求管理员权限的 junction 检验链接/非普通文件边界，不跳过安全断言。
+  await symlink(
+    process.platform === 'win32' ? root : outside,
+    delivery.location(id),
+    process.platform === 'win32' ? 'junction' : 'file',
+  );
   await expect(delivery.read(id)).rejects.toThrow();
   await rm(path.dirname(delivery.location(id)), { recursive: true });
-  await symlink(root, path.dirname(delivery.location(id)));
+  await symlink(
+    root,
+    path.dirname(delivery.location(id)),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
   await expect(delivery.read(id)).rejects.toThrow();
 });

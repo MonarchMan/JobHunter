@@ -67,6 +67,9 @@ test('usage tab becomes current before the delayed report is shown', async ({ pa
 });
 
 test('settings preferences are usable before the delayed mailbox arrives', async ({ page }) => {
+  // 流式交互检查不混入 Next 开发模式首次编译：先加载真实页面，再施加邮箱延迟。
+  await page.goto('/settings');
+  await expect(page.getByRole('button', { name: '保存设置' })).toBeEnabled();
   await page.goto('/jobs');
   await page.setExtraHTTPHeaders({ 'x-jobhunter-test-delay-section': 'mailbox' });
   const nav = page.getByRole('navigation', { name: '主导航' });

@@ -1,0 +1,132 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import type { Page } from 'playwright';
+import {
+  SourceError,
+  type SourcePageCollection,
+  type SourcePageCollectionRequest,
+} from '@jobhunter/recruitment/source-contracts';
+import {
+  mokaSites,
+  mokaEntry,
+  mokaRuntimeReady,
+  invokeMoka,
+  parseMokaPage,
+  parseMokaJob,
+  validateMokaCollection,
+  type MokaKey,
+} from '@jobhunter/recruitment';
+
+/** 在单个隔离匿名页面串行采集官方列表及必需正文，网络和详情调用均有截止时间。 */
+export async function collectMokaJobs(
+  page: Page,
+  request: SourcePageCollectionRequest,
+): Promise<SourcePageCollection> {
+  if (!Object.hasOwn(mokaSites, request.sourceKey))
+    throw new SourceError('parse_changed', 'Unknown Moka source.');
+  const key = request.sourceKey as MokaKey;
+  const site = mokaSites[key];
+  const entry = mokaEntry(key);
+  if (
+    request.url !== entry ||
+    !request.allowedHosts.includes('app.mokahr.com') ||
+    request.pageSize !== 30 ||
+    request.listEndpointPath !== '/api/outer/ats-apply/website/jobs'
+  )
+    throw new SourceError('parse_changed', 'Moka browser request identity differs.');
+  const signal = AbortSignal.any([
+    request.signal,
+    AbortSignal.timeout(request.operationTimeoutMs ?? 3600000),
+  ]);
+  const close = (): void => {
+    void page.close().catch(() => undefined);
+  };
+  signal.addEventListener('abort', close, { once: true });
+  let last = Date.now();
+  /** 仅调官网已核实的列表与详情，限流在会话内连续执行，失败不回显内部响应。 */
+  const invoke = async (input: {
+    operation: 'list' | 'detail';
+    page?: number;
+    id?: string;
+  }): Promise<unknown> => {
+    await delay(
+      Math.max(0, last + Math.max(1000, request.minimumRequestIntervalMs ?? 0) - Date.now()),
+      undefined,
+      { signal },
+    );
+    last = Date.now();
+    const timer = setTimeout(close, request.timeoutMs);
+    try {
+      const result = await page.evaluate(invokeMoka, {
+        orgId: site.orgId,
+        siteId: site.siteId,
+        site: site.site,
+        ...input,
+      });
+      if (Buffer.byteLength(JSON.stringify(result)) > request.maximumResponseBytes)
+        throw new SourceError('parse_changed', 'Moka public response exceeds size limit.');
+      return result;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  try {
+    // 1、正常加载官方页面；2、使用其公开 HTTP 客户端，不重放匿名签名或解密代码。
+    await page.goto(entry.replace('#/jobs', '#/'), {
+      waitUntil: 'domcontentloaded',
+      timeout: request.timeoutMs,
+    });
+    if (new URL(page.url()).hostname !== 'app.mokahr.com')
+      throw new SourceError('access_blocked', 'Moka browser left the official host.');
+    await page.waitForFunction(mokaRuntimeReady, undefined, { timeout: request.timeoutMs });
+    const pages: SourcePageCollection['pages'][number][] = [];
+    let terminal = false;
+    let previous = '';
+    let stalled = false;
+    // 3、原始列表完整分页后，每个缺正文岗位使用同一会话调用其官方详情，身份不匹配立即失败。
+    for (let number = 1; number <= request.maximumPages; number++) {
+      const parsed = parseMokaPage(await invoke({ operation: 'list', page: number }), key);
+      const records = [];
+      for (const listed of parsed.records) {
+        let job = listed;
+        if (job.status === 'open' && !job.description) {
+          job = parseMokaJob(await invoke({ operation: 'detail', id: listed.id }), key, true);
+          if (job.id !== listed.id)
+            throw new SourceError('parse_changed', 'Moka detail identity differs.');
+        }
+        records.push(job);
+      }
+      pages.push({
+        page: number,
+        url: entry,
+        records,
+        total: parsed.total,
+        capturedAt: Date.now(),
+      });
+      if (records.length < 30) {
+        terminal = true;
+        break;
+      }
+      const fingerprint = JSON.stringify(records.map((j) => j.id).sort());
+      if (fingerprint === previous) {
+        stalled = true;
+        break;
+      }
+      previous = fingerprint;
+    }
+    const reason = stalled ? 'pagination_not_advanced' : terminal ? null : 'maximum_pages_reached';
+    return validateMokaCollection({
+      pages,
+      coverage: reason ? 'partial' : 'complete',
+      diagnostics: { reason, retryable: false },
+    });
+  } catch (error) {
+    if (error instanceof SourceError) throw error;
+    throw new SourceError(
+      signal.aborted || page.isClosed() ? 'temporary' : 'parse_changed',
+      'Moka official browser collection failed.',
+    );
+  } finally {
+    signal.removeEventListener('abort', close);
+    await page.close().catch(() => undefined);
+  }
+}

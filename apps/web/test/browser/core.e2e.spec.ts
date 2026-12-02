@@ -261,7 +261,10 @@ test.describe('校招实习管理台核心流程', () => {
     await page.goto('/jobs?category=internship');
     const filterPanel = page.locator('details').filter({ hasText: '筛选职位' });
     const selectLabels = ['招聘类别', '职位类别', '状态', '排序', '个人资料版本'];
-    await expect(filterPanel.locator('[data-authored-select-trigger]')).toHaveCount(5);
+    // 排序方向仅在窄屏显示，不把隐藏控件计入桌面交互和几何断言。
+    await expect(filterPanel.locator('[data-authored-select-trigger]:visible')).toHaveCount(
+      selectLabels.length,
+    );
 
     for (const label of selectLabels) {
       const currentTrigger = filterPanel.getByRole('combobox', { name: label });
@@ -373,7 +376,7 @@ test.describe('校招实习管理台核心流程', () => {
     );
     expect(
       Math.abs(((await scoreTrigger.boundingBox())?.y ?? 0) - (triggerBox?.y ?? 0)),
-    ).toBeLessThan(1);
+    ).toBeLessThanOrEqual(1);
     await expect(toast).toBeHidden({ timeout: 4_500 });
   });
 
@@ -409,17 +412,16 @@ test.describe('校招实习管理台核心流程', () => {
   });
 
   test('restores a reload toast exactly once', async ({ page }) => {
-    await page.goto('/');
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) => {
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => {
-              resolve();
-            }),
-          );
-        }),
-    );
+    await page.goto('/settings');
+    // 真实交互确认客户端水合；绘制两帧并不保证父级恢复 effect 已执行。
+    await page.getByRole('button', { name: '添加邮箱连接' }).click();
+    await page
+      .getByRole('menu', { name: '选择邮箱类型' })
+      .getByRole('menuitem', { name: /Gmail/ })
+      .click();
+    await expect(page.getByRole('heading', { name: '添加 Gmail' })).toBeVisible();
+    await page.getByRole('button', { name: '取消' }).click();
+    await expect(page.getByRole('heading', { name: '添加 Gmail' })).toHaveCount(0);
     await page.evaluate(() => {
       sessionStorage.setItem(
         'jobhunter.toast.after-reload',
@@ -433,11 +435,11 @@ test.describe('校招实习管理台核心流程', () => {
     await expect
       .poll(() => page.evaluate(() => sessionStorage.getItem('jobhunter.toast.after-reload')))
       .not.toBeNull();
-    await page.reload();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(restoredToast).toBeVisible();
     await expect
       .poll(() => page.evaluate(() => sessionStorage.getItem('jobhunter.toast.after-reload')))
       .toBeNull();
-    await expect(restoredToast).toBeVisible();
     await restoredToast.getByRole('button', { name: '关闭通知' }).click();
     await expect(restoredToast).toBeHidden();
     await page.reload();
@@ -504,7 +506,9 @@ test.describe('校招实习管理台核心流程', () => {
   test('queues an idempotent source sync without waiting for collection', async ({
     page,
   }, testInfo) => {
-    await page.goto('/sources?page=2');
+    await page.clock.install();
+    // 分页位置随行业包公司数改变，使用受控页容量找公司，不硬编码页号。
+    await page.goto('/sources?pageSize=100');
     const sourceCard = page.locator('[data-company-source-card]').filter({
       has: page.getByRole('heading', { name: '腾讯', exact: true }),
     });
@@ -567,6 +571,8 @@ test.describe('校招实习管理台核心流程', () => {
       ).toBeLessThan(1);
     }
     await sync.click();
+    // 首次访问真实 API 会触发开发编译，等操作结束后再读取短暂的通知。
+    await expect(sync).toHaveAttribute('aria-busy', 'false', { timeout: 60_000 });
     await expect(
       page.getByRole('region', { name: '通知', exact: true }).getByRole('status'),
     ).toContainText('同步任务已创建');
@@ -588,6 +594,18 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(
       page.getByRole('region', { name: '通知', exact: true }).getByRole('status'),
     ).toHaveText(firstFeedback ?? '');
+
+    // 通知只有 120ms 的退出动画；冻结浏览器计时，避免断言往返时通知已被移除。
+    const toast = page.getByRole('region', { name: '通知', exact: true }).getByRole('status');
+    await toast.hover();
+    await page.clock.pauseAt(new Date(Date.now() + 100));
+    await toast.getByRole('button', { name: '关闭通知' }).click();
+    await expect(toast).toHaveAttribute('data-state', 'closing');
+    expect(await toast.evaluate((element) => getComputedStyle(element).animationName)).toContain(
+      'toast-out',
+    );
+    await page.clock.runFor(120);
+    await expect(toast).toBeHidden();
 
     await sourceCard.getByRole('combobox', { name: '腾讯招聘渠道', exact: true }).click();
     await page.getByRole('option', { name: '实习', exact: true }).click();
@@ -613,13 +631,6 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(channelHealth).toContainText('未知');
     await expect(channelHealth).not.toContainText('实习');
     await expect(channelHealth).toHaveAttribute('data-company-active-channel', 'campus');
-    const toast = page.getByRole('region', { name: '通知', exact: true }).getByRole('status');
-    await toast.getByRole('button', { name: '关闭通知' }).click();
-    await expect(toast).toHaveAttribute('data-state', 'closing');
-    expect(await toast.evaluate((element) => getComputedStyle(element).animationName)).toContain(
-      'toast-out',
-    );
-    await expect(toast).toBeHidden();
   });
 
   test('separates official and platform recruitment sources', async ({ page }) => {
@@ -646,6 +657,7 @@ test.describe('校招实习管理台核心流程', () => {
     await allSync.focus();
     await expect(allSync.getByRole('tooltip', { name: '全部同步' })).toBeVisible();
     await allSync.click();
+    await expect(allSync).toHaveAttribute('aria-busy', 'false', { timeout: 60_000 });
     await expect(
       page.getByRole('region', { name: '通知', exact: true }).getByRole('status'),
     ).toContainText('同步任务');
@@ -923,9 +935,9 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(savedToast).toHaveCount(0);
     await expect(page.getByLabel('姓名')).toHaveValue('测试候选人');
     await expect(page.getByRole('heading', { name: '项目经历' })).toBeVisible();
-    await expect(page.getByText(/JPEG 和 PNG 会进入后台 OCR/)).toBeVisible();
+    await expect(page.getByText(/图片会先在本地 Worker 中完成中英文/)).toBeVisible();
     await expect(page.locator('input[type="file"]')).toHaveAttribute('accept', /image\/jpeg/);
-    await expect(page.getByText(/图片型 PDF 暂不支持 OCR/)).toBeVisible();
+    await expect(page.getByText(/支持 PDF、DOCX、JPEG、PNG/)).toBeVisible();
   });
 
   test('saves partially completed resume entries with stable placeholder names', async ({

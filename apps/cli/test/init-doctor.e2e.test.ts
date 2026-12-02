@@ -109,8 +109,8 @@ describe('init and doctor commands', () => {
         ok: true,
         data: {
           dataRoot,
-          companies: 20,
-          sources: 64,
+          companies: 42,
+          sources: 127,
           bootstrap: {
             defaultResumeTaskId: null,
             schedules: 1,
@@ -134,7 +134,7 @@ describe('init and doctor commands', () => {
         }),
       ).toBe(0);
       expect(JSON.parse(secondOutput.stdout.join(''))).toMatchObject({
-        data: { companies: 20, sources: 64 },
+        data: { companies: 42, sources: 127 },
       });
       await expect(stat(configPath)).rejects.toMatchObject({ code: 'ENOENT' });
       await expect(readFile(envPath, 'utf8')).resolves.toBe('LOG_LEVEL=error\n');

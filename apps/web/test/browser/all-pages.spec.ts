@@ -8,9 +8,11 @@ import { expect, test, type ConsoleMessage, type Response } from '@playwright/te
 async function routes(directory: string, prefix = ''): Promise<string[]> {
   const result: string[] = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.isDirectory())
-      result.push(...(await routes(path.join(directory, entry.name), `${prefix}/${entry.name}`)));
-    else if (entry.name === 'page.tsx') result.push(prefix || '/');
+    if (entry.isDirectory()) {
+      // Next 路由组仅组织源文件，不构成 URL；组内页面仍逐一纳入验收。
+      const routePrefix = /^\(.+\)$/.test(entry.name) ? prefix : `${prefix}/${entry.name}`;
+      result.push(...(await routes(path.join(directory, entry.name), routePrefix)));
+    } else if (entry.name === 'page.tsx') result.push(prefix || '/');
   }
   return result.sort();
 }
@@ -78,6 +80,7 @@ test.beforeAll(async ({ request, baseURL }) => {
     '/': '/',
     '/jobs': '/jobs',
     '/sources': '/sources',
+    '/extensions': '/extensions',
     '/applications': '/applications',
     '/my': '/my',
     '/interview': '/interview',

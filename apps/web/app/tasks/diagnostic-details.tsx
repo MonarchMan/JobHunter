@@ -146,12 +146,15 @@ export function TaskDetailsDialog({
         if (!controller.signal.aborted)
           setError(reason instanceof Error ? reason.message : '任务详情加载失败。');
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+    };
   }, [id, kind, open, revision]);
 
   const presentation = task ? taskPresentation(task) : null;
   const showWarning =
-    presentation?.warning || (task?.status === 'succeeded' && Boolean(presentation?.error));
+    presentation?.warning === true ||
+    (task?.status === 'succeeded' && Boolean(presentation?.error));
   const counts = task?.jobDetailBatch?.counts;
   const progress = counts
     ? { total: counts.total, processed: counts.succeeded + counts.failed + counts.cancelled }

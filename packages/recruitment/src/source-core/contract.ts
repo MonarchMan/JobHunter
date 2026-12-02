@@ -20,6 +20,8 @@ export type SourcePageCollectionResponseShape =
   | 'didi-moka'
   | 'didi-moka-detail'
   | 'dji-moka'
+  | 'moka-public-jobs'
+  | 'jcet-sap'
   | 'netease-jobs';
 
 /** 来源适配器使用的数据结构或契约。 */

@@ -49,13 +49,19 @@ export function taskPresentation(
     task.diagnostic?.message ?? primary.message,
     ...sources.map((source) => {
       if (!source.run) return null;
+      const message = taskErrorCopy(source.run.errorSummary, source.run.errorCategory).message;
       const reason =
-        taskErrorCopy(source.run.errorSummary, source.run.errorCategory).message ||
-        (incomplete(source.run) ? '同步未完整完成，系统未记录具体错误原因。' : null);
+        message.length > 0
+          ? message
+          : incomplete(source.run)
+            ? '同步未完整完成，系统未记录具体错误原因。'
+            : null;
       return reason && sources.length > 1 ? `${source.sourceSlug}：${reason}` : reason;
     }),
   ].filter((value): value is string => Boolean(value));
-  const issue = runs.find((run) => run.errorSummary || run.errorCategory || incomplete(run));
+  const issue = runs.find(
+    (run) => Boolean(run.errorSummary) || Boolean(run.errorCategory) || incomplete(run),
+  );
   return {
     label: warning
       ? '警告'

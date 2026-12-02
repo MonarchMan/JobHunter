@@ -1,0 +1,78 @@
+import type { CompanySourceMember } from '../../catalog/industry-package.js';
+import type { FirstPartySourceChannelSeed } from '../../catalog/types.js';
+/** 长电各入口共享固定身份，未核实招聘类型保持禁用。 */
+const company: FirstPartySourceChannelSeed['company'] = {
+  id: '018f0000-0000-7000-8000-000000000137',
+  slug: 'jcet',
+  name: '长电科技',
+  aliases: ['长电', 'JCET'],
+  industry: '半导体',
+  sizeTag: 'large',
+};
+/** 公司纯目录不加载 HTML、网络或浏览器运行时。 */
+export const companySourceMember: CompanySourceMember = {
+  key: 'jcet',
+  catalog: [
+    {
+      company,
+      channel: {
+        id: '018f0000-0000-7000-8200-000000013701',
+        slug: 'jcet-intern',
+        type: 'intern',
+        enabledByDefault: false,
+        supportNote: '官网未核实独立实习分类，暂不启用。',
+      },
+      sources: [],
+    },
+    {
+      company,
+      channel: {
+        id: '018f0000-0000-7000-8200-000000013702',
+        slug: 'jcet-campus',
+        type: 'campus',
+        enabledByDefault: true,
+        supportNote: null,
+      },
+      sources: [
+        {
+          id: '018f0000-0000-7000-8000-000000000514',
+          slug: 'jcet-campus',
+          adapterKey: 'jcet.campus',
+          recruitmentType: 'campus',
+          baseUrl: 'https://campus.51job.com/cdkj26/job.html',
+          config: {},
+          enabledByDefault: true,
+          supportStatus: 'supported',
+          supportNote: null,
+          coverageRole: 'required',
+          defaultRateLimit: { requestsPerMinute: 60, burst: 1 },
+        },
+      ],
+    },
+    {
+      company,
+      channel: {
+        id: '018f0000-0000-7000-8200-000000013703',
+        slug: 'jcet-social',
+        type: 'social',
+        enabledByDefault: true,
+        supportNote: '用户确认集团官网 SAP 通用入口所有岗位为社招。',
+      },
+      sources: [
+        {
+          id: '018f0000-0000-7000-8000-000000000515',
+          slug: 'jcet-social',
+          adapterKey: 'jcet.social',
+          recruitmentType: 'social',
+          baseUrl: 'https://career15.sapsf.cn/career?company=JCET&career_ns=job_listing_summary',
+          config: {},
+          enabledByDefault: true,
+          supportStatus: 'supported',
+          supportNote: '官网核实缺正文的岗位保留 ID 并跳过，报告 missing_official_body 警告。',
+          coverageRole: 'required',
+          defaultRateLimit: { requestsPerMinute: 60, burst: 1 },
+        },
+      ],
+    },
+  ],
+};

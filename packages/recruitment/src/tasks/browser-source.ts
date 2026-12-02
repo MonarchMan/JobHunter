@@ -21,6 +21,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { collectKuaishouPages } from './kuaishou-browser.js';
 import { collectDidiMoka } from './didi-browser.js';
 import { collectDjiPages } from './dji-browser.js';
+import { collectMokaJobs } from './moka-browser.js';
+import { collectJcetSap } from './jcet-browser.js';
 
 /** Worker 运行时数据结构或执行契约。 */
 export interface BrowserSourceOptions {
@@ -111,6 +113,10 @@ export function buildBrowserPageRequest(
     case 'didi-moka-detail':
     case 'dji-moka':
       throw new SourceError('parse_changed', 'Didi requires its official runtime driver.');
+    case 'moka-public-jobs':
+      throw new SourceError('parse_changed', 'Moka requires its official runtime driver.');
+    case 'jcet-sap':
+      throw new SourceError('parse_changed', 'JCET requires its official runtime driver.');
     case 'kuaishou-jobs':
       throw new SourceError('parse_changed', 'Kuaishou requires its official runtime driver.');
     case 'ats-job-posts':
@@ -248,10 +254,14 @@ function readListResponse(
   let currentPage: number;
   let offset: number | null = null;
   switch (request.responseShape) {
+    case 'jcet-sap':
+      throw new SourceError('parse_changed', 'JCET requires its official runtime driver.');
     case 'didi-moka':
     case 'didi-moka-detail':
     case 'dji-moka':
       throw new SourceError('parse_changed', 'Didi requires its official runtime driver.');
+    case 'moka-public-jobs':
+      throw new SourceError('parse_changed', 'Moka requires its official runtime driver.');
     case 'kuaishou-jobs':
       throw new SourceError('parse_changed', 'Kuaishou requires its official runtime driver.');
     case 'ats-job-posts':
@@ -668,6 +678,8 @@ function createSessionFactory(
           context ??= await browser.newContext();
           const page = await context.newPage();
           if (request.responseShape === 'dji-moka') return collectDjiPages(page, request, options);
+          if (request.responseShape === 'moka-public-jobs') return collectMokaJobs(page, request);
+          if (request.responseShape === 'jcet-sap') return collectJcetSap(page, request);
           // 滴滴原始客户端直接返回白名单集合，调试模式也不记录其原始响应或会话参数。
           if (request.responseShape === 'didi-moka' || request.responseShape === 'didi-moka-detail')
             return collectDidiMoka(page, request, options);

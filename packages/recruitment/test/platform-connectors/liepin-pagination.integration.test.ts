@@ -16,10 +16,11 @@ const endpoint = 'https://api-c.liepin.com/api/com.liepin.searchfront4c.pc-searc
 const sessionId = 'fixture-search';
 let browser: Browser;
 
+// 真实浏览器启动与返回的清理函数共用 hook 预算，Windows 退出可能超过默认 30 秒。
 beforeAll(async () => {
   browser = await chromium.launch();
   return () => browser.close();
-});
+}, 120_000);
 
 /** 旧布局以当前页码和按钮可用性控制翻页。 */
 function pager(disabled: boolean): string {

@@ -103,7 +103,7 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       'smart-auto',
       'smart-manufacturing',
     ]);
-    expect(new Set(all.catalog.map((e) => e.company.id)).size).toBe(34);
+    expect(new Set(all.catalog.map((e) => e.company.id)).size).toBe(42);
   });
   it('rejects business failures and malformed envelopes', () => {
     for (const value of [{ code: 4001, data: null }, { code: 1, data: [] }, { data: [] }])
@@ -748,6 +748,30 @@ describe('smart-auto industry (AUTO-001..005)', () => {
     expect(detail.detailUrl).toContain('posDetail.html');
     wrong = true;
     await expect(requireValue(a.fetchDetail)(job, ctx)).rejects.toThrow();
+    // 大易部分官方详情合并职责与要求，地点只在列表字段中提供；不能把字段缺失误认为正文缺失。
+    const merged = {
+      ...f.horizon,
+      workPlaceStr: undefined,
+      workPlaceList: [{ name: '上海' }],
+      serviceCondition: undefined,
+    };
+    const mergedCtx = context((r) => ({
+      state: '200',
+      type: 'success',
+      data: r.url.includes('listPositionDetail')
+        ? merged
+        : { pageForm: { pageData: [merged], dataCount: 1, currentPage: 1, pageSize: 12 } },
+    }));
+    const mergedJob = requireValue((await collectDiscovery(a, mergedCtx)).jobs[0]);
+    const mergedDetail = await requireValue(a.fetchDetail)(mergedJob, mergedCtx);
+    expect(mergedDetail.locations).toEqual(['上海']);
+    expect(mergedDetail.description).toContain('工作职责');
+    const blankCtx = context(() => ({
+      state: '200',
+      type: 'success',
+      data: { ...merged, workContent: '<p></p>' },
+    }));
+    await expect(requireValue(a.fetchDetail)(mergedJob, blankCtx)).rejects.toThrow('body');
   });
   for (const channel of ['intern', 'campus', 'social'] as const)
     it(`filters Feishu ${channel} without title heuristics and preserves locations/full text`, async () => {

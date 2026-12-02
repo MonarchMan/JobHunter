@@ -1,0 +1,215 @@
+import { z } from 'zod';
+import { convert } from 'html-to-text';
+import { SourceError, type SourcePageCollection } from '@jobhunter/recruitment/source-contracts';
+import { parsePublic } from '../required-json/adapter.js';
+
+/** 已核实的官方入口及分类边界；同一门户的实习项目与校招通过字段分流。 */
+export const mokaSites = {
+  'huahong.campus': {
+    orgId: 'huahong',
+    siteId: '78009',
+    site: 'campus',
+    channel: 'campus',
+    name: '华虹集团',
+    route: 'campus-recruitment',
+  },
+  'amec.intern': {
+    orgId: 'amec',
+    siteId: '146254',
+    site: 'campus',
+    channel: 'intern',
+    name: '中微公司',
+    route: 'campus-recruitment',
+  },
+  'amec.campus': {
+    orgId: 'amec',
+    siteId: '4362',
+    site: 'campus',
+    channel: 'campus',
+    name: '中微公司',
+    route: 'campus_apply',
+  },
+  'amec.social': {
+    orgId: 'amec',
+    siteId: '28371',
+    site: 'social',
+    channel: 'social',
+    name: '中微公司',
+    route: 'apply',
+  },
+  'hygon.social': {
+    orgId: 'hygon',
+    siteId: '169938',
+    site: 'social',
+    channel: 'social',
+    name: '海光信息',
+    route: 'social-recruitment',
+  },
+  'cambricon.intern': {
+    orgId: 'cambricon',
+    siteId: '44201',
+    site: 'campus',
+    channel: 'intern',
+    name: '寒武纪',
+    route: 'campus-recruitment',
+  },
+  'cambricon.campus': {
+    orgId: 'cambricon',
+    siteId: '44201',
+    site: 'campus',
+    channel: 'campus',
+    name: '寒武纪',
+    route: 'campus-recruitment',
+  },
+  'cambricon.social': {
+    orgId: 'cambricon',
+    siteId: '1113',
+    site: 'social',
+    channel: 'social',
+    name: '寒武纪',
+    route: 'apply',
+  },
+} as const;
+/** 物理来源只允许核实过的固定站点。 */
+export type MokaKey = keyof typeof mokaSites;
+/** 官方入口同时用于匿名导航和稳定详情链接，不保存会话参数。 */
+export function mokaEntry(key: MokaKey): string {
+  const s = mokaSites[key];
+  return `https://app.mokahr.com/${s.route}/${s.orgId}/${s.siteId}#/jobs`;
+}
+/** 公开字段白名单；内部审批、候选人、联系人及会话字段均不进入采集契约。 */
+const publicJobSchema = z.object({
+  id: z.uuid(),
+  title: z.string().trim().min(1),
+  status: z.enum(['open', 'pause', 'closed']),
+  category: z.enum(['internship', 'campus', 'social']),
+  description: z.string(),
+  officialBodyChecked: z.boolean().default(false),
+  locations: z.array(z.string()),
+  department: z.string().nullable(),
+  education: z.string().nullable(),
+  taxonomy: z.string().nullable(),
+});
+/** 中立浏览器仅返回这些可持久化的公开职位字段。 */
+export type MokaPublicJob = z.infer<typeof publicJobSchema>;
+const rawJobSchema = z.object({
+  id: z.uuid(),
+  orgId: z.string(),
+  title: z.string().trim().min(1),
+  status: z.enum(['open', 'pause', 'closed']),
+  hireMode: z.union([z.literal(1), z.literal(2)]),
+  commitment: z.string().nullish(),
+  jobDescription: z.string().nullish(),
+  projectFolder: z.object({ name: z.string() }).nullish(),
+  department: z.object({ name: z.string() }).nullish(),
+  education: z.string().nullish(),
+  zhineng: z.object({ name: z.string() }).nullish(),
+  locations: z
+    .array(
+      z.object({
+        cityName: z.string().optional(),
+        provinceName: z.string().optional(),
+        country: z.string().optional(),
+      }),
+    )
+    .default([]),
+});
+
+/** 分类只依据官方用工字段、项目名称和招聘模式，绝不依据职位标题猜测。 */
+export function parseMokaJob(value: unknown, key: MokaKey, full = false): MokaPublicJob {
+  const parsed = rawJobSchema.safeParse(value);
+  if (!parsed.success) {
+    // 仅输出已定义字段路径与错误代码，帮助定位协议变化；不回显官网正文或内部值。
+    const issues = parsed.error.issues
+      .slice(0, 3)
+      .map((issue) => `${issue.path.join('.')}:${issue.code}`)
+      .join(', ');
+    throw new SourceError('parse_changed', `Moka public job fields changed (${issues}).`);
+  }
+  const job = parsed.data;
+  const site = mokaSites[key];
+  if (job.orgId !== site.orgId) throw new SourceError('parse_changed', 'Moka job company differs.');
+  const internship =
+    /实习|intern/i.test(job.commitment ?? '') || /实习|intern/i.test(job.projectFolder?.name ?? '');
+  const description = convert(job.jobDescription ?? '', { wordwrap: false }).trim();
+  return {
+    id: job.id,
+    title: job.title,
+    status: job.status,
+    category: internship ? 'internship' : job.hireMode === 2 ? 'campus' : 'social',
+    description,
+    officialBodyChecked: full || Boolean(description),
+    locations: job.locations
+      .map((l) => {
+        // 官网页面常把区县放在 cityName；保留省级字段，避免国内岗位被误过滤为未知地区。
+        const parts = [
+          ...new Set(
+            [l.provinceName, l.cityName].filter(
+              (v): v is string => typeof v === 'string' && Boolean(v.trim()),
+            ),
+          ),
+        ];
+        return parts.length ? parts.join('·') : (l.country ?? '');
+      })
+      .filter(Boolean),
+    // 集团项目可能代表成员公司，保留原官方项目名称，不冒充统一招聘主体。
+    department: job.department?.name ?? job.projectFolder?.name ?? null,
+    education: job.education ?? null,
+    taxonomy: job.zhineng?.name ?? null,
+  };
+}
+/** 已清洗记录仍需校验身份和正文，防止浏览器或测试传入未经确认的占位数据。 */
+export function parseMokaPublicJob(value: unknown): MokaPublicJob {
+  return parsePublic(publicJobSchema, value);
+}
+/** 所有列表先确认站点归属和官方总数，再逐个剥离非公开字段。 */
+export function parseMokaPage(
+  value: unknown,
+  key: MokaKey,
+): { total: number; records: MokaPublicJob[] } {
+  const data = parsePublic(
+    z.object({
+      jobStats: z.object({ orgId: z.string(), total: z.number().int().nonnegative() }),
+      jobs: z.array(z.unknown()),
+    }),
+    value,
+  );
+  if (data.jobStats.orgId !== mokaSites[key].orgId)
+    throw new SourceError('parse_changed', 'Moka list company differs.');
+  return { total: data.jobStats.total, records: data.jobs.map((job) => parseMokaJob(job, key)) };
+}
+/** 采集器报告终页；适配器复核实际页序、总数、身份和唯一数，异常不能推导下架。 */
+export function validateMokaCollection(value: SourcePageCollection): SourcePageCollection {
+  const total = value.pages[0]?.total;
+  if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0)
+    throw new SourceError('parse_changed', 'Moka collection has no verified total.');
+  const ids = new Set<string>();
+  let duplicates = 0;
+  let changed = false;
+  let invalid = false;
+  for (const [index, page] of value.pages.entries()) {
+    changed ||= page.total !== total;
+    invalid ||= page.page !== index + 1 || page.records.length > 30;
+    for (const raw of page.records) {
+      const job = parseMokaPublicJob(raw);
+      if (ids.has(job.id)) duplicates++;
+      ids.add(job.id);
+    }
+  }
+  const reason = invalid ? 'invalid_page_boundary' : (value.diagnostics?.reason ?? null);
+  return {
+    ...value,
+    coverage: invalid ? 'partial' : value.coverage,
+    diagnostics: {
+      ...value.diagnostics,
+      reason,
+      retryable: false,
+      expectedCount: total,
+      discoveredCount: ids.size,
+      duplicateIds: duplicates,
+      totalChanged: changed,
+      absenceReliable:
+        value.coverage === 'complete' && !reason && !duplicates && !changed && ids.size === total,
+    },
+  };
+}

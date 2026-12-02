@@ -56,6 +56,8 @@ export function TruncatedText({
     };
     target.addEventListener('focus', onFocus);
     target.addEventListener('blur', onBlur);
+    // 静态 HTML 已可聚焦，水合前发生的原生焦点事件不会重放给此监听；挂载时同步当前焦点。
+    onFocus();
     return () => {
       target.removeEventListener('focus', onFocus);
       target.removeEventListener('blur', onBlur);

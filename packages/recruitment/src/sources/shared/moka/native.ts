@@ -1,0 +1,82 @@
+/** 只桥接两种已核实的官网 HTTP 客户端，不扫描导出、复制密钥或复用用户会话。 */
+export function mokaRuntimeReady(): boolean {
+  interface Require {
+    m: Record<string, unknown>;
+  }
+  const root = globalThis as unknown as {
+    webpackChunkmage_cli_jsonp?: { push(value: unknown): unknown };
+    __jobhunterMokaRequire?: Require;
+  };
+  if (
+    !root.webpackChunkmage_cli_jsonp ||
+    root.webpackChunkmage_cli_jsonp.push === Array.prototype.push
+  )
+    return false;
+  if (!root.__jobhunterMokaRequire)
+    root.webpackChunkmage_cli_jsonp.push([
+      ['jobhunter_moka_bridge'],
+      {},
+      (require: Require) => {
+        root.__jobhunterMokaRequire = require;
+      },
+    ]);
+  return ['0wyxq0', 'L6B4yH'].some(
+    (key) => typeof root.__jobhunterMokaRequire?.m[key] === 'function',
+  );
+}
+
+/** 固定已核实的公司和站点；仅允许公开职位列表、单条职位详情，不提供任意 API。 */
+export async function invokeMoka(input: {
+  orgId: string;
+  siteId: string;
+  site: 'campus' | 'social';
+  operation: 'list' | 'detail';
+  page?: number;
+  id?: string;
+}): Promise<unknown> {
+  const root = globalThis as unknown as {
+    __jobhunterMokaRequire?: ((key: string) => {
+      default?: (path: string) => { post(body: unknown): Promise<unknown> };
+    }) & { m: Record<string, unknown> };
+  };
+  const permitted = {
+    'amec:28371': 'social',
+    'amec:4362': 'campus',
+    'amec:146254': 'campus',
+    'huahong:78009': 'campus',
+    'hygon:169938': 'social',
+    'cambricon:1113': 'social',
+    'cambricon:44201': 'campus',
+  };
+  if (permitted[`${input.orgId}:${input.siteId}` as keyof typeof permitted] !== input.site)
+    throw new Error('Unsupported official Moka site.');
+  const modern = typeof root.__jobhunterMokaRequire?.m['0wyxq0'] === 'function';
+  const factory = root.__jobhunterMokaRequire?.(modern ? '0wyxq0' : 'L6B4yH').default;
+  if (typeof factory !== 'function') throw new Error('Official Moka client changed.');
+  if (input.operation === 'list' && Number.isSafeInteger(input.page) && (input.page ?? 0) > 0)
+    return factory(
+      modern ? '/api/outer/ats-apply/website/jobs/v2' : '/api/outer/ats-apply/website/jobs',
+    ).post({
+      orgId: input.orgId,
+      siteId: modern ? input.siteId : Number(input.siteId),
+      site: input.site,
+      limit: 30,
+      offset: ((input.page ?? 1) - 1) * 30,
+      needStat: true,
+      jobIdTopList: [],
+      customFields: {},
+      locale: 'zh-CN',
+    });
+  if (
+    input.operation === 'detail' &&
+    input.id &&
+    /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(input.id)
+  )
+    return factory('/api/outer/ats-apply/website/job').post({
+      orgId: input.orgId,
+      siteId: Number(input.siteId),
+      jobId: input.id,
+      locale: 'zh-CN',
+    });
+  throw new Error('Unsupported public Moka operation.');
+}

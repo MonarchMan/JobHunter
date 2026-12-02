@@ -4,10 +4,10 @@ import type { UsageReport } from '@jobhunter/common/usage';
 import styles from './usage.module.css';
 
 /** 趋势图不携带各时间桶的账单细项，只读取坐标和三种可切换指标。 */
-export type UsageChartBucket = {
+export interface UsageChartBucket {
   at: number;
   total: Pick<UsageReport['total'], 'tokens' | 'requests' | 'cost'>;
-};
+}
 
 const shanghaiDateOptions = {
   timeZone: 'Asia/Shanghai',
@@ -52,9 +52,9 @@ export function UsageChart({
     metric === 'cost' ? format(value) : compactAxis.format(value);
   const display = (total: UsageChartBucket['total']): string =>
     metric === 'cost' && total.cost === null ? '—' : format(value(total));
-  const date = (
-    report.filters.range === 'today' || report.filters.range === '24h' ? shanghaiHour : shanghaiDay
-  ).format;
+  const dateFormatter =
+    report.filters.range === 'today' || report.filters.range === '24h' ? shanghaiHour : shanghaiDay;
+  const date = (at: number): string => dateFormatter.format(at);
   const selected = active === null ? null : report.buckets[active];
   return (
     <section className={styles.chart} aria-label="使用趋势">
