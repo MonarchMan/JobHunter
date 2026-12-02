@@ -29,7 +29,6 @@ describe.skipIf(!online)('OpenAI-compatible controlled online smoke', () => {
         },
         maxOutputTokens: 256,
         tools: [],
-        toolResults: [],
       },
       AbortSignal.timeout(60_000),
     );

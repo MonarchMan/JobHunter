@@ -21,11 +21,18 @@ export interface ModelToolSpec {
   readonly inputJsonSchema: Readonly<Record<string, unknown>>;
 }
 
-/** 模块数据结构或契约。 */
+/** 保留模型原始参数与工具结果，以调用 ID 对应供应商消息。 */
 export interface ModelToolResult {
   readonly callId: string;
   readonly toolKey: string;
+  readonly input: unknown;
   readonly output: unknown;
+}
+
+/** 同一次助手响应可发起多个调用，必须在所有结果齐备后再请求模型。 */
+export interface ModelToolRound {
+  readonly text?: string;
+  readonly results: readonly ModelToolResult[];
 }
 
 /** 模块数据结构或契约。 */
@@ -36,10 +43,11 @@ export interface ModelRequest {
   readonly outputJsonSchema: unknown;
   readonly maxOutputTokens?: number;
   readonly tools: readonly ModelToolSpec[];
-  readonly toolResults: readonly ModelToolResult[];
+  readonly toolRounds?: readonly ModelToolRound[];
   readonly repair?: {
     readonly invalidOutput: unknown;
     readonly validationSummary: string;
+    readonly evidence?: readonly ModelToolRound[];
   };
 }
 
@@ -60,6 +68,7 @@ export interface ModelUnparsedOutputResponse {
 /** 模块数据结构或契约。 */
 export interface ModelToolCallResponse {
   readonly kind: 'tool_calls';
+  readonly text?: string;
   readonly calls: readonly {
     readonly id: string;
     readonly toolKey: string;

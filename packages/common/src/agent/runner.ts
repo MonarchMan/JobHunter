@@ -14,6 +14,7 @@ import type {
   ModelRequest,
   ModelResponse,
   ModelToolResult,
+  ModelToolRound,
   ModelUsage,
 } from './model-client.js';
 import type { AgentRunRecord, AgentRunStore, AgentRunUsage, AgentExecution } from './store.js';
@@ -327,7 +328,8 @@ export class AgentRunner {
       inputJsonSchema: z.toJSONSchema(tool.inputSchema, { io: 'input' }),
     }));
     const outputJsonSchema = z.toJSONSchema(definition.outputSchema, { unrepresentable: 'any' });
-    const toolResults: ModelToolResult[] = [];
+    const toolRounds: ModelToolRound[] = [];
+    let toolCount = 0;
     const sequenceStart = this.#store.nextToolSequence(runId);
     let steps = 0;
     let response: ModelResponse;
@@ -348,24 +350,31 @@ export class AgentRunner {
             ? {}
             : { maxOutputTokens: definition.limits.maxOutputTokens }),
           tools: toolSpecs,
-          toolResults,
+          toolRounds: [...toolRounds],
         },
         signal,
         runId,
       );
       addUsage(totals, response.usage);
-      this.#checkUsage(definition, totals);
+      this.#checkUsage(definition, totals, response.usage);
       if (response.kind !== 'tool_calls') break;
-      // 1、b 工具输入输出均在边界校验，成功调用才会加入下一轮上下文。
+      // 1.b、本批工具必须能全部执行且至少有一轮可读取结果，避免无用的外部操作。
+      if (
+        steps >= definition.limits.maxSteps ||
+        toolCount + response.calls.length > definition.limits.maxSteps
+      ) {
+        throw new AgentRuntimeError(
+          'budget_exceeded',
+          'Insufficient budget for the requested tools.',
+        );
+      }
+      const results: ModelToolResult[] = [];
       for (const call of response.calls) {
-        if (toolResults.length >= definition.limits.maxSteps) {
-          throw new AgentRuntimeError('budget_exceeded', 'Agent exceeded maximum tool calls.');
-        }
         const tool = tools.get(call.toolKey);
         if (!tool) throw new AgentRuntimeError('tool_error', `Unregistered tool: ${call.toolKey}.`);
         const toolInput = tool.inputSchema.parse(call.input);
         const toolStarted = this.#now();
-        const sequenceNo = sequenceStart + toolResults.length;
+        const sequenceNo = sequenceStart + toolCount;
         try {
           const output = tool.outputSchema.parse(await tool.execute(toolInput, { signal }));
           this.#store.saveToolCall({
@@ -379,7 +388,8 @@ export class AgentRunner {
             durationMs: Math.max(0, this.#now() - toolStarted),
             errorSummary: null,
           });
-          toolResults.push({ callId: call.id, toolKey: tool.key, output });
+          results.push({ callId: call.id, toolKey: tool.key, input: call.input, output });
+          toolCount += 1;
         } catch (error) {
           // 1、先保留工具现场；2、失败审计写入异常不能替换原始故障。
           logDiagnostic('error', 'agent.tool_failed', {
@@ -419,6 +429,7 @@ export class AgentRunner {
           throw new AgentRuntimeError('tool_error', `Tool ${tool.key} failed.`, false, { cause });
         }
       }
+      toolRounds.push({ ...(response.text ? { text: response.text } : {}), results });
     }
 
     // 2、无效 JSON 与 Schema 不匹配共享同一个修复预算，原始正文只在内存中传回模型。
@@ -450,17 +461,17 @@ export class AgentRunner {
           ? {}
           : { maxOutputTokens: definition.limits.maxOutputTokens }),
         tools: [],
-        toolResults: [],
         repair: {
           invalidOutput,
           validationSummary: invalidSummary,
+          ...(toolRounds.length ? { evidence: toolRounds } : {}),
         },
       },
       signal,
       runId,
     );
     addUsage(totals, repaired.usage);
-    this.#checkUsage(definition, totals);
+    this.#checkUsage(definition, totals, repaired.usage);
     if (repaired.kind === 'tool_calls') {
       this.#recordOutputFailure(runId, repaired.usage, '纠正响应不得请求工具。');
       throw new AgentRuntimeError('invalid_output', 'Repair response cannot request tools.');
@@ -528,11 +539,15 @@ export class AgentRunner {
     }
   }
 
-  #checkUsage<TInput, TOutput>(definition: AgentDefinition<TInput, TOutput>, totals: Totals): void {
+  #checkUsage<TInput, TOutput>(
+    definition: AgentDefinition<TInput, TOutput>,
+    totals: Totals,
+    responseUsage: ModelUsage,
+  ): void {
     if (
       totals.inputTokens > definition.limits.maxInputTokens ||
       (definition.limits.maxOutputTokens !== undefined &&
-        totals.outputTokens > definition.limits.maxOutputTokens) ||
+        responseUsage.outputTokens > definition.limits.maxOutputTokens) ||
       (totals.estimatedCostMicros !== null &&
         totals.estimatedCostMicros > definition.limits.maxEstimatedCostMicros)
     ) {

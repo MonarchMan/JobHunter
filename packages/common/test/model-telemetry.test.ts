@@ -11,7 +11,6 @@ const request = {
   outputSchemaName: 'Test',
   outputJsonSchema: { type: 'object' },
   tools: [],
-  toolResults: [],
 };
 const config = {
   baseUrl: 'https://api.example.test/v1',

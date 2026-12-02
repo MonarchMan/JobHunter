@@ -248,7 +248,6 @@ for (const protocol of ['openai', 'anthropic'] as const) {
           outputSchemaName: 'Result',
           outputJsonSchema: {},
           tools: [],
-          toolResults: [],
         },
         new AbortController().signal,
         {

@@ -26,7 +26,6 @@ const request = {
   outputSchemaName: 'test',
   outputJsonSchema: { type: 'object' },
   tools: [],
-  toolResults: [],
 };
 
 /** 构造无网络的供应商响应，验证真实适配器边界。 */

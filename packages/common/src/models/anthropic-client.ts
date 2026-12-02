@@ -237,10 +237,31 @@ export class AnthropicModelClient implements ModelClient {
               jsonSchema: request.outputJsonSchema,
               instruction: 'Return only the JSON value that satisfies this schema.',
             },
-            ...(request.toolResults.length === 0 ? {} : { toolResults: request.toolResults }),
             ...(request.repair ? { repair: request.repair } : {}),
           }),
         },
+        ...(request.toolRounds ?? []).flatMap(({ text, results }) => [
+          {
+            role: 'assistant',
+            content: [
+              ...(text ? [{ type: 'text', text }] : []),
+              ...results.map(({ callId, toolKey, input }) => ({
+                type: 'tool_use',
+                id: callId,
+                name: toolKey,
+                input,
+              })),
+            ],
+          },
+          {
+            role: 'user',
+            content: results.map(({ callId, output }) => ({
+              type: 'tool_result',
+              tool_use_id: callId,
+              content: JSON.stringify(output ?? null),
+            })),
+          },
+        ]),
       ],
       ...(request.tools.length === 0
         ? {}
@@ -303,12 +324,14 @@ export class AnthropicModelClient implements ModelClient {
       const responseUsage = trace.usage(billing);
       if (parsed.stop_reason === 'refusal')
         throw new ModelClientError('content_rejected', 'Model provider rejected the content.');
-      if (calls.length > 0) return { kind: 'tool_calls', calls, usage: responseUsage };
-
       const content = parsed.content.flatMap((block) => {
         const text = textBlockSchema.safeParse(block);
         return text.success ? [text.data.text] : [];
       });
+      if (calls.length > 0) {
+        const text = content.join('');
+        return { kind: 'tool_calls', calls, ...(text ? { text } : {}), usage: responseUsage };
+      }
       if (content.length === 0)
         throw new ModelClientError('invalid_output', 'Model response content was empty.');
       let output: unknown;

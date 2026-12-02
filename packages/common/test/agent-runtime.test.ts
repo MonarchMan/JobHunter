@@ -233,7 +233,7 @@ describe('agent runtime', () => {
     await expect(runtime.runStep(request)).rejects.toMatchObject({ category: 'tool_error' });
     expect(model.requests[0]?.tools).toEqual([]);
     await runtime.runStep(authorized);
-    expect(model.requests[2]?.toolResults[0]?.output).toContain('具体决策');
+    expect(model.requests[2]?.toolRounds?.[0]?.results[0]?.output).toContain('具体决策');
     expect(JSON.stringify(store.toolCalls)).not.toContain('具体决策');
     expect((await runtime.runStep(authorized)).cacheHit).toBe(true);
     const updated = host(new URL('./fixtures/interview-skill/revised.md', import.meta.url));
@@ -673,14 +673,16 @@ describe('agent runtime', () => {
     expect(store.toolCalls).toHaveLength(0);
   });
 
-  it('validates and records only redacted summaries for a read-only tool', async () => {
+  it('repairs with tool evidence under per-response output limits and records only redacted summaries', async () => {
     const store = new MemoryStore();
     const model = new QueueModel([
       {
         kind: 'tool_calls',
         calls: [{ id: 'call-1', toolKey: 'lookup', input: { id: 'secret-id' } }],
+        text: 'Look up the evidence.',
         usage,
       },
+      output(42),
       output('done'),
     ]);
     const tool = {
@@ -694,12 +696,32 @@ describe('agent runtime', () => {
       execute: () => Promise.resolve({ detail: 'sensitive output' }),
     };
     await runner(store, model, new ToolRegistry([tool])).run({
-      definition: definition({ toolIds: [tool.key] }),
+      definition: definition({
+        toolIds: [tool.key],
+        limits: { ...definition().limits, maxOutputTokens: usage.outputTokens },
+      }),
       authorizedToolIds: [tool.key],
       value: { text: 'tool' },
       signal: new AbortController().signal,
     });
     expect(store.toolCalls).toHaveLength(1);
+    const evidence = [
+      {
+        text: 'Look up the evidence.',
+        results: [
+          {
+            callId: 'call-1',
+            toolKey: 'lookup',
+            input: { id: 'secret-id' },
+            output: { detail: 'sensitive output' },
+          },
+        ],
+      },
+    ];
+    expect(model.requests[0]?.toolRounds).toEqual([]);
+    expect(model.requests[1]?.toolRounds).toEqual(evidence);
+    expect(model.requests[2]?.repair?.evidence).toEqual(evidence);
+    expect(model.requests[2]?.tools).toEqual([]);
     expect(JSON.stringify(store.toolCalls)).not.toContain('secret-id');
     expect(JSON.stringify(store.toolCalls)).not.toContain('sensitive output');
   });
