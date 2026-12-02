@@ -10,7 +10,8 @@ import type { SettingsOverview } from '../../src/server/settings-runtime.js';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { useToast } from '../components/toast-provider.js';
-import styles from './settings.module.css';
+import styles from './settings-details.module.css';
+import layout from './settings.module.css';
 
 const endpoint = '/api/settings/runtime';
 const browsers = [
@@ -31,7 +32,7 @@ async function changeSettings<T>(method: 'PATCH' | 'POST', payload: unknown): Pr
   return body.data;
 }
 
-/** 与工作流偏好共用字段集样式，标题同时提供表单分组的无障碍名称。 */
+/** 用可访问的字段集区分每项独立提交的运行配置。 */
 function Group({
   title,
   disabled,
@@ -42,7 +43,7 @@ function Group({
   children: ReactNode;
 }): ReactElement {
   return (
-    <fieldset className={[styles.settingGroup, styles.runtimeGroup].join(' ')} disabled={disabled}>
+    <fieldset className={styles.runtimeGroup} disabled={disabled}>
       <legend>{title}</legend>
       {children}
     </fieldset>
@@ -107,16 +108,18 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
     });
   };
   const saveButton = (
-    <button className="button-primary" type="submit">
+    <button className="button-secondary" type="submit">
       保存
     </button>
   );
   return (
-    <section className={['panel', styles.settingsPanel].join(' ')} aria-labelledby="runtime-title">
-      <h2 id="runtime-title" className={styles.panelTitle}>
-        运行设置
-      </h2>
-      <div className={styles.settingsForm}>
+    <section id="settings-runtime" className={layout.settingsPanel} aria-labelledby="runtime-title">
+      <div className={layout.sectionHeading}>
+        <h2 id="runtime-title" className={layout.panelTitle}>
+          运行设置
+        </h2>
+      </div>
+      <div className={styles.groupList}>
         <Group title="平台采集" disabled={busy}>
           <form
             onSubmit={(e) => {
@@ -347,13 +350,16 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
   }, [task]);
   return (
     <section
-      className={['panel', styles.settingsPanel].join(' ')}
+      id="settings-maintenance"
+      className={layout.settingsPanel}
       aria-labelledby="maintenance-title"
     >
-      <h2 className={styles.panelTitle} id="maintenance-title">
-        数据管理
-      </h2>
-      <div className={styles.settingsForm}>
+      <div className={layout.sectionHeading}>
+        <h2 className={layout.panelTitle} id="maintenance-title">
+          数据管理
+        </h2>
+      </div>
+      <div className={styles.groupList}>
         <Group title="平台职位保留" disabled={busy}>
           <p className={styles.fieldHelp}>
             {retention.enabled
@@ -396,16 +402,12 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
             </div>
           </form>
           {preview && (
-            <div role="status">
+            <div role="status" className={styles.retentionPreview}>
               <p>
                 可清理 {preview.eligible} 个职位，受保护 {preview.protected}{' '}
                 个。启用后将定期永久删除符合条件的职位。
               </p>
-              <button
-                className="button-primary"
-                type="button"
-                onClick={() => void submit('enable')}
-              >
+              <button className="button-danger" type="button" onClick={() => void submit('enable')}>
                 确认启用自动清理
               </button>
             </div>

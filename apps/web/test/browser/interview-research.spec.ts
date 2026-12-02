@@ -30,10 +30,12 @@ test.describe('外部 Agent 网友面经研究', () => {
 
     await expect(page.getByRole('heading', { name: '网友面经', level: 1 })).toBeVisible();
     const brief = page.locator('form').filter({
-      has: page.getByRole('button', { name: '创建研究 Brief' }),
+      has: page.getByRole('button', { name: '创建研究', exact: true }),
     });
     await brief.getByLabel('目标岗位').fill(role);
     await brief.getByLabel('目标公司').fill(`${firstCompany}、${secondCompany}`);
+    await expect(brief.getByLabel('面试阶段')).toBeHidden();
+    await brief.getByText('更多条件', { exact: true }).click();
     await brief.getByLabel('面试阶段').fill('技术一面、系统设计');
     await brief.getByLabel('只允许这些域名（可选）').fill('nowcoder.com');
 
@@ -42,7 +44,7 @@ test.describe('外部 Agent 网友面经研究', () => {
         response.request().method() === 'POST' &&
         new URL(response.url()).pathname === '/api/interview/research',
     );
-    await brief.getByRole('button', { name: '创建研究 Brief' }).click();
+    await brief.getByRole('button', { name: '创建研究', exact: true }).click();
     const creationResponse = await creation;
     expect(creationResponse.ok()).toBe(true);
     const created = (await creationResponse.json()) as CreateResearchResponse;
@@ -195,6 +197,14 @@ test.describe('外部 Agent 网友面经研究', () => {
       page.getByRole('link', { name: `${firstSourceTitle}（在新窗口打开来源）` }),
     ).toHaveAttribute('rel', 'noopener noreferrer');
     await expect(acceptedArchive.getByText('证据摘录：')).toHaveCount(0);
+    // 归档时标点经过规范化，使用问题正文定位并核实折叠前已渲染。
+    const question = acceptedArchive.getByText(/^如何保证后台任务重复执行时的数据一致性[?？]$/u);
+    await expect(question).toHaveCount(1);
+    await expect(question).toBeHidden();
+    const questionToggle = acceptedArchive.locator('summary').filter({ hasText: '1 个面试问题' });
+    await questionToggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(question).toBeVisible();
     await expect(page.getByText('外部内容 · 未核验')).toBeVisible();
 
     await page.getByRole('link', { name: '清除' }).click();

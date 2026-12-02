@@ -5,13 +5,14 @@ import type {
   MailboxSettingsView,
 } from '@jobhunter/recruitment/mail-application';
 import type { ReactElement, SyntheticEvent } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { Icon } from '../components/ui-icon.js';
 import { NumberField } from '../components/forms/number-field.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { useToast } from '../components/toast-provider.js';
-import styles from './settings.module.css';
+import styles from './settings-details.module.css';
+import layout from './settings.module.css';
 
 interface MailboxSettingsProperties {
   readonly initial: MailboxSettingsSnapshot;
@@ -22,6 +23,25 @@ interface MailboxSettingsProperties {
 }
 
 type AddMailboxProvider = 'gmail' | 'microsoft-graph' | 'imap';
+
+/** 在连接列表和类型菜单复用本地服务商标识。 */
+function MailProviderMark({ provider }: { provider: AddMailboxProvider }): ReactElement {
+  return provider === 'imap' ? (
+    <span className={styles.mailboxProviderMark} aria-hidden="true">
+      IMAP
+    </span>
+  ) : (
+    <img
+      className={styles.mailboxProviderIcon}
+      src={
+        provider === 'gmail'
+          ? '/assets/mail-providers/gmail.svg'
+          : '/assets/mail-providers/microsoft.svg'
+      }
+      alt=""
+    />
+  );
+}
 
 interface ApiResponse<T> {
   readonly data?: T;
@@ -35,6 +55,7 @@ export function MailboxSettings({
 }: MailboxSettingsProperties): ReactElement {
   const [mailboxes, setMailboxes] = useState<readonly MailboxSettingsView[]>(initial.mailboxes);
   const [showProviderPicker, setShowProviderPicker] = useState(false);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const [addProvider, setAddProvider] = useState<AddMailboxProvider | null>(null);
   const [oauthBusy, setOAuthBusy] = useState<Exclude<AddMailboxProvider, 'imap'> | null>(null);
   const [preset, setPreset] = useState<'qq' | 'custom'>('qq');
@@ -70,10 +91,12 @@ export function MailboxSettings({
       query.delete('mailboxError');
       const search = query.toString();
       window.history.replaceState(
-        null,
+        window.history.state,
         '',
-        `${window.location.pathname}${search ? `?${search}` : ''}`,
+        `${window.location.pathname}${search ? `?${search}` : ''}#settings-mailbox`,
       );
+      // 授权回调在完整设置页打开，返回用户发起连接的分区。
+      document.getElementById('settings-mailbox')?.scrollIntoView();
     }
   }, [showToast]);
 
@@ -253,27 +276,35 @@ export function MailboxSettings({
 
   return (
     <div className={styles.mailboxSettings}>
-      <div className={styles.mailboxHeading}>
-        <div className={styles.sectionHeading}>
-          <h2 id="mailbox-title">邮箱连接</h2>
-          <p className="muted">
-            连接 Gmail、Microsoft 365 / Outlook 或 IMAP 邮箱，只读取你授权的邮件范围。
-          </p>
-        </div>
-        <div className={styles.mailboxAddMenu}>
+      <div className={layout.sectionHeading}>
+        <h2 id="mailbox-title" className={layout.panelTitle}>
+          邮箱连接
+        </h2>
+        <div
+          className={styles.mailboxAddMenu}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setShowProviderPicker(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && showProviderPicker) {
+              setShowProviderPicker(false);
+              menuTrigger.current?.focus();
+            }
+          }}
+        >
           <button
+            ref={menuTrigger}
             type="button"
-            className={[styles.mailboxAddButton, 'secondary'].filter(Boolean).join(' ')}
+            className={styles.mailboxAddButton}
             aria-label="添加邮箱连接"
             aria-expanded={showProviderPicker}
             aria-haspopup="menu"
-            title="添加邮箱连接"
             onClick={() => {
               setShowProviderPicker((current) => !current);
               setAddProvider(null);
             }}
           >
-            <Icon name="plus" size={20} />
+            <Icon name="plus" size={16} /> 添加邮箱
           </button>
           {showProviderPicker ? (
             <div className={styles.mailboxProviderPicker} role="menu" aria-label="选择邮箱类型">
@@ -286,12 +317,7 @@ export function MailboxSettings({
                   setShowProviderPicker(false);
                 }}
               >
-                <img
-                  className={styles.mailboxProviderIcon}
-                  src="/assets/mail-providers/gmail.svg"
-                  alt=""
-                  aria-hidden="true"
-                />
+                <MailProviderMark provider="gmail" />
                 <span>
                   <strong>Gmail</strong>
                   <small>Google OAuth · 只读权限</small>
@@ -306,12 +332,7 @@ export function MailboxSettings({
                   setShowProviderPicker(false);
                 }}
               >
-                <img
-                  className={styles.mailboxProviderIcon}
-                  src="/assets/mail-providers/microsoft.svg"
-                  alt=""
-                  aria-hidden="true"
-                />
+                <MailProviderMark provider="microsoft-graph" />
                 <span>
                   <strong>Microsoft 365 / Outlook</strong>
                   <small>Microsoft OAuth · Mail.Read</small>
@@ -326,9 +347,7 @@ export function MailboxSettings({
                   setShowProviderPicker(false);
                 }}
               >
-                <span className={styles.mailboxProviderMark} aria-hidden="true">
-                  IMAP
-                </span>
+                <MailProviderMark provider="imap" />
                 <span>
                   <strong>IMAP 邮箱</strong>
                   <small>QQ、163 和企业邮箱等</small>
@@ -340,22 +359,32 @@ export function MailboxSettings({
       </div>
       <div className={styles.mailboxList}>
         {mailboxes.length === 0 ? (
-          <p className="muted">尚未连接邮箱。添加后，Worker 才会按设置读取招聘邮件。</p>
+          <p className={styles.emptyMailbox}>尚未连接邮箱</p>
         ) : (
           mailboxes.map((mailbox) => (
             <article className={styles.mailboxCard} key={mailbox.mailboxKey}>
-              <div>
-                <strong>{mailbox.maskedAddress}</strong>
-                <small className="muted">
-                  {mailbox.syncStatus === 'not_synced'
-                    ? '尚未同步'
-                    : mailbox.syncStatus === 'auth_required'
-                      ? '需要重新授权'
-                      : mailbox.syncStatus === 'failed'
-                        ? `最近同步失败：${mailbox.lastErrorCategory ?? '未知错误'}`
-                        : '已准备同步'}
-                </small>
-                <small className="muted">
+              <div className={styles.account}>
+                <MailProviderMark provider={mailbox.providerKey} />
+                <div className={styles.accountIdentity}>
+                  <strong>{mailbox.maskedAddress}</strong>
+                  <small
+                    className={styles.syncStatus}
+                    data-status={mailbox.enabled ? mailbox.syncStatus : 'paused'}
+                  >
+                    {!mailbox.enabled
+                      ? '已暂停同步'
+                      : mailbox.syncStatus === 'not_synced'
+                        ? '尚未同步'
+                        : mailbox.syncStatus === 'auth_required'
+                          ? '需要重新授权'
+                          : mailbox.syncStatus === 'failed'
+                            ? `最近同步失败：${mailbox.lastErrorCategory ?? '未知错误'}`
+                            : '已准备同步'}
+                  </small>
+                </div>
+              </div>
+              <div className={styles.credentials}>
+                <small>
                   {mailbox.providerKey === 'imap' ? '授权码：已保存' : 'OAuth 凭据：已保存'}
                 </small>
                 {mailbox.providerKey === 'imap' ? (
@@ -401,10 +430,10 @@ export function MailboxSettings({
                   </span>
                 ) : null}
               </div>
-              <div className="inline-actions">
+              <div className={styles.mailboxActions}>
                 <button
                   type="button"
-                  className={[styles.mailboxAction, 'secondary'].filter(Boolean).join(' ')}
+                  className={[styles.mailboxAction, 'button-secondary'].join(' ')}
                   aria-label={`${mailbox.enabled ? '暂停' : '启用'}邮箱同步 ${mailbox.maskedAddress}`}
                   title={mailbox.enabled ? '暂停邮箱同步' : '启用邮箱同步'}
                   onClick={() => {
@@ -415,7 +444,7 @@ export function MailboxSettings({
                 </button>
                 <button
                   type="button"
-                  className={[styles.mailboxAction, 'secondary'].filter(Boolean).join(' ')}
+                  className={[styles.mailboxAction, 'button-secondary'].join(' ')}
                   aria-label={`编辑邮箱连接 ${mailbox.maskedAddress}`}
                   title="编辑邮箱连接"
                   onClick={() => {
@@ -426,7 +455,9 @@ export function MailboxSettings({
                 </button>
                 <button
                   type="button"
-                  className={[styles.mailboxAction, 'button-danger'].filter(Boolean).join(' ')}
+                  className={[styles.mailboxAction, styles.removeAction, 'button-secondary'].join(
+                    ' ',
+                  )}
                   aria-label={`删除邮箱连接 ${mailbox.maskedAddress}`}
                   title="删除邮箱连接"
                   onClick={() => {
@@ -503,7 +534,7 @@ export function MailboxSettings({
                     </button>
                     <button
                       type="button"
-                      className="secondary"
+                      className="button-secondary"
                       disabled={editBusy}
                       onClick={() => {
                         setEditingKey(null);
@@ -526,7 +557,7 @@ export function MailboxSettings({
             <h3 id="add-gmail-title">添加 Gmail</h3>
             <button
               type="button"
-              className="secondary"
+              className="button-secondary"
               onClick={() => {
                 setAddProvider(null);
               }}
@@ -559,7 +590,7 @@ export function MailboxSettings({
             <h3 id="add-microsoft-title">添加 Microsoft 365 / Outlook 邮箱</h3>
             <button
               type="button"
-              className="secondary"
+              className="button-secondary"
               onClick={() => {
                 setAddProvider(null);
               }}
@@ -600,7 +631,7 @@ export function MailboxSettings({
             <h3>添加 IMAP 邮箱</h3>
             <button
               type="button"
-              className="secondary"
+              className="button-secondary"
               disabled={busy}
               onClick={() => {
                 setAddProvider(null);
@@ -718,9 +749,10 @@ export function MailboxSettings({
           </button>
         </form>
       ) : null}
-      <p className={styles.fieldHelp}>
-        配置文件位置：{initial.configurationPath ?? '使用默认数据目录'}
-      </p>
+      <details className={styles.configLocation}>
+        <summary>配置文件位置</summary>
+        <code>{initial.configurationPath ?? '使用默认数据目录'}</code>
+      </details>
     </div>
   );
 }

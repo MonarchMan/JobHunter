@@ -8,6 +8,8 @@ export type IconName =
   | 'profile'
   | 'interview'
   | 'sources'
+  | 'mail'
+  | 'database'
   | 'tasks'
   | 'settings'
   | 'more'
@@ -30,6 +32,7 @@ export type IconName =
   | 'edit'
   | 'trash'
   | 'download'
+  | 'upload'
   | 'search'
   | 'eye'
   | 'eyeOff';
@@ -70,6 +73,18 @@ const paths: Readonly<Record<IconName, ReactElement>> = {
       <circle cx="18" cy="6" r="2" />
       <circle cx="12" cy="18" r="2" />
       <path d="m8 7 3 8m5-8-3 8M8 6h8" />
+    </>
+  ),
+  mail: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m4 7 8 6 8-6" />
+    </>
+  ),
+  database: (
+    <>
+      <ellipse cx="12" cy="5.5" rx="8" ry="3" />
+      <path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" />
     </>
   ),
   tasks: (
@@ -151,6 +166,7 @@ const paths: Readonly<Record<IconName, ReactElement>> = {
     </>
   ),
   trash: <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />,
+  upload: <path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />,
   download: (
     <>
       <path d="M12 3v12M7 10l5 5 5-5" />

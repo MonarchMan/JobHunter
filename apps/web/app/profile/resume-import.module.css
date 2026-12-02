@@ -1,59 +1,125 @@
-.form {
-  display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: 1rem;
+.card {
+  min-width: 0;
+  padding: clamp(1rem, 2vw, 1.4rem);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
 }
-
-.hint {
-  color: var(--muted-ink);
-  font-size: 0.76rem;
-  font-weight: 500;
+.form {
+  display: grid;
+  grid-template:
+    'title action' auto
+    'file file' auto / minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.85rem;
+}
+.form h2 {
+  grid-area: title;
+  justify-self: start;
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.15rem;
   line-height: 1.4;
 }
-
 .dropzone {
+  position: relative;
+  grid-area: file;
   display: grid;
-  gap: 0.35rem;
-  min-width: min(100%, 25rem);
-  padding: 1.25rem;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.85rem;
+  min-width: 0;
+  padding: 1rem;
   border: 1px dashed var(--border-hover);
-  border-radius: 0.85rem;
+  border-radius: var(--radius-control);
   background: var(--surface-muted);
   cursor: pointer;
+  transition:
+    border-color var(--motion-fast),
+    background-color var(--motion-fast);
 }
-
+.dropzone:hover,
 .dropzone[data-dragging='true'] {
-  border-color: var(--primary);
-  background: var(--primary-soft);
+  border-color: var(--action);
+  background: color-mix(in srgb, var(--action-soft) 40%, var(--surface));
 }
-
-.dropzone span {
+.dropzone:focus-within {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+.dropzone[data-selected='true'] {
+  border-style: solid;
+}
+.dropzone[data-busy='true'] {
+  cursor: progress;
+}
+.fileIcon {
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  place-items: center;
+  color: var(--nav-selected-ink);
+  background: var(--nav-selected-bg);
+  border-radius: var(--radius-control);
+}
+.fileCopy {
+  display: grid;
+  min-width: 0;
+  gap: 0.2rem;
+  overflow-wrap: anywhere;
+}
+.fileCopy strong {
+  color: var(--ink);
+  font-size: 0.98rem;
+  line-height: 1.4;
+}
+.fileCopy > span {
   color: var(--text-secondary);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+.choose {
+  display: inline-grid;
+  min-height: 2.5rem;
+  place-items: center;
+  padding-inline: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+.submit {
+  grid-area: action;
+  justify-self: end;
+  white-space: nowrap;
+}
+.pending {
+  margin: 0.65rem 0 0;
+  color: var(--nav-selected-ink);
   font-size: 0.85rem;
 }
-
-.dropzone input {
-  margin-top: 0.25rem;
+.review {
+  margin-top: 1rem;
 }
-
-.dropzone input[type='file'] {
-  padding: 0.35rem;
-  border-color: var(--line);
-  background: var(--surface);
-  color: var(--muted-ink);
-  font-size: 0.82rem;
+.card [role='alert'] {
+  margin: 0.65rem 0 0;
 }
-
-.dropzone input[type='file']::file-selector-button {
-  min-height: 2.2rem;
-  margin-right: 0.7rem;
-  padding: 0 0.8rem;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: var(--primary-soft);
-  color: var(--primary-hover);
-  cursor: pointer;
-  font: inherit;
-  font-weight: 750;
+@media (max-width: 44rem) {
+  .dropzone {
+    gap: 0.6rem;
+    padding: 0.75rem;
+  }
+}
+@media (max-width: 28rem) {
+  .submit {
+    padding-inline: 0.75rem;
+  }
+  .dropzone {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .choose {
+    grid-column: 1 / -1;
+    min-height: 2.75rem;
+  }
 }

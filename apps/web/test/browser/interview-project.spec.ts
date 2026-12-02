@@ -1,5 +1,23 @@
 import { expect, test } from '@playwright/test';
 
+test('手机继续已有面试时可直接回答，并能用键盘展开会话设置', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/interview');
+  const settings = page.getByRole('button', { name: '会话设置' });
+  const message = page.getByRole('textbox', { name: '消息', exact: true });
+  // 1、已有会话优先显示输入框，设置收起时表单字段移出键盘导航。
+  await expect(settings).toHaveAttribute('aria-expanded', 'false');
+  await expect(message).toBeInViewport();
+  await expect(page.getByLabel('会话名称')).toBeHidden();
+  // 2、展开与收起均通过同一个原生按钮完成，键盘焦点留在触发处。
+  await settings.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('会话名称')).toBeVisible();
+  await page.keyboard.press('Space');
+  await expect(settings).toHaveAttribute('aria-expanded', 'false');
+  await expect(settings).toBeFocused();
+});
+
 test('历史会话持续可读，新会话支持两种类别和回答覆盖编辑', async ({ page }) => {
   await page.goto('/interview');
   await page.getByRole('combobox', { name: '选择会话' }).click();

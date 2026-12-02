@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import type { AiSessionService } from '@jobhunter/user/ai/service';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
+import { Icon } from '../components/ui-icon.js';
 import styles from './ai-conversations.module.css';
 
 type Detail = ReturnType<AiSessionService['detail']>;
@@ -26,6 +27,9 @@ export function AiConversations({
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [edited, setEdited] = useState('');
+  // 折叠初值只取决于服务端会话；窄屏样式在水合前即可保留对话空间。
+  const [settingsOpen, setSettingsOpen] = useState(sessions.length === 0);
+  const settingsToggle = useRef<HTMLButtonElement>(null);
   const selection = useRef(selected);
   const latestLoad = useRef(0);
   /** 响应只写入当前会话，旧请求和已取消的轮询不能覆盖新消息。 */
@@ -81,224 +85,268 @@ export function AiConversations({
       });
   };
   return (
-    <section className="panel-block" aria-label="AI 会话">
-      <form
-        className={styles.createForm}
-        onSubmit={(event) => {
-          event.preventDefault();
-          action(async () => {
-            const linkedProject = projects.find(
-              (item) => `${item.profileId}:${item.projectId}` === project,
-            );
-            const created = (await mutate('/api/ai/sessions', 'POST', {
-              title,
-              type,
-              ...(linkedProject
-                ? { profileId: linkedProject.profileId, projectId: linkedProject.projectId }
-                : {}),
-            })) as Detail['session'];
-            setItems((previous) => [created, ...previous]);
-            selection.current = created.id;
-            setDetail(null);
-            setEditing(null);
-            setText('');
-            setSelected(created.id);
-          });
-        }}
-      >
-        <label>
-          会话名称
-          <input
-            value={title}
-            disabled={busy}
-            onChange={(event) => {
-              setTitle(event.target.value);
+    <section className={styles.workspace} aria-label="AI 会话">
+      <aside className={styles.settings} aria-labelledby="ai-settings-title">
+        <h2 className={styles.settingsTitle} id="ai-settings-title">
+          <span className={styles.desktopTitle}>会话设置</span>
+          <button
+            type="button"
+            className={styles.settingsToggle}
+            ref={settingsToggle}
+            aria-expanded={settingsOpen}
+            aria-controls="ai-settings-fields"
+            onClick={() => {
+              setSettingsOpen((open) => !open);
             }}
-            required
-            maxLength={160}
-          />
-        </label>
-        <div className={styles.field}>
-          <span>会话类别</span>
-          <SelectField
-            name="sessionType"
-            label="会话类别"
-            value={type}
-            disabled={busy}
-            onValueChange={(value) => {
-              setType(value as typeof type);
-            }}
-            options={[
-              { value: 'interview', label: '模拟面试' },
-              { value: 'chat', label: '日常对话' },
-            ]}
-          />
-        </div>
-        <div className={styles.field}>
-          <span>关联项目（可选）</span>
-          <SelectField
-            name="project"
-            label="关联项目（可选）"
-            value={project}
-            disabled={busy}
-            onValueChange={setProject}
-            options={[
-              { value: '', label: '不关联项目' },
-              ...projects.map((item) => ({
-                value: `${item.profileId}:${item.projectId}`,
-                label: item.name,
-              })),
-            ]}
-          />
-        </div>
-        <button className="button-primary" disabled={busy || !title.trim()}>
-          新建会话
-        </button>
-      </form>
-      <div className={styles.sessionPicker}>
-        <span>选择会话</span>
-        <SelectField
-          name="session"
-          label="选择会话"
-          value={selected}
-          disabled={busy || items.length === 0}
-          onValueChange={(id) => {
-            selection.current = id;
-            setDetail(null);
-            setEditing(null);
-            setEdited('');
-            setText('');
-            setError('');
-            setSelected(id);
-          }}
-          options={[
-            { value: '', label: items.length ? '请选择' : '暂无会话' },
-            ...items.map((session) => ({ value: session.id, label: session.title })),
-          ]}
-        />
-      </div>
-      {error ? <p role="alert">{error}</p> : null}
-      {detail?.session.id === selected ? (
-        <>
-          <h2>{detail.session.title}</h2>
-          <ol aria-label="对话消息" className={styles.messages}>
-            {detail.messages.map((message) => (
-              <li
-                key={message.id}
-                className={message.role === 'user' ? styles.userMessage : styles.assistantMessage}
-              >
-                <strong>{message.role === 'user' ? '你' : 'AI'}</strong>
-                {editing === message.id ? (
-                  <form
-                    className={styles.messageForm}
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      action(async () => {
-                        await mutate(`/api/ai/sessions/${selected}`, 'PATCH', {
-                          messageId: message.id,
-                          content: edited,
-                          expectedUpdatedAt: message.updatedAt,
-                        });
-                        setEditing(null);
-                        await load(selected);
-                      });
-                    }}
-                  >
-                    <label>
-                      修改回答
-                      <textarea
-                        value={edited}
-                        disabled={busy}
-                        onChange={(event) => {
-                          setEdited(event.target.value);
-                        }}
-                        required
-                        maxLength={20000}
-                        rows={4}
-                      />
-                    </label>
-                    <div className={styles.actions}>
-                      <button className="button-primary" disabled={busy || !edited.trim()}>
-                        保存回答
-                      </button>
-                      <button
-                        type="button"
-                        className="button-secondary"
-                        disabled={busy}
-                        onClick={() => {
-                          setEditing(null);
-                        }}
-                      >
-                        取消修改
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <p className={styles.messageText}>
-                    {message.content ||
-                      {
-                        pending: '正在生成…',
-                        failed: '生成失败，请在任务页查看原因并重试。',
-                        cancelled: '输入已变化，本次回复已取消。',
-                        completed: '',
-                      }[message.status]}
-                  </p>
-                )}
-                {message.role === 'user' && editing !== message.id ? (
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    disabled={busy}
-                    onClick={() => {
-                      setEditing(message.id);
-                      setEdited(message.content);
-                    }}
-                  >
-                    修改回答
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ol>
+          >
+            会话设置
+            <Icon name={settingsOpen ? 'chevronUp' : 'chevronDown'} size={16} />
+          </button>
+        </h2>
+        <div id="ai-settings-fields" className={styles.settingsFields} data-open={settingsOpen}>
           <form
-            className={styles.messageForm}
+            className={styles.createForm}
             onSubmit={(event) => {
               event.preventDefault();
               action(async () => {
-                await mutate(`/api/ai/sessions/${selected}`, 'POST', { content: text });
+                const linkedProject = projects.find(
+                  (item) => `${item.profileId}:${item.projectId}` === project,
+                );
+                const created = (await mutate('/api/ai/sessions', 'POST', {
+                  title,
+                  type,
+                  ...(linkedProject
+                    ? { profileId: linkedProject.profileId, projectId: linkedProject.projectId }
+                    : {}),
+                })) as Detail['session'];
+                setItems((previous) => [created, ...previous]);
+                selection.current = created.id;
+                setDetail(null);
+                setEditing(null);
                 setText('');
-                await load(selected);
+                setSelected(created.id);
+                // 窄屏新建成功后将焦点移至折叠按钮，避免焦点留在收起的表单中。
+                if (settingsToggle.current?.getClientRects().length) settingsToggle.current.focus();
+                setSettingsOpen(false);
               });
             }}
           >
             <label>
-              消息
-              <textarea
-                value={text}
+              会话名称
+              <input
+                value={title}
                 disabled={busy}
                 onChange={(event) => {
-                  setText(event.target.value);
+                  setTitle(event.target.value);
                 }}
-                maxLength={20000}
                 required
-                rows={4}
+                maxLength={160}
               />
             </label>
-            <button
-              className="button-primary"
-              disabled={
-                busy ||
-                !text.trim() ||
-                detail.messages.some((message) => message.status === 'pending')
-              }
-            >
-              发送
+            <div className={styles.field}>
+              <span>会话类别</span>
+              <SelectField
+                name="sessionType"
+                label="会话类别"
+                value={type}
+                disabled={busy}
+                onValueChange={(value) => {
+                  setType(value as typeof type);
+                }}
+                options={[
+                  { value: 'interview', label: '模拟面试' },
+                  { value: 'chat', label: '日常对话' },
+                ]}
+              />
+            </div>
+            <div className={styles.field}>
+              <span>关联项目（可选）</span>
+              <SelectField
+                name="project"
+                label="关联项目（可选）"
+                value={project}
+                disabled={busy}
+                onValueChange={setProject}
+                options={[
+                  { value: '', label: '不关联项目' },
+                  ...projects.map((item) => ({
+                    value: `${item.profileId}:${item.projectId}`,
+                    label: item.name,
+                  })),
+                ]}
+              />
+            </div>
+            <button className="button-primary" disabled={busy || !title.trim()}>
+              <Icon name="plus" size={16} />
+              新建会话
             </button>
           </form>
-        </>
-      ) : !error ? (
-        <p className="muted">{selected ? '正在读取会话…' : '创建或选择一个会话即可开始。'}</p>
-      ) : null}
+          {items.length ? (
+            <div className={styles.sessionPicker}>
+              <span>选择会话</span>
+              <SelectField
+                name="session"
+                label="选择会话"
+                value={selected}
+                disabled={busy}
+                onValueChange={(id) => {
+                  selection.current = id;
+                  setDetail(null);
+                  setEditing(null);
+                  setEdited('');
+                  setText('');
+                  setError('');
+                  setSelected(id);
+                }}
+                options={[
+                  { value: '', label: '请选择' },
+                  ...items.map((session) => ({ value: session.id, label: session.title })),
+                ]}
+              />
+            </div>
+          ) : null}
+        </div>
+      </aside>
+      <div className={styles.conversation}>
+        {error ? (
+          <p className={styles.error} role="alert">
+            {error}
+          </p>
+        ) : null}
+        {detail?.session.id === selected ? (
+          <>
+            <header className={styles.threadHeading}>
+              <span className={styles.threadIcon}>
+                <Icon name="interview" size={19} />
+              </span>
+              <h2>{detail.session.title}</h2>
+            </header>
+            <ol aria-label="对话消息" className={styles.messages}>
+              {detail.messages.map((message) => (
+                <li
+                  key={message.id}
+                  className={message.role === 'user' ? styles.userMessage : styles.assistantMessage}
+                >
+                  <strong className={styles.sender}>{message.role === 'user' ? '你' : 'AI'}</strong>
+                  {editing === message.id ? (
+                    <form
+                      className={styles.messageForm}
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        action(async () => {
+                          await mutate(`/api/ai/sessions/${selected}`, 'PATCH', {
+                            messageId: message.id,
+                            content: edited,
+                            expectedUpdatedAt: message.updatedAt,
+                          });
+                          setEditing(null);
+                          await load(selected);
+                        });
+                      }}
+                    >
+                      <label>
+                        修改回答
+                        <textarea
+                          value={edited}
+                          disabled={busy}
+                          onChange={(event) => {
+                            setEdited(event.target.value);
+                          }}
+                          required
+                          maxLength={20000}
+                          rows={4}
+                        />
+                      </label>
+                      <div className={styles.actions}>
+                        <button className="button-primary" disabled={busy || !edited.trim()}>
+                          保存回答
+                        </button>
+                        <button
+                          type="button"
+                          className="button-secondary"
+                          disabled={busy}
+                          onClick={() => {
+                            setEditing(null);
+                          }}
+                        >
+                          取消修改
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <p className={styles.messageText}>
+                      {message.content ||
+                        {
+                          pending: '正在生成…',
+                          failed: '生成失败，请在任务页查看原因并重试。',
+                          cancelled: '输入已变化，本次回复已取消。',
+                          completed: '',
+                        }[message.status]}
+                    </p>
+                  )}
+                  {message.role === 'user' && editing !== message.id ? (
+                    <button
+                      type="button"
+                      className={styles.edit}
+                      disabled={busy}
+                      onClick={() => {
+                        setEditing(message.id);
+                        setEdited(message.content);
+                      }}
+                    >
+                      <Icon name="edit" size={14} />
+                      修改回答
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
+            {detail.messages.length === 0 ? <p className={styles.emptyMessages}>暂无消息</p> : null}
+            <form
+              className={styles.composer}
+              onSubmit={(event) => {
+                event.preventDefault();
+                action(async () => {
+                  await mutate(`/api/ai/sessions/${selected}`, 'POST', { content: text });
+                  setText('');
+                  await load(selected);
+                });
+              }}
+            >
+              <label>
+                消息
+                <textarea
+                  value={text}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setText(event.target.value);
+                  }}
+                  maxLength={20000}
+                  required
+                  rows={2}
+                />
+              </label>
+              <button
+                className="button-primary"
+                disabled={
+                  busy ||
+                  !text.trim() ||
+                  detail.messages.some((message) => message.status === 'pending')
+                }
+              >
+                发送
+              </button>
+            </form>
+          </>
+        ) : !error ? (
+          <div className={styles.emptyThread} role="status">
+            <span className={styles.emptyIcon}>
+              <Icon name="interview" size={28} />
+            </span>
+            <p>{selected ? '正在读取会话…' : items.length ? '请选择历史会话' : '尚无会话'}</p>
+          </div>
+        ) : null}
+      </div>
     </section>
   );
 }

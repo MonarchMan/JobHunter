@@ -116,8 +116,9 @@ export function CompanyCombobox({
           aria-label={open ? '收起公司选项' : '展开公司选项'}
           aria-expanded={open}
           onClick={() => {
-            setOpen((current) => !current);
             inputReference.current?.focus();
+            // 1、聚焦可能触发展开，最后按点击前的状态确定选项列表是否可见。
+            setOpen(!open);
           }}
         >
           <Icon name="chevronDown" />

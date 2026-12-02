@@ -1,13 +1,14 @@
 'use client';
 
 import type { SystemSettings } from '@jobhunter/recruitment/settings';
-import type { ReactElement, SyntheticEvent } from 'react';
-import { useState } from 'react';
+import type { ReactElement, ReactNode, SyntheticEvent } from 'react';
+import { useId, useState } from 'react';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { TimePicker } from '../components/forms/time-picker.js';
 import { useToast } from '../components/toast-provider.js';
-import styles from './settings.module.css';
+import { Icon } from '../components/ui-icon.js';
+import styles from './workflow-settings.module.css';
 
 interface SettingsFormProperties {
   readonly settings: SystemSettings;
@@ -17,6 +18,53 @@ interface ApiFailure {
   readonly error?: { readonly message?: string };
 }
 
+/** 标题为同组控件提供可访问名称，窄屏时移到控件上方。 */
+function PreferenceGroup({
+  title,
+  children,
+}: Readonly<{ title: string; children: ReactNode }>): ReactElement {
+  const titleId = useId();
+  return (
+    <div className={styles.group} role="group" aria-labelledby={titleId}>
+      <h3 id={titleId}>{title}</h3>
+      <div className={styles.controls}>{children}</div>
+    </div>
+  );
+}
+
+/** 整行可点，保留复选框的键盘操作，并单独读出可选的影响说明。 */
+function PreferenceToggle({
+  title,
+  description,
+  checked,
+  onChange,
+}: Readonly<{
+  title: string;
+  description?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}>): ReactElement {
+  const descriptionId = useId();
+  return (
+    <label className={styles.toggleRow}>
+      <span className={styles.rowCopy}>
+        <strong>{title}</strong>
+        {description && <small id={descriptionId}>{description}</small>}
+      </span>
+      <input
+        type="checkbox"
+        aria-label={title}
+        aria-describedby={description ? descriptionId : undefined}
+        checked={checked}
+        onChange={(event) => {
+          onChange(event.target.checked);
+        }}
+      />
+    </label>
+  );
+}
+
+/** 编辑本地工作流偏好，一次提交渠道、自动化和职位列表的当前选择。 */
 export function SettingsForm({ settings }: SettingsFormProperties): ReactElement {
   const [enabled, setEnabled] = useState(settings.jobUnderstanding.enabled);
   const [sourceSyncChannel, setSourceSyncChannel] = useState(settings.sourceSync.channel);
@@ -69,17 +117,13 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
       }}
       noValidate
     >
-      <fieldset className={styles.channelFieldset}>
-        <legend>同步招聘渠道</legend>
-        <p className={styles.fieldHelp}>
-          系统一次只同步一种招聘渠道。切换后，旧渠道尚未执行的同步任务会取消。
-        </p>
+      <PreferenceGroup title="同步招聘渠道">
         <div className={styles.channelOptions}>
           {(
             [
-              ['intern', '实习', '默认，优先同步日常实习和项目实习岗位'],
-              ['campus', '校招', '同步应届毕业生和校园招聘正式岗位'],
-              ['social', '社招', '同步面向有工作经验候选人的岗位'],
+              ['intern', '实习'],
+              ['campus', '校招'],
+              ['social', '社招'],
             ] as const
           ).map(([value, label]) => (
             <label className={styles.channelOption} key={value}>
@@ -92,30 +136,18 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
                   setSourceSyncChannel(value);
                 }}
               />
-              <span>
-                <strong>{label}</strong>
-              </span>
+              <span>{label}</span>
+              <Icon name="check" size={14} />
             </label>
           ))}
         </div>
-      </fieldset>
-      <fieldset className={styles.settingGroup}>
-        <legend>自动同步</legend>
-        <div className={styles.compactFields}>
-          <label className={styles.settingsToggle}>
-            <input
-              type="checkbox"
-              checked={syncEnabled}
-              onChange={(event) => {
-                setSyncEnabled(event.target.checked);
-              }}
-            />
-            <span>
-              <strong>定时同步职位</strong>
-            </span>
-          </label>
-          <label className={styles.compactSelect}>
-            同步频率
+        <p className={styles.fieldHelp}>切换渠道会取消原渠道尚未执行的同步任务。</p>
+      </PreferenceGroup>
+      <PreferenceGroup title="自动同步">
+        <PreferenceToggle title="定时同步职位" checked={syncEnabled} onChange={setSyncEnabled} />
+        <div className={styles.schedule}>
+          <label className={styles.scheduleField}>
+            <span>同步频率</span>
             <SelectField
               name="sync-frequency"
               compact
@@ -131,62 +163,40 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
               ]}
             />
           </label>
-          <TimePicker
-            label="执行时间"
-            value={syncTime}
-            disabled={!syncEnabled}
-            onChange={setSyncTime}
-          />
+          <div className={styles.scheduleField}>
+            <span>执行时间</span>
+            <TimePicker
+              label="执行时间"
+              value={syncTime}
+              disabled={!syncEnabled}
+              onChange={setSyncTime}
+            />
+          </div>
         </div>
-      </fieldset>
-      <fieldset className={styles.settingGroup}>
-        <legend>自动匹配</legend>
-        <label className={styles.settingsToggle}>
-          <input
-            type="checkbox"
-            checked={scoreEnabled}
-            onChange={(event) => {
-              setScoreEnabled(event.target.checked);
-            }}
-          />
-          <span>
-            <strong>同步后自动评分</strong>
-          </span>
-          <small>为新职位运行一次模型分析并汇总规则评分</small>
-        </label>
-        <label className={styles.settingsToggle}>
-          <input
-            type="checkbox"
-            checked={adviceEnabled}
-            onChange={(event) => {
-              setAdviceEnabled(event.target.checked);
-            }}
-          />
-          <span>
-            <strong>自动生成求职建议</strong>
-          </span>
-          <small>在同一次职位分析中生成求职建议，需要已经配置 AI 模型</small>
-        </label>
-        <label className={styles.settingsToggle}>
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(event) => {
-              setEnabled(event.target.checked);
-            }}
-          />
-          <span>
-            <strong>自动执行职位理解</strong>
-          </span>
-        </label>
-      </fieldset>
-      <fieldset className={[styles.settingGroup, styles.viewGroup].join(' ')}>
-        <legend>默认职位视图</legend>
-        <label className={styles.compactSelect}>
-          默认排序
+      </PreferenceGroup>
+      <PreferenceGroup title="自动匹配">
+        <PreferenceToggle
+          title="同步后自动评分"
+          description="结合规则评分和模型分析，为新职位打分。"
+          checked={scoreEnabled}
+          onChange={setScoreEnabled}
+        />
+        <PreferenceToggle
+          title="自动生成求职建议"
+          description="在职位分析中生成建议，需先配置 AI 模型。"
+          checked={adviceEnabled}
+          onChange={setAdviceEnabled}
+        />
+        <PreferenceToggle title="自动执行职位理解" checked={enabled} onChange={setEnabled} />
+      </PreferenceGroup>
+      <PreferenceGroup title="默认职位视图">
+        <label className={styles.selectRow}>
+          <strong>默认排序</strong>
           <SelectField
             name="default-job-sort"
             label="默认职位排序"
+            fitOptions
+            compact
             value={defaultSort}
             onValueChange={(value) => {
               setDefaultSort(value as typeof defaultSort);
@@ -198,20 +208,13 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
             ]}
           />
         </label>
-        <label className={styles.settingsToggle}>
-          <input
-            type="checkbox"
-            checked={rememberFilters}
-            onChange={(event) => {
-              setRememberFilters(event.target.checked);
-            }}
-          />
-          <span>
-            <strong>记住筛选条件</strong>
-          </span>
-          <small>下次打开职位页时恢复上次筛选</small>
-        </label>
-      </fieldset>
+        <PreferenceToggle
+          title="记住筛选条件"
+          description="下次打开职位页时恢复上次筛选。"
+          checked={rememberFilters}
+          onChange={setRememberFilters}
+        />
+      </PreferenceGroup>
       <div className={styles.saveBar}>
         <button className="button-primary" type="submit" disabled={busy}>
           {busy ? '保存中…' : '保存设置'}

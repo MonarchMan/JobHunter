@@ -261,10 +261,12 @@ test.describe('校招实习管理台核心流程', () => {
     await page.goto('/jobs?category=internship');
     const filterPanel = page.locator('details').filter({ hasText: '筛选职位' });
     const selectLabels = ['招聘类别', '职位类别', '状态', '排序', '个人资料版本'];
-    await expect(filterPanel.locator('[data-authored-select-trigger]')).toHaveCount(5);
+    await expect(filterPanel.locator('[data-authored-select-trigger]:visible')).toHaveCount(
+      selectLabels.length,
+    );
 
     for (const label of selectLabels) {
-      const currentTrigger = filterPanel.getByRole('combobox', { name: label });
+      const currentTrigger = filterPanel.getByRole('combobox', { name: label, exact: true });
       const triggerBox = await currentTrigger.boundingBox();
       await currentTrigger.click();
       const currentListbox = page.getByRole('listbox');
@@ -328,6 +330,9 @@ test.describe('校招实习管理台核心流程', () => {
       });
 
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect(
+      filterPanel.getByRole('combobox', { name: '排序方向', exact: true }),
+    ).toBeVisible();
     await subfamilyTrigger.click();
     const listbox = page.getByRole('listbox');
     await expect(listbox).toBeVisible();
@@ -410,34 +415,28 @@ test.describe('校招实习管理台核心流程', () => {
 
   test('restores a reload toast exactly once', async ({ page }) => {
     await page.goto('/');
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) => {
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => {
-              resolve();
-            }),
-          );
-        }),
-    );
     await page.evaluate(() => {
-      sessionStorage.setItem(
-        'jobhunter.toast.after-reload',
-        JSON.stringify({ message: '跨刷新通知测试。', tone: 'success' }),
+      // 在旧文档离开时写入，避免其延迟挂载的通知组件抢先消费测试数据。
+      window.addEventListener(
+        'pagehide',
+        () => {
+          sessionStorage.setItem(
+            'jobhunter.toast.after-reload',
+            JSON.stringify({ message: '跨刷新通知测试。', tone: 'success' }),
+          );
+        },
+        { once: true },
       );
     });
     const restoredToast = page
       .getByRole('region', { name: '通知', exact: true })
       .getByRole('status')
       .filter({ hasText: '跨刷新通知测试。' });
-    await expect
-      .poll(() => page.evaluate(() => sessionStorage.getItem('jobhunter.toast.after-reload')))
-      .not.toBeNull();
-    await page.reload();
+    await page.reload({ waitUntil: 'commit' });
+    await expect(restoredToast).toBeVisible();
     await expect
       .poll(() => page.evaluate(() => sessionStorage.getItem('jobhunter.toast.after-reload')))
       .toBeNull();
-    await expect(restoredToast).toBeVisible();
     await restoredToast.getByRole('button', { name: '关闭通知' }).click();
     await expect(restoredToast).toBeHidden();
     await page.reload();
@@ -504,7 +503,8 @@ test.describe('校招实习管理台核心流程', () => {
   test('queues an idempotent source sync without waiting for collection', async ({
     page,
   }, testInfo) => {
-    await page.goto('/sources?page=2');
+    // 本用例验证单家公司的同步；行业包扩充后，公司所在的默认页码会变化。
+    await page.goto('/sources?pageSize=100');
     const sourceCard = page.locator('[data-company-source-card]').filter({
       has: page.getByRole('heading', { name: '腾讯', exact: true }),
     });
@@ -923,9 +923,22 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(savedToast).toHaveCount(0);
     await expect(page.getByLabel('姓名')).toHaveValue('测试候选人');
     await expect(page.getByRole('heading', { name: '项目经历' })).toBeVisible();
-    await expect(page.getByText(/JPEG 和 PNG 会进入后台 OCR/)).toBeVisible();
-    await expect(page.locator('input[type="file"]')).toHaveAttribute('accept', /image\/jpeg/);
-    await expect(page.getByText(/图片型 PDF 暂不支持 OCR/)).toBeVisible();
+    // 按所选格式展示解析方式与扫描件处理建议。
+    const upload = page.getByRole('region', { name: '导入简历' });
+    const file = upload.locator('input[type="file"]');
+    await expect(file).toHaveAttribute('accept', /image\/jpeg/);
+    await file.setInputFiles({
+      name: '简历.jpg',
+      mimeType: 'image/jpeg',
+      buffer: Buffer.from('fixture'),
+    });
+    await expect(upload.getByText(/后台 OCR 识别中英文/)).toBeVisible();
+    await file.setInputFiles({
+      name: '简历.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('fixture'),
+    });
+    await expect(upload.getByText(/扫描件请使用 JPG 或 PNG/)).toBeVisible();
   });
 
   test('saves partially completed resume entries with stable placeholder names', async ({

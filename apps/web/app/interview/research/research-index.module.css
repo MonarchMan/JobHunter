@@ -1,0 +1,241 @@
+.root,
+.planner,
+.archive,
+.acceptedArchive,
+.briefForm {
+  display: grid;
+  min-width: 0;
+}
+
+.root {
+  gap: 1.25rem;
+}
+
+.planner,
+.archive,
+.acceptedArchive {
+  align-content: start;
+  gap: 1rem;
+  padding: clamp(1rem, 2.2vw, 1.5rem);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.planner h2,
+.sectionHeading h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.12rem;
+  line-height: 1.45;
+}
+
+.briefForm {
+  gap: 0.6rem;
+}
+.quickFields,
+.fieldGrid,
+.archiveFilters {
+  display: grid;
+  align-items: end;
+  gap: 0.85rem;
+}
+.quickFields {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+.fieldGrid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 0.85rem 0 0.15rem;
+}
+.quickFields label,
+.fieldGrid > label,
+.archiveFilters label {
+  display: grid;
+  min-width: 0;
+  gap: 0.35rem;
+  color: var(--muted-ink);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.quickFields input,
+.fieldGrid input,
+.fieldGrid select,
+.archiveFilters select {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+}
+.required {
+  color: var(--action);
+}
+.quickFields .create {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.advanced summary,
+.recordQuestions summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--muted-ink);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.advanced summary {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.25rem;
+  list-style: none;
+}
+.advanced summary::-webkit-details-marker {
+  display: none;
+}
+.advanced summary:hover,
+.recordQuestions summary:hover {
+  color: var(--action-hover);
+}
+.advanced[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.collections {
+  display: grid;
+  grid-template-columns: minmax(15rem, 0.78fr) minmax(0, 1.22fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+.sectionHeading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding-bottom: 0.8rem;
+  border-bottom: 1px solid var(--line);
+}
+.sectionHeading > span {
+  flex: none;
+  color: var(--muted-ink);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.83rem;
+}
+.requestList {
+  display: grid;
+  margin: -0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.requestList li + li {
+  border-top: 1px solid var(--line-soft);
+}
+.requestList a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.85rem 0.25rem;
+  color: var(--ink);
+  text-decoration: none;
+  border-radius: 0.25rem;
+}
+.requestList a:hover {
+  background: var(--table-row-hover);
+}
+.requestList a > svg {
+  color: var(--muted-ink);
+}
+.requestCopy {
+  display: grid;
+  min-width: 0;
+  gap: 0.3rem;
+  overflow-wrap: anywhere;
+}
+.requestCopy small {
+  color: var(--muted-ink);
+  line-height: 1.45;
+  font-size: 0.78rem;
+}
+.requestStatus {
+  color: var(--muted-ink);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+.requestStatus[data-state='needs_review'] {
+  color: var(--warning-hover);
+}
+.requestStatus[data-state='ready'] {
+  color: var(--action-hover);
+}
+.emptyCopy {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  min-height: 5.5rem;
+  margin: 0;
+  border-radius: var(--radius-control);
+  background: var(--surface-muted);
+  color: var(--muted-ink);
+  font-size: 0.9rem;
+}
+.emptyCopy svg {
+  color: var(--action);
+}
+.archiveFilters {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 0.5rem;
+}
+.filterActions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.experienceStack {
+  display: grid;
+  min-width: 0;
+}
+.experienceStack > article {
+  min-width: 0;
+  padding: 0.85rem 0;
+  border: 0;
+  border-radius: 0;
+}
+.experienceStack > article + article {
+  border-top: 1px solid var(--line);
+}
+.recordQuestions {
+  margin-top: 0.85rem;
+}
+.recordQuestions summary {
+  min-height: 1.75rem;
+  color: var(--action-hover);
+}
+
+@media (max-width: 980px) {
+  .collections {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 650px) {
+  .root,
+  .collections {
+    gap: 0.9rem;
+  }
+  .quickFields,
+  .fieldGrid,
+  .archiveFilters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .quickFields .create {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 440px) {
+  .quickFields,
+  .fieldGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

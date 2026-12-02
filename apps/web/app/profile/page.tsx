@@ -98,7 +98,25 @@ export default async function ProfilePage({
   return (
     <Container id={embedded ? undefined : 'main-content'} tabIndex={embedded ? undefined : -1}>
       {!embedded ? <PageHeader title="个人资料" /> : null}
-      <ResumeImport profileId={detail.profile.id} />
+      <ResumeImport
+        profileId={detail.profile.id}
+        hasCurrentVersion
+        pendingReview={
+          candidate
+            ? {
+                id: candidate.id,
+                content: (
+                  <ExtractionReviewEntry
+                    key={candidate.id}
+                    profileId={detail.profile.id}
+                    current={detail.current}
+                    candidate={candidate}
+                  />
+                ),
+              }
+            : undefined
+        }
+      />
       <ResumeEditor
         key={detail.current.id}
         profileId={detail.profile.id}
@@ -175,14 +193,6 @@ export default async function ProfilePage({
           />
         </article>
       </section>
-      {candidate ? (
-        <ExtractionReviewEntry
-          key={candidate.id}
-          profileId={detail.profile.id}
-          current={detail.current}
-          candidate={candidate}
-        />
-      ) : null}
       <section className={styles.comparison} data-profile-comparison aria-label="当前画像">
         <details className="panel-block developer-details">
           <summary>开发者详情：当前有效值 JSON</summary>
