@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { request as httpRequest } from 'node:http';
 import { connect as connectTcp } from 'node:net';
 import { PassThrough } from 'node:stream';
+import { collectBrowserResearchEvidence } from '@jobhunter/user/tasks/research-browser-evidence';
+import type { ExternalResearchInput } from '@jobhunter/user/ports/index';
 import {
   bindProxyTunnelClientSocket,
   researchProxyConnectionAddress,
@@ -10,6 +12,7 @@ import {
   unwrapResearchSearchResultUrl,
   type ResearchBrowserDriver,
   type ResearchBrowserGateway,
+  type ResearchBrowserGatewayOptions,
   type ResearchBrowserLimits,
   type ResearchBrowserOpenedPage,
   type ResearchBrowserPageContent,
@@ -245,6 +248,96 @@ async function callTool(
 }
 
 describe('research browser gateway', () => {
+  it('补搜共用任务配额并跳过首轮已读页面，包括被拒绝的正文', async () => {
+    const limits = {
+      maximumSearches: 3,
+      maximumPages: 3,
+      maximumReadCalls: 3,
+      maximumPageCharacters: 1000,
+      maximumTotalCharacters: 3000,
+      navigationTimeoutMs: 1000,
+    };
+    const input: ExternalResearchInput = {
+      prompt: '搜集大模型实习面经',
+      requestId: 'research',
+      requestFingerprint: 'a'.repeat(64),
+      maximumQuestionsPerSource: 5,
+      timeoutMs: 1000,
+      maximumOutputBytes: 1000,
+      outputSchema: {},
+      browserPolicy: { ...limits, allowedDomains: [], blockedDomains: [] },
+      collectionPlan: {
+        version: 'community-browser-collection@v2',
+        maximumSources: 2,
+        queries: ['大模型一面', '算法一面', '第三条查询'],
+        priorityQueryCount: 0,
+        relevanceTerms: ['大模型'],
+      },
+    };
+    const first = new FakeResearchBrowserDriver();
+    const second = new FakeResearchBrowserDriver();
+    first.pageContent = { ...first.openedPage, bodyText: loginGateBody };
+    second.openedPage = { ...second.openedPage, finalUrl: 'https://8.8.8.8/interviews/new' };
+    second.pageContent = { ...second.openedPage, bodyText: numberedTechnicalInterviewBody };
+    second.searchResults = [
+      ...first.searchResults,
+      { title: '补充来源', url: second.openedPage.finalUrl },
+    ];
+    const usedLimits: (Partial<ResearchBrowserLimits> | undefined)[] = [];
+    const remainingBytes: number[] = [];
+    let hostnameLookups = 0;
+    const start = (options: ResearchBrowserGatewayOptions): Promise<ResearchBrowserGateway> => {
+      usedLimits.push(options.limits);
+      return startResearchBrowserGateway({
+        ...options,
+        resolveHostname: () => {
+          hostnameLookups++;
+          return Promise.resolve(['8.8.8.8']);
+        },
+        driverFactory: async ({ resolveHostname, downloadBudget }) => {
+          await resolveHostname('interviews.example.org');
+          if (!downloadBudget) throw new Error('missing task download budget');
+          remainingBytes.push(downloadBudget.remainingBytes);
+          downloadBudget.consume(512);
+          return usedLimits.length === 1 ? first : second;
+        },
+      });
+    };
+    const signal = new AbortController().signal;
+    const initial = await collectBrowserResearchEvidence(input, signal, start);
+    expect(first.closeCalls).toBe(1);
+    expect(initial.canSupplement).toBe(true);
+    expect(initial.pages).toEqual([]);
+    expect(initial.trace.find((entry) => entry.tool === 'readPage')).toMatchObject({
+      collectionDecision: 'rejected',
+      bodyLength: loginGateBody.length,
+    });
+    const duplicate = await collectBrowserResearchEvidence(input, signal, start, {
+      query: ' 大模型一面 ',
+      previous: initial,
+    });
+    expect(duplicate.canSupplement).toBe(false);
+    expect(usedLimits).toHaveLength(1);
+    const combined = await collectBrowserResearchEvidence(input, signal, start, {
+      query: '算法实习 面试 复盘',
+      previous: initial,
+    });
+    expect(usedLimits[1]).toMatchObject({
+      maximumSearches: 1,
+      maximumPages: 2,
+      maximumReadCalls: 2,
+      maximumTotalCharacters: limits.maximumTotalCharacters - loginGateBody.length,
+    });
+    expect(second.openedUrls).toEqual([second.openedPage.finalUrl]);
+    expect(combined.pages.map((page) => page.finalUrl)).toEqual(second.openedUrls);
+    expect(
+      combined.trace.filter((entry) => entry.tool === 'search').map((entry) => entry.query),
+    ).toEqual(['大模型一面', '算法一面', '算法实习 面试 复盘']);
+    expect(combined.canSupplement).toBe(false);
+    expect(second.closeCalls).toBe(1);
+    expect(remainingBytes).toEqual([128 * 1024 * 1024, 128 * 1024 * 1024 - 512]);
+    expect(hostnameLookups).toBe(1);
+  });
   it('unwraps fixed-provider redirect URLs before applying source policy', () => {
     const target = 'https://interviews.example.org/llm?round=2';
     const bing = new URL('https://www.bing.com/ck/a');

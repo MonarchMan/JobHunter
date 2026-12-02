@@ -125,6 +125,7 @@ export type ResearchBrowserUrlScope = 'source' | 'subresource' | 'infrastructure
 /** Worker 运行时数据结构或执行契约。 */
 export interface ResearchBrowserDriverFactoryInput {
   readonly limits: ResearchBrowserLimits;
+  readonly downloadBudget?: ProxyDownloadBudget;
   readonly validateUrl: (value: string, scope: ResearchBrowserUrlScope) => Promise<string>;
   readonly resolveHostname: (hostname: string) => Promise<readonly string[]>;
   readonly allowTransparentNetworkTranslation: boolean;
@@ -139,6 +140,7 @@ export type ResearchBrowserDriverFactory = (
 /** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
 export interface ResearchBrowserGatewayOptions {
   readonly driverFactory?: ResearchBrowserDriverFactory;
+  readonly networkBudget?: ResearchBrowserNetworkBudget;
   readonly allowedDomains?: readonly string[];
   readonly blockedDomains?: readonly string[];
   readonly limits?: Partial<ResearchBrowserLimits>;
@@ -155,6 +157,7 @@ export interface ResearchBrowserGateway {
     maximumSources: number,
     relevanceTerms: readonly string[],
     priorityQueryCount: number,
+    previousSourceUrls?: readonly string[],
   ): Promise<readonly ResearchBrowserCollectedPage[]>;
   readTrace(): readonly ResearchBrowserTraceEntry[];
   close(): Promise<void>;
@@ -212,6 +215,17 @@ class ProxyDownloadBudget {
     }
     this.#downloadedBytes += bytes;
     return true;
+  }
+}
+
+/** 整个研究任务共享下载配额与已固定的域名解析，关闭浏览器不会重置这两项限制。 */
+export class ResearchBrowserNetworkBudget {
+  public readonly downloads = new ProxyDownloadBudget();
+  public readonly resolutions = new Map<string, Promise<readonly string[]>>();
+  public readonly maximumTargets: number;
+
+  public constructor(maximumPages: number) {
+    this.maximumTargets = Math.min(128, Math.max(32, maximumPages * 8));
   }
 }
 
@@ -564,10 +578,10 @@ class ResolutionConcurrencyGate {
 /** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
 function createTaskNetworkTargetResolver(input: {
   readonly signal: AbortSignal;
-  readonly maximumTargets: number;
+  readonly budget: ResearchBrowserNetworkBudget;
   readonly resolveHostname?: (hostname: string) => Promise<readonly string[]>;
 }): (hostname: string) => Promise<readonly string[]> {
-  const cache = new Map<string, Promise<readonly string[]>>();
+  const cache = input.budget.resolutions;
   const gate = new ResolutionConcurrencyGate(4);
   const base =
     input.resolveHostname ?? ((hostname: string) => defaultResolveHostname(hostname, input.signal));
@@ -575,7 +589,7 @@ function createTaskNetworkTargetResolver(input: {
     const normalized = hostname.toLowerCase().replace(/^\[|\]$/gu, '');
     const existing = cache.get(normalized);
     if (existing) return existing;
-    if (cache.size >= input.maximumTargets) {
+    if (cache.size >= input.budget.maximumTargets) {
       return Promise.reject(
         new ResearchBrowserError(
           'network_target_limit',
@@ -788,9 +802,16 @@ class ResearchBrowserTools {
     maximumSources: number,
     relevanceTerms: readonly string[],
     priorityQueryCount: number,
+    previousSourceUrls: readonly string[] = [],
   ): Promise<readonly ResearchBrowserCollectedPage[]> {
     return this.#serialize(() =>
-      this.#collectPages(queries, maximumSources, relevanceTerms, priorityQueryCount),
+      this.#collectPages(
+        queries,
+        maximumSources,
+        relevanceTerms,
+        priorityQueryCount,
+        previousSourceUrls,
+      ),
     );
   }
 
@@ -799,6 +820,7 @@ class ResearchBrowserTools {
     maximumSources: number,
     relevanceTerms: readonly string[],
     priorityQueryCount: number,
+    previousSourceUrls: readonly string[],
   ): Promise<readonly ResearchBrowserCollectedPage[]> {
     if (!Number.isSafeInteger(maximumSources) || maximumSources < 1 || maximumSources > 20) {
       throw new TypeError('Research browser source target is invalid.');
@@ -837,7 +859,7 @@ class ResearchBrowserTools {
       const referencesByQuery: ReferencesByQuery[] = [];
       for (const query of groupQueries) {
         const previousReferences = new Set(this.#searchReferences.keys());
-        await this.#search(query);
+        await this.#search(query, seenRequestedIdentities);
         referencesByQuery.push({
           query,
           sourceRefs: [...this.#searchReferences.keys()].filter(
@@ -869,8 +891,9 @@ class ResearchBrowserTools {
       return candidates;
     };
 
-    const seenRequestedIdentities = new Set<string>();
-    const seenFinalIdentities = new Set<string>();
+    // 上轮已打开的来源（含跳转）在补搜中直接跳过，给新证据保留阅读配额。
+    const seenRequestedIdentities = new Set(previousSourceUrls.map(researchSourceIdentity));
+    const seenFinalIdentities = new Set(seenRequestedIdentities);
     const pages: ResearchBrowserCollectedPage[] = [];
     const collectGroup = async (entries: readonly ReferencesByQuery[]): Promise<boolean> => {
       for (const candidate of rankedCandidates(entries)) {
@@ -950,7 +973,7 @@ class ResearchBrowserTools {
     return this.#serialize(() => this.#search(query));
   }
 
-  async #search(query: string): Promise<CallToolResult> {
+  async #search(query: string, excludedSources?: ReadonlySet<string>): Promise<CallToolResult> {
     const occurredAt = new Date().toISOString();
     try {
       assertActive(this.#signal);
@@ -960,7 +983,7 @@ class ResearchBrowserTools {
       }
       const rawResults = await this.#driver.search(
         query,
-        Math.min(10, this.#limits.maximumPages),
+        Math.min(10, this.#limits.maximumPages + (excludedSources?.size ?? 0)),
         this.#signal,
       );
       const results: { sourceRef: string; title: string; url: string }[] = [];
@@ -971,7 +994,7 @@ class ResearchBrowserTools {
           if (result.url.length > 2_000) continue;
           const url = await this.#policy.validate(result.url, 'source');
           const identity = researchSourceIdentity(url);
-          if (seen.has(identity)) continue;
+          if (seen.has(identity) || excludedSources?.has(identity)) continue;
           seen.add(identity);
           const sourceRef = `source_${randomUUID()}`;
           const title = result.title.trim().slice(0, 300) || new URL(url).hostname;
@@ -1513,6 +1536,7 @@ async function startPinnedPublicNetworkProxy(input: {
   readonly resolveHostname: (hostname: string) => Promise<readonly string[]>;
   readonly allowTransparentNetworkTranslation: boolean;
   readonly navigationTimeoutMs: number;
+  readonly budget: ProxyDownloadBudget;
 }): Promise<PinnedPublicNetworkProxy> {
   const username = 'jobhunter';
   const password = randomBytes(32).toString('base64url');
@@ -1521,7 +1545,7 @@ async function startPinnedPublicNetworkProxy(input: {
   const pinnedAddresses = new Map<string, Promise<string>>();
   const connectionAddresses = new Map<string, Promise<string>>();
   const lifecycle = new AbortController();
-  const downloadBudget = new ProxyDownloadBudget();
+  const downloadBudget = input.budget;
   const pinnedAddress = (hostname: string): Promise<string> => {
     const normalized = hostname.toLowerCase().replace(/^\[|\]$/gu, '');
     const existing = pinnedAddresses.get(normalized);
@@ -1770,9 +1794,11 @@ export async function startResearchBrowserGateway(
   if (options.signal?.aborted) controller.abort();
   else options.signal?.addEventListener('abort', onAbort, { once: true });
   assertActive(controller.signal);
+  const networkBudget =
+    options.networkBudget ?? new ResearchBrowserNetworkBudget(limits.maximumPages);
   const resolveHostname = createTaskNetworkTargetResolver({
     signal: controller.signal,
-    maximumTargets: Math.min(128, Math.max(32, limits.maximumPages * 8)),
+    budget: networkBudget,
     ...(options.resolveHostname ? { resolveHostname: options.resolveHostname } : {}),
   });
 
@@ -1786,6 +1812,7 @@ export async function startResearchBrowserGateway(
   try {
     driver = await driverFactory({
       limits,
+      downloadBudget: networkBudget.downloads,
       validateUrl: (value, scope) => policy.validate(value, scope),
       resolveHostname,
       allowTransparentNetworkTranslation: options.resolveHostname === undefined,
@@ -1902,8 +1929,20 @@ export async function startResearchBrowserGateway(
     return {
       url: `http://127.0.0.1:${String(port)}/mcp`,
       bearerToken,
-      collectPages: (queries, maximumSources, relevanceTerms, priorityQueryCount) =>
-        tools.collectPages(queries, maximumSources, relevanceTerms, priorityQueryCount),
+      collectPages: (
+        queries,
+        maximumSources,
+        relevanceTerms,
+        priorityQueryCount,
+        previousSourceUrls,
+      ) =>
+        tools.collectPages(
+          queries,
+          maximumSources,
+          relevanceTerms,
+          priorityQueryCount,
+          previousSourceUrls,
+        ),
       readTrace: () => tools.readTrace(),
       close,
     };
@@ -2497,6 +2536,7 @@ export async function createPlaywrightResearchBrowserDriver(
       resolveHostname: input.resolveHostname,
       allowTransparentNetworkTranslation: input.allowTransparentNetworkTranslation,
       navigationTimeoutMs: input.limits.navigationTimeoutMs,
+      budget: input.downloadBudget ?? new ProxyDownloadBudget(),
     });
     assertActive(input.signal);
     const executablePath = resolveBrowserExecutablePath();

@@ -66,6 +66,8 @@ function input(
 ): Parameters<CodexLocalResearchExecutor['execute']>[0] {
   return {
     requestId: '018f0000-0000-7000-8000-000000000024',
+    requestFingerprint: 'a'.repeat(64),
+    maximumQuestionsPerSource: 30,
     prompt: 'Research public interview experiences and return JSON.',
     outputSchema: { type: 'object', additionalProperties: false },
     collectionPlan: {
