@@ -324,28 +324,31 @@ export class AnthropicModelClient implements ModelClient {
       const responseUsage = trace.usage(billing);
       if (parsed.stop_reason === 'refusal')
         throw new ModelClientError('content_rejected', 'Model provider rejected the content.');
-      const content = parsed.content.flatMap((block) => {
-        const text = textBlockSchema.safeParse(block);
-        return text.success ? [text.data.text] : [];
-      });
+      const content = parsed.content
+        .flatMap((block) => {
+          const text = textBlockSchema.safeParse(block);
+          return text.success ? [text.data.text] : [];
+        })
+        .join('');
       if (calls.length > 0) {
-        const text = content.join('');
-        return { kind: 'tool_calls', calls, ...(text ? { text } : {}), usage: responseUsage };
+        return {
+          kind: 'tool_calls',
+          calls,
+          ...(content ? { text: content } : {}),
+          usage: responseUsage,
+        };
       }
-      if (content.length === 0)
-        throw new ModelClientError('invalid_output', 'Model response content was empty.');
-      let output: unknown;
-      try {
-        output = JSON.parse(content.join('')) as unknown;
-      } catch (error) {
+      if (parsed.stop_reason === 'tool_use')
         throw new ModelClientError(
           'invalid_output',
-          'Model response content was not JSON.',
-          false,
-          { cause: error },
+          'Model response contained no valid tool call.',
         );
+      // 2、HTTP 成功但终止正文无法解析时，保留原请求用量并交给 Runner 统一记录与纠正。
+      try {
+        return { kind: 'output', output: JSON.parse(content) as unknown, usage: responseUsage };
+      } catch {
+        return { kind: 'unparsed_output', text: content, usage: responseUsage };
       }
-      return { kind: 'output', output, usage: responseUsage };
     } catch (error) {
       if (error instanceof ModelClientError) throw error;
       if (error instanceof ModelRequestPersistenceError) throw error;

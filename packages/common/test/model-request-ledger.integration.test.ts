@@ -9,12 +9,93 @@ import {
   withModelMessage,
 } from '../src/agent/index.js';
 import { OpenAiCompatibleModelClient } from '../src/models/openai-client.js';
+import { AnthropicModelClient } from '../src/models/anthropic-client.js';
 import { SqliteAgentRunStore } from '../src/persistence/agent-run-store.js';
 import { SqliteAgentRunCleanup } from '../src/persistence/agent-run-cleanup.js';
 import { SqliteModelRequestRepository } from '../src/persistence/model-request-repository.js';
 import { SqliteUsageRepository } from '../src/persistence/usage-repository.js';
 import { openSqliteDatabase } from '../src/persistence/connection.js';
 import { createTemporaryDataRoot } from '../src/testing/index.js';
+
+it.each(['malformed', 'empty', 'refusal'] as const)(
+  'keeps Anthropic %s diagnostics on the originating request',
+  async (scenario) => {
+    const root = await createTemporaryDataRoot('anthropic-output-repair-');
+    const db = openSqliteDatabase({ dataRoot: root.path });
+    try {
+      const runningRequestIds: string[] = [];
+      const model = new AnthropicModelClient({
+        baseUrl: 'https://fixture.test',
+        apiKey: 'synthetic',
+        model: 'fixture',
+        fetchImplementation: () => {
+          const id = db.client
+            .prepare("SELECT id FROM model_requests WHERE state='running'")
+            .pluck()
+            .get();
+          runningRequestIds.push(z.string().parse(id));
+          const first = runningRequestIds.length === 1;
+          const text =
+            !first && scenario === 'malformed' ? '{"ok":true}' : 'private non-JSON answer';
+          return Promise.resolve(
+            Response.json({
+              content: first && scenario === 'empty' ? [] : [{ type: 'text', text }],
+              stop_reason: scenario === 'refusal' ? 'refusal' : 'end_turn',
+              usage: { input_tokens: first ? 3 : 5, output_tokens: first ? 1 : 2 },
+            }),
+          );
+        },
+      });
+      const store = new SqliteAgentRunStore(db.client);
+      const runner = new AgentRunner({ model, store, createId: randomUUID });
+      const definition = defineAgent({
+        key: 'anthropic-repair-fixture',
+        outputSchemaVersion: '1',
+        outputSchemaName: 'Fixture',
+        systemPrompt: 'Return fixture JSON',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ ok: z.boolean() }),
+        toolIds: [],
+        limits: {
+          timeoutMs: 10000,
+          maxSteps: 2,
+          maxInputTokens: 1000,
+          maxEstimatedCostMicros: 1000,
+        },
+      });
+      const execution = runner.run({ definition, value: {}, signal: new AbortController().signal });
+      if (scenario === 'malformed')
+        await expect(execution).resolves.toMatchObject({ output: { ok: true } });
+      else
+        await expect(execution).rejects.toMatchObject({
+          category: scenario === 'refusal' ? 'content_rejected' : 'invalid_output',
+        });
+
+      const runId = z.string().parse(db.client.prepare('SELECT id FROM agent_runs').pluck().get());
+      const calls = new SqliteModelRequestRepository(db.client).listForRun(runId);
+      expect(calls).toHaveLength(scenario === 'refusal' ? 1 : 2);
+      expect(calls.map((call) => call.requestId)).toEqual(runningRequestIds);
+      expect(calls[0]).toMatchObject({
+        statusCode: 200,
+        inputTokens: 3,
+        outputTokens: 1,
+      });
+      expect(calls[0]?.failureReason).toContain(
+        scenario === 'refusal' ? 'rejected' : 'invalid_json',
+      );
+      if (scenario !== 'refusal') {
+        expect(calls[1]).toMatchObject({ statusCode: 200, inputTokens: 5, outputTokens: 2 });
+        expect(calls[1]?.failureReason).toEqual(
+          scenario === 'empty' ? expect.stringContaining('纠正响应') : undefined,
+        );
+      }
+      expect(JSON.stringify(calls)).not.toContain('private non-JSON answer');
+    } finally {
+      db.close();
+      await root.cleanup();
+    }
+  },
+);
 
 assertExamples([true, false])(
   'persists long validation diagnostics without blocking repair, valid=%s',
