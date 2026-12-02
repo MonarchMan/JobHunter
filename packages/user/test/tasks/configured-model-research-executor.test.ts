@@ -15,6 +15,8 @@ import {
 } from '@jobhunter/user/tasks/research-browser-evidence';
 import { ConfiguredModelResearchExecutor } from '@jobhunter/user/tasks/configured-model-research-executor';
 import type { ResearchBrowserGateway } from '@jobhunter/user/tasks/research-browser-gateway';
+import { researchBrief } from '../fixtures/research-brief.js';
+import type { ResearchReview } from '@jobhunter/user/tasks/configured-research-context';
 
 const sourceUrl = 'https://www.nowcoder.com/discuss/123456';
 const question = 'SFT 训练不稳定时如何排查和优化？';
@@ -67,7 +69,7 @@ function researchTrace(bodyText = `面试问题：${question}`): readonly Browse
 
 /** 构造包含可逐字回溯问题的受限浏览器测试替身。 */
 function gateway(onClose: () => void, url = sourceUrl, text = question): ResearchBrowserGateway {
-  const bodyText = `面试问题：${text}`;
+  const bodyText = `${url === sourceUrl ? '首轮文章附注' : '补搜文章附注'}\n面试问题：${text}`;
   return {
     url: 'http://127.0.0.1:43210/mcp',
     bearerToken: 'fixture-token',
@@ -101,7 +103,7 @@ function gateway(onClose: () => void, url = sourceUrl, text = question): Researc
 const researchInput: ExternalResearchInput = {
   requestId: '018f0000-0000-7000-8000-000000000024',
   requestFingerprint: 'a'.repeat(64),
-  maximumQuestionsPerSource: 30,
+  brief: researchBrief,
   prompt: '研究公开面经并输出 JSON。',
   outputSchema: { type: 'object' },
   collectionPlan: {
@@ -181,35 +183,65 @@ async function executeResearch(
 
 describe('ConfiguredModelResearchExecutor', () => {
   const followUp = { gap: '缺少实习阶段的问题', query: '大模型算法 暑期实习 一面' };
+  /** 模型仅提供从本轮文章中提取的业务内容。 */
+  function extracted(text = question, sourceId = 1): ResearchReview {
+    return {
+      experiences: [
+        {
+          company: null,
+          role: '大模型算法',
+          stage: null,
+          occurredAt: null,
+          sourceId,
+          questions: [{ text, answerExcerpt: null, topics: ['SFT'] }],
+        },
+      ],
+      warnings: [],
+      followUp: null,
+    };
+  }
   it('证据充分时一次交付，通过浏览器记录核对来源', async () => {
-    const { result, bundle, closeCount, requests } = await executeResearch([
-      { bundle: researchBundle(), followUp: null },
-    ]);
+    const startedAt = Date.now();
+    const { result, bundle, closeCount, requests } = await executeResearch([extracted()]);
     expect(closeCount).toBe(1);
     expect(requests).toHaveLength(1);
     expect(requests[0]?.tools).toEqual([]);
-    expect(JSON.stringify(requests[0]?.input)).toContain(question);
+    expect(requests[0]?.input).toEqual({
+      brief: researchBrief,
+      canSupplement: true,
+      remainingSources: 2,
+      searchedQueries: [],
+      acceptedQuestions: [],
+      pages: [
+        { sourceId: 1, title: '大模型算法面经', bodyText: `首轮文章附注\n面试问题：${question}` },
+      ],
+    });
     expect(bundle).toMatchObject({
-      sources: [{ title: '大模型算法面经' }],
+      requestFingerprint: researchInput.requestFingerprint,
+      sources: [{ title: '大模型算法面经', url: sourceUrl, retrievedAt }],
       experiences: [{ questions: [{ text: question }] }],
     });
+    expect(Date.parse(bundle.generatedAt)).toBeGreaterThanOrEqual(startedAt);
+    expect(Date.parse(bundle.generatedAt)).toBeLessThanOrEqual(Date.now());
     expect(result.externalSessionId).toMatch(/^018f/);
   });
 
   it('补搜仅一次并保留最终模型漏掉的首轮有效问题', async () => {
-    const next = researchBundle('如何评估算法的泛化能力？');
     const url = 'https://www.nowcoder.com/discuss/987654';
-    const amended = {
-      ...next,
-      sources: next.sources.map((s) => ({ ...s, url })),
-      experiences: next.experiences.map((e) => ({ ...e, sourceUrl: url })),
-    };
     const { bundle, closeCount, requests } = await executeResearch(
-      [{ bundle: researchBundle(), followUp }, { bundle: amended }],
+      [{ ...extracted(), followUp }, extracted('如何评估算法的泛化能力？')],
       { url, question: '如何评估算法的泛化能力？' },
     );
     expect(closeCount).toBe(2);
     expect(requests).toHaveLength(2);
+    expect(requests[1]?.systemPrompt).toBe(requests[0]?.systemPrompt);
+    expect(requests[1]?.input).toMatchObject({
+      canSupplement: false,
+      remainingSources: 1,
+      acceptedQuestions: [question],
+      pages: [{ sourceId: 1, bodyText: '补搜文章附注\n面试问题：如何评估算法的泛化能力？' }],
+    });
+    expect(JSON.stringify(requests[1]?.input)).not.toContain('首轮文章附注');
     expect(bundle.sources.map((s) => s.url).sort()).toEqual([sourceUrl, url].sort());
     expect(bundle.experiences.flatMap((e) => e.questions.map((q) => q.text)).sort()).toEqual(
       [question, '如何评估算法的泛化能力？'].sort(),
@@ -217,9 +249,7 @@ describe('ConfiguredModelResearchExecutor', () => {
   });
 
   it('补搜只返回重复页面时直接交付已核验的问题', async () => {
-    const { bundle, closeCount, requests } = await executeResearch([
-      { bundle: researchBundle(), followUp },
-    ]);
+    const { bundle, closeCount, requests } = await executeResearch([{ ...extracted(), followUp }]);
     expect(closeCount).toBe(2);
     expect(requests).toHaveLength(1);
     expect(bundle.sources).toHaveLength(1);
@@ -228,9 +258,13 @@ describe('ConfiguredModelResearchExecutor', () => {
 
   it('已核验来源达到简报上限时不再补搜', async () => {
     const { closeCount, requests } = await executeResearch(
-      [{ bundle: researchBundle(), followUp }],
+      [{ ...extracted(), followUp }],
       undefined,
-      { ...researchInput, collectionPlan: { ...researchInput.collectionPlan, maximumSources: 1 } },
+      {
+        ...researchInput,
+        brief: { ...researchBrief, maxSources: 1 },
+        collectionPlan: { ...researchInput.collectionPlan, maximumSources: 1 },
+      },
     );
     expect(closeCount).toBe(1);
     expect(requests).toHaveLength(1);
@@ -238,10 +272,7 @@ describe('ConfiguredModelResearchExecutor', () => {
 
   it('最后提取超预算时交付首轮已通过核验的问题', async () => {
     const { bundle } = await executeResearch(
-      [
-        { bundle: researchBundle(), followUp },
-        new ModelClientError('budget_exceeded', '模拟预算耗尽'),
-      ],
+      [{ ...extracted(), followUp }, new ModelClientError('budget_exceeded', '模拟预算耗尽')],
       { url: 'https://www.nowcoder.com/discuss/987654', question: '第二页的原文？' },
     );
     expect(bundle.experiences[0]?.questions[0]?.text).toBe(question);
@@ -249,7 +280,7 @@ describe('ConfiguredModelResearchExecutor', () => {
 
   it('模型要求补搜但页面配额已耗尽时交付首批成果', async () => {
     const { bundle, closeCount, requests } = await executeResearch(
-      [{ bundle: researchBundle(), followUp }],
+      [{ ...extracted(), followUp }],
       undefined,
       { ...researchInput, browserPolicy: { ...researchInput.browserPolicy, maximumPages: 1 } },
     );
@@ -261,13 +292,19 @@ describe('ConfiguredModelResearchExecutor', () => {
   it('两轮均未产出可核验题目时拒绝交付', async () => {
     await expect(
       executeResearch(
-        [{ bundle: null, followUp }, { bundle: researchBundle('正文中不存在的问题？') }],
+        [{ experiences: [], warnings: [], followUp }, extracted('正文中不存在的问题？')],
         {
           url: 'https://www.nowcoder.com/discuss/987654',
           question: '第二页的实际原文？',
         },
       ),
     ).rejects.toMatchObject({ category: 'permanent' });
+  });
+
+  it('拒绝引用本批次不存在的页号', async () => {
+    await expect(executeResearch([extracted(question, 2)])).rejects.toMatchObject({
+      category: 'permanent',
+    });
   });
 
   it('拒绝无法从本次页面正文逐字回溯的问题', () => {

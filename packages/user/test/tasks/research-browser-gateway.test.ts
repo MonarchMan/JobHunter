@@ -4,6 +4,7 @@ import { request as httpRequest } from 'node:http';
 import { connect as connectTcp } from 'node:net';
 import { PassThrough } from 'node:stream';
 import { collectBrowserResearchEvidence } from '@jobhunter/user/tasks/research-browser-evidence';
+import { researchBrief } from '../fixtures/research-brief.js';
 import type { ExternalResearchInput } from '@jobhunter/user/ports/index';
 import {
   bindProxyTunnelClientSocket,
@@ -261,7 +262,7 @@ describe('research browser gateway', () => {
       prompt: '搜集大模型实习面经',
       requestId: 'research',
       requestFingerprint: 'a'.repeat(64),
-      maximumQuestionsPerSource: 5,
+      brief: { ...researchBrief, maxQuestionsPerSource: 5 },
       timeoutMs: 1000,
       maximumOutputBytes: 1000,
       outputSchema: {},
@@ -658,6 +659,35 @@ describe('research browser gateway', () => {
       collectionDecision: 'accepted',
       questionCandidateCount: 5,
     });
+  });
+
+  it('紧凑技术题单只有来自独立文章节点才通过短正文门槛', async () => {
+    const driver = new FakeResearchBrowserDriver();
+    driver.openedPage = { ...driver.openedPage, title: '大模型应用开发技术面经' };
+    // 三条技术问题混在九行实习记录中，其余是经历条目与开场；题目密度只有三分之一。
+    const bodyText = [
+      '这场是第一次参加技术面',
+      '1.个人背景',
+      '2.实习经历',
+      '3.项目介绍',
+      '4.分工讨论',
+      '5.如何设计模型评测？',
+      '6.如何优化模型推理？',
+      '7.如何降低模型显存开销？',
+      '最后是向面试官提问',
+    ].join('\n');
+    driver.pageContent = { ...driver.openedPage, bodyText };
+    const { gateway: source } = await gateway({ driver });
+    const collect = (): ReturnType<ResearchBrowserGateway['collectPages']> =>
+      source.collectPages(['大模型应用开发 面经'], 1, ['大模型应用开发'], 0);
+    await expect(collect()).resolves.toHaveLength(0);
+    driver.pageContent = { ...driver.pageContent, articleBody: true };
+    expect((await collect())[0]?.bodyText).toBe(bodyText);
+    driver.pageContent = {
+      ...driver.pageContent,
+      bodyText: '大模型应用开发实习面经\n实习项目如何做模型评测？？？\n后续记录待补充。',
+    };
+    await expect(collect()).resolves.toHaveLength(0);
   });
 
   it('rejects search noise unless a page contains both a role term and interview context', async () => {

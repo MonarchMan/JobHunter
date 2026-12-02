@@ -33,7 +33,7 @@ function requestBody(init: RequestInit | undefined): Record<string, unknown> {
 
 describe('model clients', () => {
   it.each(['openai', 'anthropic'] as const)(
-    'replays grouped calls and results using %s messages',
+    'preserves the contract prefix across %s tool and repair requests',
     async (protocol) => {
       const anthropic = protocol === 'anthropic';
       const bodies: Record<string, unknown>[] = [];
@@ -72,10 +72,21 @@ describe('model clients', () => {
         },
         new AbortController().signal,
       );
+      const outputContract = {
+        name: request.outputSchemaName,
+        jsonSchema: request.outputJsonSchema,
+        ...(anthropic
+          ? { instruction: 'Return only the JSON value that satisfies this schema.' }
+          : {}),
+      };
+      const userMessage = {
+        role: 'user',
+        content: JSON.stringify({ outputContract, input: request.input }),
+      };
       expect(bodies[0]?.messages).toEqual(
         anthropic
           ? [
-              expect.objectContaining({ role: 'user' }),
+              userMessage,
               {
                 role: 'assistant',
                 content: [
@@ -99,7 +110,7 @@ describe('model clients', () => {
             ]
           : [
               expect.objectContaining({ role: 'system' }),
-              expect.objectContaining({ role: 'user' }),
+              userMessage,
               {
                 role: 'assistant',
                 content: 'Compare two sources.',
@@ -132,6 +143,13 @@ describe('model clients', () => {
               { role: 'tool', tool_call_id: 'c', content: '3' },
             ],
       );
+      const input = { value: 2 };
+      const repair = { invalidOutput: 'invalid', validationSummary: 'Expected an object.' };
+      await client.complete({ ...request, input, repair }, new AbortController().signal);
+      expect(bodies[1]?.messages).toContainEqual({
+        role: 'user',
+        content: JSON.stringify({ outputContract, input, repair }),
+      });
     },
   );
 

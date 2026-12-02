@@ -66,6 +66,8 @@ export interface ResearchBrowserTraceEntry {
   readonly bodyText?: string;
   readonly bodySha256?: string;
   readonly bodyLength?: number;
+  /** 此次读取选中了文章本身，可单独判定短而密集的题单。 */
+  readonly articleBody?: boolean;
   readonly collectionDecision?: 'accepted' | 'rejected';
   readonly qualityVersion?: typeof interviewPageQualityVersion;
   readonly rejectionCode?: ResearchPageRejectionCode;
@@ -92,6 +94,7 @@ export interface ResearchBrowserOpenedPage {
 /** Worker 运行时数据结构或执行契约。 */
 export interface ResearchBrowserPageContent extends ResearchBrowserOpenedPage {
   readonly bodyText: string;
+  readonly articleBody?: boolean;
 }
 
 /** Worker 运行时数据结构或执行契约。 */
@@ -931,7 +934,12 @@ class ResearchBrowserTools {
         ) {
           continue;
         }
-        const quality = assessResearchPageQuality(read.finalUrl, read.title, read.bodyText);
+        const quality = assessResearchPageQuality(
+          read.finalUrl,
+          read.title,
+          read.bodyText,
+          read.articleBody,
+        );
         if (!matchesResearchPageRelevance(read.title, read.bodyText, normalizedRelevanceTerms)) {
           this.#recordCollectionDecision(read.sequence, {
             ...quality,
@@ -1157,6 +1165,7 @@ class ResearchBrowserTools {
         bodyText,
         bodySha256: createHash('sha256').update(bodyText, 'utf8').digest('hex'),
         bodyLength: bodyText.length,
+        ...(content.articleBody ? { articleBody: true } : {}),
       });
       return toolSuccess({
         toolMetadata: {
@@ -2201,8 +2210,31 @@ class PlaywrightResearchBrowserDriver implements ResearchBrowserDriver {
       throw new ResearchBrowserError('unknown_page', 'The browser page is no longer available.');
     }
     const finalUrl = await this.#validateUrl(managed.page.url(), managed.scope);
-    const preferred = managed.page.locator('article, main, [role="main"]').first();
-    const readableRoot = (await preferred.count()) > 0 ? preferred : managed.page.locator('body');
+    // 牛客的 main 还包含相关推荐和评论；两种帖子布局分别提供独立正文节点。
+    const { hostname, pathname } = new URL(finalUrl);
+    const nowcoder = hostname === 'www.nowcoder.com' || hostname === 'nowcoder.com';
+    let selector = 'article';
+    if (nowcoder && pathname.startsWith('/feed/main/detail/')) selector = '.feed-content-text';
+    if (nowcoder && pathname.startsWith('/discuss/')) selector = '.nc-post-content';
+    const article = managed.page.locator(selector);
+    if (selector !== 'article') {
+      // 首屏有时只有标题和加载提示，等待当前帖子完成渲染，超时仍交给通用正文与质量检查。
+      try {
+        await article.first().waitFor({
+          state: 'attached',
+          timeout: Math.min(5_000, this.#limits.navigationTimeoutMs),
+        });
+      } catch (error) {
+        if (!(error instanceof Error && error.name === 'TimeoutError')) throw error;
+      }
+      assertActive(signal);
+    }
+    const articleBody = (await article.count()) === 1;
+    const preferred = articleBody
+      ? article
+      : managed.page.locator('article, main, [role="main"]').first();
+    const readableRoot =
+      articleBody || (await preferred.count()) > 0 ? preferred : managed.page.locator('body');
     const bodyText = await readableRoot.evaluate((root, maximumCharacters) => {
       const ignoredParents = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG']);
       const walker = root.ownerDocument.createTreeWalker(root, 4);
@@ -2227,10 +2259,11 @@ class PlaywrightResearchBrowserDriver implements ResearchBrowserDriver {
     assertActive(signal);
     return {
       driverPageId,
-      finalUrl,
+      finalUrl: managed.page.url(),
       title: (await managed.page.title()).trim().slice(0, 300),
       retrievedAt: new Date().toISOString(),
       bodyText: cleanReadableText(bodyText).slice(0, this.#limits.maximumPageCharacters),
+      articleBody,
     };
   }
 
@@ -2367,6 +2400,7 @@ const englishQuestionLine =
 const bulletLine = /^[-*•]\s+/u;
 
 function researchQuestionMetrics(bodyText: string): {
+  readonly questionLineCount: number;
   readonly questionCandidateCount: number;
   readonly technicalQuestionCandidateCount: number;
   readonly questionDensityBasisPoints: number;
@@ -2375,6 +2409,7 @@ function researchQuestionMetrics(bodyText: string): {
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.length >= 2);
+  let questionLineCount = 0;
   let questionCandidateCount = 0;
   let technicalQuestionCandidateCount = 0;
   for (const line of meaningfulLines) {
@@ -2386,10 +2421,12 @@ function researchQuestionMetrics(bodyText: string): {
       englishQuestionLine.test(line) ||
       ((numberedQuestionLine.test(line) || bulletLine.test(line)) && technical);
     const contribution = questionMarks > 0 ? questionMarks : structured ? 1 : 0;
+    if (contribution > 0) questionLineCount++;
     questionCandidateCount += contribution;
     if (technical) technicalQuestionCandidateCount += contribution;
   }
   return {
+    questionLineCount,
     questionCandidateCount,
     technicalQuestionCandidateCount,
     questionDensityBasisPoints: Math.min(
@@ -2412,6 +2449,7 @@ function assessResearchPageQuality(
   finalUrl: string,
   title: string,
   bodyText: string,
+  articleBody = false,
 ): ResearchPageQualityAssessment {
   const metrics = researchQuestionMetrics(bodyText);
   const normalizedTitle = normalizeResearchMatchText(title);
@@ -2452,7 +2490,10 @@ function assessResearchPageQuality(
     return rejectedResearchPage('access_gate', metrics);
   }
   if (listingOrComments) return rejectedResearchPage('listing_or_comments', metrics);
-  if (bodyText.length < 200) return rejectedResearchPage('too_short', metrics);
+  // 短帖中的开场、经历和结尾会稀释题目密度。用独立题行区分真正的紧凑题单与单句连用问号。
+  if (bodyText.length < 200 && !(articleBody && metrics.questionLineCount >= 3)) {
+    return rejectedResearchPage('too_short', metrics);
+  }
   if (metrics.questionCandidateCount < 3 || metrics.technicalQuestionCandidateCount < 2) {
     return rejectedResearchPage('insufficient_questions', metrics);
   }

@@ -346,11 +346,11 @@ export class OpenAiCompatibleModelClient implements ModelClient {
       {
         role: 'user',
         content: JSON.stringify({
-          input: request.input,
           outputContract: {
             name: request.outputSchemaName,
             jsonSchema: request.outputJsonSchema,
           },
+          input: request.input,
           ...(request.repair ? { repair: request.repair } : {}),
         }),
       },

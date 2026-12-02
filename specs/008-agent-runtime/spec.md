@@ -16,6 +16,7 @@
 ## 功能需求
 
 - **AGT-001**：ModelClient 必须支持结构化请求、超时、AbortSignal、用量和标准错误分类。
+  OpenAI 兼容与 Anthropic 客户端应将输出契约放在用户消息开头，使同一契约在不同输入下具有相同的消息前缀。
 - **AGT-002**：AgentDefinition 必须声明功能 key、当前 Prompt、输入输出 Schema、工具和预算，不声明 Agent/Prompt 手动版本。
 - **AGT-003**：普通调用不复用结果、不保存输出正文；可恢复后台步骤必须显式提供 taskId、stepKey、resourceKey，并结合定义、模型及输入身份定位结果。失败重试保留运行身份和累计用量，跨任务或主动重算不得复用。
 - **AGT-004**：输出必须通过 Zod；失败时最多执行一次受限修复，仍失败则保存 failed。

@@ -12,7 +12,6 @@ import { ExternalResearchExecutorError } from '@jobhunter/user/ports/index';
 import { communityResearchBundleSchema } from '@jobhunter/user/domain';
 import type { Readable, Writable } from 'node:stream';
 export {
-  browserEvidencePrompt,
   collectBrowserResearchEvidence,
   finalizeBrowserResearchBundle,
   type BrowserResearchTraceEntry,

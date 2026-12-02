@@ -126,7 +126,7 @@ export function createExperienceResearchTaskHandler(
           {
             requestId,
             requestFingerprint: payload.requestFingerprint,
-            maximumQuestionsPerSource: detail.request.brief.maxQuestionsPerSource,
+            brief: detail.request.brief,
             ...(context.taskId ? { taskId: context.taskId } : {}),
             prompt,
             outputSchema,
