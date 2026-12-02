@@ -36,6 +36,9 @@ test.describe('外部 Agent 网友面经研究', () => {
     await brief.getByLabel('目标公司').fill(`${firstCompany}、${secondCompany}`);
     await expect(brief.getByLabel('面试阶段')).toBeHidden();
     await brief.getByText('更多条件', { exact: true }).click();
+    const questionLimit = brief.getByRole('spinbutton', { name: '每个来源最多问题数' });
+    await expect(questionLimit).toHaveValue('50');
+    await expect(questionLimit).toHaveAttribute('max', '50');
     await brief.getByLabel('面试阶段').fill('技术一面、系统设计');
     await brief.getByLabel('只允许这些域名（可选）').fill('nowcoder.com');
 
@@ -76,6 +79,7 @@ test.describe('外部 Agent 网友面经研究', () => {
     const prompt = await promptResponse.text();
     expect(prompt).toContain(role);
     expect(prompt).toContain(request.requestFingerprint);
+    expect(prompt).toContain('每个来源最多问题：50');
     expect(prompt).toContain('输出 Schema 版本：community-research-bundle@v2');
 
     expect(schemaResponse.ok()).toBe(true);

@@ -206,6 +206,9 @@ describe('ConfiguredModelResearchExecutor', () => {
     expect(closeCount).toBe(1);
     expect(requests).toHaveLength(1);
     expect(requests[0]?.tools).toEqual([]);
+    expect(requests[0]?.outputJsonSchema).toMatchObject({
+      properties: { experiences: { items: { properties: { questions: { maxItems: 50 } } } } },
+    });
     expect(requests[0]?.input).toEqual({
       brief: researchBrief,
       canSupplement: true,

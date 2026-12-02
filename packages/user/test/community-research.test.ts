@@ -1,10 +1,12 @@
 import {
   communityResearchSchemaVersion,
+  experienceResearchBriefSchema,
   researchRequestFingerprint,
   type CommunityResearchBundle,
   type ExperienceResearchBrief,
 } from '@jobhunter/user/domain';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   communityResearchJsonSchema,
   createCommunityResearchCollectionPlan,
@@ -107,6 +109,54 @@ describe('community research prompt and normalization', () => {
         expectedFingerprint: researchRequestFingerprint(brief),
       }),
     ).toThrow();
+  });
+
+  it('每篇允许 50 道题，并按任务创建时的较低上限校验导入', () => {
+    const fullBrief = experienceResearchBriefSchema.parse({ ...brief, maxQuestionsPerSource: 50 });
+    expect(
+      experienceResearchBriefSchema.safeParse({ ...brief, maxQuestionsPerSource: 51 }).success,
+    ).toBe(false);
+    const questions = Array.from({ length: 50 }, (_, index) => ({
+      text: `如何处理第 ${String(index + 1)} 种数据库故障？`,
+      answerExcerpt: null,
+      topics: [],
+    }));
+    const sourceBundle = bundle();
+    const experience = { ...sourceBundle.experiences[0], questions };
+    const deliverySchema = z.fromJSONSchema(communityResearchJsonSchema());
+    expect(deliverySchema.safeParse({ ...sourceBundle, experiences: [experience] }).success).toBe(
+      true,
+    );
+    const extraQuestion = { text: '如何恢复数据库副本？', answerExcerpt: null, topics: [] };
+    expect(
+      deliverySchema.safeParse({
+        ...sourceBundle,
+        experiences: [{ ...experience, questions: [...questions, extraQuestion] }],
+      }).success,
+    ).toBe(false);
+    function importQuestions(
+      frozenBrief: ExperienceResearchBrief,
+      experiences: unknown[],
+    ): CommunityResearchBundle {
+      const fingerprint = researchRequestFingerprint(frozenBrief);
+      return normalizeCommunityResearchBundle({
+        value: { ...sourceBundle, requestFingerprint: fingerprint, experiences },
+        brief: frozenBrief,
+        expectedFingerprint: fingerprint,
+      });
+    }
+    expect(importQuestions(fullBrief, [experience]).experiences[0]?.questions).toHaveLength(50);
+    expect(() => importQuestions(brief, [experience])).toThrow(/per-source question limit/u);
+    expect(() =>
+      importQuestions(fullBrief, [
+        experience,
+        {
+          ...experience,
+          stage: '二面',
+          questions: [extraQuestion],
+        },
+      ]),
+    ).toThrow(/per-source question limit/u);
   });
 
   it('prioritizes stable domain-by-role queries and uses generic queries only as budget allows', () => {

@@ -5,6 +5,9 @@ import { DomainError } from '@jobhunter/common/domain';
 /** 网友面经研究 Bundle 的持久化 Schema 版本。 */
 export const communityResearchSchemaVersion = 'community-research-bundle@v2' as const;
 
+/** 单篇公开来源可收录的题数上限；每个研究任务可在简报中另设较低值。 */
+export const maximumResearchQuestionsPerSource = 50;
+
 /** 创建允许为空但限制最大长度的文本 Schema。 */
 const nullableText = (maximum: number): z.ZodNullable<z.ZodString> =>
   z.string().trim().min(1).max(maximum).nullable();
@@ -55,7 +58,7 @@ export const experienceResearchBriefSchema = z
     dateTo: z.iso.date().nullable(),
     language: z.enum(['zh-CN', 'en']),
     maxSources: z.number().int().min(1).max(20),
-    maxQuestionsPerSource: z.number().int().min(1).max(30),
+    maxQuestionsPerSource: z.number().int().min(1).max(maximumResearchQuestionsPerSource),
     allowedDomains: z.array(researchDomainSchema).max(30),
     blockedDomains: z.array(researchDomainSchema).max(30),
   })
@@ -114,7 +117,10 @@ export const communityResearchBundleSchema = z
             stage: nullableText(100),
             occurredAt: z.union([z.iso.date(), z.iso.datetime()]).nullable(),
             sourceUrl: z.string().trim().min(1).max(2_000),
-            questions: z.array(communityQuestionSchema).min(1).max(30),
+            questions: z
+              .array(communityQuestionSchema)
+              .min(1)
+              .max(maximumResearchQuestionsPerSource),
           })
           .strict(),
       )

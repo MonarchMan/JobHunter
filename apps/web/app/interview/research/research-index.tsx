@@ -61,12 +61,14 @@ function formatTime(value: string | number): string {
 }
 
 export function ResearchIndex({
+  maximumQuestionsPerSource,
   requests,
   accepted,
   acceptedFilter,
   acceptedFacets,
   acceptedTotal,
 }: Readonly<{
+  maximumQuestionsPerSource: number;
   requests: readonly ExperienceResearchRequestSummary[];
   accepted: readonly CommunityExperienceSummary[];
   acceptedFilter: CommunityExperienceFilter;
@@ -214,8 +216,8 @@ export function ResearchIndex({
                   label="每个来源最多问题数"
                   name="maxQuestionsPerSource"
                   min={1}
-                  max={30}
-                  defaultValue={12}
+                  max={maximumQuestionsPerSource}
+                  defaultValue={maximumQuestionsPerSource}
                 />
               </label>
               <label>
