@@ -55,6 +55,7 @@
 | `036-smart-auto-industry` | [智能汽车行业六家公司官网接入](./036-smart-auto-industry/spec.md) | 004, 018, 035 |
 | `037-smart-manufacturing-industry` | [智能制造六家公司官网接入与全量同步](./037-smart-manufacturing-industry/spec.md) | 004, 005, 018, 035 |
 | `038-extensions` | [内置扩展、启停、版本展示与共享媒体](./038-extensions/spec.md) | 011, 028, 035 |
+| `039-semiconductor-industry` | [半导体行业中芯国际与长江存储官网接入](./039-semiconductor-industry/spec.md) | 005, 035, 038 |
 
 ## 首期里程碑
 

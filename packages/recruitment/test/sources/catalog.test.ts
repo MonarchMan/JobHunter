@@ -148,11 +148,11 @@ describe('first-party source catalog', () => {
   });
 
   it('defines exactly three logical channels for every company with variable physical sources', () => {
-    expect(firstPartySourceCatalog).toHaveLength(96);
-    expect(new Set(firstPartySourceCatalog.map((record) => record.company.slug)).size).toBe(32);
-    expect(new Set(firstPartySourceCatalog.map((record) => record.channel.slug)).size).toBe(96);
-    expect(new Set(firstPartySourceCatalog.map((record) => record.company.id)).size).toBe(32);
-    expect(new Set(firstPartySourceCatalog.map((record) => record.channel.id)).size).toBe(96);
+    expect(firstPartySourceCatalog).toHaveLength(102);
+    expect(new Set(firstPartySourceCatalog.map((record) => record.company.slug)).size).toBe(34);
+    expect(new Set(firstPartySourceCatalog.map((record) => record.channel.slug)).size).toBe(102);
+    expect(new Set(firstPartySourceCatalog.map((record) => record.company.id)).size).toBe(34);
+    expect(new Set(firstPartySourceCatalog.map((record) => record.channel.id)).size).toBe(102);
     const channelsByCompany = new Map<string, Set<string>>();
     for (const record of firstPartySourceCatalog) {
       const channels = channelsByCompany.get(record.company.slug) ?? new Set<string>();
@@ -337,7 +337,7 @@ describe('first-party source catalog', () => {
     const socialSources = firstPartyPhysicalSourceCatalog.filter(
       (record) => record.channel.type === 'social',
     );
-    expect(socialSources).toHaveLength(33);
+    expect(socialSources).toHaveLength(35);
     for (const record of socialSources) {
       expect(record.source.recruitmentType).toBe('social');
     }

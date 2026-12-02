@@ -80,3 +80,47 @@ test('settings preferences are usable before the delayed mailbox arrives', async
   await expect(mailbox).toHaveCount(0);
   await expect(mailbox).toBeVisible();
 });
+
+test('settings navigation prewarms the save route without waiting for the read', async ({
+  page,
+}) => {
+  const allowWarmupResponse = Promise.withResolvers<undefined>();
+  const requests: string[] = [];
+  await page.route(
+    (url) => url.pathname === '/api/settings',
+    async (route) => {
+      const request = route.request();
+      requests.push(request.method());
+      if (new URL(request.url()).searchParams.get('warmup') !== '1') return route.continue();
+      // 1、调用真实路由，但将预热响应留在代理端，验证表单不依赖该响应。
+      const response = await route.fetch();
+      await allowWarmupResponse.promise;
+      await route.fulfill({ response });
+    },
+  );
+  await page.goto('/jobs');
+  const warmup = page.waitForRequest((request) => request.url().endsWith('/api/settings?warmup=1'));
+  try {
+    await page
+      .getByRole('navigation', { name: '主导航' })
+      .getByRole('link', { name: '设置', exact: true })
+      .click();
+    const request = await warmup;
+    const save = page.getByRole('button', { name: '保存设置', exact: true });
+    await expect(save).toBeEnabled();
+    expect(requests).toEqual(['GET']);
+
+    // 2、预热仍未返回时提交，真实 PATCH 必须独立完成。
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/settings') && response.request().method() === 'PATCH',
+    );
+    await save.click();
+    expect((await saved).ok()).toBe(true);
+    expect(requests).toEqual(['GET', 'PATCH']);
+    allowWarmupResponse.resolve(undefined);
+    expect((await request.response())?.status()).toBe(204);
+  } finally {
+    allowWarmupResponse.resolve(undefined);
+  }
+});

@@ -48,6 +48,12 @@ test('搜索扩展时按名称筛选并显示对应详情', async ({ page }) => 
   await search.fill(' boss ');
   await expect(rows).toHaveCount(1);
   await expect(page.locator('#extension-detail h2')).toHaveText('BOSS 直聘');
+  await search.fill('半导体');
+  await expect(rows).toHaveCount(1);
+  await expect(page.locator('#extension-detail h2')).toHaveText('半导体');
+  await expect(page.locator('#extension-detail')).toContainText('v0.1.0');
+  await expect(page.locator('#extension-detail')).toContainText('中芯国际');
+  await expect(page.locator('#extension-detail')).toContainText('长江存储');
   await search.fill('没有这个插件');
   await expect(rows).toHaveCount(0);
   await expect(page.getByText('没有匹配的扩展')).toBeVisible();

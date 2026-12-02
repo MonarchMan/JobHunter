@@ -8,6 +8,7 @@ import { SettingsForm } from './settings-form.js';
 import { MailboxSettings } from './mailbox-settings.js';
 import { settingsOverview } from '../../src/server/settings-runtime.js';
 import { RuntimeSettings } from './runtime-settings.js';
+import { DevSettingsApiWarmup } from './dev-settings-api-warmup.js';
 import styles from './settings.module.css';
 
 export const dynamic = 'force-dynamic';
@@ -17,6 +18,7 @@ export default function SettingsPage(): ReactElement {
   return (
     <main id="main-content" tabIndex={-1}>
       <PageHeader title="设置" />
+      {process.env.NODE_ENV === 'development' ? <DevSettingsApiWarmup /> : null}
       <div className={styles.layout}>
         <section
           className={[styles.settingsPanel, 'panel'].join(' ')}

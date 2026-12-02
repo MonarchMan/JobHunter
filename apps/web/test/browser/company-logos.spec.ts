@@ -1,13 +1,15 @@
 import { expect, test } from '@playwright/test';
 
 /** 新增官网公司的图片使用本地资产，在桌面与窄屏均能解码。 */
-test('renders wave-two company logos from local files (UIR-016)', async ({ page }) => {
+test('renders official company logos from local files (UIR-016, SEM-006)', async ({ page }) => {
   const companies = [
     ['快手', 'kuaishou'],
     ['哔哩哔哩', 'bilibili'],
     ['滴滴', 'didi'],
     ['携程', 'ctrip'],
     ['米哈游', 'mihoyo'],
+    ['中芯国际', 'smic'],
+    ['长江存储', 'ymtc'],
   ] as const;
   // 1、访问实际来源页面；不请求任何外部品牌资源。
   const externalImages: string[] = [];

@@ -2,6 +2,7 @@ import { firstPartyIndustryPackages } from './industry-packages.js';
 import { internetTechnologyRuntime } from './industries/internet-technology-runtime.js';
 import { smartAutoRuntime } from './industries/smart-auto-runtime.js';
 import { smartManufacturingRuntime } from './industries/smart-manufacturing-runtime.js';
+import { semiconductorRuntime } from './industries/semiconductor-runtime.js';
 import {
   composeSourceRuntime,
   type IndustrySourceRuntime,
@@ -13,6 +14,7 @@ const availableRuntimes: readonly IndustrySourceRuntime[] = [
   internetTechnologyRuntime,
   smartAutoRuntime,
   smartManufacturingRuntime,
+  semiconductorRuntime,
 ];
 /** 按纯清单选择运行时；未声明的实现不能静默回退或被自动启用。 */
 export function createFirstPartySourceComposition(): SourceComposition {
