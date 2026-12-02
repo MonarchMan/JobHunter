@@ -351,4 +351,69 @@ describe('ConfiguredModelResearchExecutor', () => {
       answerExcerpt: null,
     });
   });
+
+  it('仅有排版空白差异时把题干与答案还原为同源正文的连续引文', () => {
+    const original = '🤖如何用 KV\u00a0Cache  优化\n推理？';
+    const answer = '在\t显存中保留Ｋ和Ｖ。';
+    const body = `标题\n${original}\n答案：${answer}`;
+    const verified = JSON.parse(
+      finalizeBrowserResearchBundle(
+        JSON.stringify(researchBundle('🤖 如 何用KVCache优化推理？', '在显存中保留 Ｋ 和 Ｖ。')),
+        researchTrace(body),
+      ),
+    ) as CommunityResearchBundle;
+    expect(verified.experiences[0]?.questions[0]).toMatchObject({
+      text: original,
+      answerExcerpt: answer,
+    });
+    expect(verified.warnings).toEqual([]);
+  });
+
+  it('优先接受逐字命中的读取记录，多处只差排版时使用首段原文', () => {
+    const text = 'KVCache 如何优化？';
+    const variants = researchTrace('KV Cache 如何优化？\nKV  Cache 如何优化？');
+    const exact = JSON.parse(
+      finalizeBrowserResearchBundle(JSON.stringify(researchBundle(text)), [
+        ...variants,
+        ...researchTrace(text),
+      ]),
+    ) as CommunityResearchBundle;
+    expect(exact.experiences[0]?.questions[0]?.text).toBe(text);
+    const restored = JSON.parse(
+      finalizeBrowserResearchBundle(JSON.stringify(researchBundle(text)), variants),
+    ) as CommunityResearchBundle;
+    expect(restored.experiences[0]?.questions[0]?.text).toBe('KV Cache 如何优化？');
+  });
+
+  it('不得拼接读取记录、跳过编号或改动非空白字符', () => {
+    const records = [...researchTrace('如何使用'), ...researchTrace('KV Cache？')];
+    const otherSource = researchTrace('如何使用 KV Cache？').map((entry) => ({
+      ...entry,
+      finalUrl: 'https://www.nowcoder.com/discuss/987654',
+    }));
+    for (const [text, trace] of [
+      ['如何使用KVCache？', [...records, ...otherSource]],
+      ['缓存原理索引一致性？', researchTrace('缓存原理\n2. 索引一致性？')],
+      ['如何使用kvCache？', researchTrace('如何使用 KV Cache？')],
+      ['如何缓存索引？', researchTrace('如何索引缓存？')],
+    ] as const) {
+      expect(() =>
+        finalizeBrowserResearchBundle(JSON.stringify(researchBundle(text)), trace),
+      ).toThrow(/no interview questions/);
+    }
+  });
+
+  it('恢复后的原文超过字段上限时丢弃题干或清空答案', () => {
+    const answer = `甲${' '.repeat(500)}乙`;
+    const longQuestion = `用${' '.repeat(2_000)}途？`;
+    const trace = researchTrace(`${question}\n${longQuestion}\n${answer}`);
+    expect(() =>
+      finalizeBrowserResearchBundle(JSON.stringify(researchBundle('用途？')), trace),
+    ).toThrow(/no interview questions/);
+    const verified = JSON.parse(
+      finalizeBrowserResearchBundle(JSON.stringify(researchBundle(question, '甲乙')), trace),
+    ) as CommunityResearchBundle;
+    expect(verified.experiences[0]?.questions[0]?.answerExcerpt).toBeNull();
+    expect(verified.warnings).toContainEqual(expect.stringContaining('清空 1 个'));
+  });
 });

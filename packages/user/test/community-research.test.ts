@@ -81,7 +81,7 @@ describe('community research prompt and normalization', () => {
     expect(prompt).toContain('JobHunter 预采集证据包');
     expect(prompt).toContain('不得调用 MCP、Shell、终端、本地文件、通用浏览器');
     expect(prompt).toContain('语义级归并');
-    expect(prompt).toContain('SFT 算法如何优化');
+    expect(prompt).toContain('同一编号含连续追问时保留完整题干');
     expect(prompt).toContain('不得为了合并而补写答案');
     expect(prompt).toContain('不要输出或保存问题周边的证据摘录');
     expect(schema).toMatchObject({ type: 'object' });

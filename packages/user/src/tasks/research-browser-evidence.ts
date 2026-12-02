@@ -46,6 +46,48 @@ function normalizedResearchResultSourceUrl(value: string): string {
   }
 }
 
+/** 单次网页读取的原文；首遇空白差异时才建立对应到同一正文的 UTF-16 偏移表。 */
+interface ReadEvidence {
+  readonly text: string;
+  index?: { readonly compact: string; readonly offsets: readonly number[] };
+}
+
+/** 与 String.indexOf 和 slice 共用 UTF-16 偏移，保留表情等多码元字符的位置。 */
+function indexQuoteText(text: string): NonNullable<ReadEvidence['index']> {
+  const parts: string[] = [];
+  const offsets: number[] = [];
+  for (const match of text.matchAll(/\P{White_Space}+/gu)) {
+    parts.push(match[0]);
+    for (let offset = 0; offset < match[0].length; offset++) offsets.push(match.index + offset);
+  }
+  return { compact: parts.join(''), offsets };
+}
+
+/** 优先逐字命中；只有空白不同时，取同源读取中第一段符合字段长度的连续原文。 */
+function recoverQuote(
+  quote: string,
+  bodies: readonly ReadEvidence[],
+  maximumLength: number | null,
+): string | null {
+  if (bodies.some(({ text }) => text.includes(quote))) return quote;
+  const needle = quote.replaceAll(/\p{White_Space}+/gu, '');
+  if (!needle) return null;
+  for (const body of bodies) {
+    const { compact, offsets } = (body.index ??= indexQuoteText(body.text));
+    for (let at = compact.indexOf(needle); at >= 0; at = compact.indexOf(needle, at + 1)) {
+      const first = offsets[at];
+      const last = offsets[at + needle.length - 1];
+      if (first === undefined || last === undefined) continue;
+      if (maximumLength !== null && last - first + 1 > maximumLength) continue;
+      return body.text.slice(first, last + 1);
+    }
+  }
+  return null;
+}
+
+const questionFields =
+  communityResearchBundleSchema.shape.experiences.element.shape.questions.element.shape;
+
 /** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
 export function finalizeBrowserResearchBundle(
   bundleText: string,
@@ -77,7 +119,7 @@ export function verifiedBrowserResearchBundle(
   trace: readonly BrowserResearchTraceEntry[],
 ): CommunityResearchBundle | null {
   const openedUrls = new Set<string>();
-  const bodiesByUrl = new Map<string, string[]>();
+  const bodiesByUrl = new Map<string, ReadEvidence[]>();
   const metadataByUrl = new Map<
     string,
     { readonly title?: string; readonly retrievedAt?: string }
@@ -97,7 +139,7 @@ export function verifiedBrowserResearchBundle(
       entry.bodyText !== undefined
     ) {
       const bodies = bodiesByUrl.get(finalUrl) ?? [];
-      bodies.push(entry.bodyText);
+      bodies.push({ text: entry.bodyText });
       bodiesByUrl.set(finalUrl, bodies);
       metadataByUrl.set(finalUrl, {
         ...(entry.title ? { title: entry.title } : {}),
@@ -156,16 +198,21 @@ export function verifiedBrowserResearchBundle(
     }
     const questions = experience.questions.flatMap((question) => {
       // 问题只在本次采集正文中做瞬时核验，最终结果不保留周边证据摘录。
-      if (!bodies.some((body) => body.includes(question.text))) {
+      const text = recoverQuote(question.text, bodies, questionFields.text.maxLength);
+      if (text === null) {
         droppedQuestions += 1;
         return [];
       }
-      const answer = question.answerExcerpt;
-      if (answer && !bodies.some((body) => body.includes(answer))) {
-        strippedAnswers += 1;
-        return [{ ...question, answerExcerpt: null }];
-      }
-      return [question];
+      const answerExcerpt =
+        question.answerExcerpt === null
+          ? null
+          : recoverQuote(
+              question.answerExcerpt,
+              bodies,
+              questionFields.answerExcerpt.unwrap().maxLength,
+            );
+      if (question.answerExcerpt !== null && answerExcerpt === null) strippedAnswers++;
+      return [{ ...question, text, answerExcerpt }];
     });
     if (questions.length === 0) {
       droppedExperiences += 1;
