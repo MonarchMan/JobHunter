@@ -111,7 +111,7 @@ describe('research search failure semantics', () => {
     ]);
   });
 
-  it('等待首屏后出现的帖子正文，超时后继续读取已有页面', async () => {
+  it('等待首屏后出现的帖子正文，超时后不采集整页推荐和转发预览', async () => {
     const signal = new AbortController().signal;
     const browser = await createDriver(signal);
     const url = 'https://www.nowcoder.com/discuss/123';
@@ -133,7 +133,7 @@ describe('research search failure semantics', () => {
     fixture.content.delete('.nc-post-content');
     fixture.waitFor.mockRejectedValueOnce(Object.assign(new Error(), { name: 'TimeoutError' }));
     await expect(browser.readPage(opened.driverPageId, signal)).resolves.toMatchObject({
-      bodyText: '加载提示',
+      bodyText: '',
       articleBody: false,
     });
   });

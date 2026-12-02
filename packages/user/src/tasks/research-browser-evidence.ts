@@ -212,7 +212,12 @@ export function verifiedBrowserResearchBundle(
               questionFields.answerExcerpt.unwrap().maxLength,
             );
       if (question.answerExcerpt !== null && answerExcerpt === null) strippedAnswers++;
-      return [{ ...question, text, answerExcerpt }];
+      // 标签由模型生成，只用题干中的术语索引问题，允许英文缩写的大小写差异。
+      const normalizedText = text.toLowerCase();
+      const topics = question.topics.filter((topic) =>
+        normalizedText.includes(topic.toLowerCase()),
+      );
+      return [{ ...question, text, answerExcerpt, topics }];
     });
     if (questions.length === 0) {
       droppedExperiences += 1;

@@ -2218,7 +2218,7 @@ class PlaywrightResearchBrowserDriver implements ResearchBrowserDriver {
     if (nowcoder && pathname.startsWith('/discuss/')) selector = '.nc-post-content';
     const article = managed.page.locator(selector);
     if (selector !== 'article') {
-      // 首屏有时只有标题和加载提示，等待当前帖子完成渲染，超时仍交给通用正文与质量检查。
+      // 首屏有时只有标题和加载提示，等待当前帖子完成渲染。
       try {
         await article.first().waitFor({
           state: 'attached',
@@ -2230,6 +2230,17 @@ class PlaywrightResearchBrowserDriver implements ResearchBrowserDriver {
       assertActive(signal);
     }
     const articleBody = (await article.count()) === 1;
+    // 已知帖子布局缺少唯一正文时，整页回退会把转发预览、评论和推荐误归给作者。
+    if (selector !== 'article' && !articleBody) {
+      return {
+        driverPageId,
+        finalUrl: managed.page.url(),
+        title: (await managed.page.title()).trim().slice(0, 300),
+        retrievedAt: new Date().toISOString(),
+        bodyText: '',
+        articleBody: false,
+      };
+    }
     const preferred = articleBody
       ? article
       : managed.page.locator('article, main, [role="main"]').first();

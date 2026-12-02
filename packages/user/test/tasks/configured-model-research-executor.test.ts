@@ -26,6 +26,7 @@ const retrievedAt = '2026-09-29T08:00:00.000Z';
 function researchBundle(
   questionText = question,
   answerExcerpt: string | null = null,
+  topics: string[] = ['SFT'],
 ): CommunityResearchBundle {
   return {
     schemaVersion: 'community-research-bundle@v2',
@@ -39,7 +40,7 @@ function researchBundle(
         stage: null,
         occurredAt: null,
         sourceUrl,
-        questions: [{ text: questionText, answerExcerpt, topics: ['SFT'] }],
+        questions: [{ text: questionText, answerExcerpt, topics }],
       },
     ],
     warnings: [],
@@ -350,6 +351,15 @@ describe('ConfiguredModelResearchExecutor', () => {
       text: question,
       answerExcerpt: null,
     });
+  });
+
+  it('标签保留题干中的技术名词，不把速度问题限定为推理', () => {
+    const text = 'lora 一定比 sft 快吗？';
+    const bundle = researchBundle(text, null, ['LoRA', 'SFT', '推理加速']);
+    const verified = JSON.parse(
+      finalizeBrowserResearchBundle(JSON.stringify(bundle), researchTrace(text)),
+    ) as CommunityResearchBundle;
+    expect(verified.experiences[0]?.questions[0]?.topics).toEqual(['LoRA', 'SFT']);
   });
 
   it('仅有排版空白差异时把题干与答案还原为同源正文的连续引文', () => {
