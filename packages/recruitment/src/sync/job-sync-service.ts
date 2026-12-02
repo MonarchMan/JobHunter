@@ -205,7 +205,8 @@ export class JobSyncService {
         input.adapter.metadata.officialHosts,
       ),
     };
-    if (job.skip?.reason === 'missing_official_body') {
+    // 列表和独立详情均可确认官网缺正文；保留观察，避免将既有职位误判为下架。
+    const recordMissingOfficialBody = (): void => {
       this.#recordObservationWithoutContent({
         sourceId: input.source.id,
         runId: input.runId,
@@ -216,6 +217,9 @@ export class JobSyncService {
         stats: input.stats,
       });
       input.stats.skippedMissingOfficialBody += 1;
+    };
+    if (job.skip?.reason === 'missing_official_body') {
+      recordMissingOfficialBody();
       return;
     }
     const listContentHash = contentHash(job.raw);
@@ -312,6 +316,10 @@ export class JobSyncService {
       return;
     }
 
+    if (normalized.missingOfficialBody) {
+      recordMissingOfficialBody();
+      return;
+    }
     // 3、只缓存经归一化及身份校验的必需详情；复用时不延长原有效期。
     if (input.adapter.metadata.capabilities.detail === 'required' && !requiredDetailIsCurrent) {
       this.#uow.run(({ sync }) => {

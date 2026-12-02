@@ -29,7 +29,7 @@ export const webSourceSchema = z
     companyId: z.uuid(),
     channelId: z.uuid(),
     companyName: z.string(),
-    officialUrl: z.url({ protocol: /^https$/ }),
+    officialUrl: z.url({ protocol: /^https?$/ }),
     slug: z.string(),
     adapterKey: z.string(),
     coverageRole: z.enum(['required', 'supplemental']),

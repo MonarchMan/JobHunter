@@ -22,6 +22,10 @@ export type SourcePageCollectionResponseShape =
   | 'dji-moka'
   | 'moka-public-jobs'
   | 'jcet-sap'
+  | 'moka-public-page'
+  | 'cxtc-campus'
+  | '51job-campus-project'
+  | 'wanxiang-jobs'
   | 'netease-jobs';
 
 /** 来源适配器使用的数据结构或契约。 */
@@ -53,6 +57,8 @@ export interface SourcePageCollectionPage {
   readonly url: string;
   readonly records: readonly Record<string, unknown>[];
   readonly total: number | null;
+  /** 网页有明确的下一页控件时，使用其状态判断实际结束边界。 */
+  readonly hasNext?: boolean;
   readonly capturedAt: number;
 }
 
@@ -91,7 +97,7 @@ export const sourceMetadataSchema = z
     version: z.string().min(1),
     company: z.object({ slug: z.string().min(1), name: z.string().min(1) }).strict(),
     recruitmentType: z.enum(['social', 'campus', 'mixed']),
-    canonicalEntryUrl: z.url({ protocol: /^https$/ }),
+    canonicalEntryUrl: z.url({ protocol: /^https?$/ }),
     officialHosts: z.array(z.string().min(1)).min(1),
     capabilities: z
       .object({
@@ -115,7 +121,7 @@ export type SourceMetadata = z.infer<typeof sourceMetadataSchema>;
 export const discoveredJobSchema = z
   .object({
     externalJobId: z.string().min(1),
-    sourceUrl: z.url({ protocol: /^https$/ }),
+    sourceUrl: z.url({ protocol: /^https?$/ }),
     raw: z.unknown(),
     // 仅在身份与招聘类别已确认、官网未提供正文时标记；同步仍将该 ID 视为已见。
     skip: z
@@ -136,6 +142,13 @@ export type DiscoveryCoverage = 'complete' | 'partial' | 'unknown';
 
 /** 来源适配器使用的数据结构或契约。 */
 export interface DiscoveryDiagnostics {
+  /** 一个物理来源覆盖多个官网专题时，统计每个专题独立发现数，允许不同专题包含同一职位。 */
+  readonly portalCounts?: readonly {
+    readonly key: string;
+    readonly pages: number;
+    readonly discoveredCount: number;
+    readonly coverage: DiscoveryCoverage;
+  }[];
   /** 为 false 时，本轮未见记录不足以证明旧职位下架；不影响已发现记录的同步成功。 */
   readonly absenceReliable?: boolean;
   readonly reason: string | null;
@@ -208,6 +221,8 @@ export interface NormalizedSourceJob {
   readonly job: NormalizedJob;
   readonly provenance: Readonly<Record<string, string>>;
   readonly sourcePrivateJson: Readonly<Record<string, unknown>>;
+  /** 来源已核对职位身份并确认官网只提供无内容占位，本次只记观察。 */
+  readonly missingOfficialBody?: true;
 }
 
 /** 来源探活结果 Schema。 */

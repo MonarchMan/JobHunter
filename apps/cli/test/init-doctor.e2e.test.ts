@@ -4,6 +4,10 @@ import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { vi, describe, expect, it } from 'vitest';
 import { acquireTaskServiceLock } from '@jobhunter/common/task-host-runtime';
+import {
+  firstPartyPhysicalSourceCatalog,
+  firstPartySourceCatalog,
+} from '@jobhunter/recruitment/catalog-data';
 
 it('does not let an argument named version bypass the host lock', async () => {
   const root = await createTemporaryDataRoot('jobhunter-cli-owner-');
@@ -82,6 +86,8 @@ describe('init and doctor commands', () => {
   it('initializes idempotently without overwriting config and reports optional model degradation', async () => {
     const root = await createTemporaryDataRoot('jobhunter-cli-init-');
     const dataRoot = path.join(root.path, '中文 数据');
+    const companies = new Set(firstPartySourceCatalog.map((item) => item.company.id)).size;
+    const sources = firstPartyPhysicalSourceCatalog.length;
     try {
       const envPath = path.join(root.path, '.env');
       await writeFile(envPath, 'LOG_LEVEL=error\n');
@@ -109,8 +115,8 @@ describe('init and doctor commands', () => {
         ok: true,
         data: {
           dataRoot,
-          companies: 42,
-          sources: 127,
+          companies,
+          sources,
           bootstrap: {
             defaultResumeTaskId: null,
             schedules: 1,
@@ -134,7 +140,7 @@ describe('init and doctor commands', () => {
         }),
       ).toBe(0);
       expect(JSON.parse(secondOutput.stdout.join(''))).toMatchObject({
-        data: { companies: 42, sources: 127 },
+        data: { companies, sources },
       });
       await expect(stat(configPath)).rejects.toMatchObject({ code: 'ENOENT' });
       await expect(readFile(envPath, 'utf8')).resolves.toBe('LOG_LEVEL=error\n');

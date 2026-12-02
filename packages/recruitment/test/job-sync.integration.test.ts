@@ -144,7 +144,12 @@ function fixtureAdapter(
             if (scenario.detailFailure) {
               return Promise.reject(new SourceError('temporary', 'Fixture detail failed.'));
             }
-            return Promise.resolve({ description: `Detailed ${job.externalJobId}.` });
+            return Promise.resolve({
+              description:
+                (job.raw as FixtureJob).description === '暂无'
+                  ? '暂无'
+                  : `Detailed ${job.externalJobId}.`,
+            });
           },
         }
       : {}),
@@ -154,6 +159,7 @@ function fixtureAdapter(
         return Promise.reject(new SourceError('parse_changed', 'Fixture normalization failed.'));
       }
       return Promise.resolve({
+        ...(input.detail?.description === '暂无' ? { missingOfficialBody: true as const } : {}),
         job: parseNormalizedJob({
           companyId: context.companyId,
           sourceId: context.sourceId,
@@ -848,6 +854,30 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     expect(db.prepare('SELECT health_status FROM job_sources WHERE id = ?').get(sourceId)).toEqual({
       health_status: 'healthy',
     });
+  });
+
+  it('retains the previous content when only the verified detail reveals a placeholder', async () => {
+    const fixture = await setup({ requiredDetails: true });
+    await run(fixture);
+    const read = fixture.handle.client.prepare(
+      'SELECT description,last_seen_at,missing_count FROM jobs WHERE external_job_id=?',
+    );
+    fixture.clock.advance();
+    fixture.scenario.jobs = [
+      { id: 'job-1', title: '已入库的职位', description: '暂无' },
+      { id: 'job-new', title: '新增职位', description: '暂无' },
+    ];
+    const observedAt = fixture.clock.now();
+    await expect(run(fixture)).resolves.toMatchObject({
+      coverage: 'complete',
+      stats: { discovered: 2, skippedMissingOfficialBody: 2, created: 0, revised: 0, isolated: 0 },
+    });
+    expect(read.get('job-1')).toEqual({
+      description: 'Detailed job-1.',
+      last_seen_at: observedAt,
+      missing_count: 0,
+    });
+    expect(read.get('job-new')).toBeUndefined();
   });
 
   it('streams a first run, replays idempotently and revises only changed content', async () => {

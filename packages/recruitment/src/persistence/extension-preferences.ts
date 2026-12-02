@@ -22,11 +22,11 @@ export class SqliteExtensionPreferences implements ExtensionPreferences {
   }
 
   /** 写锁下合并单项变更，避免跨进程丢失更新或留下旧调度。 */
-  public set(id: string, enabled: boolean, reconcile: () => void): void {
+  public set(id: string, enabled: boolean, reconcile: () => void, enabledByDefault = true): void {
     this.db
       .transaction(() => {
         const states = this.states();
-        const previous = states[id] ?? { enabled: true, epoch: 0 };
+        const previous = states[id] ?? { enabled: enabledByDefault, epoch: 0 };
         if (previous.enabled === enabled) return;
         states[id] = { enabled, epoch: previous.epoch + (enabled ? 0 : 1) };
         this.#settings.set(extensionPreferenceKey, states, utcInstant(Date.now()));

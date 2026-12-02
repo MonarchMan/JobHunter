@@ -111,6 +111,8 @@ export class JobDetailService {
         );
       }
 
+      // 列表同步已记录发现；补抓到的官网占位不能覆盖既有职位正文。
+      if (normalizedSourceJob.missingOfficialBody) return;
       const occurredAt = this.#clock.now();
       this.#uow.run(({ jobs, sync }) => {
         sync.recordJobDetailSuccess({

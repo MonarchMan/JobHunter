@@ -1,38 +1,35 @@
-import { z } from 'zod';
 import { convert } from 'html-to-text';
+import { z } from 'zod';
 import type { SourceChannel } from '../../catalog/types.js';
+import type { DayeeSite } from '../../catalog/definitions/dayee.js';
 import type { JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
-import type { InlineJobFields } from '../../shared/paged-json/adapter.js';
+import type { InlineJobFields } from '../paged-json/adapter.js';
+import { isPlaceholderAtsBody } from '../normalization/ats-job-body.js';
 import { SourceError, type SourceRequestContext } from '@jobhunter/recruitment/source-contracts';
 import {
   createRequiredJsonAdapter,
   parsePublic,
   type RequiredJsonConfig,
-} from '../../shared/required-json/adapter.js';
+} from '../required-json/adapter.js';
 
-/** 大易官方套件的招聘类型和固定列表页面。 */
-export interface DayeeSite {
-  readonly suite: string;
-  readonly type: number;
-  readonly path: string;
-}
-/** 同一公司的三个逻辑渠道映射，不由适配器猜测套件身份。 */
-export type DayeeSites = Readonly<Record<SourceChannel, DayeeSite>>;
 const rowSchema = z.object({
   postId: z.string().regex(/^[a-f0-9]+$/),
   postName: z.string().min(1),
   recruitType: z.number().int(),
-  workPlaceStr: z.string().nullish(),
+  // 官网允许未发布工作地，交由统一地域筛选处理，不能中断整页发现。
   workPlaceList: z.array(z.object({ name: z.string() })).nullish(),
+  workPlaceStr: z.string().nullish(),
   company: z.string(),
+  orgCode: z.string().nullish(),
   department: z.string().nullish(),
   postTypeName: z.string().nullish(),
-  educationStr: z.string().nullish(),
   education: z.string().nullish(),
+  educationStr: z.string().nullish(),
 });
 /** 大易公开接口采用 form body；业务状态失败不能作为空列表。 */
 async function request(
-  sourceKey: string,
+  key: string,
+  host: string,
   context: SourceRequestContext<RequiredJsonConfig>,
   suite: string,
   operation: string,
@@ -40,10 +37,10 @@ async function request(
 ): Promise<unknown> {
   const result = (
     await context.http.request({
-      sourceKey,
+      sourceKey: key,
       requestId: context.requestId,
-      url: `https://wecruit.hotjob.cn/wecruit/positionInfo/${operation}/${suite}?iSaJAx=isAjax&request_locale=zh_CN`,
-      allowedHosts: ['wecruit.hotjob.cn'],
+      url: `https://${host}/wecruit/positionInfo/${operation}/${suite}?iSaJAx=isAjax&request_locale=zh_CN`,
+      allowedHosts: [host],
       signal: context.signal,
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -60,24 +57,41 @@ async function request(
     throw new SourceError('parse_changed', 'Dayee public request failed.');
   return envelope.data;
 }
-/** 复用大易公开列表及必需详情，保留招聘主体、部门和完整职位正文。 */
+/** 按官网套件和真实类别读取列表与详情；受限组织的两层响应均核实发布主体。 */
 export function createDayeeAdapter(
   company: { slug: string; name: string },
-  sites: DayeeSites,
   channel: SourceChannel,
+  site: DayeeSite,
+  key = `${company.slug}.${channel}`,
+  checkPlaceholderBody = false,
 ): JobSourceAdapter<RequiredJsonConfig, InlineJobFields> {
-  const read = request.bind(null, `${company.slug}.${channel}`);
-  const site = sites[channel];
+  const entry = new URL(site.entryUrl);
+  const suite = entry.pathname.split('/')[1];
+  if (!suite || !/^SU[a-f0-9]+$/.test(suite)) throw new TypeError('Invalid Dayee suite URL.');
+  const read = request.bind(null, key, entry.hostname);
   const category = channel === 'intern' ? 'internship' : channel;
-  const entryUrl = `https://wecruit.hotjob.cn/${site.suite}/pb/${site.path}.html`;
   const detailUrl = (id: string): string =>
-    `https://wecruit.hotjob.cn/${site.suite}/pb/posDetail.html?postId=${encodeURIComponent(id)}&postType=${channel === 'intern' ? 'intern' : channel === 'campus' ? 'campus' : 'society'}`;
-  return createRequiredJsonAdapter({
+    `${entry.origin}/${suite}/pb/posDetail.html?postId=${encodeURIComponent(id)}&postType=${site.postType}`;
+  const belongs = (row: z.infer<typeof rowSchema>): boolean => {
+    if (row.recruitType !== site.type) return false;
+    const employer = site.employer;
+    if (!employer) return true;
+    // 官网「所属机构」筛选包含该公司多级子节点。仅对明确验证了组织树的租户启用。
+    if (employer.includeDescendants)
+      return (
+        (row.orgCode === employer.orgCode && row.company === employer.name) ||
+        row.orgCode?.startsWith(`${employer.orgCode}/`) === true
+      );
+    return row.company === employer.name;
+  };
+  const adapter = createRequiredJsonAdapter({
     company,
+    key,
     channel,
-    entryUrl,
-    hosts: ['wecruit.hotjob.cn'],
+    entryUrl: site.entryUrl,
+    hosts: [entry.hostname],
     pageSize: 12,
+    allowEmptyList: true,
     detailUrl,
     async readPage(context, page, pageSize) {
       const data = parsePublic(
@@ -86,21 +100,31 @@ export function createDayeeAdapter(
             pageData: z.array(rowSchema),
             dataCount: z.number().int().nonnegative(),
             currentPage: z.number().int(),
-            pageSize: z.number().int().positive(),
+            pageSize: z.number().int().nonnegative(),
           }),
         }),
-        await read(context, site.suite, 'listPosition', {
+        await read(context, suite, 'listPosition', {
           isFrompb: 'true',
           recruitType: String(site.type),
           pageSize: String(pageSize),
           currentPage: String(page),
+          ...(site.employer ? { orgCode: site.employer.orgCode } : {}),
         }),
       );
+      // 大易空列表的页码和容量均为零；保留官网总数用于诊断，按实际职位数组确认空态。
+      if (
+        data.pageForm.currentPage === 0 &&
+        data.pageForm.pageSize === 0 &&
+        data.pageForm.pageData.length === 0 &&
+        page === 1
+      )
+        return { total: data.pageForm.dataCount, pageSize, records: [] };
       if (
         data.pageForm.currentPage !== page ||
-        data.pageForm.pageData.some((r) => r.recruitType !== site.type)
+        data.pageForm.pageSize < 1 ||
+        data.pageForm.pageData.some((r) => !belongs(r))
       )
-        throw new SourceError('parse_changed', 'Dayee page or channel differs.');
+        throw new SourceError('parse_changed', 'Dayee list page, employer or channel differs.');
       return {
         total: data.pageForm.dataCount,
         pageSize: data.pageForm.pageSize,
@@ -110,21 +134,31 @@ export function createDayeeAdapter(
     async readDetail(context, id) {
       const r = parsePublic(
         rowSchema.extend({
-          workContent: z.string().nullish(),
-          serviceCondition: z.string().nullish(),
+          workContent: z.string().trim().nullish(),
+          serviceCondition: z.string().trim().nullish(),
         }),
-        await read(context, site.suite, 'listPositionDetail', { postId: id }),
+        await read(context, suite, 'listPositionDetail', { postId: id }),
       );
-      if (r.recruitType !== site.type)
-        throw new SourceError('parse_changed', 'Dayee detail channel differs.');
-      // 部分官网将职责与要求合并在 workContent，不要求不存在的独立要求字段。
-      const duty = convert(r.workContent ?? '', { wordwrap: false }).trim();
-      const requirement = convert(r.serviceCondition ?? '', { wordwrap: false }).trim();
-      if (!duty && !requirement)
-        throw new SourceError('parse_changed', 'Dayee official job body is missing.');
+      if (!belongs(r))
+        throw new SourceError('parse_changed', 'Dayee detail employer or channel differs.');
+      // 部分招聘主体将职责与要求合填在一个字段，仍要求至少有一段官网正文。
+      // 已验收的新能源来源保留官网字段原文；既有半导体、汽车来源继续使用纯文本。
+      const bodyText = (value: string | null | undefined): string =>
+        checkPlaceholderBody ? (value ?? '') : convert(value ?? '', { wordwrap: false }).trim();
+      const duty = bodyText(r.workContent);
+      const requirement = bodyText(r.serviceCondition);
+      if (
+        !duty &&
+        !requirement &&
+        (!checkPlaceholderBody || (r.workContent === undefined && r.serviceCondition === undefined))
+      )
+        throw new SourceError('parse_changed', 'Dayee official job description has no body.');
       return {
         externalJobId: r.postId,
         title: r.postName,
+        ...(checkPlaceholderBody && isPlaceholderAtsBody(r.workContent, r.serviceCondition)
+          ? { missingOfficialBody: true }
+          : {}),
         description: [
           `招聘主体：${r.company}`,
           duty && `工作职责\n${duty}`,
@@ -148,4 +182,23 @@ export function createDayeeAdapter(
       };
     },
   });
+  if (!checkPlaceholderBody) return adapter;
+  return {
+    ...adapter,
+    normalize(input, context) {
+      // 历史缓存存的是此适配器加上主体和栏目后的正文，移除原包装后再次判断。
+      const fields = input.detail;
+      if (fields && !fields.missingOfficialBody && fields.description.startsWith('招聘主体：')) {
+        const sections = fields.description
+          .replace(/^招聘主体：[^\n]*(?:\n|$)/u, '')
+          .split(/^(?:工作职责|任职要求)\r?$/mu);
+        if (isPlaceholderAtsBody(...sections))
+          return adapter.normalize(
+            { ...input, detail: { ...fields, missingOfficialBody: true } },
+            context,
+          );
+      }
+      return adapter.normalize(input, context);
+    },
+  };
 }

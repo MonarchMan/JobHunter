@@ -4,6 +4,7 @@ import {
   SourceError,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
+  type DiscoveredJob,
   type JobSourceAdapter,
   type SourceHealth,
   type SourceHttpRequest,
@@ -19,6 +20,8 @@ export interface InlineJobFields {
   readonly externalJobId: string;
   readonly title: string;
   readonly description: string;
+  /** 按本站原始职责与要求确认的占位，额外生成的招聘主体或栏目名不算正文。 */
+  readonly missingOfficialBody?: true;
   readonly detailUrl: string;
   readonly applyUrl?: string;
   readonly department?: string | null;
@@ -36,7 +39,9 @@ export interface InlineJobFields {
 /** 来源适配器使用的数据结构或契约。 */
 export interface ParsedInlinePage<TRecord> {
   readonly records: readonly TRecord[];
-  readonly total: number;
+  readonly total: number | null;
+  /** 官网有明确下一页导航时优先使用该证据。 */
+  readonly hasNext?: boolean;
 }
 
 /** 来源适配器使用的数据结构或契约。 */
@@ -51,14 +56,18 @@ export interface InlinePagedJsonDefinition<TConfig, TRecord> {
     readonly signal: AbortSignal;
     readonly timeoutMs: number;
   }) => SourceHttpRequest;
-  readonly parsePage: (body: unknown) => ParsedInlinePage<TRecord>;
+  readonly parsePage: (body: unknown, page: number) => ParsedInlinePage<TRecord>;
   readonly parseRecord: (value: unknown) => TRecord;
   readonly fields: (record: TRecord) => InlineJobFields;
+  /** 具有独立官方分类和严格业务状态校验的入口可以正常返回零职位。 */
+  readonly allowEmptyList?: boolean;
   /** 过滤无法使用的已校验记录，但保留其分页计数并禁用本轮下架推断。 */
   readonly skipRecord?: (record: TRecord) => boolean;
   readonly browser?: {
     readonly listEndpointPath: string;
     readonly responseShape: SourcePageCollectionResponseShape;
+    /** 需要逐条展开正文的浏览器门户使用独立的整批预算。 */
+    readonly operationTimeoutMs?: number;
   };
 }
 
@@ -75,6 +84,19 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
   definition: InlinePagedJsonDefinition<TConfig, TRecord>,
 ): JobSourceAdapter<TConfig, never> {
   const officialHosts = definition.metadata.officialHosts;
+  /** 职位的行内数据已包括完整官方字段。缺正文时仍发布身份，交给同步用例记录观察。 */
+  const discoveredJob = (fields: InlineJobFields, raw: TRecord): DiscoveredJob => {
+    const category =
+      fields.recruitmentCategory ?? fallbackCategory(definition.metadata.recruitmentType);
+    return {
+      externalJobId: fields.externalJobId,
+      sourceUrl: canonicalizeOfficialUrl(fields.detailUrl, officialHosts),
+      raw,
+      ...(fields.missingOfficialBody && category
+        ? { skip: { reason: 'missing_official_body', recruitmentCategory: category } as const }
+        : {}),
+    };
+  };
   const browserRequest = (context: {
     readonly requestId: string;
     readonly signal: AbortSignal;
@@ -87,6 +109,9 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
     allowedHosts: officialHosts,
     signal: context.signal,
     timeoutMs: Math.max(context.timeoutMs, 120_000),
+    ...(definition.browser?.operationTimeoutMs === undefined
+      ? {}
+      : { operationTimeoutMs: definition.browser.operationTimeoutMs }),
     maximumPages: 1_000,
     maximumResponseBytes: 2 * 1024 * 1024,
     pageSize: definition.pageSize(context.config),
@@ -105,18 +130,17 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
     context: Parameters<JobSourceAdapter<TConfig, never>['discover']>[0],
     page: number,
   ): Promise<ParsedInlinePage<TRecord>> => {
-    const response = await context.http.request({
-      ...definition.request({
+    const response = await context.http.request(
+      definition.request({
         config: context.config,
         page,
         requestId: context.requestId,
         signal: context.signal,
         timeoutMs: context.timeoutMs,
       }),
-      responseType: 'json',
-    });
+    );
     try {
-      return definition.parsePage(response.body);
+      return definition.parsePage(response.body, page);
     } catch (error) {
       if (error instanceof SourceError) throw error;
       throw new SourceError(
@@ -147,14 +171,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
             }
             seen.add(fields.externalJobId);
             discoveredCount += 1;
-            yield {
-              type: 'job',
-              job: {
-                externalJobId: fields.externalJobId,
-                sourceUrl: canonicalizeOfficialUrl(fields.detailUrl, officialHosts),
-                raw: record,
-              },
-            };
+            yield { type: 'job', job: discoveredJob(fields, record) };
           }
           yield { type: 'page', page: page.page, discoveredCount };
         }
@@ -182,7 +199,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
       const pageSize = definition.pageSize(context.config);
       const seen = new Set<string>();
       let expectedTotal: number | null = null;
-      let expectedPages = 1;
+      let expectedPages: number | null = null;
       let totalChanged = false;
       let reason: string | null = null;
       let duplicateIds = 0;
@@ -198,9 +215,10 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
         const parsed = await requestPage(context, page);
         returnedCount += parsed.records.length;
         fetchedPages = page;
-        if (expectedTotal === null) {
+        if (page === 1) {
           expectedTotal = parsed.total;
-          expectedPages = Math.max(1, Math.ceil(expectedTotal / pageSize));
+          expectedPages =
+            expectedTotal === null ? null : Math.max(1, Math.ceil(expectedTotal / pageSize));
         } else if (parsed.total !== expectedTotal) {
           totalChanged = true;
         }
@@ -225,18 +243,15 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
           }
           seen.add(fields.externalJobId);
           discoveredCount += 1;
-          yield {
-            type: 'job',
-            job: {
-              externalJobId: fields.externalJobId,
-              sourceUrl: canonicalizeOfficialUrl(fields.detailUrl, officialHosts),
-              raw: record,
-            },
-          };
+          yield { type: 'job', job: discoveredJob(fields, record) };
         }
         yield { type: 'page', page, discoveredCount };
         // 短页确认列表边界；连续两个相同的满页表明列表没有推进。
-        if (parsed.records.length < pageSize) break;
+        if (
+          parsed.hasNext === false ||
+          (parsed.hasNext === undefined && parsed.records.length < pageSize)
+        )
+          break;
         const fullPage = JSON.stringify(rawIds.sort());
         if (fullPage === previousFullPage) {
           reason = 'pagination_not_advanced';
@@ -260,7 +275,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
             duplicateIds === 0 &&
             skippedRecords === 0 &&
             !totalChanged &&
-            returnedCount === expectedTotal,
+            (expectedTotal === null || returnedCount === expectedTotal),
           expectedCount: expectedTotal,
           discoveredCount,
           expectedPages,
@@ -305,6 +320,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
         }),
         provenance: fields.provenance ?? {},
         sourcePrivateJson: fields.sourcePrivateJson ?? {},
+        ...(fields.missingOfficialBody ? { missingOfficialBody: true as const } : {}),
       });
     },
     async healthCheck(context): Promise<SourceHealth> {
@@ -313,7 +329,10 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
         if (definition.browser && context.page?.collect) {
           const collection = await context.page.collect(browserRequest(context));
           const count = collection.pages.reduce((sum, page) => sum + page.records.length, 0);
-          const ok = count > 0 && collection.coverage !== 'unknown';
+          const ok =
+            collection.coverage !== 'unknown' &&
+            (count > 0 ||
+              (definition.allowEmptyList === true && collection.coverage === 'complete'));
           return {
             status: ok ? 'healthy' : 'degraded',
             checkedAt: Date.now(),
@@ -329,7 +348,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
           };
         }
         const page = await requestPage({ ...context, cursor: null }, 1);
-        const ok = page.records.length > 0;
+        const ok = page.records.length > 0 || definition.allowEmptyList === true;
         return {
           status: ok ? 'healthy' : 'degraded',
           checkedAt: Date.now(),

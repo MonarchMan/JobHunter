@@ -238,8 +238,16 @@ describe('source identity, URL and registry policy', () => {
         ['careers.example.com'],
       ),
     ).toBe('https://careers.example.com/jobs/1?a=1&b=2');
+    expect(
+      canonicalizeOfficialUrl('http://careers.example.com:5000/jobs/1?utm_source=x', [
+        'careers.example.com',
+      ]),
+    ).toBe('http://careers.example.com:5000/jobs/1');
     expect(() =>
-      canonicalizeOfficialUrl('http://careers.example.com/jobs/1', ['careers.example.com']),
+      canonicalizeOfficialUrl('ftp://careers.example.com/jobs/1', ['careers.example.com']),
+    ).toThrow(SourceError);
+    expect(() =>
+      canonicalizeOfficialUrl('http://user@careers.example.com/jobs/1', ['careers.example.com']),
     ).toThrow(SourceError);
     expect(() =>
       canonicalizeOfficialUrl('https://evil.example/jobs/1', ['careers.example.com']),

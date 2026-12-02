@@ -8,8 +8,64 @@ import { JobSyncService } from '@jobhunter/recruitment/sync/job-sync-service';
 import { SqliteUnitOfWork } from '@jobhunter/recruitment/persistence/unit-of-work';
 import { fixtureIndustry } from '../../../packages/recruitment/test/fixtures/industry-packages.js';
 import { createLocalWebContainer } from '../src/server/container.js';
+import { sourceName } from '../app/sources/source-name.js';
 
 describe('host industry selection', () => {
+  it('默认扩展展示接入矩阵中的 41 家新能源企业，并按插件启停其来源', async () => {
+    const root = await createTemporaryDataRoot('jh-web-new-energy-');
+    const config = resolveAppConfig({
+      bootstrap: resolveBootstrapConfig({
+        cli: { dataRoot: root.path },
+        environment: {},
+        cwd: root.path,
+      }),
+      environment: {},
+    });
+    const web = createLocalWebContainer(config);
+    try {
+      const { extensions, webSources } = web.services;
+      const item = extensions.list().find((extension) => extension.id === 'industry.new-energy');
+      expect(item).toMatchObject({ name: '新能源', version: '0.1.0', enabled: false });
+      expect(item?.values).toHaveLength(41);
+      expect(item?.values).toEqual(
+        expect.arrayContaining(['宁德时代', '宁德新能源', '欣旺达', '锂威']),
+      );
+      const labels = Object.fromEntries(
+        webSources
+          .list()
+          .filter((entry) =>
+            [
+              'eve.social',
+              'eve.staff',
+              'wanxiang.social',
+              'wanxiang.social.project',
+              'huayou.social',
+              'huayou.blue-collar',
+            ].includes(entry.adapterKey),
+          )
+          .map((entry) => [entry.adapterKey, sourceName(entry, 'social')]),
+      );
+      expect(labels).toEqual({
+        'eve.social': '亿纬锂能社会招聘',
+        'eve.staff': '亿纬锂能员工招聘',
+        'wanxiang.social': '万向集团在聘岗位',
+        'wanxiang.social.project': '万向集团社会招聘',
+        'huayou.social': '华友钴业社会招聘·年薪制',
+        'huayou.blue-collar': '华友钴业蓝领招聘·综合制',
+      });
+      const source = (): ReturnType<typeof webSources.list>[number] | undefined =>
+        webSources.list().find((entry) => entry.adapterKey === 'sunwoda.campus');
+      expect(source()?.extensionDisabled).toBe(true);
+      extensions.set('industry.new-energy', true);
+      expect(source()?.extensionDisabled).toBeFalsy();
+      extensions.set('industry.new-energy', false);
+      expect(source()?.extensionDisabled).toBe(true);
+    } finally {
+      web.close();
+      await root.cleanup();
+    }
+  });
+
   it('shows a newly composed industry through the unchanged source, job list and detail services', async () => {
     const root = await createTemporaryDataRoot('jh-web-industry-');
     const packages = [fixtureIndustry('manufacturing', 80)];

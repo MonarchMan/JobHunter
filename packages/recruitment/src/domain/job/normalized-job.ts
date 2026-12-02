@@ -35,8 +35,7 @@ const requiredInlineText = z.preprocess(inlineText, z.string().min(1));
 const optionalInlineText = z.preprocess(inlineText, z.string().min(1).nullable());
 const descriptionText = z.preprocess(blockText, z.string().min(1));
 const canonicalUrlSchema: z.ZodType<CanonicalUrl> = z
-  .url()
-  .refine((value) => new URL(value).protocol === 'https:', 'Official URLs must use HTTPS.')
+  .url({ protocol: /^https?$/ })
   .refine(
     (value) => !new URL(value).username && !new URL(value).password,
     'URLs cannot contain credentials.',

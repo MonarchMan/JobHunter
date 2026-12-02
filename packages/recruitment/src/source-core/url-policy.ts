@@ -19,7 +19,7 @@ function normalizedHosts(allowedHosts: readonly string[]): ReadonlySet<string> {
   return new Set(hosts);
 }
 
-/** 校验来源 URL 必须为官方 HTTPS 且不含认证信息。 */
+/** 校验招聘地址使用 HTTP 或 HTTPS，且属于官方主机、不含认证信息。 */
 export function validateOfficialUrl(value: string, allowedHosts: readonly string[]): URL {
   let url: URL;
   try {
@@ -27,8 +27,8 @@ export function validateOfficialUrl(value: string, allowedHosts: readonly string
   } catch (error) {
     throw new SourceError('parse_changed', 'Source returned an invalid URL.', { cause: error });
   }
-  if (url.protocol !== 'https:' || url.username || url.password) {
-    throw new SourceError('parse_changed', 'Official job URLs must use unauthenticated HTTPS.');
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
+    throw new SourceError('parse_changed', 'Official job URLs must use unauthenticated HTTP(S).');
   }
   if (!normalizedHosts(allowedHosts).has(url.hostname.toLowerCase())) {
     throw new SourceError('parse_changed', 'Source returned a URL outside official hosts.');

@@ -99,11 +99,14 @@ describe('smart-auto industry (AUTO-001..005)', () => {
     const all = createFirstPartySourceComposition();
     expect([...all.companyIdsByIndustry.keys()]).toEqual([
       'internet-technology',
+      'new-energy',
       'semiconductor',
       'smart-auto',
       'smart-manufacturing',
     ]);
-    expect(new Set(all.catalog.map((e) => e.company.id)).size).toBe(42);
+    expect(all.companyIdsByIndustry.get('smart-auto')).toEqual(
+      runtime.companyIdsByIndustry.get('smart-auto'),
+    );
   });
   it('rejects business failures and malformed envelopes', () => {
     for (const value of [{ code: 4001, data: null }, { code: 1, data: [] }, { data: [] }])

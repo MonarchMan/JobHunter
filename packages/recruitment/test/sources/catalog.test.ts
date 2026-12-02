@@ -148,11 +148,20 @@ describe('first-party source catalog', () => {
   });
 
   it('defines exactly three logical channels for every company with variable physical sources', () => {
-    expect(firstPartySourceCatalog).toHaveLength(126);
-    expect(new Set(firstPartySourceCatalog.map((record) => record.company.slug)).size).toBe(42);
-    expect(new Set(firstPartySourceCatalog.map((record) => record.channel.slug)).size).toBe(126);
-    expect(new Set(firstPartySourceCatalog.map((record) => record.company.id)).size).toBe(42);
-    expect(new Set(firstPartySourceCatalog.map((record) => record.channel.id)).size).toBe(126);
+    const companyCount = 42 + 41;
+    expect(firstPartySourceCatalog).toHaveLength(companyCount * 3);
+    expect(new Set(firstPartySourceCatalog.map((record) => record.company.slug)).size).toBe(
+      companyCount,
+    );
+    expect(new Set(firstPartySourceCatalog.map((record) => record.channel.slug)).size).toBe(
+      companyCount * 3,
+    );
+    expect(new Set(firstPartySourceCatalog.map((record) => record.company.id)).size).toBe(
+      companyCount,
+    );
+    expect(new Set(firstPartySourceCatalog.map((record) => record.channel.id)).size).toBe(
+      companyCount * 3,
+    );
     const channelsByCompany = new Map<string, Set<string>>();
     for (const record of firstPartySourceCatalog) {
       const channels = channelsByCompany.get(record.company.slug) ?? new Set<string>();
@@ -238,7 +247,7 @@ describe('first-party source catalog', () => {
     );
     for (const record of firstPartyPhysicalSourceCatalog) {
       expect(record.source.enabledByDefault).toBe(record.source.supportStatus === 'supported');
-      expect(record.source.baseUrl).toMatch(/^https:\/\//);
+      expect(['http:', 'https:']).toContain(new URL(record.source.baseUrl).protocol);
     }
     expect(new Set(firstPartyPhysicalSourceCatalog.map((record) => record.source.id)).size).toBe(
       firstPartyPhysicalSourceCatalog.length,
@@ -337,9 +346,11 @@ describe('first-party source catalog', () => {
     const socialSources = firstPartyPhysicalSourceCatalog.filter(
       (record) => record.channel.type === 'social',
     );
-    expect(socialSources).toHaveLength(42);
+    expect(socialSources.filter((record) => record.company.industry !== '新能源')).toHaveLength(42);
     for (const record of socialSources) {
-      expect(record.source.recruitmentType).toBe('social');
+      if (record.company.industry === '新能源')
+        expect(['social', 'mixed']).toContain(record.source.recruitmentType);
+      else expect(record.source.recruitmentType).toBe('social');
     }
   });
 

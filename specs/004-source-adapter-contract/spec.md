@@ -20,7 +20,7 @@
 - **SRC-003**：适配器声明 inline、deferred 或 required。列表能独立提供基础职位时可延后详情；缺少必需正文时须先取得详情，失败则隔离，不写占位职位。
 - **SRC-004**：`normalize` 必须输出统一 NormalizedJob，缺失事实为 null/空集合，不能猜测。
 - **SRC-005**：适配器必须提供稳定 externalJobId；降级指纹算法必须有版本。
-- **SRC-006**：detailUrl 和 applyUrl 必须是官方 HTTPS URL，并移除会话标识和跟踪参数。
+- **SRC-006**：detailUrl 和 applyUrl 必须使用官方主机上的 HTTP 或 HTTPS 地址，禁止内嵌认证信息，移除会话标识和跟踪参数。
 - **SRC-007**：所有网络方法必须接受 AbortSignal、超时和来源请求上下文。
 - **SRC-008**：错误必须分类为 temporary、rate_limited、not_found、access_blocked、parse_changed、invalid_config。
 - **SRC-009**：healthCheck 必须以最小请求验证入口和关键解析信号，不执行完整同步。

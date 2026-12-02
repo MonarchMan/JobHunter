@@ -24,16 +24,27 @@ export interface RequiredJsonSummary {
 /** 各官网保留独立响应校验，共享串行分页和必需详情生命周期。 */
 export interface RequiredJsonProtocol {
   company: { slug: string; name: string };
+  /** 同渠道拥有其他独立物理分区时，使用该来源的注册键。 */
+  key?: string;
   channel: SourceChannel;
   entryUrl: string;
   hosts: string[];
   pageSize: number;
+  /** 共享门户详情明确给出用工类型时，以职位级官方分类为准。 */
+  detailCategory?: boolean;
+  /** 官网显式确认零岗位响应时，空列表同样证明渠道可用。 */
+  allowEmptyList?: boolean;
   /** pageSize 从请求初值起步，后续使用首个有效响应确认的容量。 */
   readPage(
     context: SourceRequestContext<RequiredJsonConfig>,
     page: number,
     pageSize: number,
-  ): Promise<{ records: RequiredJsonSummary[]; total: number; pageSize?: number }>;
+  ): Promise<{
+    records: RequiredJsonSummary[];
+    total: number | null;
+    pageSize?: number;
+    hasNext?: boolean;
+  }>;
   readDetail(
     context: SourceRequestContext<RequiredJsonConfig>,
     id: string,
@@ -64,7 +75,9 @@ export function createRequiredJsonAdapter(
   const check = (fields: InlineJobFields, id: string): InlineJobFields => {
     if (
       fields.externalJobId !== id ||
-      fields.recruitmentCategory !== category ||
+      (p.detailCategory
+        ? fields.recruitmentCategory === undefined
+        : fields.recruitmentCategory !== category) ||
       !fields.description.trim()
     )
       throw new SourceError(
@@ -75,7 +88,7 @@ export function createRequiredJsonAdapter(
   };
   return {
     metadata: {
-      key: `${p.company.slug}.${p.channel}`,
+      key: p.key ?? `${p.company.slug}.${p.channel}`,
       version: '1.0.0',
       company: p.company,
       recruitmentType: p.channel === 'social' ? 'social' : 'campus',
@@ -133,7 +146,10 @@ export function createRequiredJsonAdapter(
           };
         }
         yield { type: 'page', page, discoveredCount: count };
-        if (result.records.length < pageSize) {
+        if (
+          result.hasNext === false ||
+          (result.hasNext === undefined && result.records.length < pageSize)
+        ) {
           terminal = true;
           break;
         }
@@ -183,7 +199,7 @@ export function createRequiredJsonAdapter(
           department: f.department ?? null,
           jobFamily: taxonomy.jobFamily,
           jobSubfamily: taxonomy.jobSubfamily,
-          recruitmentCategory: category,
+          recruitmentCategory: p.detailCategory ? (f.recruitmentCategory ?? null) : category,
           locations: [...(f.locations ?? [])],
           employmentType: f.employmentType ?? null,
           experienceText: f.experienceText ?? null,
@@ -195,6 +211,7 @@ export function createRequiredJsonAdapter(
         }),
         provenance: f.provenance ?? {},
         sourcePrivateJson: {},
+        ...(f.missingOfficialBody ? { missingOfficialBody: true as const } : {}),
       });
     },
     async healthCheck(context) {
@@ -202,7 +219,7 @@ export function createRequiredJsonAdapter(
       try {
         const page = await p.readPage(context, 1, p.pageSize);
         return {
-          status: page.records.length ? 'healthy' : 'degraded',
+          status: page.records.length || p.allowEmptyList ? 'healthy' : 'degraded',
           checkedAt: Date.now(),
           latencyMs: Date.now() - start,
           signals: [{ key: 'public_list', ok: true, diagnostic: null }],

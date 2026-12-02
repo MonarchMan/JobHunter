@@ -15,6 +15,8 @@ export interface CompanySourceMember {
 export interface IndustrySourcePackage {
   readonly version: string;
   readonly extension?: ExtensionPresentation;
+  /** 缺少用户偏好时采用的开关状态，未声明的行业默认启用。 */
+  readonly enabledByDefault?: boolean;
   readonly key: string;
   readonly industry: string;
   readonly companies: readonly CompanySourceMember[];

@@ -15,7 +15,7 @@ export const sourceJobDetailTaskPayloadSchema = z
     discovered: z
       .object({
         externalJobId: z.string().min(1),
-        sourceUrl: z.url({ protocol: /^https$/ }),
+        sourceUrl: z.url({ protocol: /^https?$/ }),
         raw: z.unknown(),
       })
       .strict(),

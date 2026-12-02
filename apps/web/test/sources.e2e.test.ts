@@ -488,7 +488,8 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
               .get(),
           ).toBe(catalogCounts.sources + 1);
           // 按实际入选的实习来源核对；一个聚合计划可以包含两个物理来源。
-          const expectedIds = sourcePackages.flatMap((pack) =>
+          const enabledPackages = sourcePackages.filter((pack) => pack.enabledByDefault !== false);
+          const expectedIds = enabledPackages.flatMap((pack) =>
             pack.companies.flatMap((member) =>
               member.catalog
                 .filter(

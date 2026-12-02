@@ -23,6 +23,10 @@ import { collectDidiMoka } from './didi-browser.js';
 import { collectDjiPages } from './dji-browser.js';
 import { collectMokaJobs } from './moka-browser.js';
 import { collectJcetSap } from './jcet-browser.js';
+import { readMokaPublicPage } from './moka-public-page.js';
+import { collectCxtcCampus } from './cxtc-browser.js';
+import { collectXymCampus } from './xym-campus-page.js';
+import { collectWanxiangJobs } from './wanxiang-browser.js';
 
 /** Worker 运行时数据结构或执行契约。 */
 export interface BrowserSourceOptions {
@@ -109,6 +113,11 @@ export function buildBrowserPageRequest(
   const url = new URL(template.url);
   const body = { ...template.body };
   switch (responseShape) {
+    case 'wanxiang-jobs':
+    case '51job-campus-project':
+      throw new SourceError('parse_changed', 'Campus project requires its official page.');
+    case 'cxtc-campus':
+      throw new SourceError('parse_changed', 'XTC requires the official campus project client.');
     case 'didi-moka':
     case 'didi-moka-detail':
     case 'dji-moka':
@@ -117,6 +126,8 @@ export function buildBrowserPageRequest(
       throw new SourceError('parse_changed', 'Moka requires its official runtime driver.');
     case 'jcet-sap':
       throw new SourceError('parse_changed', 'JCET requires its official runtime driver.');
+    case 'moka-public-page':
+      throw new SourceError('parse_changed', 'Moka public pages require the rendered page reader.');
     case 'kuaishou-jobs':
       throw new SourceError('parse_changed', 'Kuaishou requires its official runtime driver.');
     case 'ats-job-posts':
@@ -256,12 +267,19 @@ function readListResponse(
   switch (request.responseShape) {
     case 'jcet-sap':
       throw new SourceError('parse_changed', 'JCET requires its official runtime driver.');
+    case 'wanxiang-jobs':
+    case '51job-campus-project':
+      throw new SourceError('parse_changed', 'Campus project requires its official page.');
+    case 'cxtc-campus':
+      throw new SourceError('parse_changed', 'XTC requires the official campus project client.');
     case 'didi-moka':
     case 'didi-moka-detail':
     case 'dji-moka':
       throw new SourceError('parse_changed', 'Didi requires its official runtime driver.');
     case 'moka-public-jobs':
       throw new SourceError('parse_changed', 'Moka requires its official runtime driver.');
+    case 'moka-public-page':
+      throw new SourceError('parse_changed', 'Moka public pages require the rendered page reader.');
     case 'kuaishou-jobs':
       throw new SourceError('parse_changed', 'Kuaishou requires its official runtime driver.');
     case 'ats-job-posts':
@@ -680,6 +698,12 @@ function createSessionFactory(
           if (request.responseShape === 'dji-moka') return collectDjiPages(page, request, options);
           if (request.responseShape === 'moka-public-jobs') return collectMokaJobs(page, request);
           if (request.responseShape === 'jcet-sap') return collectJcetSap(page, request);
+          if (request.responseShape === 'moka-public-page')
+            return readMokaPublicPage(page, request);
+          if (request.responseShape === 'cxtc-campus') return collectCxtcCampus(page, request);
+          if (request.responseShape === '51job-campus-project')
+            return collectXymCampus(page, request);
+          if (request.responseShape === 'wanxiang-jobs') return collectWanxiangJobs(page, request);
           // 滴滴原始客户端直接返回白名单集合，调试模式也不记录其原始响应或会话参数。
           if (request.responseShape === 'didi-moka' || request.responseShape === 'didi-moka-detail')
             return collectDidiMoka(page, request, options);

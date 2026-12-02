@@ -53,67 +53,68 @@ export function createFeishuChannelAdapter(input: {
   channel: SourceChannel;
   entryUrl: string;
   portalCategory?: 'internship' | 'campus' | 'social';
+  /** 官网共用同一列表时按每条官方类型入库，只采一次。 */
+  mixedList?: boolean;
 }): JobSourceAdapter<ScriptedConfig, never> {
   const key = `${input.company.slug}.${input.channel}`;
-  const adapter = createInlineChannelViewAdapter({
-    key,
-    channel: input.channel,
-    base: () =>
-      createScriptedAdapter({
-        key,
-        company: input.company,
-        recruitmentType: 'mixed',
-        entryUrl: input.entryUrl,
-        hosts: [new URL(input.entryUrl).hostname],
-        transport: 'browser',
-        browser: {
-          listEndpointPath: '/api/v1/search/job/posts',
-          responseShape: 'ats-job-posts',
-          minimumRequestIntervalMs: 1000,
-          pageSize: 100,
-          operationTimeoutMs: 300_000,
-          skipRecord(record) {
-            // 原始分页包含空正文记录；只跳过内容处理，避免把已见 ID 当成缺失。
-            if (
-              (typeof record.description === 'string' && record.description.trim()) ||
-              (typeof record.requirement === 'string' && record.requirement.trim())
-            )
-              return undefined;
-            return {
-              reason: 'missing_official_body',
-              recruitmentCategory: recruitmentCategory(
-                recordSchema.parse(record),
-                input.portalCategory,
-              ),
-            };
-          },
+  const base = (): JobSourceAdapter<ScriptedConfig, never> =>
+    createScriptedAdapter({
+      key,
+      company: input.company,
+      recruitmentType: 'mixed',
+      entryUrl: input.entryUrl,
+      hosts: [new URL(input.entryUrl).hostname],
+      transport: 'browser',
+      browser: {
+        listEndpointPath: '/api/v1/search/job/posts',
+        responseShape: 'ats-job-posts',
+        minimumRequestIntervalMs: 1000,
+        pageSize: 100,
+        operationTimeoutMs: 300_000,
+        skipRecord(record) {
+          // 原始分页包含空正文记录；只跳过内容处理，避免把已见 ID 当成缺失。
+          if (
+            (typeof record.description === 'string' && record.description.trim()) ||
+            (typeof record.requirement === 'string' && record.requirement.trim())
+          )
+            return undefined;
+          return {
+            reason: 'missing_official_body',
+            recruitmentCategory: recruitmentCategory(
+              recordSchema.parse(record),
+              input.portalCategory,
+            ),
+          };
         },
-        recordSchema: {
-          parse(value) {
-            const r = recordSchema.parse(value);
-            const category = recruitmentCategory(r, input.portalCategory);
-            return {
-              ...r,
-              id: r.id,
-              title: r.title,
-              description: r.description,
-              requirement: r.requirement,
-              detailUrl: r.detailUrl,
-              employmentType: { internship: '实习', campus: '校招', social: '社招' }[category],
-              workLocations: r.city_list?.map((v) => v.name) ?? [],
-              jobFamily: r.job_function?.name ?? r.job_category?.name ?? null,
-              publish_time: r.publish_time ?? null,
-            };
-          },
+      },
+      recordSchema: {
+        parse(value) {
+          const r = recordSchema.parse(value);
+          const category = recruitmentCategory(r, input.portalCategory);
+          return {
+            ...r,
+            id: r.id,
+            title: r.title,
+            description: r.description,
+            requirement: r.requirement,
+            detailUrl: r.detailUrl,
+            employmentType: { internship: '实习', campus: '校招', social: '社招' }[category],
+            workLocations: r.city_list?.map((v) => v.name) ?? [],
+            jobFamily: r.job_function?.name ?? r.job_category?.name ?? null,
+            publish_time: r.publish_time ?? null,
+          };
         },
-        request: () => {
-          throw new SourceError(
-            'access_blocked',
-            'Feishu requires a normal anonymous browser session.',
-          );
-        },
-      }),
-  });
+      },
+      request: () => {
+        throw new SourceError(
+          'access_blocked',
+          'Feishu requires a normal anonymous browser session.',
+        );
+      },
+    });
+  const adapter = input.mixedList
+    ? base()
+    : createInlineChannelViewAdapter({ key, channel: input.channel, base });
   return {
     ...adapter,
     metadata: { ...adapter.metadata, defaultRateLimit: { requestsPerMinute: 60, burst: 1 } },

@@ -20,7 +20,7 @@ export interface ExtensionItem {
   readonly stopping: boolean;
 }
 
-/** 扩展状态缺省启用；每次禁用递增代次，使旧连接在重新启用后依然失效。 */
+/** 每次禁用递增代次，使旧连接在重新启用后依然失效。 */
 export interface Activation {
   readonly enabled: boolean;
   readonly epoch: number;
@@ -29,7 +29,7 @@ export interface Activation {
 /** 招聘扩展的配置端口，写入与相关调度对账共同提交。 */
 export interface ExtensionPreferences {
   states(): Readonly<Record<string, Activation>>;
-  set(id: string, enabled: boolean, reconcile: () => void): void;
+  set(id: string, enabled: boolean, reconcile: () => void, enabledByDefault: boolean): void;
   draining(id: string, sourceIds: readonly string[]): boolean;
 }
 
@@ -37,6 +37,7 @@ export interface ExtensionPreferences {
 export class ExtensionService {
   readonly #items: Omit<ExtensionItem, 'enabled' | 'stopping'>[];
   readonly #owners = new Map<string, Set<string>>();
+  readonly #defaultOff = new Set<string>();
   public constructor(
     private readonly preferences: ExtensionPreferences,
     packages: readonly IndustrySourcePackage[],
@@ -60,6 +61,7 @@ export class ExtensionService {
     });
     for (const pack of packages) {
       const id = 'industry.' + pack.key;
+      if (pack.enabledByDefault === false) this.#defaultOff.add(id);
       const companies = pack.companies.flatMap((member) => {
         for (const channel of member.catalog) {
           for (const source of channel.sources) {
@@ -84,10 +86,8 @@ export class ExtensionService {
   /** 1、同一份快照计算每个物理来源，尚有启用所有者的来源继续工作。 */
   public blockedSources(states = this.preferences.states()): ReadonlySet<string> {
     const blocked = new Set<string>();
-    if (!Object.entries(states).some(([id, state]) => id.startsWith('industry.') && !state.enabled))
-      return blocked;
     for (const [source, owners] of this.#owners)
-      if ([...owners].every((id) => states[id]?.enabled === false)) blocked.add(source);
+      if ([...owners].every((id) => !this.#enabled(id, states))) blocked.add(source);
     return blocked;
   }
 
@@ -96,7 +96,7 @@ export class ExtensionService {
     const states = this.preferences.states();
     const blocked = this.blockedSources(states);
     return this.#items.map((item) => {
-      const enabled = states[item.id]?.enabled !== false;
+      const enabled = this.#enabled(item.id, states);
       const stopping =
         !enabled &&
         this.preferences.draining(
@@ -110,6 +110,11 @@ export class ExtensionService {
   /** 3、只接受本宿主已安装的插件，重试相同目标值不会再次撤销连接。 */
   public set(id: string, enabled: boolean, reconcile: () => void): void {
     if (!this.#items.some((item) => item.id === id)) throw new TypeError('扩展不存在。');
-    this.preferences.set(id, enabled, reconcile);
+    this.preferences.set(id, enabled, reconcile, !this.#defaultOff.has(id));
+  }
+
+  /** 用户偏好优先，未设置时按所属插件清单计算。 */
+  #enabled(id: string, states: Readonly<Record<string, Activation>>): boolean {
+    return states[id]?.enabled ?? !this.#defaultOff.has(id);
   }
 }
