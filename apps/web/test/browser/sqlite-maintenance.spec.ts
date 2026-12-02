@@ -12,6 +12,10 @@ for (const width of [1280, 390]) {
     await expect(record).toContainText('系统自动维护');
     await expect(record.getByRole('button', { name: /重试任务|取消任务/ })).toHaveCount(0);
     const trigger = record.getByRole('button', { name: '数据库空间整理' });
+    await trigger.hover();
+    expect(
+      await trigger.evaluate((button) => button.closest('[title]')?.getAttribute('title')),
+    ).toBeFalsy();
     await trigger.focus();
     await page.keyboard.press('Enter');
     const dialog = page.getByRole('dialog', { name: '任务详情' });

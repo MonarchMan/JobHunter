@@ -1,5 +1,76 @@
 import { expect, test, type Locator } from '@playwright/test';
 
+test('首次导入时显示生成资料按钮，选择简历后可开始解析', async ({ page }) => {
+  await page.goto('/my?profile=018f0000-0000-7000-8000-000000000999');
+  const card = page.getByRole('region', { name: '导入简历' });
+  const submit = card.getByRole('button', { name: '导入并生成资料', exact: true });
+  await expect(submit).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await card.getByLabel('选择简历文件').setInputFiles({
+    name: '首次导入.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('resume-fixture'),
+  });
+  await expect(submit).toBeEnabled();
+});
+
+test('导入卡可用键盘选文件、拖放替换并在确认后上传', async ({ page }) => {
+  await page.goto('/my');
+  const card = page.getByRole('region', { name: '导入简历' });
+  const file = card.locator('input[type=file]');
+  const submit = card.getByRole('button', { name: '解析覆盖', exact: true });
+  // 1、已有资料时始终展示覆盖入口，未选择文件或文件无效时禁用。
+  await expect(submit).toBeVisible();
+  await expect(submit).toBeDisabled();
+  // 1.a、手机和桌面都让解析按钮与标题水平对齐，文件选择区单独占满下一行。
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const [titleBox, buttonBox, dropzoneBox] = await Promise.all([
+      controlBounds(card.getByRole('heading', { name: '导入简历' })),
+      controlBounds(submit),
+      controlBounds(card.locator('[data-resume-dropzone]')),
+    ]);
+    expect(buttonBox.x).toBeGreaterThan(titleBox.x + titleBox.width);
+    expect(
+      Math.abs(buttonBox.y + buttonBox.height / 2 - (titleBox.y + titleBox.height / 2)),
+    ).toBeLessThan(1);
+    expect(buttonBox.x + buttonBox.width).toBeCloseTo(dropzoneBox.x + dropzoneBox.width, 0);
+    expect(dropzoneBox.y).toBeGreaterThan(buttonBox.y + buttonBox.height);
+  }
+  await file.focus();
+  const fileChooser = page.waitForEvent('filechooser');
+  await file.press('Enter');
+  await (
+    await fileChooser
+  ).setFiles({ name: 'empty.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(0) });
+  await expect(card.getByRole('alert')).toContainText('文件为空');
+  await expect(submit).toBeDisabled();
+  // 2、用拖放替换空文件，在窄屏验证长文件名及确认按钮均可见。
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fileName = '求职简历-软件工程师-作品集与项目经历.pdf';
+  await card.locator('[data-resume-dropzone]').evaluate((dropzone, name) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['resume-fixture'], name, { type: 'application/pdf' }));
+    dropzone.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
+  }, fileName);
+  await expect(card.getByText(fileName)).toBeVisible();
+  await expect(card.getByRole('alert')).toHaveCount(0);
+  await expect(submit).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  // 3、截取上传请求核对实际文件与画像字段，成功后恢复待选择状态。
+  const profileId = await card.locator('input[name=profileId]').inputValue();
+  await page.route('**/api/profile/resume', async (route) => {
+    const body = route.request().postDataBuffer()?.toString('utf8');
+    expect(body).toContain('resume-fixture');
+    expect(body).toContain(profileId);
+    await route.fulfill({ json: { data: { document: { parseStatus: 'parsed' }, task: null } } });
+  });
+  await submit.click();
+  await expect(submit).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await expect(card.getByLabel('选择简历文件')).toHaveValue('');
+});
+
 test('我的页直接显示简历导入和当前简历，不重复显示画像切换区', async ({ page }) => {
   await page.goto('/my');
   await expect(page.getByRole('navigation', { name: '我的页面分区' })).toBeVisible();
@@ -13,7 +84,10 @@ test('我的页直接显示简历导入和当前简历，不重复显示画像�
   await expect(page.locator('[data-profile-overview]')).toBeVisible();
   await expect(page.getByRole('button', { name: '编辑简历' })).toHaveCount(0);
   await expect(page.locator('[data-resume-editor]')).toBeVisible();
-  await expect(page.locator('[data-resume-editor]').getByLabel('姓名')).not.toHaveValue('');
+  // 默认夹具包含教育经历，姓名在首次手动编辑前可为空。
+  await expect(
+    page.locator('[data-resume-editor]').getByLabel('学校', { exact: true }).first(),
+  ).not.toHaveValue('');
 });
 
 test('简历章节直达链接定位到求职意向', async ({ page }) => {

@@ -167,7 +167,6 @@ export function TaskDetailsDialog({
         className={styles.trigger}
         data-record-details
         aria-haspopup="dialog"
-        title={displayName}
         onClick={() => {
           setOpen(true);
         }}

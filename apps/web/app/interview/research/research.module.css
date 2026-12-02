@@ -3,19 +3,6 @@
   gap: 2.5rem;
 }
 
-.planner {
-  display: grid;
-  grid-template-columns: minmax(17rem, 0.72fr) minmax(0, 1.28fr);
-  gap: 1.25rem;
-  align-items: start;
-}
-
-.plannerIntro {
-  display: flex;
-  gap: 1rem;
-  padding-top: 0.4rem;
-}
-
 .decisionCursor {
   flex: 0 0 3px;
   width: 3px;
@@ -24,7 +11,6 @@
   background: var(--action);
 }
 
-.plannerIntro h2,
 .sectionHeading h2,
 .briefSnapshot h2,
 .handoff h2,
@@ -34,14 +20,12 @@
   letter-spacing: -0.025em;
 }
 
-.plannerIntro p:last-child,
 .handoff > p,
 .bundleImport > p {
   color: var(--muted-ink);
   line-height: 1.65;
 }
 
-.briefForm,
 .handoff,
 .bundleImport {
   border: 1px solid var(--line);
@@ -49,19 +33,6 @@
   background: var(--surface);
 }
 
-.briefForm {
-  display: grid;
-  gap: 1rem;
-  padding: 1.25rem;
-}
-
-.fieldGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.9rem 1rem;
-}
-
-.fieldGrid label,
 .bundleImport > label {
   display: grid;
   gap: 0.42rem;
@@ -70,7 +41,6 @@
   font-weight: 700;
 }
 
-.fieldGrid small,
 .bundleImport small,
 .assetRows small {
   color: var(--muted-ink);
@@ -78,49 +48,10 @@
   font-weight: 500;
 }
 
-.fullField {
-  grid-column: 1 / -1;
-}
-
-.formActions {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--line-soft);
-}
-
-.formActions p {
-  margin: 0;
-  color: var(--muted-ink);
-  font-size: 0.82rem;
-  line-height: 1.45;
-}
-
-.archive,
 .acceptedArchive,
 .reviewQueue {
   display: grid;
   gap: 1rem;
-}
-
-.archiveFilters {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) auto auto;
-  gap: 0.75rem;
-  align-items: end;
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-}
-
-.archiveFilters label {
-  display: grid;
-  gap: 0.4rem;
-  color: var(--muted-ink);
-  font-size: 0.8rem;
-  font-weight: 700;
 }
 
 .sectionHeading {
@@ -141,58 +72,11 @@
   font-size: 0.84rem;
 }
 
-.requestList,
 .questionList,
 .tags {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-.requestList li + li {
-  border-top: 1px solid var(--line);
-}
-
-.requestList a {
-  display: grid;
-  grid-template-columns: 3rem minmax(0, 1fr) auto;
-  gap: 1rem;
-  align-items: center;
-  min-height: 5.25rem;
-  padding: 0.8rem 0.5rem;
-  color: inherit;
-  text-decoration: none;
-}
-
-.requestList a:hover {
-  background: var(--surface);
-}
-
-.archiveIndex {
-  color: var(--primary);
-  font-family: var(--font-mono);
-  font-weight: 750;
-}
-
-.requestCopy {
-  display: grid;
-  gap: 0.25rem;
-  min-width: 0;
-}
-
-.requestCopy strong,
-.requestCopy small {
-  overflow-wrap: anywhere;
-}
-
-.requestCopy small,
-.requestStatus {
-  color: var(--muted-ink);
-  font-size: 0.82rem;
-}
-
-.requestStatus {
-  text-align: right;
 }
 
 .emptyCopy {
@@ -526,24 +410,16 @@
 }
 
 @media (max-width: 980px) {
-  .planner,
-  .handoffGrid,
-  .archiveFilters {
+  .handoffGrid {
     grid-template-columns: 1fr;
   }
 }
 
 @media (max-width: 700px) {
-  .fieldGrid,
   .briefSnapshot dl {
     grid-template-columns: 1fr;
   }
 
-  .fullField {
-    grid-column: auto;
-  }
-
-  .formActions,
   .sectionHeading,
   .experienceHeader,
   .handoff > header,
@@ -552,19 +428,8 @@
     flex-direction: column;
   }
 
-  .requestList a {
-    grid-template-columns: 2.2rem minmax(0, 1fr);
-  }
-
-  .requestStatus {
-    grid-column: 2;
-    text-align: left;
-  }
-
   .recordActions button,
-  .inlineActions > *,
-  .formActions button,
-  .archiveFilters > * {
+  .inlineActions > * {
     flex: 1 1 auto;
   }
 

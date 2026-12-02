@@ -3,22 +3,31 @@ import { expect, test } from '@playwright/test';
 test('re-extraction stays pending until selected fields are explicitly confirmed', async ({
   page,
 }) => {
-  await page.goto('/profile?profile=018f0000-0000-7000-8000-000000000620');
+  await page.goto('/my?profile=018f0000-0000-7000-8000-000000000620');
   const review = page.getByRole('region', { name: '提取结果确认' });
   await expect(review).toHaveCount(0);
-  const entry = page.getByText('查看待确认的提取结果', { exact: true });
+  const entry = page
+    .getByRole('region', { name: '导入简历' })
+    .getByRole('button', { name: '解析覆盖', exact: true });
+  await expect(entry).toBeEnabled();
+  // 1、已有候选时直接从导入卡进入逐字段审核，不需要重新上传文件。
   await entry.click();
   await expect(review).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('heading', { name: '版本 1', exact: true })).toBeVisible();
   await expect(review.getByRole('button', { name: '应用所选字段' })).toBeDisabled();
   await review.locator('summary').filter({ hasText: '专业技能' }).click();
   await review.getByRole('checkbox', { name: '应用专业技能' }).check();
+  await entry.click();
+  await expect(review).toBeHidden();
+  await entry.click();
+  await expect(review.getByRole('checkbox', { name: '应用专业技能' })).toBeChecked();
   await review.getByRole('button', { name: '应用所选字段' }).click();
   await expect(page.getByRole('heading', { name: '版本 3', exact: true })).toBeVisible({
     timeout: 30_000,
   });
   await expect(review).toHaveCount(0);
-  await expect(entry).toHaveCount(0);
+  await expect(entry).toBeVisible();
+  await expect(entry).toBeDisabled();
   const current = await page.request.get(
     '/api/profile?profile=018f0000-0000-7000-8000-000000000620',
   );

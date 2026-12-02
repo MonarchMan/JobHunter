@@ -54,22 +54,25 @@ for (const width of [1600, 1280, 390]) {
       .getByRole('region', { name: '工作流偏好', exact: true })
       .boundingBox();
     const mailbox = await page.getByRole('region', { name: '邮箱连接', exact: true }).boundingBox();
-    if (!workflow || !mailbox) throw new Error('设置卡片未显示');
-    if (width >= 1100) {
-      expect(mailbox.x).toBeGreaterThan(workflow.x + workflow.width);
-      expect(mailbox.y).toBeCloseTo(workflow.y, 0);
+    const directory = await page.getByRole('navigation', { name: '设置分区' }).boundingBox();
+    if (!workflow || !mailbox || !directory) throw new Error('设置分区与目录未显示');
+    expect(mailbox.x).toBeCloseTo(workflow.x, 0);
+    expect(mailbox.width).toBeCloseTo(workflow.width, 0);
+    expect(mailbox.y).toBeGreaterThan(workflow.y + workflow.height);
+    if (width > 1024) {
+      expect(directory.x + directory.width).toBeLessThan(workflow.x);
     } else {
-      expect(mailbox.width).toBeCloseTo(workflow.width, 0);
-      expect(mailbox.x).toBeCloseTo(workflow.x, 0);
-      expect(mailbox.y).toBeGreaterThan(workflow.y + workflow.height);
+      expect(directory.width).toBeCloseTo(workflow.width, 0);
     }
     const scoring = page.getByRole('checkbox', { name: /^同步后自动评分/ });
     const advice = page.getByRole('checkbox', { name: /^自动生成求职建议/ });
     const adviceBox = await advice.boundingBox();
     const helpBox = await advice.locator('..').locator('small').boundingBox();
-    if (!adviceBox || !helpBox) throw new Error('开关或说明未显示');
-    expect(helpBox.x).toBeCloseTo(adviceBox.x, 0);
-    expect(helpBox.y).toBeGreaterThan(adviceBox.y + adviceBox.height);
+    const titleBox = await advice.locator('..').locator('strong').boundingBox();
+    if (!adviceBox || !helpBox || !titleBox) throw new Error('开关或说明未显示');
+    expect(helpBox.x).toBeCloseTo(titleBox.x, 0);
+    expect(helpBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
+    expect(helpBox.x + helpBox.width).toBeLessThan(adviceBox.x);
     const save = page.getByRole('button', { name: '保存设置', exact: true });
     for (const enabled of [false, true]) {
       const before = await page.request.get('/api/settings');
@@ -124,6 +127,44 @@ for (const width of [1600, 1280, 390]) {
       path: `../../var/settings-scoring-${String(width)}.png`,
       fullPage: true,
     });
+  });
+}
+
+for (const width of [1280, 320]) {
+  test(`设置目录支持分区直达、后退并保留草稿（${String(width)}px）`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/settings#settings-runtime');
+    const nav = page.getByRole('navigation', { name: '设置分区' });
+    const runtimeLink = nav.getByRole('link', { name: '运行设置' });
+    await expect(runtimeLink).toHaveAttribute('aria-current', 'location');
+    const limit = page.getByLabel('每次采集批数');
+    await limit.fill('17');
+
+    // 1、仅在当前文档定位，分区切换保留尚未保存的采集批数。
+    await nav.getByRole('link', { name: '数据管理' }).click();
+    await expect(nav.getByRole('link', { name: '数据管理' })).toHaveAttribute(
+      'aria-current',
+      'location',
+    );
+    await expect(page.getByRole('heading', { name: '数据管理', exact: true })).toBeInViewport();
+    await page.goBack();
+    await expect(runtimeLink).toHaveAttribute('aria-current', 'location');
+    await expect(limit).toHaveValue('17');
+
+    // 2、回到工作流后鼠标或触控滚动到邮箱，目录同样跟随实际阅读位置。
+    await nav.getByRole('link', { name: '工作流偏好' }).click();
+    await expect(nav.getByRole('link', { name: '工作流偏好' })).toHaveAttribute(
+      'aria-current',
+      'location',
+    );
+    await page.locator('#settings-mailbox').evaluate((section) => {
+      section.scrollIntoView();
+    });
+    await expect(nav.getByRole('link', { name: '邮箱连接' })).toHaveAttribute(
+      'aria-current',
+      'location',
+    );
+    await expect(page.locator('html')).toHaveJSProperty('scrollWidth', width);
   });
 }
 

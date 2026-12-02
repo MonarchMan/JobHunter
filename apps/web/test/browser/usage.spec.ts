@@ -39,10 +39,32 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
     has: page.getByRole('cell', { name: 'deepseek-fixture-model', exact: true }),
   });
   await expect(usageRow.getByRole('cell', { name: '职位分析', exact: true })).toBeVisible();
+  // 网关转发 DeepSeek 模型时，供应商仍是实际请求的网关。
+  await expect(usageRow.getByRole('cell', { name: 'api.example.test', exact: true })).toBeVisible();
+  await expect(usageRow.locator('img')).toHaveCount(0);
+  const brand = page.getByRole('cell', { name: 'DeepSeek', exact: true });
+  await expect(brand.locator('img')).toHaveAttribute('src', '/assets/model-providers/deepseek.svg');
+  await expect
+    .poll(() => brand.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
   await expect(usageRow.getByRole('cell', { name: 'JobHunter', exact: true })).toHaveCount(0);
   await expect(page.getByRole('cell', { name: '50 tok/s', exact: true }).first()).toBeVisible();
   await expect(page.getByText('79.6%', { exact: true })).toBeVisible();
   await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(20);
+  const tabs = page.getByRole('navigation', { name: '统计明细' });
+  await tabs.getByRole('link', { name: '供应商', exact: true }).click();
+  await expect(
+    page
+      .getByRole('table', { name: '供应商用量汇总' })
+      .getByRole('cell', { name: 'DeepSeek', exact: true })
+      .locator('img'),
+  ).toBeVisible();
+  await tabs.getByRole('link', { name: '请求日志', exact: true }).click();
+  // 两个视图共用筛选控件；等待日志视图真正提交，不能用旧页面仍可见的下拉框代替导航完成。
+  await expect(tabs.getByRole('link', { name: '请求日志', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   await expect(page.getByRole('combobox', { name: '时间范围' })).toBeVisible();
   await page.getByRole('combobox', { name: '供应商', exact: true }).click();
   await page.getByRole('option', { name: 'api.example.test', exact: true }).click();

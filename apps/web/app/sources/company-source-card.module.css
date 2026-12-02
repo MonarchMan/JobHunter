@@ -1,43 +1,42 @@
 /* Route-local company source card and channel detail styles. */
 .company-source-card {
   --card-divider: var(--line-soft);
-  --company-health: var(--health-unknown);
+  --card-health: var(--health-unknown);
 
   container-name: company-card;
   container-type: inline-size;
   min-width: 0;
   overflow: hidden;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--company-health) 35%, var(--line));
+  border: 1px solid color-mix(in srgb, var(--card-health) 28%, var(--line));
   border-radius: 6px;
   background: var(--surface);
   /* 综合健康由内侧色轨和浅光晕表达，不额外增加状态卡片。 */
   box-shadow:
-    inset 3px 0 0 var(--company-health),
-    0 0 0 2px color-mix(in srgb, var(--company-health) 8%, transparent),
-    var(--shadow-sm);
+    inset 3px 0 var(--card-health),
+    0 1px 5px color-mix(in srgb, var(--card-health) 10%, transparent);
   transition:
     background-color var(--motion-fast) var(--ease-standard),
     border-color var(--motion-fast) var(--ease-standard);
 }
 
 .company-source-card[data-health-status='healthy'] {
-  --company-health: var(--health-healthy);
+  --card-health: var(--health-healthy);
 }
 
 .company-source-card[data-health-status='degraded'] {
-  --company-health: var(--health-degraded);
+  --card-health: var(--health-degraded);
 }
 
 .company-source-card[data-health-status='unhealthy'] {
-  --company-health: var(--health-unhealthy);
+  --card-health: var(--health-unhealthy);
 }
 
 .company-source-card:hover,
 .company-source-card:has(:focus-visible) {
   --card-divider: color-mix(in srgb, var(--primary) 30%, var(--line));
 
-  border-color: color-mix(in srgb, var(--company-health) 65%, var(--line));
+  border-color: color-mix(in srgb, var(--card-health) 65%, var(--line));
   background: color-mix(in srgb, var(--primary-soft) 35%, var(--surface));
 }
 
@@ -72,6 +71,7 @@
 
 .company-source-name-link {
   flex: 0 1 auto;
+  min-width: 0;
   color: inherit;
   text-decoration: none;
 }
@@ -91,7 +91,7 @@
   font-size: clamp(1.35rem, 1.7vw, 1.6rem);
   line-height: 1.2;
   letter-spacing: -0.025em;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .company-source-controls {
@@ -446,12 +446,6 @@
     width: 100%;
   }
 
-  .company-source-header,
-  .company-source-panels {
-    padding-right: 0.8rem;
-    padding-left: 0.9rem;
-  }
-
   .company-source-panel .source-facts {
     grid-template-columns: 1fr 1fr;
   }
@@ -461,10 +455,16 @@
   }
 }
 
-@media (max-width: 430px) {
+/* 三列中的紧凑卡片和手机卡片共用标题间距，渠道与同步操作保留独立一行。 */
+@container company-card (max-width: 25rem) {
   .company-source-header {
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 0.75rem;
+    align-items: center;
+    gap: 0.6rem 0.75rem;
+    padding: 0.85rem 1rem 0.7rem;
+  }
+
+  .company-source-panels {
+    padding: 0.7rem 1rem 0.85rem;
   }
 
   .company-name-row {
@@ -472,9 +472,11 @@
   }
 
   .company-name-row h2 {
-    font-size: 1.3rem;
+    font-size: 1.2rem;
   }
+}
 
+@media (max-width: 430px) {
   .company-source-panel .source-facts {
     grid-template-columns: 1fr;
   }

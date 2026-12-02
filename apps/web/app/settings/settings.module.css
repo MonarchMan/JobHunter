@@ -1,604 +1,145 @@
+.page {
+  width: min(72rem, calc(100% - 3rem));
+}
+
+.pageTitle {
+  margin: 0 0 clamp(1.1rem, 2.8vw, 2.1rem);
+  color: var(--ink);
+  font-size: clamp(1.5rem, 2.2vw, 1.9rem);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
 .layout {
-  width: min(100%, 72rem);
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: 10.5rem minmax(0, 1fr);
   align-items: start;
-  justify-items: center;
-  gap: 1.25rem;
+  gap: clamp(1.25rem, 2.8vw, 2.75rem);
+  --section-offset: 1.25rem;
+}
+
+.navigation {
+  position: sticky;
+  top: var(--section-offset);
+  display: grid;
+  gap: 0.35rem;
+}
+
+.navigation a {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 2.85rem;
+  padding: 0.5rem 0.9rem;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font-size: 0.92rem;
+  font-weight: 550;
+  line-height: 1.4;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    color var(--motion-fast),
+    background-color var(--motion-fast);
+}
+
+.navigation a:hover {
+  background: var(--line-soft);
+  color: var(--ink);
+}
+
+.navigation a[aria-current='location'] {
+  background: var(--nav-selected-bg);
+  color: var(--nav-selected-ink);
+  font-weight: 700;
+}
+
+.content {
+  display: grid;
+  min-width: 0;
+  gap: clamp(1rem, 2vw, 1.5rem);
 }
 
 .settingsPanel {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-content: stretch;
-  gap: 1rem;
-  width: 100%;
-  max-width: 100%;
   min-width: 0;
-  margin: 0;
-  padding: 1.25rem;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 1.25rem;
+  padding: clamp(1rem, 2.3vw, 1.8rem);
+  scroll-margin-top: var(--section-offset);
+  border: 1px solid var(--line);
+  border-radius: 0.875rem;
+  background: var(--surface);
 }
 
-.sectionHeading :is(h2, p) {
-  margin: 0;
-}
-
-.sectionHeading h2 {
-  font-size: 1rem;
+.sectionHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-width: 0;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
 }
 
 .panelTitle {
   margin: 0;
-  font-size: 1rem;
-}
-
-.settingGroup.runtimeGroup {
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: stretch;
-}
-
-.runtimeGroup form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 0.75rem 1rem;
-}
-
-.runtimeGroup label {
-  display: grid;
-  gap: 0.35rem;
-  min-width: 0;
-  color: var(--muted-ink);
-  font-size: 0.85rem;
-  font-weight: 700;
-}
-
-.runtimeGroup input {
-  min-width: 0;
-  width: 100%;
-}
-
-.runtimeGroup input[type='number'] {
-  width: 6rem;
-}
-
-.runtimeGroup .fieldHelp {
-  flex-basis: 100%;
-}
-
-.runtimeGroup .modelFields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-}
-
-.modelFields > :first-child,
-.modelFields > :last-child {
-  grid-column: 1 / -1;
-}
-
-.storagePaths dt {
-  font-weight: 650;
-}
-
-.storagePaths {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 0.5rem 1rem;
-}
-
-.feedback,
-.storagePaths {
-  margin: 0;
-  color: var(--muted-ink);
-  font-size: 0.875rem;
-}
-
-.storagePaths dd {
-  margin: 0;
   color: var(--ink);
-  overflow-wrap: anywhere;
-}
-
-.feedback:empty {
-  display: none;
-}
-
-.sectionHeading {
-  min-width: 0;
-  max-width: 42rem;
-}
-
-.sectionHeading p:last-child {
-  line-height: 1.7;
-}
-
-.settingsForm {
-  display: grid;
-  width: 100%;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1.5rem;
-  align-items: start;
-}
-
-.settingGroup {
-  display: grid;
-  justify-items: center;
-  gap: 0.75rem;
-  min-width: 0;
-  width: 100%;
-  margin: 0;
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-}
-
-.settingGroup legend {
-  padding: 0 0.35rem;
-  color: var(--ink);
-  font-weight: 750;
-}
-
-.compactFields {
-  display: flex;
-  justify-content: flex-start;
-  justify-self: stretch;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.compactSelect {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  color: var(--muted-ink);
-  font-size: 0.85rem;
-  font-weight: 700;
-}
-
-.compactFields input {
-  min-width: 0;
-}
-
-.compactFields .settingsToggle {
-  width: auto;
-}
-
-.viewGroup {
-  grid-column: 1 / -1;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: center;
-  justify-items: start;
-}
-
-.saveBar {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 1rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--line);
-}
-
-.saveBar button {
-  flex-shrink: 0;
-}
-
-.compactSelect {
-  max-width: 18rem;
-}
-
-/* 紧凑频率控件仍需为“每周一”和选中标记留出完整空间。 */
-.compactFields .compactSelect > :global([data-authored-select-trigger]) {
-  min-width: 5.5rem;
-  flex-shrink: 0;
-}
-
-.channelFieldset {
-  grid-column: 1 / -1;
-  display: grid;
-  gap: 0.75rem;
-  min-width: 0;
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.channelFieldset legend {
-  margin-bottom: 0.25rem;
-  color: var(--ink);
-  font-weight: 750;
-}
-
-.fieldHelp {
-  margin: 0;
-  overflow-wrap: anywhere;
-  color: var(--muted-ink);
-  font-size: 0.875rem;
-  line-height: 1.6;
-}
-
-.channelOptions {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.75rem;
-}
-
-.channelOption {
-  display: grid;
-  grid-template-columns: auto auto;
-  justify-content: center;
-  gap: 0.7rem;
-  /* 渠道只剩单行名称，使用紧凑热区并让单选框与文字垂直居中。 */
-  align-items: center;
-  min-height: 3rem;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-  cursor: pointer;
-  transition:
-    border-color 120ms ease-out,
-    background-color 120ms ease-out;
-}
-
-.channelOption:hover {
-  border-color: var(--primary);
-  background: var(--primary-soft);
-}
-
-.channelOption:has(input:checked) {
-  border-color: var(--primary);
-  background: var(--primary-soft);
-}
-
-.channelOption:focus-within {
-  outline: 3px solid color-mix(in srgb, var(--primary) 24%, transparent);
-  outline-offset: 2px;
-}
-
-.channelOption input {
-  width: 1.15rem;
-  min-height: 1.15rem;
-  margin: 0;
-  accent-color: var(--primary);
-}
-
-.settingsToggle {
-  display: grid;
-  grid-template-columns: 1.25rem minmax(0, 1fr);
-  align-items: center;
-  gap: 0.35rem 0.75rem;
-  width: min(100%, 30rem);
-  min-width: 0;
-  padding: 0.5rem 0;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-size: 0.85rem;
-  font-weight: 700;
-}
-
-.settingsToggle input {
-  flex-shrink: 0;
-  margin: 0;
-  width: 1.25rem;
-  min-height: 1.25rem;
-  accent-color: var(--primary);
-}
-
-.settingsToggle span {
-  display: grid;
-  gap: 0.25rem;
-  min-width: 0;
-  line-height: 1.5;
-}
-
-.settingsToggle small {
-  grid-column: 1 / -1;
-  color: var(--muted-ink);
-  line-height: 1.6;
-}
-
-.mailboxSettings {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1rem;
-  min-width: 0;
-  width: 100%;
-}
-
-.mailboxHeading {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  align-items: flex-start;
-  min-width: 0;
-}
-
-.mailboxAddMenu {
-  position: relative;
-  flex: 0 0 auto;
-  margin-inline-end: 0.5rem;
-}
-
-.mailboxHeading > div:first-child {
-  flex: 1;
-  min-width: 0;
-}
-
-.mailboxAddButton {
-  display: inline-grid;
-  flex: 0 0 auto;
-  place-items: center;
-  width: 2.75rem;
-  min-height: 2.75rem;
-  padding: 0;
-}
-
-.mailboxProviderPicker {
-  position: absolute;
-  z-index: 10;
-  top: calc(100% + 0.5rem);
-  right: 0;
-  display: grid;
-  width: min(19rem, calc(100vw - 3rem));
-  gap: 0.2rem;
-  padding: 0.4rem;
-  border: 1px solid var(--line);
-  border-radius: 0.75rem;
-  background: var(--surface);
-  box-shadow: 0 0.75rem 2rem rgb(15 23 42 / 16%);
-}
-
-.mailboxProviderOption {
-  display: flex;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 0.7rem;
-  align-items: center;
-  width: 100%;
-  min-height: 3.25rem;
-  padding: 0.65rem 0.7rem;
-  border: 0;
-  border-radius: 0.5rem;
-  background: transparent;
-  color: var(--ink);
-  text-align: left;
-}
-
-.mailboxProviderPicker .mailboxProviderOption:hover:not(:disabled),
-.mailboxProviderPicker .mailboxProviderOption:focus-visible {
-  outline: 0;
-  border-color: transparent;
-  background: var(--primary-soft);
-  color: var(--ink);
-}
-
-.mailboxProviderOption > span:last-child {
-  display: grid;
-  gap: 0.25rem;
-}
-
-.mailboxProviderOption small {
-  color: var(--muted-ink);
-  font-size: 0.75rem;
+  font-size: clamp(1.1rem, 1.6vw, 1.3rem);
   line-height: 1.4;
 }
 
-.mailboxProviderIcon {
-  display: inline-grid;
-  place-items: center;
-  width: 2.25rem;
-  min-height: 2.1rem;
-  height: 2.1rem;
-  border-radius: 0.65rem;
-  background: var(--surface);
-  object-fit: contain;
-}
-
-.mailboxList {
-  display: grid;
-  gap: 0.75rem;
-}
-
-.mailboxCard {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 1rem;
-  align-items: center;
-  min-width: 0;
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-}
-
-.mailboxCard > div:first-child {
-  min-width: 0;
-  flex: 1 1 12rem;
-}
-
-.mailboxCard strong,
-.mailboxCard p,
-.mailboxCard small {
-  overflow-wrap: anywhere;
-}
-
-.mailboxEditForm {
-  display: grid;
-  width: 100%;
-  min-width: 0;
-  flex-basis: 100%;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--line);
-}
-
-.mailboxEditForm > p,
-.mailboxEditForm > label:last-of-type,
-.mailboxEditForm > div {
-  grid-column: 1 / -1;
-}
-
-.mailboxEditForm label {
-  display: grid;
-  gap: 0.35rem;
-  color: var(--muted-ink);
-  font-size: 0.85rem;
-  font-weight: 700;
-}
-
-.mailboxCard p,
-.mailboxCard small {
-  display: block;
-  margin: 0.25rem 0 0;
-}
-
-.mailboxAction {
-  display: inline-grid;
-  place-items: center;
-  width: 2.5rem;
-  min-height: 2.5rem;
-  padding: 0;
-}
-
-.mailboxForm {
-  display: grid;
-  gap: 0.75rem;
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface-muted);
-}
-
-.mailboxForm h3 {
-  margin: 0;
-}
-
-.mailboxFormHeader {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  align-items: center;
-}
-
-.mailboxForm label {
-  display: grid;
-  gap: 0.35rem;
-  color: var(--muted-ink);
-  font-size: 0.85rem;
-  font-weight: 700;
-}
-
-.secretInput {
-  position: relative;
-  display: block;
-}
-
-.secretInput input {
-  width: 100%;
-  padding-right: 2.75rem;
-}
-
-.savedCredential {
-  position: relative;
-  display: block;
-  max-width: 20rem;
-  margin-top: 0.35rem;
-}
-
-.savedCredential input {
-  width: 100%;
-  min-width: 0;
-  padding-right: 2.75rem;
-}
-
-.secretToggle {
-  position: absolute;
-  top: 50%;
-  right: 0.45rem;
-  display: inline-grid;
-  place-items: center;
-  width: 2rem;
-  min-height: 2rem;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--muted-ink);
-  transform: translateY(-50%);
-}
-
-.secretToggle:hover:not(:disabled),
-.secretToggle:focus-visible {
-  background: transparent;
-  box-shadow: none;
-  color: var(--primary);
-  transform: translateY(-50%);
-}
-
-@media (max-width: 560px) {
-  .settingsPanel {
-    padding: 1rem;
-  }
-
-  .mailboxHeading {
-    align-items: flex-start;
-  }
-
-  .mailboxCard {
-    align-items: start;
-    flex-direction: column;
-  }
-
-  .mailboxCard > div:first-child {
-    width: 100%;
-  }
-
-  .mailboxCard .inline-actions {
-    width: 100%;
-  }
-
-  .mailboxEditForm {
-    flex: 0 0 auto;
-    flex-basis: auto;
-    width: 100%;
-    grid-template-columns: 1fr;
-  }
-
-  .savedCredential {
-    max-width: 100%;
-  }
-}
-
-@media (max-width: 720px) {
-  .settingsForm,
-  .viewGroup {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .channelOptions {
-    gap: 0.5rem;
-  }
-
-  .channelOption {
-    gap: 0.4rem;
-    justify-content: center;
-    padding: 0.65rem 0.5rem;
-  }
-
-  .saveBar {
-    flex-direction: column;
-    align-items: center;
-  }
-}
-
-@media (min-width: 1100px) {
+@media (max-width: 1024px) {
   .layout {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    --section-offset: 8.75rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+
+  .navigation {
+    z-index: 3;
+    top: 4.25rem;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.2rem;
+    padding: 0.25rem;
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    background: var(--surface);
+  }
+
+  .navigation a {
+    justify-content: center;
+    padding-inline: 0.25rem;
+  }
+}
+
+@media (max-width: 600px) {
+  .page {
+    width: calc(100% - 1.5rem);
+  }
+
+  .layout {
+    --section-offset: 7.75rem;
+  }
+
+  .navigation {
+    top: 3.75rem;
+  }
+
+  .navigation a {
+    min-height: 2.75rem;
+    gap: 0;
+    font-size: 0.85rem;
+  }
+
+  .navigation svg {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .navigation a {
+    transition: none;
   }
 }

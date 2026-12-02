@@ -1,0 +1,403 @@
+.groupList,
+.mailboxSettings,
+.mailboxList {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.runtimeGroup {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 1rem 0 1.35rem;
+  gap: 0.75rem;
+  border: 0;
+}
+
+.runtimeGroup + .runtimeGroup {
+  margin-top: 0.5rem;
+}
+
+.runtimeGroup:not(:last-child) {
+  border-bottom: 1px solid var(--line);
+}
+
+.runtimeGroup:last-child {
+  padding-bottom: 0;
+}
+
+.runtimeGroup legend {
+  padding: 0;
+  color: var(--ink);
+  font-size: 0.97rem;
+  font-weight: 650;
+}
+
+.runtimeGroup form,
+.compactFields,
+.mailboxActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.65rem 0.85rem;
+}
+
+.runtimeGroup form > label {
+  width: min(100%, 12rem);
+}
+
+.runtimeGroup .modelFields,
+.mailboxEditForm,
+.mailboxForm {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.runtimeGroup .modelFields label {
+  width: 100%;
+}
+
+.modelFields > :first-child,
+.modelFields > :last-child {
+  grid-column: 1 / -1;
+}
+
+.runtimeGroup label,
+.mailboxEditForm label,
+.mailboxForm label {
+  display: grid;
+  min-width: 0;
+  gap: 0.4rem;
+  color: var(--muted-ink);
+  font-size: 0.875rem;
+  font-weight: 550;
+}
+
+.runtimeGroup input,
+.mailboxSettings input {
+  min-width: 0;
+  color: var(--ink);
+  font-weight: 400;
+}
+
+.runtimeGroup form > p {
+  flex-basis: 100%;
+}
+
+.fieldHelp,
+.feedback,
+.emptyMailbox,
+.configLocation {
+  margin: 0;
+  color: var(--muted-ink);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.feedback:empty {
+  display: none;
+}
+
+.retentionPreview {
+  padding: 0.85rem 1rem;
+  border-inline-start: 3px solid var(--warning);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--warning-soft) 50%, var(--surface));
+}
+
+.retentionPreview p {
+  margin: 0 0 0.75rem;
+}
+
+.storagePaths {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.65rem 1.25rem;
+  margin: 0 0 0.25rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-control);
+  background: var(--surface-muted);
+  font-size: 0.875rem;
+}
+
+.storagePaths dt {
+  color: var(--muted-ink);
+}
+
+.storagePaths dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.mailboxSettings {
+  gap: 1rem;
+}
+
+.mailboxAddMenu {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.mailboxAddButton {
+  display: inline-flex;
+  min-height: 2.75rem;
+  padding-inline: 0.8rem;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.mailboxAddButton:hover,
+.mailboxAddButton[aria-expanded='true'] {
+  border-color: var(--nav-selected-ink);
+  background: var(--nav-selected-bg);
+  color: var(--nav-selected-ink);
+}
+
+.mailboxProviderPicker {
+  position: absolute;
+  z-index: 10;
+  inset-block-start: calc(100% + 0.35rem);
+  inset-inline-end: 0;
+  display: grid;
+  width: min(18rem, calc(100vw - 4rem));
+  padding: 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.mailboxProviderOption {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3.4rem;
+  padding: 0.5rem 0.65rem;
+  background: transparent;
+  color: var(--ink);
+  text-align: start;
+}
+
+.mailboxProviderOption:hover,
+.mailboxProviderOption:focus-visible {
+  background: var(--nav-selected-bg);
+  color: var(--nav-selected-ink);
+}
+
+.mailboxProviderOption > span:last-child,
+.accountIdentity,
+.credentials {
+  display: grid;
+  min-width: 0;
+  gap: 0.2rem;
+  overflow-wrap: anywhere;
+}
+
+.mailboxProviderOption small,
+.credentials small,
+.syncStatus {
+  color: var(--muted-ink);
+  font-size: 0.8rem;
+  font-weight: 450;
+}
+
+.mailboxProviderIcon,
+.mailboxProviderMark {
+  display: inline-grid;
+  flex: 0 0 auto;
+  width: 2.45rem;
+  height: 2.45rem;
+  padding: 0.45rem;
+  place-content: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  object-fit: contain;
+}
+
+.mailboxProviderMark {
+  padding: 0;
+  background: var(--action-soft);
+  color: var(--nav-selected-ink);
+  font-size: 0.625rem;
+  font-weight: 750;
+}
+
+.mailboxList {
+  gap: 0.65rem;
+}
+
+.emptyMailbox,
+.mailboxCard {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.emptyMailbox {
+  border-style: dashed;
+  text-align: center;
+}
+
+.mailboxCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto;
+  gap: 0.8rem;
+  align-items: center;
+}
+
+.account {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.syncStatus[data-status='auth_required'],
+.syncStatus[data-status='failed'] {
+  color: var(--danger);
+}
+
+.mailboxActions {
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.mailboxActions .mailboxAction {
+  display: inline-grid;
+  width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
+  place-items: center;
+}
+
+.mailboxActions .removeAction {
+  color: var(--danger);
+}
+
+.mailboxActions .removeAction:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.mailboxEditForm,
+.mailboxForm {
+  min-width: 0;
+  grid-column: 1 / -1;
+  gap: 0.75rem;
+}
+
+.mailboxEditForm {
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.mailboxForm {
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-muted);
+}
+
+.mailboxFormHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.mailboxFormHeader h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.mailboxForm > :is(div, p, button),
+.mailboxEditForm > :is(div, p),
+.mailboxEditForm > label:last-of-type {
+  grid-column: 1 / -1;
+}
+
+.mailboxForm > button {
+  justify-self: start;
+}
+
+.compactFields > label {
+  width: min(100%, 10rem);
+}
+
+.secretInput,
+.savedCredential {
+  position: relative;
+  display: block;
+}
+
+.secretInput input,
+.savedCredential input {
+  width: 100%;
+  padding-right: 2.8rem;
+}
+
+.savedCredential {
+  max-width: 16rem;
+}
+
+.secretToggle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0.15rem;
+  display: inline-grid;
+  width: 2.5rem;
+  min-height: 0;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--muted-ink);
+}
+
+.secretToggle:hover:not(:disabled),
+.secretToggle:focus-visible {
+  background: transparent;
+  color: var(--action);
+  box-shadow: none;
+}
+
+.configLocation summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.configLocation code {
+  display: block;
+  padding-top: 0.35rem;
+}
+
+@media (max-width: 760px) {
+  .mailboxCard {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .account {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 540px) {
+  .runtimeGroup .modelFields,
+  .mailboxCard,
+  .mailboxForm,
+  .mailboxEditForm {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mailboxActions {
+    justify-content: flex-end;
+  }
+}
