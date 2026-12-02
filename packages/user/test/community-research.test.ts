@@ -173,7 +173,7 @@ describe('community research prompt and normalization', () => {
     expect(normalized.sources[0]?.url).toBe('https://nowcoder.com/interview/1');
     expect(normalized.experiences[0]?.questions).toEqual([
       expect.objectContaining({
-        text: '如何 定位 慢查询?',
+        text: '如何  定位\n慢查询？',
         answerExcerpt: '原文只提到了执行计划。',
         topics: ['数据库'],
       }),
@@ -299,7 +299,7 @@ describe('community research prompt and normalization', () => {
       expectedFingerprint: researchRequestFingerprint(brief),
     });
 
-    expect(normalized.experiences[0]?.questions[0]?.text).toBe('如何 定位 慢查询?');
+    expect(normalized.experiences[0]?.questions[0]?.text).toBe('如何  定位\n慢查询？');
   });
 
   it('keeps an explicit interview question about no-result fallback despite a search warning', () => {
@@ -325,6 +325,6 @@ describe('community research prompt and normalization', () => {
       expectedFingerprint: researchRequestFingerprint(brief),
     });
 
-    expect(normalized.experiences[0]?.questions[0]?.text).toContain('如何设计降级策略?');
+    expect(normalized.experiences[0]?.questions[0]?.text).toContain('如何设计降级策略？');
   });
 });

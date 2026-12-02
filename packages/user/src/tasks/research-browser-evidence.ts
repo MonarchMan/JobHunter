@@ -29,9 +29,9 @@ export interface BrowserResearchTraceEntry {
   readonly bodyText?: string;
 }
 
-/** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
-function normalizedEvidence(value: string): string {
-  return value.normalize('NFKC').replaceAll(/\s+/gu, ' ').trim();
+/** 仅在比较搜索词时折叠字形、大小写与空白，以识别已执行的查询。 */
+function queryKey(value: string): string {
+  return value.normalize('NFKC').replaceAll(/\s+/gu, ' ').trim().toLowerCase();
 }
 
 /** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
@@ -99,7 +99,7 @@ export function verifiedBrowserResearchBundle(
       entry.bodyText !== undefined
     ) {
       const bodies = bodiesByUrl.get(finalUrl) ?? [];
-      bodies.push(normalizedEvidence(entry.bodyText));
+      bodies.push(entry.bodyText);
       bodiesByUrl.set(finalUrl, bodies);
       metadataByUrl.set(finalUrl, {
         ...(entry.title ? { title: entry.title } : {}),
@@ -157,18 +157,15 @@ export function verifiedBrowserResearchBundle(
       return [];
     }
     const questions = experience.questions.flatMap((question) => {
-      const questionText = normalizedEvidence(question.text);
       // 问题只在本次采集正文中做瞬时核验，最终结果不保留周边证据摘录。
-      if (!questionText || !bodies.some((body) => body.includes(questionText))) {
+      if (!bodies.some((body) => body.includes(question.text))) {
         droppedQuestions += 1;
         return [];
       }
-      if (question.answerExcerpt) {
-        const answer = normalizedEvidence(question.answerExcerpt);
-        if (!answer || !bodies.some((body) => body.includes(answer))) {
-          strippedAnswers += 1;
-          return [{ ...question, answerExcerpt: null }];
-        }
+      const answer = question.answerExcerpt;
+      if (answer && !bodies.some((body) => body.includes(answer))) {
+        strippedAnswers += 1;
+        return [{ ...question, answerExcerpt: null }];
       }
       return [question];
     });
@@ -295,14 +292,12 @@ export async function collectBrowserResearchEvidence(
     previous?.networkBudget ?? new ResearchBrowserNetworkBudget(input.browserPolicy.maximumPages);
   const previousTrace = previous?.trace ?? [];
   const remaining = remainingBrowserLimits(input.browserPolicy, previousTrace);
-  const normalizedQuery = supplement && normalizedEvidence(supplement.query).toLowerCase();
+  const normalizedQuery = supplement && queryKey(supplement.query);
   if (
     previous &&
     (!previous.canSupplement ||
       !canCollect(remaining) ||
-      previousTrace.some(
-        (entry) => entry.query && normalizedEvidence(entry.query).toLowerCase() === normalizedQuery,
-      ))
+      previousTrace.some((entry) => entry.query && queryKey(entry.query) === normalizedQuery))
   ) {
     return { ...previous, canSupplement: false };
   }

@@ -294,4 +294,21 @@ describe('ConfiguredModelResearchExecutor', () => {
     expect(finalized.experiences[0]?.questions[0]?.answerExcerpt).toBeNull();
     expect(finalized.warnings).toContainEqual(expect.stringContaining('清空 1 个'));
   });
+
+  it('逐字核验不能将标点或全角字符变体视作原文引述', () => {
+    const trace = researchTrace(`${question}\n答案：ＡＢ实验。`);
+    expect(() =>
+      finalizeBrowserResearchBundle(
+        JSON.stringify(researchBundle(question.replace('？', '?'))),
+        trace,
+      ),
+    ).toThrow(/no interview questions/);
+    const verified = JSON.parse(
+      finalizeBrowserResearchBundle(JSON.stringify(researchBundle(question, 'AB实验。')), trace),
+    ) as CommunityResearchBundle;
+    expect(verified.experiences[0]?.questions[0]).toMatchObject({
+      text: question,
+      answerExcerpt: null,
+    });
+  });
 });

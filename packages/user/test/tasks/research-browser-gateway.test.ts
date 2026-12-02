@@ -410,7 +410,7 @@ describe('research browser gateway', () => {
     const readTrace = started.gateway.readTrace()[2];
     expect(readTrace?.ok).toBe(true);
     expect(readTrace?.finalUrl).toBe('https://8.8.8.8/interviews/llm');
-    expect(readTrace?.bodyText).toContain('SFT 算法如何优化');
+    expect(readTrace?.bodyText).toContain('SFT 算法如何优化？');
     expect(readTrace?.bodySha256).toMatch(/^[0-9a-f]{64}$/u);
     expect(started.driver.closedPageIds).toEqual(['driver-page-1']);
   });

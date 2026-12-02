@@ -1235,10 +1235,9 @@ class ResearchBrowserTools {
   }
 }
 
-/** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
+/** 收敛布局空白，保留用于逐字核验的网页字符与标点。 */
 function cleanReadableText(value: string): string {
   return value
-    .normalize('NFKC')
     .replaceAll(/\r\n?/gu, '\n')
     .replaceAll(/[\t\f\v ]+/gu, ' ')
     .replaceAll(/ *\n */gu, '\n')
