@@ -35,6 +35,11 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
     '速度 ?',
     '首字 ?',
   ]);
+  const usageRow = page.getByRole('row').filter({
+    has: page.getByRole('cell', { name: 'deepseek-fixture-model', exact: true }),
+  });
+  await expect(usageRow.getByRole('cell', { name: '职位分析', exact: true })).toBeVisible();
+  await expect(usageRow.getByRole('cell', { name: 'JobHunter', exact: true })).toHaveCount(0);
   await expect(page.getByRole('cell', { name: '50 tok/s', exact: true }).first()).toBeVisible();
   await expect(page.getByText('79.6%', { exact: true })).toBeVisible();
   await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(20);

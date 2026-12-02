@@ -8,6 +8,7 @@ import {
   type UsageTotals,
 } from '@jobhunter/common/usage';
 import { SelectField } from '../components/forms/select-field.js';
+import { labelAgentKey } from '../components/status-labels.js';
 import { TaskAutoRefresh } from './task-auto-refresh.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { UsageChart, type UsageChartBucket } from './usage-chart.js';
@@ -156,7 +157,7 @@ export function UsagePanel({
   const cell = (key: string, call: UsageCall): ReactNode => {
     switch (key) {
       case 'application':
-        return <span title={call.agent}>{call.application ?? 'JobHunter'}</span>;
+        return <span title={call.agent}>{labelAgentKey(call.agent)}</span>;
       case 'provider':
         return call.provider ?? '—';
       case 'model':

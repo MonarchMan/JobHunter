@@ -1,24 +1,24 @@
 import type { IndustrySourcePackage } from '../industry-package.js';
-import { companySourceMember as company0 } from '../../companies/tencent/catalog.js';
-import { companySourceMember as company1 } from '../../companies/alibaba/catalog.js';
-import { companySourceMember as company2 } from '../../companies/baidu/catalog.js';
-import { companySourceMember as company3 } from '../../companies/bytedance/catalog.js';
-import { companySourceMember as company4 } from '../../companies/pinduoduo/catalog.js';
-import { companySourceMember as company5 } from '../../companies/meituan/catalog.js';
-import { companySourceMember as company6 } from '../../companies/dewu/catalog.js';
-import { companySourceMember as company7 } from '../../companies/xiaohongshu/catalog.js';
-import { companySourceMember as company8 } from '../../companies/jd/catalog.js';
-import { companySourceMember as company9 } from '../../companies/huawei/catalog.js';
-import { companySourceMember as company10 } from '../../companies/xiaomi/catalog.js';
-import { companySourceMember as company11 } from '../../companies/vivo/catalog.js';
-import { companySourceMember as company12 } from '../../companies/oppo/catalog.js';
-import { companySourceMember as company13 } from '../../companies/qihoo360/catalog.js';
-import { companySourceMember as company14 } from '../../companies/netease/catalog.js';
-import { companySourceMember as company15 } from '../../companies/kuaishou/catalog.js';
-import { companySourceMember as company16 } from '../../companies/bilibili/catalog.js';
-import { companySourceMember as company17 } from '../../companies/didi/catalog.js';
-import { companySourceMember as company18 } from '../../companies/ctrip/catalog.js';
-import { companySourceMember as company19 } from '../../companies/mihoyo/catalog.js';
+import { companySourceMember as tencent } from '../../companies/tencent/catalog.js';
+import { companySourceMember as alibaba } from '../../companies/alibaba/catalog.js';
+import { companySourceMember as baidu } from '../../companies/baidu/catalog.js';
+import { companySourceMember as bytedance } from '../../companies/bytedance/catalog.js';
+import { companySourceMember as pinduoduo } from '../../companies/pinduoduo/catalog.js';
+import { companySourceMember as meituan } from '../../companies/meituan/catalog.js';
+import { companySourceMember as dewu } from '../../companies/dewu/catalog.js';
+import { companySourceMember as xiaohongshu } from '../../companies/xiaohongshu/catalog.js';
+import { companySourceMember as jd } from '../../companies/jd/catalog.js';
+import { companySourceMember as huawei } from '../../companies/huawei/catalog.js';
+import { companySourceMember as xiaomi } from '../../companies/xiaomi/catalog.js';
+import { companySourceMember as vivo } from '../../companies/vivo/catalog.js';
+import { companySourceMember as oppo } from '../../companies/oppo/catalog.js';
+import { companySourceMember as qihoo360 } from '../../companies/qihoo360/catalog.js';
+import { companySourceMember as netease } from '../../companies/netease/catalog.js';
+import { companySourceMember as kuaishou } from '../../companies/kuaishou/catalog.js';
+import { companySourceMember as bilibili } from '../../companies/bilibili/catalog.js';
+import { companySourceMember as didi } from '../../companies/didi/catalog.js';
+import { companySourceMember as ctrip } from '../../companies/ctrip/catalog.js';
+import { companySourceMember as mihoyo } from '../../companies/mihoyo/catalog.js';
 
 /** 默认互联网/科技行业的纯公司组合，保持既有公司顺序。 */
 export const internetTechnologyIndustryPackage: IndustrySourcePackage = {
@@ -55,25 +55,25 @@ export const internetTechnologyIndustryPackage: IndustrySourcePackage = {
       '例如，找研发实习时，可以在「来源」里查看目标公司已接入的实习渠道，选择要同步的来源。同步后到「职位」查看各家公司发布的岗位说明，感兴趣的职位可以沿原始链接回到招聘官网。',
   },
   companies: [
-    company0,
-    company1,
-    company2,
-    company3,
-    company4,
-    company5,
-    company6,
-    company7,
-    company8,
-    company9,
-    company10,
-    company11,
-    company12,
-    company13,
-    company14,
-    company15,
-    company16,
-    company17,
-    company18,
-    company19,
+    tencent,
+    alibaba,
+    baidu,
+    bytedance,
+    pinduoduo,
+    meituan,
+    dewu,
+    xiaohongshu,
+    jd,
+    huawei,
+    xiaomi,
+    vivo,
+    oppo,
+    qihoo360,
+    netease,
+    kuaishou,
+    bilibili,
+    didi,
+    ctrip,
+    mihoyo,
   ],
 };
