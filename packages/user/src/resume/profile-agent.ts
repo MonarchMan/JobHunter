@@ -1,6 +1,9 @@
-import { defineAgent } from '@jobhunter/common/agent';
+import { AgentRuntimeError, defineAgent } from '@jobhunter/common/agent';
 import { z } from 'zod';
-import { resumeProfileAgentOutputSchema } from './profile-schema/index.js';
+import {
+  resumeProfileAgentOutputSchema,
+  resumeProfileEvidenceIssue,
+} from './profile-schema/index.js';
 import { resumeProfilePrompt } from './prompts/resume-profile.js';
 
 /** 简历画像 Agent 的输入约束，只允许传入已提取的简历文本。 */
@@ -19,6 +22,10 @@ export const resumeProfileAgentDefinition = defineAgent({
   systemPrompt: resumeProfilePrompt.text,
   inputSchema: resumeProfileAgentInputSchema,
   outputSchema: resumeProfileAgentOutputSchema,
+  validateOutput: (output, input) => {
+    const issue = resumeProfileEvidenceIssue(output, input.extractedText);
+    if (issue) throw new AgentRuntimeError('invalid_output', issue);
+  },
   toolIds: [],
   limits: {
     timeoutMs: 240_000,

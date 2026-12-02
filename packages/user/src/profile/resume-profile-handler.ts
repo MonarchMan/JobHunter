@@ -3,11 +3,7 @@ import { parseId } from '@jobhunter/common/domain';
 import { isResumeOcrMediaType } from '@jobhunter/user/media';
 import { ResumeOcrError, type ResumeOcrEngine } from '@jobhunter/user/ocr-contracts';
 import { resumeProfileAgentDefinition } from '@jobhunter/user/profile-agent';
-import {
-  parseResumeProfileAgentOutput,
-  toCandidateProfile,
-  type CandidatePreferences,
-} from '@jobhunter/user/profile-schema';
+import { toCandidateProfile, type CandidatePreferences } from '@jobhunter/user/profile-schema';
 import { extractResumeProfileByRules } from '@jobhunter/user/profile-rules';
 import { z } from 'zod';
 import type {
@@ -136,7 +132,7 @@ export function createResumeProfileTaskHandler(
               },
             })
           : input.runner.run(request));
-        const facts = parseResumeProfileAgentOutput(result.output, document.extractedText);
+        context.signal.throwIfAborted();
         const version = input.profiles.applyExtraction({
           profileId,
           expectedCurrentVersionId:
@@ -145,7 +141,7 @@ export function createResumeProfileTaskHandler(
               : parseId(payload.expectedCurrentVersionId, 'ProfileVersion'),
           resumeDocumentId: document.id,
           agentRunId: result.run.id,
-          extracted: toCandidateProfile(facts, preferences),
+          extracted: toCandidateProfile(result.output, preferences),
         });
         return {
           agentRunId: result.run.id,

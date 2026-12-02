@@ -1,11 +1,7 @@
 import type { ResumePolishSuggestionStore } from '../ports/resume-polish.js';
 import { AgentRuntimeError, type AgentRunner } from '@jobhunter/common/agent';
 import { parseId } from '@jobhunter/common/domain';
-import {
-  parseResumePolishAgentOutput,
-  resumePolishAgentDefinition,
-  resumePolishSectionSchema,
-} from '@jobhunter/user/polish';
+import { resumePolishAgentDefinition, resumePolishSectionSchema } from '@jobhunter/user/polish';
 import { z } from 'zod';
 import { mapAgentRuntimeError } from '@jobhunter/common/tasks';
 import type { CandidateProfileRepository } from '../ports/profiles.js';
@@ -95,8 +91,8 @@ export function createResumePolishTaskHandler(
               },
             })
           : input.runner.run(request));
-        const polished = parseResumePolishAgentOutput(result.output, agentInput);
-        input.suggestions.save(payload.suggestionId, payload.sourceVersionId, polished);
+        context.signal.throwIfAborted();
+        input.suggestions.save(payload.suggestionId, payload.sourceVersionId, result.output);
         return {
           suggestionId: payload.suggestionId,
           agentRunId: result.run.id,

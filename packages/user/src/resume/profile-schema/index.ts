@@ -110,25 +110,35 @@ function collectEvidence(value: unknown, result: z.infer<typeof evidenceReferenc
   }
 }
 
-/** 模块使用的类型约束。 */
+/** 校验外部画像候选的结构和证据区间。 */
 export function parseResumeProfileAgentOutput(
   input: unknown,
   extractedText: string,
 ): ResumeProfileAgentOutput {
   // 1、先校验整体结构，再校验所有证据是否确实指向输入文本。
   const output = resumeProfileAgentOutputSchema.parse(input);
+  const issue = resumeProfileEvidenceIssue(output, extractedText);
+  if (issue) throw new TypeError(issue);
+  return output;
+}
+
+/** 检查已解析画像的所有原文引用；错误仅描述范围，不含用户简历内容。 */
+export function resumeProfileEvidenceIssue(
+  output: ResumeProfileAgentOutput,
+  extractedText: string,
+): string | null {
   const evidence: z.infer<typeof evidenceReferenceSchema>[] = [];
   collectEvidence(output, evidence);
   // 2、证据区间必须是左闭右开且不能越过清洗后的文本长度。
   for (const reference of evidence) {
     if (reference.end > extractedText.length) {
-      throw new TypeError('Resume profile evidence range exceeds extracted text.');
+      return 'Resume profile evidence range exceeds extracted text.';
     }
     if (!extractedText.slice(reference.start, reference.end).trim()) {
-      throw new TypeError('Resume profile evidence range points to empty text.');
+      return 'Resume profile evidence range points to empty text.';
     }
   }
-  return output;
+  return null;
 }
 
 /** 执行模块的解析、转换、评分或调用辅助逻辑。 */

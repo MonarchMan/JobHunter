@@ -2,6 +2,8 @@
 
 > 状态：Implemented
 
+- [x] 覆盖无效证据与章节错配的运行校验、纠正及恢复行为。（RES-005、RES-012）
+
 - [x] **RES-T001** 实现媒体探测、大小限制、Artifact 去重和 ResumeDocument 创建。（RES-001、RES-002）
 - [x] **RES-T002** 实现 PDF/DOCX/TXT 解析器、质量阈值和 fixtures。（RES-003、RES-004）
 - [x] **RES-T003** 定义画像、偏好、证据与待确认候选字段 Schema。（RES-005、RES-006、RES-007）
