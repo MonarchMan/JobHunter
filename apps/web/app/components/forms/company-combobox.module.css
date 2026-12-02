@@ -34,12 +34,18 @@
 
 .clear {
   right: 2.25rem;
-  font-size: 1.2rem;
 }
 
 .toggle {
   right: 0.25rem;
-  font-size: 1rem;
+}
+
+.toggle svg {
+  transition: transform var(--motion-fast) var(--ease-standard);
+}
+
+.toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
 }
 
 .list {

@@ -222,6 +222,38 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
+  test('matches the shared job filter arrow and keeps the company clear button clickable', async ({
+    page,
+  }) => {
+    await page.goto('/jobs?company=示例公司');
+    const company = page.getByPlaceholder('选择或输入公司');
+    const toggle = page.getByRole('button', { name: /公司选项$/ });
+    const clear = page.getByRole('button', { name: '清除公司' });
+    const arrow = toggle.locator('svg');
+    const sharedArrow = page.getByRole('combobox', { name: '状态', exact: true }).locator('svg');
+
+    // 1、展开箭头与共享单选控件使用同一图形和尺寸。
+    await expect(arrow.locator('path')).toHaveAttribute(
+      'd',
+      (await sharedArrow.locator('path').getAttribute('d')) ?? '',
+    );
+    await expect(arrow).toHaveCSS('width', '18px');
+    await expect(sharedArrow).toHaveCSS('width', '18px');
+    await toggle.click();
+    await expect(page.getByRole('listbox', { name: '公司选项' })).toBeVisible();
+    await expect(arrow).toHaveCSS('transform', 'matrix(-1, 0, 0, -1, 0, 0)');
+    await company.press('Escape');
+    await expect(arrow).toHaveCSS('transform', 'none');
+
+    // 2、只缩小图标，点击图标之外的按钮区域仍可清除。
+    await expect(clear.locator('svg')).toHaveCSS('width', '14px');
+    await expect(clear).toHaveCSS('width', '32px');
+    await expect(clear).toHaveCSS('height', '32px');
+    await clear.click({ position: { x: 4, y: 16 } });
+    await expect(company).toHaveValue('');
+    await expect(company).toBeFocused();
+  });
+
   test('opens authored job filters below their triggers and submits their values', async ({
     page,
   }) => {

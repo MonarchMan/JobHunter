@@ -48,7 +48,9 @@ for (const width of [1280, 390]) {
         await expect(page.getByRole('columnheader', { name: '更新时间' })).toBeVisible();
         await expect(page.getByRole('columnheader', { name: '发布时间' })).toHaveCount(0);
       } else {
-        await expect(record.getByText('更新时间：', { exact: true })).toBeVisible();
+        const dateLabel = record.getByText('更新时间：', { exact: true });
+        await expect(dateLabel).toHaveCSS('position', 'absolute');
+        await expect(dateLabel).toHaveCSS('width', '1px');
       }
       await expect(record.locator('time')).toHaveAttribute('datetime', timestamp);
       await expect(records.first()).toContainText(title);

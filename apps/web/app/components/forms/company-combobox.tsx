@@ -3,8 +3,10 @@
 import type { ReactElement } from 'react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CompanyLogo } from '../company-logo.js';
+import { Icon } from '../ui-icon.js';
 import styles from './company-combobox.module.css';
 
+/** 提供可输入或选择的公司筛选，并以 company 字段提交当前值。 */
 export function CompanyCombobox({
   companies,
   defaultValue = '',
@@ -105,7 +107,7 @@ export function CompanyCombobox({
               inputReference.current?.focus();
             }}
           >
-            ×
+            <Icon name="close" size={14} />
           </button>
         ) : null}
         <button
@@ -118,7 +120,7 @@ export function CompanyCombobox({
             inputReference.current?.focus();
           }}
         >
-          ⌄
+          <Icon name="chevronDown" />
         </button>
       </div>
       {open ? (

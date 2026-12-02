@@ -314,9 +314,15 @@
 
   .tableScroll tbody tr {
     display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: 0.5rem 0.75rem;
-    padding: 1rem;
+    /* 操作区可借用复选框列，长标题和地点分别在自己的区域内换行。 */
+    grid-template-columns: max-content minmax(0, 1fr) minmax(0, 1fr) max-content;
+    grid-template-areas:
+      'select title   title   score'
+      '.      company location location'
+      'actions actions actions date';
+    align-items: center;
+    gap: 0.35rem 0.5rem;
+    padding: 0.75rem;
     border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--surface);
@@ -333,16 +339,77 @@
   }
 
   .tableScroll tbody .selectionCell {
+    grid-area: select;
+    align-self: start;
     width: auto;
     min-width: 0;
   }
 
-  .tableScroll td:nth-child(n + 3) {
-    grid-column: 1 / -1;
+  .selectionCell input {
+    display: block;
+    margin: 0.2rem 0 0;
   }
 
-  .tableScroll .jobLink,
-  .tableScroll .jobLink :global(.job-title-truncate) {
+  .titleCell {
+    grid-area: title;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem 0.5rem;
+  }
+
+  .titleCell .jobLink,
+  .titleCell .jobMeta {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .titleCell .jobMeta {
+    margin-top: 0;
+  }
+
+  .companyCell {
+    grid-area: company;
+  }
+
+  .company {
+    gap: 0.35rem;
+  }
+
+  .locationCell {
+    grid-area: location;
+    justify-self: end;
+  }
+
+  .scoreCell {
+    grid-area: score;
+    align-self: start;
+    justify-self: end;
+  }
+
+  .dateCell {
+    grid-area: date;
+    justify-self: end;
+    white-space: nowrap;
+  }
+
+  .actionsCell {
+    grid-area: actions;
+    margin-top: 0.2rem;
+  }
+
+  .locationCell,
+  .dateCell,
+  .titleCell .department {
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+  }
+
+  .tableScroll tbody .locationCell {
+    text-align: right;
+  }
+
+  .cardText > span:first-child {
     white-space: normal;
     overflow-wrap: anywhere;
   }

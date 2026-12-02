@@ -212,7 +212,7 @@ export function JobsTable({
                     aria-label={`选择职位：${job.title}`}
                   />
                 </td>
-                <td role="cell">
+                <td role="cell" className={styles.titleCell}>
                   <a
                     className={styles.jobLink}
                     href={job.detailUrl}
@@ -221,7 +221,7 @@ export function JobsTable({
                   >
                     <TruncatedText
                       value={job.title}
-                      className="job-title-truncate"
+                      className={['job-title-truncate', styles.cardText].join(' ')}
                       focusable={false}
                     />
                   </a>
@@ -237,26 +237,28 @@ export function JobsTable({
                     <JobStatus status={job.status} />
                   </span>
                 </td>
-                <td role="cell">
+                <td role="cell" className={styles.companyCell}>
                   <span className={styles.company}>
                     <CompanyLogo name={job.companyName} size="small" />
-                    <TruncatedText value={job.companyName} />
+                    <TruncatedText value={job.companyName} className={styles.cardText ?? ''} />
                   </span>
                 </td>
-                <td role="cell">
+                <td role="cell" className={styles.locationCell}>
                   <TruncatedText
                     value={job.locations.join('、') || '地点未注明'}
-                    className="location-truncate"
+                    className={['location-truncate', styles.cardText].join(' ')}
                   />
                 </td>
-                <td role="cell">
+                <td role="cell" className={styles.scoreCell}>
                   <JobScoreLink score={job.score} href={detailHref(job.id)} jobTitle={job.title} />
                 </td>
-                <td role="cell">
-                  <span className={styles.mobileDateLabel}>{dateLabel}：</span>
+                <td role="cell" className={styles.dateCell}>
+                  <span className={[styles.mobileDateLabel, 'sr-only'].join(' ')}>
+                    {dateLabel}：
+                  </span>
                   <JobDate value={job[dateField]} />
                 </td>
-                <td role="cell">
+                <td role="cell" className={styles.actionsCell}>
                   <div className={styles.rowActions} data-row-navigation-ignore>
                     <a
                       className={['button-secondary', styles.applyLink].filter(Boolean).join(' ')}
