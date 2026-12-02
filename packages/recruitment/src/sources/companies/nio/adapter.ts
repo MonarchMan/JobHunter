@@ -20,6 +20,7 @@ export function createNioInternAdapter(): JobSourceAdapter<ScriptedConfig, never
     ...campus,
     async *discover(context) {
       const seen = new Set<string>();
+      const skipped = new Map<string, Extract<DiscoveryEvent, { type: 'job' }>>();
       const completions: Extract<DiscoveryEvent, { type: 'complete' }>[] = [];
       let pages = 0;
       // 1、串行读取门户并筛选实习；2、按官方身份合并，不改写实际详情入口。
@@ -27,8 +28,15 @@ export function createNioInternAdapter(): JobSourceAdapter<ScriptedConfig, never
         let complete = false;
         for await (const event of adapter.discover(context)) {
           if (event.type === 'job') {
-            if (seen.has(event.job.externalJobId)) continue;
-            seen.add(event.job.externalJobId);
+            const id = event.job.externalJobId;
+            // 空正文先暂存；另一个门户若有有效正文，只有正常发现事件会发布。
+            if (event.job.skip) {
+              if (!seen.has(id)) skipped.set(id, event);
+              seen.add(id);
+              continue;
+            }
+            if (seen.has(id) && !skipped.delete(id)) continue;
+            seen.add(id);
             yield event;
           } else if (event.type === 'page') {
             yield { ...event, page: ++pages, discoveredCount: seen.size };
@@ -39,6 +47,7 @@ export function createNioInternAdapter(): JobSourceAdapter<ScriptedConfig, never
         }
         if (!complete) throw new SourceError('parse_changed', 'NIO portal completion is missing.');
       }
+      yield* skipped.values();
       // 3、任一入口不完整即保留部分覆盖；跨门户重复不影响覆盖可靠性。
       const complete = completions.every((event) => event.coverage === 'complete');
       yield {

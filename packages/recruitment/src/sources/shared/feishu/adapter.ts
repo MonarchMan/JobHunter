@@ -1,9 +1,5 @@
 import { z } from 'zod';
-import {
-  SourceError,
-  type JobSourceAdapter,
-  type SourcePageCollectionPage,
-} from '@jobhunter/recruitment/source-contracts';
+import { SourceError, type JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
 import type { ScriptedConfig } from '../scripted/schemas.js';
 import { createScriptedAdapter } from '../scripted/adapter.js';
 import { createInlineChannelViewAdapter } from '../channel-view/index.js';
@@ -76,13 +72,26 @@ export function createFeishuChannelAdapter(input: {
           minimumRequestIntervalMs: 1000,
           pageSize: 100,
           operationTimeoutMs: 300_000,
+          skipRecord(record) {
+            // 原始分页包含空正文记录；只跳过内容处理，避免把已见 ID 当成缺失。
+            if (
+              (typeof record.description === 'string' && record.description.trim()) ||
+              (typeof record.requirement === 'string' && record.requirement.trim())
+            )
+              return undefined;
+            return {
+              reason: 'missing_official_body',
+              recruitmentCategory: recruitmentCategory(
+                recordSchema.parse(record),
+                input.portalCategory,
+              ),
+            };
+          },
         },
         recordSchema: {
           parse(value) {
             const r = recordSchema.parse(value);
             const category = recruitmentCategory(r, input.portalCategory);
-            if (!r.description?.trim() && !r.requirement?.trim())
-              throw new SourceError('parse_changed', 'Feishu official full text is missing.');
             return {
               ...r,
               id: r.id,
@@ -108,83 +117,5 @@ export function createFeishuChannelAdapter(input: {
   return {
     ...adapter,
     metadata: { ...adapter.metadata, defaultRateLimit: { requestsPerMinute: 60, burst: 1 } },
-    async *discover(context) {
-      const client = context.page;
-      const collect = client?.collect;
-      if (!client || !collect) {
-        yield* adapter.discover(context);
-        return;
-      }
-      const targetCategory = input.channel === 'intern' ? 'internship' : input.channel;
-      const coverageState = { absenceReliable: false };
-      // 1、在过滤前验证门户原始计数；2、正文缺失只归属对应逻辑渠道。
-      for await (const event of adapter.discover({
-        ...context,
-        page: {
-          ...client,
-          collect: async (request) => {
-            const collection = await collect(request);
-            let missing = 0;
-            const seen = new Set<string>();
-            let duplicate = false;
-            let total: number | null = null;
-            let totalChanged = collection.diagnostics?.totalChanged ?? false;
-            const pages: SourcePageCollectionPage[] = [];
-            for (const page of collection.pages) {
-              const records: Record<string, unknown>[] = [];
-              for (const value of page.records) {
-                const row = recordSchema.parse(value);
-                const category = recruitmentCategory(row, input.portalCategory);
-                duplicate ||= seen.has(row.id);
-                seen.add(row.id);
-                if (row.description?.trim() || row.requirement?.trim()) records.push(value);
-                else if (category === targetCategory) missing++;
-              }
-              pages.push({ ...page, records });
-              if (page.total === null) continue;
-              total ??= page.total;
-              totalChanged ||= total !== page.total;
-            }
-            coverageState.absenceReliable =
-              collection.coverage === 'complete' &&
-              collection.diagnostics?.absenceReliable !== false &&
-              !duplicate &&
-              !totalChanged &&
-              seen.size === total &&
-              missing === 0;
-            return {
-              ...collection,
-              pages,
-              ...(missing || duplicate
-                ? {
-                    coverage: 'partial' as const,
-                    diagnostics: {
-                      ...collection.diagnostics,
-                      reason:
-                        collection.diagnostics?.reason ??
-                        (duplicate ? 'duplicate_ids' : 'missing_official_body'),
-                      retryable: collection.diagnostics?.retryable ?? false,
-                      absenceReliable: false,
-                    },
-                  }
-                : {}),
-            };
-          },
-        },
-      })) {
-        // 3、共享适配器只看过滤后记录；可靠缺失必须改用原始门户计数和本渠道正文结果。
-        yield event.type === 'complete'
-          ? {
-              ...event,
-              diagnostics: {
-                reason: null,
-                retryable: false,
-                ...event.diagnostics,
-                absenceReliable: coverageState.absenceReliable && event.coverage === 'complete',
-              },
-            }
-          : event;
-      }
-    },
   };
 }

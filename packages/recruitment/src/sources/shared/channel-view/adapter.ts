@@ -41,11 +41,19 @@ export function createInlineChannelViewAdapter<TConfig>(
       let discoveredCount = 0;
       for await (const event of base.discover(context)) {
         if (event.type === 'job') {
-          const normalized = await base.normalize(
-            { discovered: event.job, detail: null },
-            { sourceId: context.sourceId, companyId: context.companyId, config: context.config },
-          );
-          if (normalized.job.recruitmentCategory !== expectedCategory) continue;
+          const actualCategory =
+            event.job.skip?.recruitmentCategory ??
+            (
+              await base.normalize(
+                { discovered: event.job, detail: null },
+                {
+                  sourceId: context.sourceId,
+                  companyId: context.companyId,
+                  config: context.config,
+                },
+              )
+            ).job.recruitmentCategory;
+          if (actualCategory !== expectedCategory) continue;
           discoveredCount += 1;
           yield event;
           continue;

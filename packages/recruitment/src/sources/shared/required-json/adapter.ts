@@ -28,9 +28,11 @@ export interface RequiredJsonProtocol {
   entryUrl: string;
   hosts: string[];
   pageSize: number;
+  /** pageSize 从请求初值起步，后续使用首个有效响应确认的容量。 */
   readPage(
     context: SourceRequestContext<RequiredJsonConfig>,
     page: number,
+    pageSize: number,
   ): Promise<{ records: RequiredJsonSummary[]; total: number; pageSize?: number }>;
   readDetail(
     context: SourceRequestContext<RequiredJsonConfig>,
@@ -98,7 +100,7 @@ export function createRequiredJsonAdapter(
       // 1、保留全部列表计数；2、类型筛选后才发布摘要；3、短页确认结束，重复满页停止。
       for (let page = 1; page <= context.config.maximumPages; page++) {
         if (context.signal.aborted) throw new SourceError('temporary', 'Discovery was aborted.');
-        const result = await p.readPage(context, page);
+        const result = await p.readPage(context, page, capacity ?? p.pageSize);
         fetched++;
         // 以官网回显容量为准；同轮容量改变会改变页偏移，不能继续声称分页完整。
         const pageSize = result.pageSize ?? p.pageSize;
@@ -110,6 +112,7 @@ export function createRequiredJsonAdapter(
           result.records.length > pageSize
         )
           throw new SourceError('parse_changed', 'Official page capacity differs.');
+        // 官网声明总数只用于诊断与缺失推断，不用于计算发现数或决定何时停止翻页。
         total ??= result.total;
         changed ||= total !== result.total;
         for (const row of result.records) {
@@ -197,7 +200,7 @@ export function createRequiredJsonAdapter(
     async healthCheck(context) {
       const start = Date.now();
       try {
-        const page = await p.readPage(context, 1);
+        const page = await p.readPage(context, 1, p.pageSize);
         return {
           status: page.records.length ? 'healthy' : 'degraded',
           checkedAt: Date.now(),

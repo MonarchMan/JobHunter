@@ -53,6 +53,7 @@ export interface SyncRunStats {
   readonly skippedNonDomestic: number;
   readonly skippedUnknownRegion: number;
   readonly skippedOutOfScope: number;
+  readonly skippedMissingOfficialBody: number;
   readonly followupEnqueued: number;
 }
 

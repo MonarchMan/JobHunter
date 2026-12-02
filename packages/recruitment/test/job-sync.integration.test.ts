@@ -60,6 +60,7 @@ interface FixtureJob {
   readonly description: string;
   readonly token?: string;
   readonly failNormalize?: boolean;
+  readonly missingOfficialBody?: boolean;
   readonly publishedAt?: UtcInstant;
   readonly locations?: string[];
 }
@@ -108,6 +109,9 @@ function fixtureAdapter(
             externalJobId: raw.id,
             sourceUrl: `https://careers.example.com/jobs/${raw.id}?utm_source=fixture`,
             raw,
+            ...(raw.missingOfficialBody
+              ? { skip: { reason: 'missing_official_body', recruitmentCategory: 'social' } }
+              : {}),
           },
         };
         count += 1;
@@ -814,6 +818,38 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     ).toMatchObject({ status: 'succeeded' });
   });
 
+  it('observes empty official bodies without writing content or masking other missing jobs', async () => {
+    const fixture = await setup();
+    await run(fixture);
+    const db = fixture.handle.client;
+    const readJob = db.prepare(
+      'SELECT description, last_seen_at, missing_count FROM jobs WHERE external_job_id = ?',
+    );
+    const old = readJob.get('job-1') as { description: string };
+    fixture.clock.advance();
+    fixture.scenario.jobs = [
+      { id: 'job-1', title: '仍在招聘', description: '', missingOfficialBody: true },
+      { id: 'job-new', title: '未提供正文', description: '', missingOfficialBody: true },
+    ];
+    const observedAt = fixture.clock.now();
+    await expect(run(fixture)).resolves.toMatchObject({
+      status: 'succeeded',
+      coverage: 'complete',
+      scorableJobIds: [],
+      stats: { discovered: 2, skippedMissingOfficialBody: 2, created: 0, revised: 0, isolated: 0 },
+    });
+    expect(readJob.get('job-1')).toEqual({
+      description: old.description,
+      last_seen_at: observedAt,
+      missing_count: 0,
+    });
+    expect(readJob.get('job-2')).toMatchObject({ missing_count: 1 });
+    expect(readJob.get('job-new')).toBeUndefined();
+    expect(db.prepare('SELECT health_status FROM job_sources WHERE id = ?').get(sourceId)).toEqual({
+      health_status: 'healthy',
+    });
+  });
+
   it('streams a first run, replays idempotently and revises only changed content', async () => {
     const fixture = await setup();
     const first = await run(fixture);
@@ -1062,6 +1098,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       unchanged: 0,
       skippedNonDomestic: 0,
       skippedOutOfScope: 0,
+      skippedMissingOfficialBody: 0,
       skippedUnknownRegion: 0,
       isolated: 0,
       restored: 0,

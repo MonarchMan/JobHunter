@@ -1,4 +1,5 @@
 import type { JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
+import { createFeishuChannelAdapter } from '../../../shared/feishu/adapter.js';
 import {
   appendQuery,
   createScriptedAdapter,
@@ -8,18 +9,15 @@ import {
 import type { ScriptedConfig } from '../../../shared/scripted/schemas.js';
 import { dewuCampusJobSchema } from './schemas.js';
 
-/** 执行来源数据的解析、转换、请求或分页逻辑。 */
-function definition(
-  key: 'dewu.campus' | 'dewu.social',
-  recruitmentType: 'campus' | 'social',
-  entryUrl: string,
-): ScriptedAdapterDefinition {
+/** 社招保留已有独立门户及其类别映射。 */
+function socialDefinition(): ScriptedAdapterDefinition {
+  const key = 'dewu.social';
   return {
     key,
     company: { slug: 'dewu', name: '得物' },
-    recruitmentType,
-    ...(recruitmentType === 'social' ? { fixedRecruitmentCategory: 'social' as const } : {}),
-    entryUrl,
+    recruitmentType: 'social',
+    fixedRecruitmentCategory: 'social',
+    entryUrl: 'https://poizon.jobs.feishu.cn/index/position',
     hosts: ['poizon.jobs.feishu.cn'],
     recordSchema: dewuCampusJobSchema,
     transport: 'browser',
@@ -65,24 +63,30 @@ function definition(
   };
 }
 
-/** 来源适配器使用的稳定配置或常量。 */
-export const dewuDefinition = definition(
-  'dewu.campus',
-  'campus',
-  'https://poizon.jobs.feishu.cn/578078/position/list?keywords=&category=&location=&project=7623619302324226314%2C7309753987297167679&type=&job_hot_flag=&current=1&limit=100&functionCategory=&tag=',
-);
+/** 校园门户同页混合实习和正式校招；按记录识别类型，不按入口猜测。 */
+function createDewuSchoolAdapter(
+  channel: 'campus' | 'intern',
+): JobSourceAdapter<ScriptedConfig, never> {
+  const adapter = createFeishuChannelAdapter({
+    company: { slug: 'dewu', name: '得物' },
+    channel,
+    entryUrl:
+      'https://poizon.jobs.feishu.cn/578078/position/list?keywords=&category=&location=&project=7623619302324226314%2C7309753987297167679&type=&job_hot_flag=&current=1&limit=100&functionCategory=&tag=',
+  });
+  return {
+    ...adapter,
+    metadata: { ...adapter.metadata, defaultRateLimit: { requestsPerMinute: 6, burst: 1 } },
+  };
+}
 
-/** 来源适配器使用的稳定配置或常量。 */
-export const dewuSocialDefinition = definition(
-  'dewu.social',
-  'social',
-  'https://poizon.jobs.feishu.cn/index/position',
-);
-
-/** 招聘来源适配器实例。 */
+/** 读取校园门户中官方归类为校招的职位。 */
 export const createDewuAdapter = (): JobSourceAdapter<ScriptedConfig, never> =>
-  createScriptedAdapter(dewuDefinition);
+  createDewuSchoolAdapter('campus');
+
+/** 读取校园门户中官方归类为实习的职位。 */
+export const createDewuInternAdapter = (): JobSourceAdapter<ScriptedConfig, never> =>
+  createDewuSchoolAdapter('intern');
 
 /** 招聘来源适配器实例。 */
 export const createDewuSocialAdapter = (): JobSourceAdapter<ScriptedConfig, never> =>
-  createScriptedAdapter(dewuSocialDefinition);
+  createScriptedAdapter(socialDefinition());

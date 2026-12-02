@@ -44,6 +44,7 @@ interface MutableSyncRunStats {
   skippedNonDomestic: number;
   skippedUnknownRegion: number;
   skippedOutOfScope: number;
+  skippedMissingOfficialBody: number;
   followupEnqueued: number;
 }
 
@@ -84,6 +85,7 @@ function emptyStats(): MutableSyncRunStats {
     skippedNonDomestic: 0,
     skippedUnknownRegion: 0,
     skippedOutOfScope: 0,
+    skippedMissingOfficialBody: 0,
     followupEnqueued: 0,
   };
 }
@@ -102,7 +104,8 @@ function assertStats(stats: MutableSyncRunStats): void {
     stats.isolated +
     stats.skippedNonDomestic +
     stats.skippedUnknownRegion +
-    stats.skippedOutOfScope;
+    stats.skippedOutOfScope +
+    stats.skippedMissingOfficialBody;
   if (outcomes !== stats.discovered || Object.values(stats).some((value) => value < 0)) {
     throw new Error('Sync statistics invariant failed.');
   }
@@ -142,8 +145,8 @@ export class JobSyncService {
     this.#jobIntakePolicy = input.jobIntakePolicy;
   }
 
-  /** 处理应用类内部的辅助逻辑。 */
-  #recordIsolated(input: {
+  /** 只记录已有职位的身份观察和生命周期，不替换正文或创建评分。 */
+  #recordObservationWithoutContent(input: {
     readonly sourceId: JobSourceId;
     readonly runId: SyncRunId;
     readonly job: DiscoveredJob;
@@ -202,6 +205,19 @@ export class JobSyncService {
         input.adapter.metadata.officialHosts,
       ),
     };
+    if (job.skip?.reason === 'missing_official_body') {
+      this.#recordObservationWithoutContent({
+        sourceId: input.source.id,
+        runId: input.runId,
+        job,
+        observedAt,
+        explicitNotFound: false,
+        policyVersion: input.source.syncPolicyVersion,
+        stats: input.stats,
+      });
+      input.stats.skippedMissingOfficialBody += 1;
+      return;
+    }
     const listContentHash = contentHash(job.raw);
     const cachedDetail =
       input.adapter.metadata.capabilities.detail !== 'inline'
@@ -284,7 +300,7 @@ export class JobSyncService {
           occurredAt: observedAt,
         });
       });
-      this.#recordIsolated({
+      this.#recordObservationWithoutContent({
         sourceId: input.source.id,
         runId: input.runId,
         job,

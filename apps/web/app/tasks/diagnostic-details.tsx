@@ -350,6 +350,13 @@ export function TaskDetailsDialog({
                             : '—'}
                         </dd>
                       </div>
+                      {task.sourceSync.run &&
+                      task.sourceSync.run.stats.skippedMissingOfficialBody > 0 ? (
+                        <div>
+                          <dt>官网正文为空</dt>
+                          <dd>{task.sourceSync.run.stats.skippedMissingOfficialBody}</dd>
+                        </div>
+                      ) : null}
                       <div>
                         <dt>恢复 / 过期 / 关闭</dt>
                         <dd>

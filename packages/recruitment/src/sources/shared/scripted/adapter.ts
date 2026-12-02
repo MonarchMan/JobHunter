@@ -6,6 +6,7 @@ import {
   SourceError,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
+  type DiscoveredJob,
   type JobSourceAdapter,
   type SourceHealth,
   type SourceHttpRequest,
@@ -35,6 +36,8 @@ export interface ScriptedAdapterDefinition {
     /** 由正常浏览器会话重放时使用的列表容量与整轮预算。 */
     readonly pageSize?: number;
     readonly operationTimeoutMs?: number;
+    /** 解析后的记录可声明只观察身份，不进入正文处理。 */
+    readonly skipRecord?: (record: RecordValue) => DiscoveredJob['skip'];
   };
   readonly requiresRuntimeToken?: 'signature' | 'xiaohongshu';
   readonly recordSchema: { parse(value: unknown): RecordValue };
@@ -317,6 +320,7 @@ export function createScriptedAdapter(
     try {
       return definition.recordSchema.parse(value);
     } catch (error) {
+      if (error instanceof SourceError) throw error;
       throw new SourceError(
         'parse_changed',
         `${definition.company.name} job record no longer matches the verified schema.`,
@@ -376,6 +380,7 @@ export function createScriptedAdapter(
         let discoveredCount = 0;
         let expectedCount: number | null = null;
         let totalChanged = false;
+        let duplicate = false;
         let coverage: 'complete' | 'partial' | 'unknown' = collection.coverage;
         for (const collectedPage of collection.pages) {
           if (collectedPage.total !== null) {
@@ -391,6 +396,7 @@ export function createScriptedAdapter(
                 `${definition.company.name} browser record has no stable ID.`,
               );
             if (seen.has(id)) {
+              duplicate = true;
               coverage = 'partial';
               continue;
             }
@@ -402,7 +408,11 @@ export function createScriptedAdapter(
                 entryUrl,
               definition.hosts,
             );
-            yield { type: 'job', job: { externalJobId: id, sourceUrl, raw } };
+            const skip = definition.browser?.skipRecord?.(raw);
+            yield {
+              type: 'job',
+              job: { externalJobId: id, sourceUrl, raw, ...(skip ? { skip } : {}) },
+            };
           }
           yield { type: 'page', page: collectedPage.page, discoveredCount };
         }
@@ -413,9 +423,9 @@ export function createScriptedAdapter(
           pages: collection.pages.length,
           discoveredCount,
           diagnostics: {
-            reason: null,
             retryable: false,
             ...collection.diagnostics,
+            reason: collection.diagnostics?.reason ?? (duplicate ? 'duplicate_ids' : null),
             totalChanged: totalChanged || (collection.diagnostics?.totalChanged ?? false),
             absenceReliable:
               collection.diagnostics?.absenceReliable !== false &&

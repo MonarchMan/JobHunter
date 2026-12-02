@@ -70,7 +70,7 @@ async function discover(
 }
 
 describe('Feishu logical channel coverage (AUTO-011)', () => {
-  it('keeps campus complete and internship partial for the same portal, without rewriting totals', async () => {
+  it('tracks missing bodies without downgrading either channel or rewriting totals', async () => {
     const data = collection();
     const original = structuredClone(data);
     expect((await discover('campus', data)).complete).toMatchObject({
@@ -79,11 +79,20 @@ describe('Feishu logical channel coverage (AUTO-011)', () => {
       discoveredCount: 1,
       diagnostics: { reason: null, absenceReliable: true },
     });
-    expect((await discover('intern', data)).complete).toMatchObject({
-      coverage: 'partial',
-      discoveredCount: 0,
-      diagnostics: { reason: 'missing_official_body', absenceReliable: false },
+    const intern = await discover('intern', data);
+    expect(intern.complete).toMatchObject({
+      coverage: 'complete',
+      discoveredCount: 1,
+      diagnostics: { reason: null, absenceReliable: true },
     });
+    expect(intern.jobs).toMatchObject([
+      {
+        job: {
+          externalJobId: '90002',
+          skip: { reason: 'missing_official_body', recruitmentCategory: 'internship' },
+        },
+      },
+    ]);
     expect(data).toEqual(original);
   });
 
@@ -95,10 +104,13 @@ describe('Feishu logical channel coverage (AUTO-011)', () => {
         ...page,
         records: page.records.map((row) => ({ ...row, recruit_type: types[channel] })),
       }));
-      expect((await discover(channel, data)).complete).toMatchObject({
-        coverage: 'partial',
-        diagnostics: { reason: 'missing_official_body', absenceReliable: false },
+      const result = await discover(channel, data);
+      expect(result.complete).toMatchObject({
+        coverage: 'complete',
+        discoveredCount: 2,
+        diagnostics: { reason: null, absenceReliable: true },
       });
+      expect(result.jobs.filter(({ job }) => job.skip)).toHaveLength(1);
       const other = channel === 'campus' ? 'intern' : 'campus';
       expect((await discover(other, data)).complete).toMatchObject({
         coverage: 'complete',

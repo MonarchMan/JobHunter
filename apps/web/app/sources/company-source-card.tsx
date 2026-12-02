@@ -158,12 +158,14 @@ function SourcePanel({
                 {labelStatus(coverageLabels, source.latestRun.coverage)}
               </h3>
               <dl className={styles['stats-list']}>
-                {Object.entries(source.latestRun.stats).map(([key, value]) => (
-                  <div key={key}>
-                    <dt>{labelStatus(syncStatLabels, key)}</dt>
-                    <dd>{value}</dd>
-                  </div>
-                ))}
+                {Object.entries(source.latestRun.stats)
+                  .filter(([key, value]) => key !== 'skippedMissingOfficialBody' || value > 0)
+                  .map(([key, value]) => (
+                    <div key={key}>
+                      <dt>{labelStatus(syncStatLabels, key)}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  ))}
               </dl>
               {source.latestRun.errorSummary ? (
                 <p className="risk">

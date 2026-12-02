@@ -115,6 +115,14 @@ export const discoveredJobSchema = z
     externalJobId: z.string().min(1),
     sourceUrl: z.url({ protocol: /^https$/ }),
     raw: z.unknown(),
+    // 仅在身份与招聘类别已确认、官网未提供正文时标记；同步仍将该 ID 视为已见。
+    skip: z
+      .object({
+        reason: z.literal('missing_official_body'),
+        recruitmentCategory: z.enum(['internship', 'campus', 'social']),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

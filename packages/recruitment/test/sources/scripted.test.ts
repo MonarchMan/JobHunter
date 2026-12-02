@@ -14,6 +14,7 @@ import {
   createAlibabaAdapter,
   createByteDanceAdapter,
   createDewuAdapter,
+  createDewuInternAdapter,
   createHuaweiAdapter,
   createXiaohongshuAdapter,
   scriptedConfigSchema,
@@ -252,6 +253,74 @@ describe('script-reference source adapters', () => {
       type: 'complete',
       coverage: 'partial',
       discoveredCount: 1,
+    });
+  });
+
+  it('keeps valid Dewu interns and their official cities when another intern has no body', async () => {
+    const fixture = await collectionFixture('dewu', 'duplicate-collection.json');
+    const [first, second] = fixture.pages;
+    const campus = first?.records[0];
+    if (!first || !second || !campus) throw new Error('Expected two Dewu fixture pages.');
+    const intern = {
+      ...campus,
+      id: '2002',
+      detailUrl: 'https://poizon.jobs.feishu.cn/578078/position/2002/detail',
+      recruit_type: { id: '202', name: '实习', parent: { id: '2', name: '校招' } },
+      description: null,
+      requirement: '参与系统开发。',
+      city_list: [{ name: '上海' }],
+    };
+    const data: typeof fixture = {
+      ...fixture,
+      pages: [
+        { ...first, total: 3, records: [campus, { ...intern, id: '2003', requirement: null }] },
+        { ...second, total: 3, records: [intern] },
+      ],
+    };
+    const config = scriptedConfigSchema.parse({});
+    const request = context(
+      { request: () => Promise.reject(new Error('Unexpected HTTP')) },
+      config,
+      {
+        snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
+        collect: () => Promise.resolve(data),
+      },
+    );
+    const adapter = createDewuInternAdapter();
+    const events = [];
+    for await (const event of adapter.discover(request)) events.push(event);
+    const discovered = events.find((event) => event.type === 'job' && !event.job.skip);
+    if (discovered?.type !== 'job')
+      throw new Error('Expected the valid intern after the empty record.');
+    expect(discovered.job.externalJobId).toBe('2002');
+    await expect(
+      adapter.normalize(
+        { discovered: discovered.job, detail: null },
+        { sourceId, companyId, config },
+      ),
+    ).resolves.toMatchObject({
+      job: {
+        recruitmentCategory: 'internship',
+        description: '参与系统开发。',
+        locations: ['上海'],
+      },
+    });
+    expect(events.at(-1)).toMatchObject({
+      coverage: 'complete',
+      discoveredCount: 2,
+      diagnostics: { reason: null, absenceReliable: true },
+    });
+    expect(
+      events.find((event) => event.type === 'job' && event.job.externalJobId === '2003'),
+    ).toMatchObject({
+      job: { skip: { reason: 'missing_official_body', recruitmentCategory: 'internship' } },
+    });
+    const campusEvents = [];
+    for await (const event of createDewuAdapter().discover(request)) campusEvents.push(event);
+    expect(campusEvents.at(-1)).toMatchObject({
+      coverage: 'complete',
+      discoveredCount: 1,
+      diagnostics: { absenceReliable: true },
     });
   });
 

@@ -39,6 +39,7 @@ const INITIAL_SYNC_RUN_STATS_JSON = canonicalJson({
   skippedNonDomestic: 0,
   skippedUnknownRegion: 0,
   skippedOutOfScope: 0,
+  skippedMissingOfficialBody: 0,
   followupEnqueued: 0,
 } satisfies SyncRunStats);
 

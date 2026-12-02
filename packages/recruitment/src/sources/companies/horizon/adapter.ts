@@ -72,7 +72,7 @@ export function createHorizonAdapter(
     hosts: ['wecruit.hotjob.cn'],
     pageSize: 12,
     detailUrl,
-    async readPage(context, page) {
+    async readPage(context, page, pageSize) {
       const data = parsePublic(
         z.object({
           pageForm: z.object({
@@ -85,7 +85,7 @@ export function createHorizonAdapter(
         await read(context, site.suite, 'listPosition', {
           isFrompb: 'true',
           recruitType: String(site.type),
-          pageSize: '12',
+          pageSize: String(pageSize),
           currentPage: String(page),
         }),
       );

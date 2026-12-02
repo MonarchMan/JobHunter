@@ -12,7 +12,7 @@
 | 蔚来 | `nio.jobs.feishu.cn/campus/position/list`、`index/position/list` | 校园列表同时包含实习和正式校招，按 recruit_type 分类；社招同样按记录筛选。首页/中间/末页样本有完整描述、要求和城市。 |
 | 小鹏 | `xiaopeng.jobs.feishu.cn/campus/position/list`、`index/position/list` | 三渠道有界样本通过；部分岗位没有独立 requirement，描述字段是其官方全文。不能要求两个字段都非空，更不能补造要求。 |
 | 理想 | `www.lixiang.com/employ/campus/list.html`、`social/list.html`；`api-web.lixiang.com/.../recruit` | school/job-page 与 social/job-page，详情 job/detail。三渠道通过；校招列表混有实习，按 hire_mode/job_mode 筛选，HTML 职责要求转纯文本。 |
-| Momenta | `momenta.jobs.feishu.cn/intern/position/list`、`campus/position/list`、`talent/position/list` | 三独立门户通过。校园部分记录没有 recruit_type，使用已核实的校园门户归属；社招存在正文与要求都为空的公开记录，其详情页面也仅显示“--”，跳过并设置 partial/missing_official_body，禁止可靠缺失推断。 |
+| Momenta | `momenta.jobs.feishu.cn/intern/position/list`、`campus/position/list`、`talent/position/list` | 三个门户通过。校园部分记录没有 recruit_type，使用已核实的校园门户归属；社招存在职责与要求均为空的公开记录，详情页面也只显示“--”。此类记录计入已见及空正文跳过数，不凭空补正文；列表覆盖独立按分页证据判定。 |
 | 地平线 | `wecruit.hotjob.cn`，校园 SU6409ef49bef57c635fd390a6，社招 SU64819a4f2f9d2433ba8b043a | listPosition + listPositionDetail 三渠道通过；intern=12、campus=1、social=2。详情深链为 posDetail.html。官方套件也发布地瓜机器人岗位，在部门与正文保留真实招聘主体。 |
 
 ## Momenta 校招跨门户补齐

@@ -55,6 +55,7 @@ const source: WebSourceSyncTaskDetail = {
       skippedNonDomestic: 0,
       skippedOutOfScope: 0,
       skippedUnknownRegion: 0,
+      skippedMissingOfficialBody: 0,
       isolated: 0,
       restored: 0,
       staled: 0,

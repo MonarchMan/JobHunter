@@ -8,8 +8,9 @@
       "capturedAt": 1,
       "records": [
         {
-          "id": "dewu-fixture-1",
-          "title": "运营实习生",
+          "id": "2001",
+          "title": "校招运营专员",
+          "recruit_type": { "id": "201", "name": "正式", "parent": { "id": "2", "name": "校招" } },
           "description": "参与运营工作。",
           "detailUrl": "https://poizon.jobs.feishu.cn/578078/position/2001/detail"
         }
@@ -22,8 +23,9 @@
       "capturedAt": 2,
       "records": [
         {
-          "id": "dewu-fixture-1",
-          "title": "运营实习生",
+          "id": "2001",
+          "title": "校招运营专员",
+          "recruit_type": { "id": "201", "name": "正式", "parent": { "id": "2", "name": "校招" } },
           "description": "参与运营工作。",
           "detailUrl": "https://poizon.jobs.feishu.cn/578078/position/2001/detail"
         }

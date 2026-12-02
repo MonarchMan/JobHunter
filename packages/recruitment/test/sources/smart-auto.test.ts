@@ -347,12 +347,14 @@ describe('smart-auto industry (AUTO-001..005)', () => {
     'uses Horizon response capacity %i for full and short pages',
     async (pageSize) => {
       const adapter = createHorizonAdapter('social');
-      const pages: number[] = [];
+      const pages: { page: number; requestedSize: number }[] = [];
       const result = await collectDiscovery(
         adapter,
         context((r) => {
-          const page = Number(new URLSearchParams(r.body).get('currentPage'));
-          pages.push(page);
+          const params = new URLSearchParams(r.body);
+          const page = Number(params.get('currentPage'));
+          const requestedSize = Number(params.get('pageSize'));
+          pages.push({ page, requestedSize });
           return {
             state: '200',
             type: 'success',
@@ -371,7 +373,10 @@ describe('smart-auto industry (AUTO-001..005)', () => {
           };
         }),
       );
-      expect(pages).toEqual([1, 2]);
+      expect(pages).toEqual([
+        { page: 1, requestedSize: 12 },
+        { page: 2, requestedSize: pageSize },
+      ]);
       expect(result.jobs).toHaveLength(pageSize + 1);
       expect(result.complete).toMatchObject({
         coverage: 'complete',
@@ -379,6 +384,37 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       });
     },
   );
+  it('uses actual Horizon records when the declared total drifts', async () => {
+    const result = await collectDiscovery(
+      createHorizonAdapter('intern'),
+      context((r) => {
+        const page = Number(new URLSearchParams(r.body).get('currentPage'));
+        return {
+          state: '200',
+          type: 'success',
+          data: {
+            pageForm: {
+              pageSize: 2,
+              currentPage: page,
+              dataCount: page === 1 ? 2 : 20,
+              pageData: Array.from({ length: page === 1 ? 2 : 1 }, (_, i) => ({
+                ...f.horizon,
+                postId: (page * 100 + i).toString(16),
+                recruitType: 12,
+              })),
+            },
+          },
+        };
+      }),
+    );
+    expect(result.jobs).toHaveLength(3);
+    expect(result.complete).toMatchObject({
+      coverage: 'complete',
+      pages: 2,
+      discoveredCount: 3,
+      diagnostics: { reason: null, totalChanged: true, absenceReliable: false },
+    });
+  });
   assertExamples(['zero', 'overflow', 'changed', 'wrong-page'])(
     'rejects invalid Horizon pagination: %s',
     async (mode) => {
@@ -487,7 +523,15 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       ]);
     },
   );
-  assertExamples(['complete', 'partial', 'failure', 'empty-body', 'unrelated-empty-body', 'empty'])(
+  assertExamples([
+    'complete',
+    'partial',
+    'failure',
+    'empty-body',
+    'unrelated-empty-body',
+    'prefer-full-body',
+    'empty',
+  ])(
     'merges Momenta campus portals with portal-specific fallbacks and propagates %s (AUTO-009)',
     async (mode) => {
       const adapter = createMomentaCampusAdapter();
@@ -532,7 +576,13 @@ describe('smart-auto industry (AUTO-001..005)', () => {
                       ...(mode === 'empty-body' ? { description: '', requirement: '' } : {}),
                     },
                   ]
-                : [{ ...f.feishu, recruit_type: null }]
+                : [
+                    {
+                      ...f.feishu,
+                      recruit_type: null,
+                      ...(mode === 'prefer-full-body' ? { description: '', requirement: '' } : {}),
+                    },
+                  ]
             ).map((row) => ({
               ...row,
               detailUrl: `https://momenta.jobs.feishu.cn/${intern ? 'intern' : 'campus'}/position/${row.id}/detail`,
@@ -561,13 +611,9 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       } else {
         const result = await collectDiscovery(adapter, ctx);
         expect(result.jobs.map((job) => job.externalJobId)).toEqual(
-          mode === 'empty'
-            ? []
-            : mode === 'empty-body'
-              ? ['90001', '90002']
-              : ['90001', '90002', '90005'],
+          mode === 'empty' ? [] : ['90001', '90002', '90005'],
         );
-        const complete = mode !== 'partial' && mode !== 'empty-body';
+        const complete = mode !== 'partial';
         expect(result.complete).toMatchObject({
           pages: 2,
           coverage: complete ? 'complete' : 'partial',
@@ -575,14 +621,16 @@ describe('smart-auto industry (AUTO-001..005)', () => {
           diagnostics: { absenceReliable: complete },
         });
         for (const job of result.jobs) {
+          if (job.skip) continue;
           const normalized = await adapter.normalize({ discovered: job, detail: null }, ctx);
           expect(normalized.job.recruitmentCategory).toBe('campus');
           expect(normalized.job.detailUrl).toContain(
-            job.externalJobId === '90001' ? '/campus/' : '/intern/',
+            job.externalJobId === '90001' && mode !== 'prefer-full-body' ? '/campus/' : '/intern/',
           );
         }
-        if (mode === 'empty-body')
-          expect(result.complete.diagnostics?.reason).toBe('missing_official_body');
+        expect(result.jobs.filter((job) => job.skip).map((job) => job.externalJobId)).toEqual(
+          mode === 'empty-body' ? ['90005'] : [],
+        );
       }
       expect(visited).toEqual([
         'https://momenta.jobs.feishu.cn/campus/position/list',
@@ -615,7 +663,7 @@ describe('smart-auto industry (AUTO-001..005)', () => {
     expect(result.jobs).toHaveLength(0);
     expect(result.complete.diagnostics?.absenceReliable).toBe(true);
   });
-  it('skips officially empty Feishu bodies without making absence reliable', async () => {
+  it('discovers Feishu IDs with empty bodies without downgrading coverage', async () => {
     const a = createFeishuChannelAdapter({
       company: { slug: 'nio', name: '蔚来' },
       channel: 'intern',
@@ -645,10 +693,15 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       },
     };
     const result = await collectDiscovery(a, ctx);
-    expect(result.jobs).toHaveLength(1);
+    expect(result.jobs).toHaveLength(2);
+    expect(result.jobs[1]?.skip).toEqual({
+      reason: 'missing_official_body',
+      recruitmentCategory: 'internship',
+    });
     expect(result.complete).toMatchObject({
-      coverage: 'partial',
-      diagnostics: { reason: 'missing_official_body', absenceReliable: false },
+      coverage: 'complete',
+      discoveredCount: 2,
+      diagnostics: { reason: null, absenceReliable: true },
     });
     await expect(
       a.normalize(

@@ -192,6 +192,7 @@ const webSourceSyncRunDetailSchema = z
         skippedNonDomestic: z.number().int().nonnegative(),
         skippedOutOfScope: z.number().int().nonnegative(),
         skippedUnknownRegion: z.number().int().nonnegative(),
+        skippedMissingOfficialBody: z.number().int().nonnegative().default(0),
         isolated: z.number().int().nonnegative(),
         restored: z.number().int().nonnegative(),
         staled: z.number().int().nonnegative(),
