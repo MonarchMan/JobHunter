@@ -53,6 +53,7 @@ export function seedUsageFixture(client: SqliteDatabaseHandle['client'], runId: 
     billing: {
       ...base,
       model: 'unknown-cost-fixture',
+      provider: 'api.deepseek.com',
       requestedAt: now,
       inputTokens: null,
       outputTokens: null,

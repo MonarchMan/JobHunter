@@ -12,6 +12,7 @@ import { labelAgentKey } from '../components/status-labels.js';
 import { TaskAutoRefresh } from './task-auto-refresh.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { UsageChart, type UsageChartBucket } from './usage-chart.js';
+import { UsageProvider } from './usage-provider.js';
 import styles from './usage.module.css';
 
 /** 服务端到用量组件的报告，仅趋势桶使用精简展示投影。 */
@@ -159,7 +160,7 @@ export function UsagePanel({
       case 'application':
         return <span title={call.agent}>{labelAgentKey(call.agent)}</span>;
       case 'provider':
-        return call.provider ?? '—';
+        return <UsageProvider provider={call.provider} />;
       case 'model':
         return <span className={styles.model}>{call.model}</span>;
       case 'input':
@@ -577,7 +578,13 @@ export function UsagePanel({
                     ))
                   : groups.slice((page - 1) * 20, page * 20).map((group) => (
                       <tr key={group.name}>
-                        <td>{group.name}</td>
+                        <td>
+                          {currentView === 'providers' ? (
+                            <UsageProvider provider={group.name} />
+                          ) : (
+                            group.name
+                          )}
+                        </td>
                         <td>{number(group.total.requests)}</td>
                         <td title={group.total.unknownTokens ? '部分请求用量未上报' : undefined}>
                           {compact(group.total.tokens)}
