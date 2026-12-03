@@ -7,6 +7,7 @@ import {
   physicalSourceCatalog,
 } from '../../src/sources/catalog/industry-package.js';
 import { firstPartySourceCatalog } from '../../src/sources/catalog/industry-packages.js';
+import { isChannelLink } from '../../src/sources/catalog/channel-link.js';
 import { internetTechnologyIndustryPackage } from '../../src/sources/catalog/industries/internet-technology.js';
 import { composeSourceRuntime } from '../../src/sources/catalog/runtime.js';
 import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
@@ -26,6 +27,23 @@ function stable(value: unknown): unknown {
 }
 
 describe('compiled industry plugins', () => {
+  it('validates activity links and requires a real expiration date with a time zone', () => {
+    const link = {
+      label: '春招',
+      url: 'https://jobs.example.cn',
+      expiresAt: '2028-02-29T18:00+08:00',
+    };
+    expect(isChannelLink(link)).toBe(true);
+    for (const change of [
+      { expiresAt: '2027-02-29T18:00Z' },
+      { expiresAt: '2028-02-29T18:00' },
+      { url: 'https://user:password@jobs.example.cn' },
+      { url: 'file:///jobs' },
+      { label: ' ' },
+      { extra: 'unknown' },
+    ])
+      expect(isChannelLink({ ...link, ...change })).toBe(false);
+  });
   it('两个行业声明同一公司 Logo 时，名称和别名都指向先扫描到的资源', () => {
     const packages = overlappingIndustries().map(({ manifest }) => ({
       ...manifest,

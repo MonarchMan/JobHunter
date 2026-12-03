@@ -7,7 +7,13 @@ import {
   recruitmentScheduleTimezoneSourceSchema,
 } from '../domain/index.js';
 import { webPaginationSchema } from '@jobhunter/common/web-contracts';
-import { channelLinkSchema } from '../sources/catalog/channel-link.js';
+import { isChannelLink, type ChannelLink } from '../sources/catalog/channel-link.js';
+
+const channelLinkSchema = z.custom<ChannelLink>(isChannelLink).transform((link) => ({
+  ...link,
+  label: link.label.trim(),
+  url: link.url.trim(),
+}));
 
 /** 招聘来源运行摘要 Schema。 */
 const webSourceRunSchema = z
