@@ -587,6 +587,7 @@
     width: 100%;
     min-width: 0;
     max-width: none;
+    padding-inline: 0.65rem;
   }
 
   .resume-preview-backdrop {
@@ -621,7 +622,19 @@
   }
 }
 
+@media (500px <= width <= 700px) {
+  .resume-editor-actions > div {
+    /* 模板和导出共用前两列；报错时预览和保存仍与第一行对齐。 */
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
 @media (max-width: 600px) {
+  .resume-editor-actions {
+    bottom: var(--mobile-nav-height);
+  }
+
   .resume-edit-outline {
     top: 4.25rem;
   }

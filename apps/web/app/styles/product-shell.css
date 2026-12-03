@@ -232,6 +232,7 @@ details,
   main {
     width: min(100% - 1.5rem, 90rem);
     padding-top: 1.5rem;
+    padding-bottom: var(--mobile-nav-height);
   }
 }
 

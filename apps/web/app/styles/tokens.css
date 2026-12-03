@@ -109,6 +109,7 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
   --z-dropdown: 200;
+  --mobile-nav-height: calc(4.5rem + env(safe-area-inset-bottom));
 
   /* 滚动条 */
   scrollbar-color: #9ca3af #f3f4f6;

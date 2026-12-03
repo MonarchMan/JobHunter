@@ -1220,7 +1220,7 @@ export function ResumeEditor({
         </p>
       ) : null}
       <footer className={styles['resume-editor-actions']} data-resume-editor-actions>
-        <span>{dirty ? '有尚未保存的修改' : '保存会创建新的画像版本'}</span>
+        {dirty ? <span>有尚未保存的修改</span> : null}
         <div>
           <ResumeTemplateEntry profileId={profileId} />
           <button

@@ -106,17 +106,18 @@ async function controlBounds(control: Locator): Promise<ControlBounds> {
   return bounds;
 }
 
-test('我的页底部操作栏在窄屏等宽等高且不溢出，宽屏保留横向排列', async ({ page }) => {
+test('我的页简历操作栏不遮挡移动导航，并随可用宽度切换单双行', async ({ page }) => {
   // 1、在同一页面依次调整视口，覆盖手机、断点两侧及桌面布局。
   await page.goto('/my');
   const actions = page.locator('[data-resume-editor-actions]');
+  const navigation = page.getByRole('navigation', { name: '主导航' });
   const controls = [
     actions.getByRole('combobox', { name: '简历模板' }),
     actions.getByRole('button', { name: '导出', exact: true }),
     actions.getByRole('button', { name: '预览', exact: true }),
     actions.getByRole('button', { name: '保存简历', exact: true }),
   ] as const;
-  for (const width of [320, 390, 500, 700, 701, 768, 1280]) {
+  for (const width of [320, 390, 499, 500, 574, 600, 601, 700, 701, 768, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await actions.scrollIntoViewIfNeeded();
     const boxes = await Promise.all([
@@ -140,8 +141,8 @@ test('我的页底部操作栏在窄屏等宽等高且不溢出，宽屏保留�
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     );
-    // 3、手机四个控件按相同列宽对齐；桌面全部处于同一行。
-    if (width <= 700) {
+    // 3、极窄屏使用等宽双列，截图所示宽度及较宽视口保持同一行。
+    if (width < 500) {
       expect(
         Math.max(...boxes.map((box) => box.width)) - Math.min(...boxes.map((box) => box.width)),
       ).toBeLessThanOrEqual(1);
@@ -150,8 +151,22 @@ test('我的页底部操作栏在窄屏等宽等高且不溢出，宽屏保留�
       expect(previewBox.y).toBeGreaterThan(templateBox.y + templateBox.height);
       expect(templateBox.x).toBe(previewBox.x);
       expect(exportBox.x).toBe(saveBox.x);
-    } else if (width === 1280) {
-      expect(new Set(boxes.map((box) => box.y)).size).toBe(1);
+    } else if (width <= 700 || width === 1280) {
+      const tops = boxes.map((box) => box.y);
+      expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+    }
+    // 4、吸底位置必须以实际移动导航为边界，不能只把导航盖到操作栏之上。
+    if (width <= 600) {
+      const footer = await controlBounds(actions);
+      const nav = await controlBounds(navigation);
+      expect(footer.y + footer.height).toBeLessThanOrEqual(nav.y + 1);
+    }
+    if (width === 574) {
+      await controls[3].click({ trial: true });
+      const more = navigation.locator('summary', { hasText: '更多' });
+      await more.click();
+      await expect(navigation.getByRole('link', { name: '任务', exact: true })).toBeVisible();
+      await more.press('Escape');
     }
     if (width === 390) {
       await actions.screenshot({ path: test.info().outputPath('profile-actions-mobile.png') });
