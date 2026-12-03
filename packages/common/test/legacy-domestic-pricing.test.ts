@@ -24,7 +24,7 @@ describe('legacy domestic USD reference pricing', () => {
       expect(calculateBilling({ ...usage, model })).toMatchObject({
         currency: 'USD',
         totalCostMicros: 258,
-        pricingVersion: `cc-switch-8be8405-usd-reference-${model}`,
+        pricingVersion: `cc-switch-96baeb6-usd-reference-${model}`,
       });
     },
   );

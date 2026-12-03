@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { AppConfig } from './config.js';
 import { gatewayPricingModels } from './gateway-pricing.js';
 import { legacyPricingModels } from './legacy-domestic-pricing.js';
-import { resolveModelPricing } from './model-pricing.js';
+import { preferredModelCurrency, resolveModelPricing } from './model-pricing.js';
 import { domesticPricingModels, isDomesticModelApi } from './pricing-catalog.js';
 
 /** 单价以原币种每百万 Token 计；未提交的项继续由既有配置和目录决定。 */
@@ -126,9 +126,15 @@ export class ModelPriceSettings {
         !isDomesticModelApi(active.href) &&
         !['api.openai.com', 'api.anthropic.com'].includes(active.host)
       )
-        add(active.host, model, 'USD');
+        add(
+          active.host,
+          model,
+          model === config.modelName.value
+            ? config.costCurrency.value
+            : preferredModelCurrency(model, active.href),
+        );
       if (model.startsWith('claude-')) add('api.anthropic.com', model, 'USD');
-      if (/^(gpt-|o\d)/u.test(model)) add('api.openai.com', model, 'USD');
+      if (/^(gpt-|o\d|codex-)/u.test(model)) add('api.openai.com', model, 'USD');
     }
     if (config.modelName.value) add(active.host, config.modelName.value, config.costCurrency.value);
     let files: string[] = [];

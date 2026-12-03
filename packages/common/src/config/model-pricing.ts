@@ -2,6 +2,9 @@ import type { ModelBilling } from '../contracts/model-usage.js';
 import { resolveLegacyDomesticPricing } from './legacy-domestic-pricing.js';
 import { resolveGatewayReferencePricing } from './gateway-pricing.js';
 import {
+  domesticReferenceHost,
+  isDomesticModelApi,
+  isSubscriptionEndpoint,
   normalizeModelPricingId,
   resolveCatalogPricing,
   type TokenPrices,
@@ -59,12 +62,25 @@ export interface ModelPricingInput {
   readonly cacheWrite1hPrice?: number | null | undefined;
 }
 
+/** 按模型和入口选择报价原币种，目录预览和两种协议的请求使用同一默认值。 */
+export function preferredModelCurrency(model: string | null, baseUrl: string): 'CNY' | 'USD' {
+  if (isDomesticModelApi(baseUrl, model)) {
+    return model && resolveLegacyDomesticPricing(model, baseUrl) ? 'USD' : 'CNY';
+  }
+  return model && domesticReferenceHost(model, new URL(baseUrl)) ? 'CNY' : 'USD';
+}
+
 /** 1、选取目录报价；2、按请求时间解析官方时段；3、逐项应用配置覆盖。 */
 export function resolveModelPricing(input: ModelPricingInput): ModelPricingQuote {
   if (input.pricingDeleted)
     return { prices: [null, null, null, null, null], period: 'fixed', version: 'unpriced' };
+  const url = new URL(input.baseUrl);
+  const referenceHost =
+    input.currency === 'CNY' ? domesticReferenceHost(input.model, url) : undefined;
   const catalog =
-    resolveCatalogPricing(input) ??
+    resolveCatalogPricing(
+      referenceHost ? { ...input, baseUrl: 'https://' + referenceHost } : input,
+    ) ??
     (input.currency === 'USD' &&
     (!input.serviceTier || ['default', 'standard'].includes(input.serviceTier))
       ? resolveLegacyDomesticPricing(input.model, input.baseUrl)
@@ -78,7 +94,10 @@ export function resolveModelPricing(input: ModelPricingInput): ModelPricingQuote
     normalized,
   );
   const pro = normalized === 'deepseek-v4-pro';
-  const official = new URL(input.baseUrl).hostname === 'api.deepseek.com' && (flash || pro);
+  const official =
+    (referenceHost ?? url.hostname) === 'api.deepseek.com' &&
+    (flash || pro) &&
+    !isSubscriptionEndpoint(url);
   // 2、官方入口按每次请求时刻选价，显式自定义报价优先；价格生效前不套用新价。
   if (official && (!input.serviceTier || ['default', 'standard'].includes(input.serviceTier))) {
     period =
@@ -100,6 +119,7 @@ export function resolveModelPricing(input: ModelPricingInput): ModelPricingQuote
         : [base[0] * factor, base[1] * factor, base[2] * factor, 0, 0];
     version = `deepseek-2026-09-10-${period}`;
   }
+  if (referenceHost && version !== 'unpriced') version = 'gateway-reference-' + version;
   const overrides = [
     input.inputPrice,
     input.outputPrice,

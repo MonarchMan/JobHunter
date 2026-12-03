@@ -1,3 +1,5 @@
+import { qwenBeijingModels, resolveQwenBeijingPricing } from './qwen-beijing-pricing.js';
+
 /** 目录使用原生币种，依次记录输入、输出、缓存读、短时写和一小时写。 */
 export type TokenPrices = readonly [
   number | null,
@@ -35,9 +37,21 @@ const bigmodel: Readonly<Record<string, TokenPrices>> = {
   'glm-4.7-flash': [0, 0, 0, 0, 0],
   'glm-4-flash-250414': [0, 0, null, 0, 0],
 };
+const tieredGlmModels = ['glm-5.1', 'glm-5', 'glm-4.7', 'glm-5-turbo', 'glm-5v-turbo'];
 const minimax: Readonly<Record<string, TokenPrices>> = {
   'minimax-m3': [2.1, 8.4, 0.42, 0, 0],
   'minimax-m3.1-flash': [1, 4, 0.1, 0, 0],
+};
+
+// 小米开放平台模型卡和腾讯 TokenHub 广州地域的按量目录价。
+const mimo: Readonly<Record<string, TokenPrices>> = {
+  'mimo-v2.6-pro': [3, 6, 0.025, null, null],
+  'mimo-v2.6-flash': [1, 2, 0.02, null, null],
+  'mimo-v2.6-pro-ultraspeed': [30, 60, 0.25, null, null],
+};
+const hunyuan: Readonly<Record<string, TokenPrices>> = {
+  hy3: [1, 4, 0.25, null, null],
+  'hy4-preview': [6, 18, 0.3, null, null],
 };
 
 /** 管理页枚举原生人民币目录，具体报价仍由请求条件决定。 */
@@ -48,16 +62,63 @@ export const domesticPricingModels: Readonly<Record<string, readonly string[]>> 
     'deepseek-v4-flash-vision-exp',
     'deepseek-v4-pro',
   ],
-  'open.bigmodel.cn': [...Object.keys(bigmodel), 'glm-5.1', 'glm-5', 'glm-4.7'],
-  'dashscope.aliyuncs.com': ['qwen-max', 'qwen-turbo', 'qwen-plus'],
+  'open.bigmodel.cn': [...Object.keys(bigmodel), ...tieredGlmModels],
+  'dashscope.aliyuncs.com': ['qwen-max', 'qwen-turbo', 'qwen-plus', ...qwenBeijingModels],
   'api.moonshot.cn': Object.keys(kimi),
   'api.kimi.com': Object.keys(kimi),
   'api.minimaxi.com': Object.keys(minimax),
   'api.minimax.cn': Object.keys(minimax),
+  'api.xiaomimimo.com': Object.keys(mimo),
+  'tokenhub.tencentmaas.com': Object.keys(hunyuan),
 };
 
-export function isDomesticModelApi(baseUrl: string): boolean {
-  return Object.hasOwn(domesticPricingModels, new URL(baseUrl).hostname);
+/** 北京工作空间与百炼公共北京入口采用相同的地域报价。 */
+export function pricingHost(url: URL): string {
+  return url.hostname.endsWith('.cn-beijing.maas.aliyuncs.com')
+    ? 'dashscope.aliyuncs.com'
+    : url.hostname;
+}
+
+/** 订阅入口不使用按量目录。百炼套餐使用专用主机，其他已支持入口使用 coding 路径。 */
+export function isSubscriptionEndpoint(url: URL): boolean {
+  return url.hostname === 'coding.dashscope.aliyuncs.com' || /\/coding(?:\/|$)/u.test(url.pathname);
+}
+
+export function isDomesticModelApi(baseUrl: string, model?: string | null): boolean {
+  const host = pricingHost(new URL(baseUrl));
+  // TokenHub 同时提供其他厂商的模型，只有混元使用此处登记的广州官网价。
+  if (host === 'tokenhub.tencentmaas.com')
+    return !!model && Object.hasOwn(hunyuan, domesticModelId(model));
+  return Object.hasOwn(domesticPricingModels, host);
+}
+
+/** 仅兼容网关按模型借用国内参考价，明确指向海外地域或供应商的入口保留其报价。 */
+export function domesticReferenceHost(model: string, url: URL): string | undefined {
+  const host = pricingHost(url);
+  if (
+    isDomesticModelApi(url.href, model) ||
+    [
+      'api.openai.com',
+      'api.anthropic.com',
+      'api.z.ai',
+      'api.moonshot.ai',
+      'api.minimax.io',
+      'tokenhub-intl.tencentmaas.com',
+    ].includes(host) ||
+    /(?:^dashscope[-.].*|\.maas)\.aliyuncs\.com$/u.test(host) ||
+    isSubscriptionEndpoint(url)
+  )
+    return undefined;
+  const id = domesticModelId(model);
+  return Object.entries(domesticPricingModels).find(([, models]) => models.includes(id))?.[0];
+}
+
+/** 供应商和网关对同一模型使用的简写，仅影响查价键。 */
+export function domesticModelId(model: string): string {
+  const id = normalizeModelPricingId(model);
+  if (id === 'hunyuan-hy3') return 'hy3';
+  if (['k3', 'k3.1-pro', 'k3.1-pro-highspeed'].includes(id)) return 'kimi-' + id;
+  return id;
 }
 
 /** 仅查询当前同步文本请求可确定的官方价格；未知必要条件返回空，不假定最低阶梯。 */
@@ -71,21 +132,32 @@ export function resolveCatalogPricing(input: {
   serviceTier?: string | null | undefined;
 }): { prices: TokenPrices; version: string } | null {
   const url = new URL(input.baseUrl);
-  const host = url.hostname;
-  const model = normalizeModelPricingId(input.model);
+  const host = pricingHost(url);
+  const model = domesticModelId(input.model);
   const tier = input.serviceTier;
   // 套餐入口和第三方网关不等于按量官网，不能凭相同模型名称套用价格。
-  if (/\/coding(?:\/|$)/u.test(url.pathname)) return null;
+  if (isSubscriptionEndpoint(url)) return null;
   if (tier && !['default', 'standard'].includes(tier)) return null;
   let prices: TokenPrices | undefined;
   let suffix = 'standard';
   if (input.currency !== 'CNY') return null;
+  if (host === 'api.xiaomimimo.com' || host === 'tokenhub.tencentmaas.com') {
+    const rates = host === 'api.xiaomimimo.com' ? mimo : hunyuan;
+    const price = Object.hasOwn(rates, model) ? rates[model] : undefined;
+    return price ? { prices: price, version: `${host}-cny-${model}` } : null;
+  }
   if (host === 'open.bigmodel.cn') {
     prices = Object.hasOwn(bigmodel, model) ? bigmodel[model] : undefined;
-    if (['glm-5.1', 'glm-5', 'glm-4.7'].includes(model)) {
+    if (tieredGlmModels.includes(model)) {
       if (input.inputTokens === null) return null;
       const long = input.inputTokens >= 32_000;
       suffix = long ? 'long-context' : 'short-context';
+      if (model === 'glm-5-turbo' || model === 'glm-5v-turbo') {
+        return {
+          prices: long ? [7, 26, 1.8, 0, 0] : [5, 22, 1.2, 0, 0],
+          version: `bigmodel-cny-${model}-${suffix}`,
+        };
+      }
       if (model === 'glm-5.1') prices = long ? [8, 28, 2, 0, 0] : [6, 24, 1.3, 0, 0];
       else if (model === 'glm-5') prices = long ? [6, 22, 1.5, 0, 0] : [4, 18, 1, 0, 0];
       else {
@@ -110,6 +182,8 @@ export function resolveCatalogPricing(input: {
       }
     }
   } else if (host === 'dashscope.aliyuncs.com') {
+    const beijing = resolveQwenBeijingPricing(model, input.inputTokens);
+    if (beijing) return beijing;
     // 这里只覆盖北京地域的隐式缓存；应用没有发送显式缓存标记。
     if (model === 'qwen-max') prices = [2.4, 9.6, 0.48, null, null];
     if (model === 'qwen-turbo')

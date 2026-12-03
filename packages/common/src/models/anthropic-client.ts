@@ -1,7 +1,7 @@
 import type { ModelBilling } from '../contracts/model-usage.js';
 import { calculateBilling } from './billing.js';
 import type { RequestPriceOverrides } from '../config/pricing-settings.js';
-import { resolveModelPricing } from '../config/model-pricing.js';
+import { preferredModelCurrency, resolveModelPricing } from '../config/model-pricing.js';
 import { ModelRequestTrace } from './request-trace.js';
 import { cacheCreationSchema, cacheWriteTotal, optionalTokenCount } from './cache-usage.js';
 import {
@@ -32,7 +32,7 @@ const configSchema = z
     apiKey: z.string().trim().min(1),
     model: z.string().trim().min(1),
     pricingDataRoot: z.string().optional(),
-    costCurrency: z.enum(['USD', 'CNY']).default('USD'),
+    costCurrency: z.enum(['USD', 'CNY']).optional(),
     timeoutMs: z
       .number()
       .int()
@@ -45,7 +45,11 @@ const configSchema = z
     inputCostPerMillionUsd: z.number().nonnegative().nullable().optional(),
     outputCostPerMillionUsd: z.number().nonnegative().nullable().optional(),
   })
-  .strict();
+  .strict()
+  .transform((config) => ({
+    ...config,
+    costCurrency: config.costCurrency ?? preferredModelCurrency(config.model, config.baseUrl),
+  }));
 
 const responseSchema = z.object({
   content: z.array(z.looseObject({ type: z.string() })),
@@ -156,7 +160,7 @@ export class AnthropicModelClient implements ModelClient {
       baseUrl: input.baseUrl,
       apiKey: input.apiKey,
       model: input.model,
-      costCurrency: input.costCurrency ?? 'USD',
+      costCurrency: input.costCurrency,
       ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
       inputCostPerMillionUsd: input.inputCostPerMillionUsd,
       outputCostPerMillionUsd: input.outputCostPerMillionUsd,

@@ -244,17 +244,27 @@ test('drills into a bucket and manages an unused gateway price on its own tab', 
     '操作',
   ]);
   await page.screenshot({ path: '../../var/research/model-pricing.png', animations: 'disabled' });
+  await page.getByRole('searchbox').fill('dashscope.aliyuncs.com qwen3.8-max');
+  await expect(prices.getByRole('row', { name: /qwen3\.8-max/ }).getByRole('cell')).toHaveText([
+    'CNY',
+    '12',
+    '36',
+    '1.5',
+    '15',
+    '',
+  ]);
+  await page.getByRole('searchbox').fill('');
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('button', { name: '新增定价' }).click();
   await page.getByLabel('供应商主机').fill('unused.example.test');
   await page.getByLabel('模型', { exact: true }).fill('unused-fixture');
   await page.getByLabel('新增输入').fill('0');
-  await page.getByLabel('输出', { exact: true }).fill('2.25');
+  await page.getByLabel('输出', { exact: true }).fill('2.257891');
   await page.getByRole('button', { name: '保存' }).click();
   await page.getByRole('searchbox').fill('unused.example.test');
   const row = prices.getByRole('row', { name: /unused-fixture/ });
-  await expect(row.getByRole('cell')).toHaveText(['USD', '0', '2.25', '—', '—', '']);
+  await expect(row.getByRole('cell')).toHaveText(['USD', '0', '2.2579', '—', '—', '']);
   for (const cell of await prices.locator('th, td').all()) {
     await expect(cell).toHaveCSS('text-align', 'start');
   }
@@ -264,6 +274,7 @@ test('drills into a bucket and manages an unused gateway price on its own tab', 
   );
   await row.getByRole('button', { name: /编辑/ }).click();
   await expect(page.getByLabel('新增输入')).toHaveValue('0');
+  await expect(page.getByLabel('输出', { exact: true })).toHaveValue('2.257891');
   await page.getByRole('button', { name: '恢复默认定价' }).click();
   await expect(page.getByText('没有匹配的定价')).toBeVisible();
   await expect(page.getByRole('searchbox')).toHaveValue('unused.example.test');

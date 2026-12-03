@@ -5,7 +5,12 @@ import { ModelPriceSettings } from '../src/config/pricing-settings.js';
 import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { calculateBilling } from './fixtures/calculate-model-billing.js';
+import { preferredModelCurrency, resolveModelPricing } from '../src/config/model-pricing.js';
 import { resolveCatalogPricing } from '../src/config/pricing-catalog.js';
+import {
+  gatewayPricingModels,
+  resolveGatewayReferencePricing,
+} from '../src/config/gateway-pricing.js';
 import {
   AnthropicModelClient,
   OpenAiCompatibleModelClient,
@@ -38,6 +43,35 @@ function response(body: unknown): typeof fetch {
 }
 
 describe('multi-provider cache pricing', () => {
+  it('lists upstream IDs and resolves exact, dated and routed gateway models', () => {
+    const gateway = { baseUrl: 'https://gateway.test/v1', currency: 'USD' as const };
+    for (const [model, rates] of [
+      ['qwen3.7-max', [2.5, 7.5, 0.25, 0]],
+      ['qwen3.8-max', [2, 6, 0.25, 2.5]],
+      ['claude-3-5-haiku-20241022', [0.8, 4, 0.08, 1]],
+    ] as const) {
+      expect(gatewayPricingModels).toContain(model);
+      expect(
+        resolveGatewayReferencePricing({ ...gateway, model: 'router/' + model })?.prices.slice(
+          0,
+          4,
+        ),
+      ).toEqual(rates);
+    }
+    expect(gatewayPricingModels).not.toContain('qwen-max');
+    expect(
+      resolveCatalogPricing({
+        ...usage,
+        model: 'qwen-max',
+        baseUrl: 'https://dashscope.aliyuncs.com',
+      })?.prices,
+    ).toEqual([2.4, 9.6, 0.48, null, null]);
+    expect(
+      resolveGatewayReferencePricing({ ...gateway, model: 'claude-3-5-haiku' })?.prices,
+    ).toEqual(
+      resolveGatewayReferencePricing({ ...gateway, model: 'claude-3-5-haiku-20241022' })?.prices,
+    );
+  });
   it.each(['anthropic', 'openai'] as const)(
     'fixes %s rates per request and observes later price changes',
     async (protocol) => {
@@ -208,16 +242,112 @@ describe('multi-provider cache pricing', () => {
     );
   });
 
-  it('does not mix currencies, regions, gateways or subscription endpoints', () => {
+  it('does not mix currencies, regions or subscription endpoints', () => {
     for (const change of [
       { currency: 'USD' as const },
-      { baseUrl: 'https://proxy.test' },
+      { baseUrl: 'https://proxy.test/coding/v1' },
       { model: 'glm-5.3', baseUrl: 'https://api.z.ai/api/paas/v4' },
       { model: 'glm-5.3', baseUrl: 'https://api.z.ai/api/coding/paas/v4' },
       { serviceTier: 'priority' },
       { model: 'unknown-model' },
     ])
       expect(calculateBilling({ ...usage, ...change }).totalCostMicros).toBeNull();
+  });
+
+  it('prefers domestic catalog rates in the gateway table and both request protocols', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'domestic-prices-'));
+    const model = 'qwen3.8-max';
+    const baseUrl = 'https://gateway.test/v1';
+    try {
+      const config = resolveAppConfig({
+        bootstrap: resolveBootstrapConfig({ environment: {} }),
+        environment: { MODEL: model, BASE_URL: baseUrl },
+      });
+      expect(config.model.costCurrency.value).toBe('CNY');
+      const rows = new ModelPriceSettings(root)
+        .list(config.model)
+        .filter((r) => r.provider === 'gateway.test');
+      expect(rows.filter((r) => r.model === model)).toMatchObject([
+        { currency: 'CNY', defaults: [12, 36, 1.5, 15, null] },
+      ]);
+      expect(rows.find((r) => r.model === 'qwen3-coder-480b')?.currency).toBe('USD');
+      for (const client of [
+        new OpenAiCompatibleModelClient({
+          model,
+          baseUrl,
+          apiKey: 'fake',
+          fetchImplementation: response({
+            choices: [{ message: { content: '{}' } }],
+            usage: {
+              prompt_tokens: 1000,
+              completion_tokens: 100,
+              prompt_tokens_details: { cached_tokens: 600 },
+            },
+          }),
+        }),
+        new AnthropicModelClient({
+          model,
+          baseUrl,
+          apiKey: 'fake',
+          fetchImplementation: response({
+            content: [{ type: 'text', text: '{}' }],
+            usage: {
+              input_tokens: 400,
+              output_tokens: 100,
+              cache_read_input_tokens: 600,
+              cache_creation_input_tokens: 0,
+            },
+          }),
+        }),
+      ]) {
+        const result = await client.complete(request, new AbortController().signal);
+        expect(result.usage.billing).toMatchObject({
+          currency: 'CNY',
+          totalCostMicros: 9300,
+          pricingVersion: 'gateway-reference-bailian-beijing-qwen3.8-max',
+        });
+      }
+      for (const id of [
+        'router/glm-5.3',
+        'k3.1-pro',
+        'deepseek-v4-pro',
+        'minimax-m3',
+        'mimo-v2.6-pro',
+        'hunyuan-hy3',
+      ]) {
+        expect(preferredModelCurrency(id, baseUrl)).toBe('CNY');
+        expect(resolveModelPricing({ ...usage, baseUrl, model: id }).prices[0]).not.toBeNull();
+      }
+      expect(preferredModelCurrency(model, 'https://dashscope-intl.aliyuncs.com')).toBe('USD');
+      expect(resolveModelPricing({ ...usage, model, baseUrl, currency: 'USD' }).prices[0]).toBe(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('selects the entire Beijing input tier and only falls back when the model lacks a domestic quote', () => {
+    const baseUrl = 'https://workspace.cn-beijing.maas.aliyuncs.com/v1';
+    const input = { ...usage, model: 'qwen3.7-flash', baseUrl };
+    expect(resolveModelPricing({ ...input, inputTokens: 32_000 }).prices).toEqual([
+      0.2,
+      0.8,
+      0.04,
+      0.25,
+      null,
+    ]);
+    expect(resolveModelPricing({ ...input, inputTokens: 32_001 }).prices).toEqual([
+      0.6,
+      2.4,
+      0.12,
+      0.75,
+      null,
+    ]);
+    expect(resolveModelPricing({ ...input, inputTokens: null }).version).toBe('unpriced');
+    expect(resolveModelPricing({ ...input, inputTokens: 1_000_001 }).version).toBe('unpriced');
+    expect(preferredModelCurrency('qwen3-coder-480b', baseUrl)).toBe('USD');
+    expect(
+      resolveModelPricing({ ...input, model: 'qwen3-coder-480b', currency: 'USD' }).prices[0],
+    ).toBe(0.65);
   });
 
   it('uses total input to pick the MiniMax long-context tier', () => {

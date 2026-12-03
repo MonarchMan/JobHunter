@@ -2,8 +2,7 @@ import {
   threadPoolOptionsSchema,
   type ThreadPoolOptions,
 } from '../tasks/execution/thread-pool-options.js';
-import { isDomesticModelApi } from './pricing-catalog.js';
-import { resolveLegacyDomesticPricing } from './legacy-domestic-pricing.js';
+import { preferredModelCurrency } from './model-pricing.js';
 export { normalizeModelPricingId } from './pricing-catalog.js';
 import { resolve } from 'node:path';
 import { z } from 'zod';
@@ -294,13 +293,10 @@ export function resolveAppConfig(input: {
     defaultOpenAiBaseUrl,
   );
   const modelName = choose(nonEmpty(input.cli?.modelName), nonEmpty(environment.MODEL), null);
-  const oldModelReference = modelName.value
-    ? resolveLegacyDomesticPricing(modelName.value, modelBaseUrl.value)
-    : null;
   const costCurrency = choose<'USD' | 'CNY'>(
     undefined,
     environmentCostCurrency(environment.MODEL_COST_CURRENCY),
-    oldModelReference ? 'USD' : isDomesticModelApi(modelBaseUrl.value) ? 'CNY' : 'USD',
+    preferredModelCurrency(modelName.value, modelBaseUrl.value),
   );
   const cacheReadPrice = choose(
     undefined,

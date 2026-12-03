@@ -14,9 +14,9 @@ const tableFields = [
   ['cacheWritePrice', '缓存写入'],
 ] as const;
 const fields = [...tableFields, ['cacheWrite1hPrice', '一小时缓存写入']] as const;
-/** 单价保留有效数字，避免报价计算中的浮点尾数撑宽列表。 */
+/** 列表展示最多四位小数，编辑和计费使用原始单价。 */
 const priceFormat = new Intl.NumberFormat('zh-CN', {
-  maximumSignificantDigits: 15,
+  maximumFractionDigits: 4,
   useGrouping: false,
 });
 
