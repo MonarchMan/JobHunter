@@ -56,7 +56,7 @@ export default async function SourcesPage({
         />
       </div>
       <NavigationPanel
-        viewKey={channel === 'official' ? channel : `platform:${provider ?? ''}`}
+        viewKey={channel}
         loadingLabel={channel === 'official' ? '正在加载官网来源' : '正在加载统一招聘平台'}
         fallbackClassName={styles.panel}
       >

@@ -8,6 +8,7 @@ import {
   type UsageTotals,
 } from '@jobhunter/common/usage';
 import { SelectField } from '../components/forms/select-field.js';
+import { RouteSelectField } from '../components/forms/route-select-field.js';
 import { labelAgentKey } from '../components/status-labels.js';
 import { TaskAutoRefresh } from './task-auto-refresh.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
@@ -102,20 +103,22 @@ const ranges = [
 ];
 
 /** 统计主视图：公共下拉框更新 URL，所有聚合与分页使用同一筛选集。 */
-export function UsagePanel({
-  report,
-  view,
-}: {
-  report: UsagePanelReport;
-  view: string;
-}): ReactElement {
+export function UsagePanel({ report }: { report: UsagePanelReport }): ReactElement {
   const router = useRouter();
   const search = useSearchParams();
   const [expanded, setExpanded] = useState(false);
   const { filters, total } = report;
+  const view = search.get('view') ?? 'logs';
   const currentView = ['logs', 'providers', 'models', 'settings'].includes(view) ? view : 'logs';
   const visible = (search.get('columns') ?? defaultColumns.join(',')).split(',');
   const chartStyle = search.get('chart') === 'line' ? 'line' : 'bar';
+  /** 显示选项沿用当前 URL 的全部筛选条件，包括外部链接传入的条件。 */
+  const displayHref = (key: string, value: string): string => {
+    const query = new URLSearchParams(search.toString());
+    query.set(key, value);
+    if (key === 'view') query.set('usagePage', '1');
+    return `/tasks?${query.toString()}`;
+  };
   const money = (value: number, currency: 'USD' | 'CNY', digits = 4): string =>
     `${filters.currency === 'USD' ? '$' : '¥'}${(convertUsageCost(value, currency, filters.currency, report.usdToCnyRate) / 1000000).toFixed(digits)}`;
   /** 汇总已统一换算，未知费用不作为零参与合计。 */
@@ -136,6 +139,11 @@ export function UsagePanel({
       ...changes,
     })}`;
   const select = (key: string, value: string): void => {
+    // 图表和可见列只改变已有报告的呈现，保留筛选、页码和浏览器历史。
+    if (key === 'chart' || key === 'columns') {
+      window.history.pushState(null, '', displayHref(key, value));
+      return;
+    }
     router.push(
       href({
         [key]: value,
@@ -207,7 +215,7 @@ export function UsagePanel({
     <div className={styles.dashboard}>
       <div className={styles.filters}>
         <div className={styles.filterFields}>
-          <SelectField
+          <RouteSelectField
             name="currency"
             label="币种"
             value={filters.currency}
@@ -219,7 +227,7 @@ export function UsagePanel({
               { value: 'CNY', label: 'CNY · 人民币' },
             ]}
           />
-          <SelectField
+          <RouteSelectField
             name="provider"
             label="供应商"
             value={filters.provider}
@@ -231,7 +239,7 @@ export function UsagePanel({
               ...report.providers.map((provider) => ({ value: provider, label: provider })),
             ]}
           />
-          <SelectField
+          <RouteSelectField
             name="model"
             label="模型"
             value={filters.model}
@@ -243,7 +251,7 @@ export function UsagePanel({
               ...report.models.map((model) => ({ value: model, label: model })),
             ]}
           />
-          <SelectField
+          <RouteSelectField
             name="range"
             label="时间范围"
             value={filters.range}
@@ -366,8 +374,15 @@ export function UsagePanel({
             ).map(([key, label]) => (
               <NavigationLink
                 key={key}
-                href={href({ view: key, usagePage: '1' })}
+                href={displayHref('view', key)}
                 prefetch={false}
+                onNavigate={(event) => {
+                  // 报告已包含四个分区的数据。仅跨页返回第一页时需要重新查询。
+                  if (filters.page !== 1) return;
+                  event.preventDefault();
+                  if (key === currentView) return;
+                  window.history.pushState(null, '', displayHref('view', key));
+                }}
                 aria-current={currentView === key ? 'page' : undefined}
               >
                 {label}
@@ -376,7 +391,7 @@ export function UsagePanel({
           </nav>
           {currentView === 'logs' ? (
             <div className={styles.statusSelect}>
-              <SelectField
+              <RouteSelectField
                 name="statusCode"
                 label="状态码"
                 value={filters.statusCode}

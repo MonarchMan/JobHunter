@@ -133,7 +133,6 @@ async function UsageContent({ parameters }: TaskContentProperties): Promise<Reac
           total: { tokens, requests, cost },
         })),
       }}
-      view={firstSearchParameter(parameters, 'view') ?? 'logs'}
     />
   );
 }

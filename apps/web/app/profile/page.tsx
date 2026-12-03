@@ -203,7 +203,7 @@ export default async function ProfilePage({
       </section>
       <details className="panel-block developer-details profile-advanced-tools">
         <summary>高级维护：JSON 修正</summary>
-        <ProfileEditor detail={detail} />
+        <ProfileEditor key={detail.current.id} detail={detail} />
       </details>
       {detail.current.resumeDocumentId ? (
         <ResumeDeletion resumeDocumentId={detail.current.resumeDocumentId} />

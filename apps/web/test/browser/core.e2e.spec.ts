@@ -27,6 +27,11 @@ test.describe('校招实习管理台核心流程', () => {
     await page.goBack();
     await expect(page).toHaveURL(/\/tasks$/);
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTimeOrigin);
+    // 窄屏底栏的工作台链接可直接点击，包括开发模式。
+    await page.setViewportSize({ width: 449, height: 742 });
+    await nav.getByRole('link', { name: '工作台', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '工作台概览' })).toBeVisible();
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTimeOrigin);
   });
 
   test('shows the three focused workflow setting groups', async ({ page }) => {
@@ -918,10 +923,12 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(dialog).toBeHidden();
     await expect(previewButton).toBeFocused();
 
+    const documentBeforeSave = await page.evaluate(() => performance.timeOrigin);
     await page.getByRole('button', { name: '保存简历' }).click();
     await expect(
       page.getByRole('heading', { name: `版本 ${String(currentVersion + 1)}` }),
     ).toBeVisible({ timeout: 20_000 });
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentBeforeSave);
     const savedToast = page
       .getByRole('region', { name: '通知', exact: true })
       .getByRole('status')

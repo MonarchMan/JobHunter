@@ -3,7 +3,7 @@
 import type { ReactElement } from 'react';
 import { useRouter } from 'next/navigation.js';
 import type { PlatformProviderKey } from '@jobhunter/recruitment/platform-contracts';
-import { SelectField } from '../components/forms/select-field.js';
+import { RouteSelectField } from '../components/forms/route-select-field.js';
 import { platformOptions } from '../components/forms/platform-options.js';
 import styles from './source-tabs.module.css';
 
@@ -18,7 +18,7 @@ export function PlatformSelect({
   const router = useRouter();
   return (
     <div className={styles.selector}>
-      <SelectField
+      <RouteSelectField
         name="provider"
         label="招聘平台选择"
         value={active}

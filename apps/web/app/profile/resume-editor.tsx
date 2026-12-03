@@ -9,6 +9,7 @@ import type { CandidateProfileData } from '@jobhunter/user/domain';
 import type { ReactElement, ReactNode, SyntheticEvent } from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useRouter } from 'next/navigation.js';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { DatePicker } from '../components/forms/date-picker.js';
 import { SelectField } from '../components/forms/select-field.js';
@@ -625,7 +626,8 @@ export function ResumeEditor({
   versionId,
   profile,
 }: Readonly<{ profileId: string; versionId: string; profile: Draft }>): ReactElement {
-  const { showToastAfterReload } = useToast();
+  const router = useRouter();
+  const { showToast } = useToast();
   const [draft, setDraft] = useState<Draft>(() => prepareDraft(profile));
   const [intendedRolesText, setIntendedRolesText] = useState(() =>
     (profile.intendedRoles ?? []).join('，'),
@@ -726,8 +728,8 @@ export function ResumeEditor({
       if (!response.ok) throw new Error(body.error?.message ?? '结构化简历保存失败。');
       allowUnload.current = true;
       setSaved(true);
-      showToastAfterReload('结构化简历已保存为新版本。');
-      window.location.reload();
+      showToast('结构化简历已保存为新版本。');
+      router.refresh();
     } catch (error) {
       setFeedback({
         kind: 'error',

@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { processSingleton } from '../src/server/process-singleton.js';
 import { register } from '../instrumentation.js';
 
-const mocked = vi.hoisted(() => ({ getWebContainer: vi.fn() }));
+const mocked = vi.hoisted(() => ({ getWebContainer: vi.fn(), warmDevelopmentRoutes: vi.fn() }));
 vi.mock('../src/server/container.js', () => mocked);
+vi.mock('../src/server/dev-route-warmup.js', () => mocked);
 
 /** 释放每个合成样本独立使用的夹具状态。 */
 function resetExampleFixture(): void {
@@ -26,7 +27,6 @@ describe('production Web initialization', () => {
   assertExamples(
     [
       ['NEXT_RUNTIME', 'edge'],
-      ['NODE_ENV', 'development'],
       ['TASK_HOST_TOKEN', ''],
       ['NEXT_PHASE', 'phase-production-build'],
       ['JOBHUNTER_BROWSER_TEST_RUN_ID', 'fixture'],
@@ -37,6 +37,18 @@ describe('production Web initialization', () => {
     vi.stubEnv(name, value);
     await register();
     expect(mocked.getWebContainer).not.toHaveBeenCalled();
+    expect(mocked.warmDevelopmentRoutes).not.toHaveBeenCalled();
+  });
+
+  it('starts developer compilation without waiting for it or opening the database', async () => {
+    productionEnvironment();
+    vi.stubEnv('NODE_ENV', 'development');
+    const compilation = Promise.withResolvers<undefined>();
+    mocked.warmDevelopmentRoutes.mockReturnValueOnce(compilation.promise);
+    await register();
+    expect(mocked.warmDevelopmentRoutes).toHaveBeenCalledOnce();
+    expect(mocked.getWebContainer).not.toHaveBeenCalled();
+    compilation.resolve(undefined);
   });
 
   it('waits for readiness and propagates initialization failure', async () => {
@@ -54,6 +66,7 @@ describe('production Web initialization', () => {
     resolve();
     await waiting;
     expect(ready).toBe(true);
+    expect(mocked.warmDevelopmentRoutes).not.toHaveBeenCalled();
     mocked.getWebContainer.mockRejectedValueOnce(new Error('database unavailable'));
     await expect(register()).rejects.toThrow('database unavailable');
   });

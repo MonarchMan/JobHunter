@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type ReactElement } from 'react';
+import { useRouter } from 'next/navigation.js';
 import type { WebProfileDetail } from '@jobhunter/user/contracts/web';
 import { mutationHeaders } from '../../src/client/csrf.js';
 
@@ -36,6 +37,7 @@ export function ExtractionReview({
   readonly candidate: WebProfileDetail['versions'][number];
 }): ReactElement {
   const [fields, setFields] = useState<string[]>([]);
+  const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const differences = Object.entries(candidate.effective).filter(
@@ -97,7 +99,7 @@ export function ExtractionReview({
                 throw new Error(
                   response.status === 409 ? '画像已变化，请重新提取后确认。' : '应用失败，请重试。',
                 );
-              window.location.reload();
+              router.refresh();
             } catch (failure) {
               setError(failure instanceof Error ? failure.message : '应用失败。');
               setBusy(false);

@@ -4,6 +4,8 @@ import type { NextConfig } from 'next';
 const config: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR ?? '.next',
   agentRules: false,
+  // 默认的开发指示器覆盖窄屏「工作台」链接，错误仍会由 Next 的错误面板显示。
+  devIndicators: false,
   poweredByHeader: false,
   reactStrictMode: true,
   // 保留迁移前的本地图片地址，新页面统一使用插件媒体键。

@@ -84,7 +84,7 @@ Web 运行期间请在页面中操作任务；运行 CLI 前先关闭 Web。同�
 
 日常使用上面的 `build` + `start`，编译在打开页面前完成，避免首次进入各页面时等待开发编译。Web 构建会先增量更新 workspace 依赖的 `dist/`；只重启时直接执行 `start`，修改代码后才重新构建。
 
-修改代码时使用 `pnpm --filter @jobhunter/web dev`，直接读取 workspace 源码并热更新，无需预先构建全仓。首次访问仍有按需编译开销，保留 `.next` 缓存，不要例行清理。需要持续类型反馈时，在另一个终端运行 `pnpm typecheck:watch`（或 `pnpm --filter @jobhunter/web dev:typecheck`）；提交前仍执行一次 `pnpm typecheck`。切换运行模式前先关闭原宿主。
+修改代码时使用 `pnpm --filter @jobhunter/web dev`，直接读取 workspace 源码并热更新，无需预先构建全仓。开发服务在后台预编译主菜单、页签和常用详情入口，其余路由按需编译。保留 `.next` 缓存可复用上次编译结果。需要持续类型反馈时，在另一个终端运行 `pnpm typecheck:watch`（或 `pnpm --filter @jobhunter/web dev:typecheck`）；提交前仍执行一次 `pnpm typecheck`。切换运行模式前先关闭原宿主。
 
 不同系统的配置命令、模型接入、浏览器选择和首次使用流程见 **[完整上手指南](docs/guide.md)**。
 

@@ -2,7 +2,7 @@
 
 import type { ReactElement } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation.js';
-import { SelectField } from '../forms/select-field.js';
+import { RouteSelectField } from '../forms/route-select-field.js';
 import styles from './pagination.module.css';
 
 /** 修改当前列表的数量与页码，保留筛选和其他列表的分页状态。 */
@@ -22,7 +22,7 @@ export function PageSizeSelect({
   const search = useSearchParams();
   return (
     <div className={styles.pageSize}>
-      <SelectField
+      <RouteSelectField
         name={sizeParameter}
         label={`${label}每页数量`}
         value={String(pageSize)}

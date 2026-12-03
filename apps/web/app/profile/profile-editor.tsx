@@ -2,7 +2,8 @@
 
 import type { WebProfileDetail, WebProfileMutation } from '@jobhunter/user/contracts/web';
 import type { ReactElement, SyntheticEvent } from 'react';
-import { useState } from 'react';
+import { useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation.js';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { useToast } from '../components/toast-provider.js';
@@ -20,7 +21,9 @@ function commaList(value: string): string[] {
 }
 
 export function ProfileEditor({ detail }: Readonly<{ detail: WebProfileDetail }>): ReactElement {
-  const { showToastAfterReload } = useToast();
+  const router = useRouter();
+  const [refreshing, startRefresh] = useTransition();
+  const { showToast } = useToast();
   const preferences = detail.current.effective.preferences;
   const [pointer, setPointer] = useState('/preferences/locations');
   const [jsonValue, setJsonValue] = useState(JSON.stringify(preferences.locations));
@@ -47,8 +50,10 @@ export function ProfileEditor({ detail }: Readonly<{ detail: WebProfileDetail }>
       });
       const body = (await response.json()) as ApiFailure;
       if (!response.ok) throw new Error(body.error?.message ?? '个人资料修改失败。');
-      showToastAfterReload('已创建新的个人资料版本。');
-      window.location.reload();
+      showToast('已创建新的个人资料版本。');
+      startRefresh(() => {
+        router.refresh();
+      });
     } catch (error) {
       setFeedback({
         kind: 'error',
@@ -158,7 +163,7 @@ export function ProfileEditor({ detail }: Readonly<{ detail: WebProfileDetail }>
               onValueChange={setRemoteAccepted}
             />
           </label>
-          <button type="submit" disabled={submitting}>
+          <button type="submit" disabled={submitting || refreshing}>
             保存偏好
           </button>
         </form>
@@ -187,7 +192,7 @@ export function ProfileEditor({ detail }: Readonly<{ detail: WebProfileDetail }>
             />
           </label>
           <div className="inline-actions">
-            <button type="submit" disabled={submitting}>
+            <button type="submit" disabled={submitting || refreshing}>
               创建修正版
             </button>
           </div>

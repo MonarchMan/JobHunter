@@ -2,7 +2,8 @@
 
 import type { WebSource, WebSourceChannel } from '@jobhunter/recruitment/contracts/web';
 import type { ReactElement } from 'react';
-import { useRef, useState } from 'react';
+import { useRef, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation.js';
 import { Icon } from '../components/ui-icon.js';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import styles from './source-actions.module.css';
@@ -98,7 +99,9 @@ export function SourceChannelToggle({
   channel,
 }: Readonly<{ channel: WebSourceChannel }>): ReactElement {
   const [busy, setBusy] = useState(false);
-  const { showToast, showToastAfterReload } = useToast();
+  const router = useRouter();
+  const [refreshing, startRefresh] = useTransition();
+  const { showToast } = useToast();
   const toggle = async (): Promise<void> => {
     setBusy(true);
     try {
@@ -109,16 +112,24 @@ export function SourceChannelToggle({
       });
       const result = (await response.json()) as ActionResponse;
       if (!response.ok) throw new Error(result.error?.message ?? '渠道设置保存失败。');
-      showToastAfterReload('渠道设置已保存。');
-      window.location.reload();
+      showToast('渠道设置已保存。');
+      startRefresh(() => {
+        router.refresh();
+      });
     } catch (cause) {
       showToast(cause instanceof Error ? cause.message : '渠道设置保存失败。', 'error');
+    } finally {
       setBusy(false);
     }
   };
   return (
     <div>
-      <button type="button" className="button-muted" disabled={busy} onClick={() => void toggle()}>
+      <button
+        type="button"
+        className="button-muted"
+        disabled={busy || refreshing}
+        onClick={() => void toggle()}
+      >
         {channel.enabled ? '停用' : '启用'}
       </button>
     </div>

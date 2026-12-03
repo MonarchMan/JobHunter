@@ -34,17 +34,6 @@ function isCurrentPath(pathname: string, href: string): boolean {
   return href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
 }
 
-/** 仅对已有加载边界的动态入口预取轻量外壳。 */
-function shellPrefetch(href: string): false | null {
-  return href === '/' ||
-    href === '/jobs' ||
-    href === '/my' ||
-    href === '/tasks' ||
-    href === '/settings'
-    ? null
-    : false;
-}
-
 export function SiteNav(): ReactElement {
   const pathname = usePathname();
   const moreNavigationReference = useRef<HTMLDetailsElement>(null);
@@ -60,7 +49,7 @@ export function SiteNav(): ReactElement {
               .filter(Boolean)
               .join(' ')}
             href={link.href}
-            prefetch={shellPrefetch(link.href)}
+            prefetch={current ? false : null}
             aria-current={current ? 'page' : undefined}
             key={link.href}
           >
@@ -80,7 +69,7 @@ export function SiteNav(): ReactElement {
               .filter(Boolean)
               .join(' ')}
             href={link.href}
-            prefetch={shellPrefetch(link.href)}
+            prefetch={current ? false : null}
             aria-current={current ? 'page' : undefined}
             key={link.href}
           >
@@ -116,7 +105,7 @@ export function SiteNav(): ReactElement {
                   .filter(Boolean)
                   .join(' ')}
                 href={link.href}
-                prefetch={shellPrefetch(link.href)}
+                prefetch={current ? false : null}
                 aria-current={current ? 'page' : undefined}
                 key={link.href}
                 onClick={() => moreNavigationReference.current?.removeAttribute('open')}

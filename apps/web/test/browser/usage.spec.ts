@@ -52,6 +52,11 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
   await expect(page.getByText('79.6%', { exact: true })).toBeVisible();
   await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(20);
   const tabs = page.getByRole('navigation', { name: '统计明细' });
+  const reportRequests: string[] = [];
+  page.on('request', (request) => {
+    if (request.headers().rsc === '1' && new URL(request.url()).pathname === '/tasks')
+      reportRequests.push(request.url());
+  });
   await tabs.getByRole('link', { name: '供应商', exact: true }).click();
   await expect(
     page
@@ -65,6 +70,7 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
     'aria-current',
     'page',
   );
+  expect(reportRequests).toEqual([]);
   await expect(page.getByRole('combobox', { name: '时间范围' })).toBeVisible();
   await page.getByRole('combobox', { name: '供应商', exact: true }).click();
   await page.getByRole('option', { name: 'api.example.test', exact: true }).click();

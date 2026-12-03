@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation.js';
 import type { ReactElement } from 'react';
-import { SelectField } from '../components/forms/select-field.js';
+import { RouteSelectField } from '../components/forms/route-select-field.js';
 import styles from './page.module.css';
 
 /** Agent 成本展示币种选择器；选择后立即导航并保留当前筛选条件。 */
@@ -16,7 +16,7 @@ export function CurrencySelect({
   const router = useRouter();
   return (
     <div className={styles.currencyPicker}>
-      <SelectField
+      <RouteSelectField
         name="currency"
         label="成本币种"
         value={value}
