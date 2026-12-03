@@ -133,7 +133,9 @@ import { SqliteExtensionPreferences } from '@jobhunter/recruitment/persistence/e
 export interface WebApplicationServices extends Readonly<
   Record<PlatformProviderKey, WebPlatformService>
 > {
-  readonly extensions: Pick<ExtensionService, 'list'> & { set(id: string, enabled: boolean): void };
+  readonly extensions: Pick<ExtensionService, 'list' | 'enabledPlatforms'> & {
+    set(id: string, enabled: boolean): void;
+  };
   readonly platformActivity: PlatformActivityService;
   readonly dashboard: DashboardQueryService;
   readonly jobs: JobQueryService;
@@ -387,6 +389,7 @@ export function createLocalWebContainer(
       ...platformServices,
       extensions: {
         list: () => extensions.list(),
+        enabledPlatforms: () => extensions.enabledPlatforms(),
         set: (id, enabled) => {
           extensions.set(id, enabled, () => {
             // 行业开关与计划同事务提交；平台断开在 Worker 同平台队列中串行执行。

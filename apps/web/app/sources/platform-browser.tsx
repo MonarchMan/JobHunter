@@ -27,9 +27,11 @@ const statusLabels: Record<string, string> = {
 
 /** 平台工作区：页面只轮询本地状态，所有上游请求由显式操作驱动。 */
 export function PlatformBrowser({
+  enabledProviders,
   initial,
   provider,
 }: {
+  readonly enabledProviders: readonly PlatformProviderKey[];
   readonly initial: WebPlatformSnapshot;
   readonly provider: PlatformProviderKey;
 }): ReactElement {
@@ -426,7 +428,7 @@ export function PlatformBrowser({
             ? state.profileSearch.keywords.map((keyword) => <span key={keyword}>{keyword}</span>)
             : '尚未填写具体岗位'}
         </div>
-        <PlatformSelect active={provider} />
+        <PlatformSelect active={provider} enabledProviders={enabledProviders} />
       </div>
       {workspace}
     </>

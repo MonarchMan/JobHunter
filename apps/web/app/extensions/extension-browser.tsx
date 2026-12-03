@@ -181,8 +181,8 @@ export function ExtensionBrowser({ initial }: { readonly initial: ExtensionItem[
       if (!response.ok) throw new Error();
       const result = (await response.json()) as { data: unknown };
       accept(result.data);
-      // 扩展启停会改变官网来源列表，返回来源页时不能沿用旧的导航快照。
-      if (item.kind === 'industry') router.refresh();
+      // 行业和平台开关均改变来源页，返回时不能沿用旧的导航快照。
+      router.refresh();
     } catch {
       setError('未能确认扩展设置，请重试。');
     } finally {

@@ -26,12 +26,17 @@ export default async function SourcesPage({
 }: SourcesPageProperties): Promise<ReactElement> {
   const parameters = await searchParams;
   const selectedProvider = firstSearchParameter(parameters, 'provider');
-  const provider = isPlatformProviderKey(selectedProvider) ? selectedProvider : 'boss';
   const channel: SourceChannel =
     firstSearchParameter(parameters, 'channel') === 'platform' ? 'platform' : 'official';
   const requestedPage = Number(firstSearchParameter(parameters, 'page') ?? '1');
   const pageNumber = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const container = await getWebContainer();
+  const enabledProviders = container.services.extensions.enabledPlatforms();
+  // 旧链接不能恢复已停用的平台面板，回退到清单中的首个可用平台。
+  const provider =
+    isPlatformProviderKey(selectedProvider) && enabledProviders.includes(selectedProvider)
+      ? selectedProvider
+      : enabledProviders[0];
   const sourceChannels = container.services.webSources.listChannels();
   const syncReady = container.services.sources.isSyncReady();
   const activeSyncChannel = container.services.settings.get().sourceSync.channel;
@@ -58,7 +63,11 @@ export default async function SourcesPage({
   return (
     <main id="main-content" tabIndex={-1}>
       <div className={styles.toolbar} data-source-toolbar>
-        <SourceTabs active={channel} officialCount={companies.length} />
+        <SourceTabs
+          active={channel}
+          officialCount={companies.length}
+          platformCount={enabledProviders.length}
+        />
         {channel === 'official' && sourceChannels.length > 0 ? (
           <SourceChannelSyncAction
             channels={sourceChannels}
@@ -84,13 +93,23 @@ export default async function SourcesPage({
         </section>
       ) : null}
       {channel === 'platform' ? (
-        <div className={styles.platformLayout}>
-          <PlatformBrowser
-            key={provider}
-            provider={provider}
-            initial={container.services[provider].snapshot()}
-          />
-        </div>
+        provider ? (
+          <div className={styles.platformLayout}>
+            <PlatformBrowser
+              key={provider}
+              provider={provider}
+              enabledProviders={enabledProviders}
+              initial={container.services[provider].snapshot()}
+            />
+          </div>
+        ) : (
+          <section className="empty-state page-empty-state" aria-labelledby="platform-empty-title">
+            <h2 id="platform-empty-title">统一招聘平台不可用</h2>
+            <NavigationLink className="button-primary" href="/extensions">
+              去启用平台插件
+            </NavigationLink>
+          </section>
+        )
       ) : officialCompanies.length === 0 ? (
         <section className="empty-state page-empty-state" aria-labelledby="sources-empty-title">
           <span className="empty-state-icon" aria-hidden="true">

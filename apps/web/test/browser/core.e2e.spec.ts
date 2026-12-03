@@ -638,7 +638,7 @@ test.describe('校招实习管理台核心流程', () => {
       'aria-current',
       'page',
     );
-    await expect(page.getByRole('link', { name: /招聘平台来源/ })).toBeVisible();
+    await expect(page.getByRole('link', { name: /统一招聘平台/ })).toBeVisible();
 
     const tabs = page.getByRole('navigation', { name: '招聘来源分类' });
     const allSync = page.getByRole('button', { name: '全部同步 全部官网来源' });
@@ -669,11 +669,11 @@ test.describe('校招实习管理台核心流程', () => {
       )
       .toBe(true);
 
-    await page.getByRole('link', { name: /招聘平台来源/ }).click();
+    await page.getByRole('link', { name: /统一招聘平台/ }).click();
     await expect(page).toHaveURL(/channel=platform/);
     await expect(page.getByRole('combobox', { name: '招聘平台选择' })).toHaveText('BOSS 直聘');
     await expect(page.getByRole('heading', { name: 'BOSS 直聘', exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: /招聘平台来源/ })).toHaveAttribute(
+    await expect(page.getByRole('link', { name: /统一招聘平台/ })).toHaveAttribute(
       'aria-current',
       'page',
     );

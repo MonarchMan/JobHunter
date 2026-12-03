@@ -84,7 +84,7 @@ test('扩展列表溢出时可独立滚动', async ({ page }) => {
 });
 
 /** 使用隔离数据库验证管理页能改变真实采集准入，并保留所选详情与移动端焦点。 */
-test('扩展展示 Logo、属性与介绍，并持久化独立启停开关', async ({ page }) => {
+test('扩展展示 Logo、属性与介绍，并持久化独立启停开关', async ({ page, request, baseURL }) => {
   await page.goto('/extensions');
   const detail = page.locator('#extension-detail');
   const switcher = page.getByRole('switch', { name: '启用猎聘' });
@@ -120,8 +120,22 @@ test('扩展展示 Logo、属性与介绍，并持久化独立启停开关', asy
     await page.reload();
     await expect(switcher).not.toBeChecked();
     await page.goto('/sources?channel=platform&provider=liepin');
-    await expect(page.getByRole('button', { name: '获取职位', exact: true })).toBeDisabled();
-    await expect(page.getByText('扩展已禁用', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: /统一招聘平台\s*3/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'BOSS 直聘', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '猎聘', exact: true })).toHaveCount(0);
+    await page.getByRole('combobox', { name: '招聘平台选择' }).click();
+    await expect(page.getByRole('option')).toHaveText(['BOSS 直聘', '智联招聘', '前程无忧']);
+
+    const csrf = (await (await request.get('/api/csrf')).json()) as { data: { token: string } };
+    const acquisition = await request.post('/api/platforms/liepin', {
+      headers: { Origin: baseURL ?? '', 'x-jobhunter-csrf': csrf.data.token },
+      data: {
+        idempotencyToken: crypto.randomUUID(),
+        command: { action: 'acquire', generation: null, search: { keyword: '研发' } },
+      },
+    });
+    expect(acquisition.status()).toBe(400);
+    expect(await acquisition.json()).toMatchObject({ error: { message: '该平台扩展已禁用。' } });
   } finally {
     await page.goto('/extensions');
     if (!(await switcher.isChecked())) await switcher.click();
@@ -136,4 +150,41 @@ test('扩展展示 Logo、属性与介绍，并持久化独立启停开关', asy
   await expect(detail.locator('svg[aria-hidden="true"]').last()).toBeVisible();
   await detail.getByRole('button', { name: '扩展列表' }).click();
   await expect(fallback).toBeFocused();
+});
+
+/** 全部停用不移除标签，启用任一平台后按清单恢复默认选择。 */
+test('统一招聘平台全部停用时提示不可用，重新启用后恢复', async ({ page }) => {
+  await page.goto('/extensions');
+  const switches = ['BOSS 直聘', '智联招聘', '前程无忧', '猎聘'].map((name) =>
+    page.getByRole('switch', { name: `启用${name}`, exact: true }),
+  );
+  try {
+    for (const toggle of switches) {
+      await expect(toggle).toBeChecked();
+      await toggle.click();
+      await expect(toggle).not.toBeChecked();
+    }
+    await page.goto('/sources');
+    const platformTab = page.getByRole('link', { name: /统一招聘平台\s*0/ });
+    await platformTab.click();
+    await expect(platformTab).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('heading', { name: '统一招聘平台不可用' })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: '招聘平台选择' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '获取职位', exact: true })).toHaveCount(0);
+    await page.getByRole('link', { name: '去启用平台插件' }).click();
+
+    const liepin = page.getByRole('switch', { name: '启用猎聘', exact: true });
+    await liepin.click();
+    await expect(liepin).toBeChecked();
+    await page.goto('/sources?channel=platform');
+    await expect(page.getByRole('link', { name: /统一招聘平台\s*1/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '猎聘', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '统一招聘平台不可用' })).toHaveCount(0);
+  } finally {
+    await page.goto('/extensions');
+    for (const toggle of switches) {
+      if (!(await toggle.isChecked())) await toggle.click();
+      await expect(toggle).toBeChecked();
+    }
+  }
 });

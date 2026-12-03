@@ -1,4 +1,8 @@
-import { platformDefinitions, platformProviderKeys } from '../platform/contracts/catalog.js';
+import {
+  platformDefinitions,
+  platformProviderKeys,
+  type PlatformProviderKey,
+} from '../platform/contracts/catalog.js';
 import type { IndustrySourcePackage } from '../sources/catalog/industry-package.js';
 import { pluginMediaUrl, type IndustrySourceVisibility } from '../contracts/extensions.js';
 import { composePluginMedia } from './media.js';
@@ -96,6 +100,12 @@ export class ExtensionService {
       blockedSources: this.blockedSources(states),
       blockedChannels: this.#blocked(this.#channelOwners, states),
     };
+  }
+
+  /** 按清单顺序列出已启用的平台，不读取采集任务或连接状态。 */
+  public enabledPlatforms(): readonly PlatformProviderKey[] {
+    const states = this.preferences.states();
+    return platformProviderKeys.filter((key) => this.#enabled(`platform.${key}`, states));
   }
 
   /** 2、仅为已禁用项检查尚未完成的任务或专用连接。 */
