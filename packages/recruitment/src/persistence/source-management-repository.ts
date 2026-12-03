@@ -3,6 +3,7 @@ import type {
   SourceChannelOverview,
   SourceManagementRepository,
   SourceOverview,
+  SourceScheduleRepository,
 } from '../ports/source-management.js';
 import { parseId, utcInstant } from '@jobhunter/common/domain';
 import type Database from 'better-sqlite3';
@@ -119,7 +120,9 @@ function aggregateHealth(
 }
 
 /** 管理来源目录、同步策略和来源启停配置。 */
-export class SqliteSourceManagementRepository implements SourceManagementRepository {
+export class SqliteSourceManagementRepository
+  implements SourceManagementRepository, SourceScheduleRepository
+{
   readonly #client: Database.Database;
 
   public constructor(
@@ -127,6 +130,11 @@ export class SqliteSourceManagementRepository implements SourceManagementReposit
     private readonly blockedSources?: () => ReadonlySet<string>,
   ) {
     this.#client = client;
+  }
+
+  /** 先取写锁再读配置；置于扩展开关事务内时和开关一并提交。 */
+  public withScheduleTransaction<T>(reconcile: () => T): T {
+    return this.#client.transaction(reconcile).immediate();
   }
 
   /** 执行数据库组件对外暴露的操作。 */

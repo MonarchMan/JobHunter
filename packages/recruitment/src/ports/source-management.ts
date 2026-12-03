@@ -48,3 +48,8 @@ export interface SourceManagementRepository {
   listChannels(): readonly SourceChannelOverview[];
   getChannel(id: SourceChannelId): SourceChannelOverview | null;
 }
+
+/** 来源计划对账在同一写边界读取有效来源和设置并提交计划。 */
+export interface SourceScheduleRepository extends Pick<SourceManagementRepository, 'list'> {
+  withScheduleTransaction<T>(reconcile: () => T): T;
+}

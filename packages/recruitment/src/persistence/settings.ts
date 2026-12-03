@@ -178,10 +178,16 @@ export class SqliteSettingsStore {
              updated_at = ?`,
         )
         .run(channel, updatedAt);
+      // 计划只能由读取扩展偏好和来源独立设置的对账启用；这里先停用不再适用的计划。
       this.#client
         .prepare(
           `UPDATE application_settings
-           SET value_json = json_set(value_json, '$.enabled', CASE WHEN EXISTS (
+           SET value_json = json_set(value_json, '$.enabled', 0, '$.updated_at', ?),
+           updated_at = ?
+           WHERE key GLOB 'task.periodic:*'
+             AND json_extract(value_json, '$.task_type') = 'source.sync'
+             AND json_extract(value_json, '$.enabled') = 1
+             AND NOT EXISTS (
              SELECT 1 FROM job_sources source
              JOIN source_channels selected ON selected.id = source.channel_id
              WHERE application_settings.key = 'task.periodic:source.sync:' || source.id
@@ -189,11 +195,9 @@ export class SqliteSettingsStore {
                AND selected.enabled = 1
                AND source.enabled = 1
                AND source.support_status = 'supported'
-           ) THEN 1 ELSE 0 END, '$.updated_at', ?),
-           updated_at = ?
-           WHERE key GLOB 'task.periodic:*' AND json_extract(value_json, '$.task_type') = 'source.sync'`,
+           )`,
         )
-        .run(channel, updatedAt, updatedAt);
+        .run(updatedAt, updatedAt, channel);
       this.#client
         .prepare(
           `UPDATE tasks

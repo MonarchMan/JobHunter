@@ -1,5 +1,4 @@
-import type { SourceManagementRepository } from '@jobhunter/recruitment/ports/source-management';
-import type { SourceSyncChannel } from '../ports/source-management.js';
+import type { SourceScheduleRepository, SourceSyncChannel } from '../ports/source-management.js';
 import type { ScheduleService } from '@jobhunter/common/tasks';
 import type { JobIntakePolicy } from '../contracts/job-intake.js';
 import type { SourceScheduleOverride } from '../settings/source-schedule.js';
@@ -13,7 +12,7 @@ export interface SourceAutomationPolicy {
 
 /** 根据来源启用状态对公共周期配置进行幂等对账。 */
 export class SourceScheduleReconciliationService {
-  readonly #sources: SourceManagementRepository;
+  readonly #sources: SourceScheduleRepository;
   readonly #schedules: Pick<ScheduleService, 'upsert'>;
   readonly #jobIntakePolicy: JobIntakePolicy;
   readonly #activeChannel: () => SourceSyncChannel;
@@ -22,7 +21,7 @@ export class SourceScheduleReconciliationService {
 
   /** 执行应用组件对外暴露的操作。 */
   public constructor(input: {
-    readonly sources: SourceManagementRepository;
+    readonly sources: SourceScheduleRepository;
     readonly schedules: Pick<ScheduleService, 'upsert'>;
     readonly jobIntakePolicy: JobIntakePolicy;
     readonly activeChannel: () => SourceSyncChannel;
@@ -37,8 +36,13 @@ export class SourceScheduleReconciliationService {
     this.#overrides = input.overrides ?? (() => ({}));
   }
 
-  /** 创建、更新或停用来源调度，并返回统计。 */
+  /** 在同一个写事务中按最新设置创建、更新或停用来源调度。 */
   public reconcile(): { readonly total: number; readonly enabled: number } {
+    return this.#sources.withScheduleTransaction(() => this.#reconcileSchedules());
+  }
+
+  /** 读取扩展和渠道的当前快照，统计实际启用的计划数。 */
+  #reconcileSchedules(): { readonly total: number; readonly enabled: number } {
     const ready = this.#jobIntakePolicy.isReady();
     const activeChannel = this.#activeChannel();
     const automation = this.#automation();

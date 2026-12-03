@@ -1,9 +1,13 @@
 import { scanTaskProjection } from '@jobhunter/recruitment/persistence/scan-task-sql';
 import { periodicConfigProjection } from '@jobhunter/common/persistence/periodic-config';
+import { SqliteTaskRepository } from '@jobhunter/common/persistence/tasks';
 import { resolveAppConfig, resolveBootstrapConfig } from '@jobhunter/common/config/index';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
-import { parseId } from '@jobhunter/common/domain';
+import { parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
+import { HandlerRegistry, ScheduleService } from '@jobhunter/common/tasks';
+import { SqliteSettingsStore } from '@jobhunter/recruitment/persistence/settings';
+import { createSourceSyncTaskHandler } from '@jobhunter/recruitment/sync/job-sync-handler';
 import {
   firstPartySourceCatalog,
   firstPartyIndustryPackages,
@@ -146,6 +150,88 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     database.close();
   }
 }
+
+it('does not enqueue due new-energy schedules while the plugin is disabled', async () => {
+  const root = await createTemporaryDataRoot('jh-disabled-industry-schedule-');
+  try {
+    seedSource(root.path);
+    const bootstrap = resolveBootstrapConfig({
+      cli: { dataRoot: root.path },
+      environment: {},
+      cwd: root.path,
+    });
+    const web = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }), {
+      sourcePackages,
+    });
+    const worker = openSqliteDatabase({ dataRoot: root.path });
+    try {
+      const energy = web.services.sources.list().find((source) => source.slug === 'sunwoda-intern');
+      if (!energy) throw new Error('测试目录缺少欣旺达实习来源。');
+      const { client } = worker;
+      const enabled = client.prepare(
+        `SELECT enabled FROM ${periodicConfigProjection} WHERE schedule_key=?`,
+      );
+      const energyKey = `source.sync:${energy.id}`;
+      const makeDue = client.prepare(
+        `UPDATE application_settings
+         SET value_json=json_set(value_json, '$.next_run_at', ?)
+         WHERE key=?`,
+      );
+      const settings = new SqliteSettingsStore(client);
+      const registry = new HandlerRegistry();
+      registry.register(
+        createSourceSyncTaskHandler({
+          run: () => Promise.reject(new Error('本测试仅检查入队，不执行来源任务。')),
+        }),
+      );
+      const day = 86_400_000;
+      let now = utcInstant(Date.now() + day);
+      const scheduler = new ScheduleService(
+        {
+          queue: new SqliteTaskRepository(client),
+          clock: { now: () => now },
+          ids: new SystemIdGenerator(),
+        },
+        registry,
+      );
+
+      for (const state of ['default-off', 'manually-off']) {
+        // 1、先覆盖清单默认关闭；再验证用户启用后重新关闭。
+        if (state === 'manually-off') {
+          web.services.extensions.set('industry.new-energy', true);
+          expect(enabled.get(energyKey)).toEqual({ enabled: 1 });
+          web.services.extensions.set('industry.new-energy', false);
+        }
+        expect(enabled.get(energyKey)).toEqual({ enabled: 0 });
+        expect(makeDue.run(now - 1, `task.periodic:${energyKey}`).changes).toBe(1);
+        expect(makeDue.run(now - 1, `task.periodic:source.sync:${sourceId}`).changes).toBe(1);
+
+        // 2、在应用渠道之后、完整对账之前轮询，重现旧实现误入队的窗口。
+        settings.setSourceSyncChannel('intern', now);
+        const published = scheduler.enqueueDue(1_000);
+        expect(published.map(({ task }) => task.payload)).toContainEqual({
+          sourceId,
+          trigger: 'schedule',
+        });
+        expect(enabled.get(energyKey)).toEqual({ enabled: 0 });
+        expect(
+          client
+            .prepare(
+              `SELECT COUNT(*) AS count FROM tasks WHERE task_type='source.sync'
+               AND json_extract(private_state, '$.sourceId')=?`,
+            )
+            .get(energy.id),
+        ).toEqual({ count: 0 });
+        now = utcInstant(now + day);
+      }
+    } finally {
+      worker.close();
+      web.close();
+    }
+  } finally {
+    await root.cleanup();
+  }
+});
 
 describe('Web source management', () => {
   it('requires a confirmed target role before queueing source sync', async () => {

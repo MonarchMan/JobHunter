@@ -195,6 +195,7 @@ export function createLocalCliContainer(
     readonly profiles: ProfileManagementService;
     readonly matches: MatchWorkflowService;
     readonly schedules: ScheduleService;
+    readonly sourceSchedules: SourceScheduleReconciliationService;
   } | null = null;
   const operational = (): NonNullable<typeof services> => {
     if (services) return services;
@@ -274,14 +275,15 @@ export function createLocalCliContainer(
       jobIntakePolicy,
       activeChannel: () => systemSettings.get().sourceSync.channel,
     });
-    new SourceScheduleReconciliationService({
+    const sourceSchedules = new SourceScheduleReconciliationService({
       sources: sourceRepository,
       schedules,
       jobIntakePolicy,
       activeChannel: () => systemSettings.get().sourceSync.channel,
       automation: () => systemSettings.get().sourceAutomation,
       overrides: () => systemSettings.sourceScheduleOverrides(),
-    }).reconcile();
+    });
+    sourceSchedules.reconcile();
     const jobRepository = new SqliteJobQueryRepository(
       database.client,
       new SqliteJobScoreReader(database.client),
@@ -373,6 +375,7 @@ export function createLocalCliContainer(
         wait: (milliseconds, signal) => setTimeout(milliseconds, undefined, { signal }),
       }),
       schedules,
+      sourceSchedules,
     };
     return services;
   };
@@ -421,55 +424,8 @@ export function createLocalCliContainer(
               idempotencyToken: 'bootstrap-initialization-v1',
             })
           : [];
-        let schedules = 0;
-        if (sourceSyncReady) {
-          const sources = runtime.sources.list().filter((candidate) => candidate.effectiveEnabled);
-          const kuaishouIntern = [
-            ...sources.filter((source) => source.adapterKey === 'kuaishou.intern'),
-            ...sources.filter((source) => source.adapterKey === 'kuaishou.intern.campus'),
-          ];
-          const grouped = kuaishouIntern.length === 2;
-          for (const source of sources.filter(
-            (candidate) => !grouped || !candidate.adapterKey.startsWith('kuaishou.intern'),
-          )) {
-            runtime.schedules.upsert({
-              id: source.id,
-              scheduleKey: `source.sync:${source.id}`,
-              taskType: 'source.sync',
-              payload: { sourceId: source.id, trigger: 'schedule' },
-              cronExpression: '0 3 * * *',
-              timezone: 'Asia/Shanghai',
-              enabled: true,
-            });
-            schedules += 1;
-          }
-          if (grouped) {
-            const [primary, campus] = kuaishouIntern;
-            if (!primary || !campus) throw new Error('Kuaishou intern sources are incomplete.');
-            runtime.schedules.upsert({
-              id: campus.id,
-              scheduleKey: `source.sync:${campus.id}`,
-              taskType: 'source.sync',
-              payload: { sourceId: campus.id, trigger: 'schedule' },
-              cronExpression: '0 3 * * *',
-              timezone: 'Asia/Shanghai',
-              enabled: false,
-            });
-            runtime.schedules.upsert({
-              id: primary.id,
-              scheduleKey: `source.sync:${primary.id}`,
-              taskType: 'source.sync',
-              payload: {
-                sourceIds: [primary.id, campus.id],
-                trigger: 'schedule',
-              },
-              cronExpression: '0 3 * * *',
-              timezone: 'Asia/Shanghai',
-              enabled: true,
-            });
-            schedules += 1;
-          }
-        }
+        // 来源计划沿用宿主的对账入口，不能绕过扩展偏好或独立计划。
+        const schedules = runtime.sourceSchedules.reconcile().enabled;
         runtime.schedules.upsert({
           id: '018f0000-0000-7000-8000-000000000401',
           scheduleKey: 'maintenance.cleanup:weekly',
