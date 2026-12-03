@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { resolveAppConfig, resolveBootstrapConfig } from '@jobhunter/common/config/index';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
@@ -64,6 +64,25 @@ describe('host industry selection', () => {
       extensions.set('industry.new-energy', true);
       expect(source()?.extensionDisabled).toBeFalsy();
       expect(visibleCompanies()).toEqual(new Set([...before, ...(item?.values ?? [])]));
+      // 固定当前时刻验证展示边界，日期跨年和服务进程所在时区不影响结果。
+      const readingTime = vi.spyOn(Date, 'now');
+      try {
+        readingTime.mockReturnValue(Date.parse('2026-12-31T23:59:59.999+08:00'));
+        const channels = webSources.listChannels().filter((row) => row.companyName === '清陶');
+        expect(channels.find((row) => row.channel === 'social')).toMatchObject({
+          sources: [],
+          supportStatus: 'blocked',
+          healthStatus: 'unknown',
+          links: [{ label: '前程无忧社招职位' }],
+        });
+        expect(channels.find((row) => row.channel === 'campus')?.links).toBeUndefined();
+        readingTime.mockReturnValue(Date.parse('2027-01-01T00:00:00+08:00'));
+        expect(
+          webSources.listChannels().find((row) => row.slug === 'qingtao-social')?.links,
+        ).toBeUndefined();
+      } finally {
+        readingTime.mockRestore();
+      }
       extensions.set('industry.new-energy', false);
       expect(source()?.extensionDisabled).toBe(true);
       expect(visibleCompanies()).toEqual(before);

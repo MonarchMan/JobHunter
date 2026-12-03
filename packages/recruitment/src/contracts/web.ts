@@ -7,6 +7,7 @@ import {
   recruitmentScheduleTimezoneSourceSchema,
 } from '../domain/index.js';
 import { webPaginationSchema } from '@jobhunter/common/web-contracts';
+import { channelLinkSchema } from '../sources/catalog/channel-link.js';
 
 /** 招聘来源运行摘要 Schema。 */
 const webSourceRunSchema = z
@@ -76,6 +77,7 @@ export const webSourceChannelSchema = z
     supportStatus: z.enum(['experimental', 'supported', 'blocked']),
     healthStatus: z.enum(['unknown', 'healthy', 'degraded', 'unhealthy']),
     sources: z.array(webSourceSchema),
+    links: z.array(channelLinkSchema).optional(),
   })
   .strict();
 

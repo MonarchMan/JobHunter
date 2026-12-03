@@ -1,3 +1,5 @@
+import type { ChannelLinks } from './channel-link.js';
+
 /** 公司来源目录的纯数据契约，不加载采集实现。 */
 export type SourceSupportStatus = 'experimental' | 'supported' | 'blocked';
 /** 逻辑招聘渠道。 */
@@ -32,6 +34,7 @@ export interface FirstPartySourceChannelSeed {
     readonly id: string;
     readonly slug: string;
     readonly type: SourceChannel;
+    readonly links?: ChannelLinks;
     readonly enabledByDefault: boolean;
     readonly supportNote: string | null;
   };

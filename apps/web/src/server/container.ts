@@ -418,8 +418,10 @@ export function createLocalWebContainer(
       }),
       sources,
       webSources: new WebSourceService({
-        repository: new SqliteWebSourceRepository(database.client, () =>
-          extensions.sourceVisibility(),
+        repository: new SqliteWebSourceRepository(
+          database.client,
+          () => extensions.sourceVisibility(),
+          sourceCatalog,
         ),
         sources,
         tasks,

@@ -31,6 +31,14 @@ export const companySourceMember: CompanySourceMember = {
         id: '018f0000-0000-7000-8200-000000013702',
         slug: 'jcet-campus',
         type: 'campus',
+        links: {
+          // 本届专题未公布统一截止时刻，按项目秋招展示期限撤下。
+          '2027-autumn': {
+            label: '2027 届秋招网申',
+            url: 'https://campus.51job.com/cdkj26/job.html',
+            expiresAt: '2027-01-01T00:00:00+08:00',
+          },
+        },
         enabledByDefault: false,
         supportNote: campusSupportNote,
       },

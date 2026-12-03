@@ -29,3 +29,9 @@
 - `packages/recruitment/test/industry-packages.integration.test.ts`：两个合成行业经真实任务队列和 Worker 同步，重复 ID 去重、职位入库、列表和详情查询、来源健康及缺失插件拒绝。
 - `packages/recruitment/test/first-party-sources.integration.test.ts`：既有官网同步行为及用户配置保留。
 - `apps/web/test/industry-packages.e2e.test.ts`：自定义行业经过 Web 宿主初始化、同步后在页面查询服务可见，以及空集合和移除插件的启动行为。
+
+## 维护渠道补充链接
+
+在公司的逻辑渠道中通过 `channel.links` 声明活动，键在该渠道内唯一。每项包含展示文字 `label`、已核实的公开地址 `url` 和带时区的失效时刻 `expiresAt`。官方只给出截止日期时，取当地次日零点；没有公布期限时填写项目最晚展示时刻，并在清单注释中注明依据。
+
+同一活动变更入口时修改原键，不同批次各用独立键。核实提前结束或页面已删除时直接移除该项。请求超时、限流或微信验证页不足以确认失效。链接不需要适配器或数据库迁移。

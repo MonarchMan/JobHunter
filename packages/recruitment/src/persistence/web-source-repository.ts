@@ -10,6 +10,8 @@ import type { IndustrySourceVisibility } from '../contracts/extensions.js';
 import type { JobSourceId } from '@jobhunter/common/domain';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
+import type { FirstPartySourceChannelSeed } from '../sources/catalog/types.js';
+import type { ChannelLinks } from '../sources/catalog/channel-link.js';
 
 /** 数据库查询结果对应的行结构。 */
 interface SourceRow {
@@ -166,12 +168,17 @@ function channelHealth(sources: readonly WebSource[]): WebSourceChannel['healthS
 /** 为 Web 管理页提供来源目录、健康状态和同步历史查询。 */
 export class SqliteWebSourceRepository implements WebSourceRepository {
   readonly #client: Database.Database;
+  readonly #links = new Map<string, ChannelLinks>();
 
   public constructor(
     client: Database.Database,
     private readonly extensionVisibility?: () => IndustrySourceVisibility,
+    catalog: readonly FirstPartySourceChannelSeed[] = [],
   ) {
     this.#client = client;
+    for (const { channel } of catalog) {
+      if (channel.links) this.#links.set(channel.id, channel.links);
+    }
   }
 
   /** 只读取官网来源关联公司；不按启用状态过滤，也不关联任务或调度表。 */
@@ -248,9 +255,14 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
     const visibleRows = visibleOnly
       ? rows.filter((row) => !visibility?.blockedChannels.has(row.id))
       : rows;
+    const now = Date.now();
     return visibleRows.map((row) => {
       const sources = sourcesByChannel.get(row.id) ?? [];
+      const links = Object.values(this.#links.get(row.id) ?? {}).filter(
+        (link) => Date.parse(link.expiresAt) > now,
+      );
       return {
+        ...(links.length ? { links } : {}),
         id: row.id,
         companyId: row.company_id,
         companyName: row.company_name,

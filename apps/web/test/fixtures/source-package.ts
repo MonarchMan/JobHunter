@@ -22,6 +22,13 @@ export const browserSourcePackage: IndustrySourcePackage = {
             id: '018f0000-0000-7000-8f00-000000000102',
             slug: 'browser-fixture-tencent-campus',
             type: 'campus',
+            links: {
+              campus: {
+                label: '样本校招公告',
+                url: 'https://example.org/campus',
+                expiresAt: '2099-01-01T00:00:00+08:00',
+              },
+            },
             enabledByDefault: true,
             supportNote: null,
           },

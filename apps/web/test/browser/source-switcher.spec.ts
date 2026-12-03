@@ -69,3 +69,18 @@ test('switches physical sources without stacking panels on desktop and mobile', 
     await expect(next).toHaveCount(0);
   }
 });
+test('只在对应渠道展示补充入口，并在打开的卡片中按时撤下', async ({ page }) => {
+  await page.clock.install({ time: new Date('2098-12-31T23:00:00+08:00') });
+  await page.goto('/sources?pageSize=100');
+  const card = page.locator('[data-company-source-card]').filter({
+    has: page.getByRole('heading', { name: '腾讯校招', exact: true }),
+  });
+  const link = card.getByRole('link', { name: '样本校招公告' });
+  await expect(card).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await card.getByRole('combobox', { name: '腾讯校招招聘渠道' }).click();
+  await page.getByRole('option', { name: '校招', exact: true }).click();
+  await expect(link).toHaveAttribute('href', 'https://example.org/campus');
+  await page.clock.fastForward('01:00:00');
+  await expect(link).toHaveCount(0);
+});

@@ -407,6 +407,30 @@ export function CompanySourceCard({
   const sources = useMemo(() => channels.flatMap((channel) => channel.sources), [channels]);
   const selectedChannel =
     selected === 'all' ? null : (channels.find((channel) => channel.channel === selected) ?? null);
+  const links = selectedChannel?.links;
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    if (!links?.length) return;
+    let timer: ReturnType<typeof setTimeout>;
+    // 即使卡片保持打开或标签页从后台恢复，也按实际时刻撤下到期入口。
+    const refresh = (): void => {
+      clearTimeout(timer);
+      const current = Date.now();
+      setNow(current);
+      const next = Math.min(
+        ...links.map((link) => Date.parse(link.expiresAt)).filter((end) => end > current),
+      );
+      if (Number.isFinite(next))
+        timer = setTimeout(refresh, Math.min(next - current, 2_147_483_647));
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [links]);
+  const visibleLinks = links?.filter((link) => Date.parse(link.expiresAt) > now) ?? [];
   const visibleSources = selectedChannel ? selectedChannel.sources : sources;
   const visibleChannels = selectedChannel ? [selectedChannel] : channels;
   const companyName = channels[0]?.companyName ?? '未知公司';
@@ -495,19 +519,32 @@ export function CompanySourceCard({
         </div>
       </header>
       <div className={styles['company-source-panels']} data-company-source-panels>
+        {visibleLinks.map((link) => (
+          <a
+            key={link.url + link.label}
+            className={styles['source-official-link']}
+            href={link.url}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {link.label} <Icon name="external" />
+          </a>
+        ))}
         {showsOverview ? (
           <CompanyOverview companyName={companyName} sources={sources} channels={channels} />
         ) : selectedChannel &&
           visibleSources.every((source) => source.supportStatus === 'blocked') ? (
-          <section className={styles['company-source-view']}>
-            <p className={styles['source-channel-kicker']}>
-              {channelLabels[selectedChannel.channel]}渠道
-            </p>
-            <h3>暂无可执行的官网来源</h3>
-            <p className="muted">
-              {selectedChannel.supportNote ?? '该渠道当前处于 blocked 状态。'}
-            </p>
-          </section>
+          visibleLinks.length ? null : (
+            <section className={styles['company-source-view']}>
+              <p className={styles['source-channel-kicker']}>
+                {channelLabels[selectedChannel.channel]}渠道
+              </p>
+              <h3>暂无可执行的官网来源</h3>
+              <p className="muted">
+                {selectedChannel.supportNote ?? '该渠道当前处于 blocked 状态。'}
+              </p>
+            </section>
+          )
         ) : (
           <SourceSwitcher
             key={selected}

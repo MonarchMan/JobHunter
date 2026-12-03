@@ -7,6 +7,16 @@ export const companySourceMember = defineOfficialPortalCompany({
   name: '清陶',
   aliases: ['清陶（昆山）能源发展集团股份有限公司'],
   industry: '新能源',
+  links: {
+    social: {
+      // 企业页需要人工访问验证；展示期限由项目设置，后续复核入口再延长。
+      '51job-social': {
+        label: '前程无忧社招职位',
+        url: 'https://jobs.51job.com/all/coBWdUM184VW4CYAVlUD0.html',
+        expiresAt: '2027-01-01T00:00:00+08:00',
+      },
+    },
+  },
   portals: [
     {
       sourceId: 625,

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { channelLinkSchema } from './channel-link.js';
 import type { ExtensionPresentation } from '../../contracts/extensions.js';
 import type {
   FirstPartyPhysicalSourceSeed,
@@ -88,6 +89,7 @@ export function composeIndustryDirectory(
         if (!isDeepStrictEqual(company, entry.company))
           throw new TypeError(`Inconsistent company identity: ${member.key}`);
         const { channel } = entry;
+        for (const link of Object.values(channel.links ?? {})) channelLinkSchema.parse(link);
         unique(localChannels, 'company channel', channel.type);
         claim(channelSlugs, 'channel slug', channel.slug, channel.id);
         claim(
