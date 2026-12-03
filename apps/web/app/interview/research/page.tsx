@@ -1,4 +1,5 @@
 import { webCommunityExperienceFilterSchema } from '@jobhunter/user/contracts/research-web';
+import { maximumResearchQuestionsPerSource } from '@jobhunter/user/domain';
 import type { Metadata } from 'next';
 import type { ReactElement } from 'react';
 import { getWebContainer } from '../../../src/server/container.js';
@@ -37,6 +38,7 @@ export default async function ResearchPage({
     <main id="main-content" tabIndex={-1}>
       <InterviewSectionNav />
       <ResearchIndex
+        maximumQuestionsPerSource={maximumResearchQuestionsPerSource}
         requests={service.listRequests()}
         accepted={service.listAccepted(acceptedFilter)}
         acceptedFilter={acceptedFilter}

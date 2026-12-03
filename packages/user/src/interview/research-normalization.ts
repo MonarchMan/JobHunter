@@ -2,7 +2,6 @@ import {
   communityQuestionFingerprint,
   communityResearchBundleSchema,
   experienceResearchBriefSchema,
-  normalizeCommunityQuestion,
   normalizePublicResearchUrl,
   type CommunityResearchBundle,
   type ExperienceResearchBrief,
@@ -135,11 +134,11 @@ export function normalizeCommunityResearchBundle(input: {
     }
     const fingerprints = new Set<string>();
     const questions = experience.questions.flatMap((question) => {
-      const text = normalizeCommunityQuestion(question.text);
-      const fingerprint = communityQuestionFingerprint(text);
+      // 只归一化去重指纹，用户核对的引文须保留原字形、标点和内部空白。
+      const fingerprint = communityQuestionFingerprint(question.text);
       if (fingerprints.has(fingerprint)) return [];
       fingerprints.add(fingerprint);
-      return [{ ...question, text, topics: [...new Set(question.topics)] }];
+      return [{ ...question, topics: [...new Set(question.topics)] }];
     });
     const total = (questionCountBySource.get(sourceUrl) ?? 0) + questions.length;
     if (total > brief.maxQuestionsPerSource) {

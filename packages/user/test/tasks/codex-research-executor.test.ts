@@ -11,6 +11,7 @@ import {
   type CodexResearchSpawn,
   type CodexResearchSpawnOptions,
 } from '@jobhunter/user/tasks/codex-research-executor';
+import { researchBrief } from '../fixtures/research-brief.js';
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 interface SpawnCapture {
@@ -66,6 +67,8 @@ function input(
 ): Parameters<CodexLocalResearchExecutor['execute']>[0] {
   return {
     requestId: '018f0000-0000-7000-8000-000000000024',
+    requestFingerprint: 'a'.repeat(64),
+    brief: { ...researchBrief, maxSources: 1 },
     prompt: 'Research public interview experiences and return JSON.',
     outputSchema: { type: 'object', additionalProperties: false },
     collectionPlan: {

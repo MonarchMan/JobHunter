@@ -21,7 +21,6 @@ const request = {
   outputSchemaName: 'test',
   outputJsonSchema: { type: 'object' },
   tools: [],
-  toolResults: [],
 };
 
 describe('per-request cached billing', () => {

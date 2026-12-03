@@ -9,6 +9,10 @@ const fixture = vi.hoisted(() => ({
   goto: vi.fn<() => Promise<{ status(): number }>>(),
   results: vi.fn<() => Promise<{ title: string; url: string }[]>>(),
   close: vi.fn<() => Promise<void>>(),
+  url: vi.fn<() => string>(),
+  title: vi.fn<() => Promise<string>>(),
+  content: new Map<string, string>(),
+  waitFor: vi.fn<(selector: string, options: { timeout: number }) => Promise<void>>(),
 }));
 vi.mock('playwright', () => ({
   chromium: {
@@ -27,9 +31,16 @@ vi.mock('playwright', () => ({
             on: () => undefined,
             goto: fixture.goto,
             close: fixture.close,
-            locator: () => ({
-              first: () => ({ waitFor: () => Promise.resolve() }),
-              count: () => Promise.resolve(0),
+            url: fixture.url,
+            title: fixture.title,
+            isClosed: () => false,
+            locator: (selector: string) => ({
+              first() {
+                return this;
+              },
+              waitFor: (options: { timeout: number }) => fixture.waitFor(selector, options),
+              count: () => Promise.resolve(fixture.content.has(selector) ? 1 : 0),
+              evaluate: () => Promise.resolve(fixture.content.get(selector) ?? ''),
               evaluateAll: fixture.results,
             }),
           }),
@@ -45,6 +56,9 @@ beforeEach(() => {
   fixture.goto.mockReset().mockResolvedValue({ status: () => 200 });
   fixture.results.mockReset().mockResolvedValue([]);
   fixture.close.mockReset().mockResolvedValue();
+  fixture.content.clear();
+  fixture.waitFor.mockReset().mockResolvedValue();
+  fixture.title.mockReset().mockResolvedValue('公开面经');
 });
 afterEach(async () => {
   await driver?.close();
@@ -71,6 +85,58 @@ async function createDriver(signal: AbortSignal): Promise<ResearchBrowserDriver>
 }
 
 describe('research search failure semantics', () => {
+  it('读取牛客文章正文并在其他页面保留通用内容回退', async () => {
+    const signal = new AbortController().signal;
+    const browser = await createDriver(signal);
+    fixture.content.set('.feed-content-text', '技术原文：Q/K 的作用？');
+    fixture.content.set('.nc-post-content', '问题：如何设计缓存？\n答案：先定义读写模式。');
+    fixture.content.set('article, main, [role="main"]', '通用主要内容');
+    fixture.content.set('body', '页面正文');
+    for (const [url, selector, articleBody] of [
+      ['https://www.nowcoder.com/feed/main/detail/abc', '.feed-content-text', true],
+      ['https://www.nowcoder.com/discuss/123', '.nc-post-content', true],
+      ['https://www.nowcoder.com/jobs', 'article, main, [role="main"]', false],
+    ] as const) {
+      fixture.url.mockReturnValue(url);
+      const opened = await browser.open(url, signal);
+      await expect(browser.readPage(opened.driverPageId, signal)).resolves.toMatchObject({
+        bodyText: fixture.content.get(selector),
+        articleBody,
+      });
+      await browser.closePage(opened.driverPageId);
+    }
+    expect(fixture.waitFor.mock.calls.map(([selector]) => selector)).toEqual([
+      '.feed-content-text',
+      '.nc-post-content',
+    ]);
+  });
+
+  it('等待首屏后出现的帖子正文，超时后不采集整页推荐和转发预览', async () => {
+    const signal = new AbortController().signal;
+    const browser = await createDriver(signal);
+    const url = 'https://www.nowcoder.com/discuss/123';
+    fixture.url.mockReturnValue(url);
+    fixture.content.set('body', '加载提示');
+    const opened = await browser.open(url, signal);
+    fixture.waitFor.mockImplementationOnce((selector) => {
+      fixture.content.set(selector, '延迟渲染的面试题正文');
+      return Promise.resolve();
+    });
+    await expect(browser.readPage(opened.driverPageId, signal)).resolves.toMatchObject({
+      bodyText: '延迟渲染的面试题正文',
+      articleBody: true,
+    });
+    expect(fixture.waitFor).toHaveBeenCalledWith('.nc-post-content', {
+      state: 'attached',
+      timeout: 1000,
+    });
+    fixture.content.delete('.nc-post-content');
+    fixture.waitFor.mockRejectedValueOnce(Object.assign(new Error(), { name: 'TimeoutError' }));
+    await expect(browser.readPage(opened.driverPageId, signal)).resolves.toMatchObject({
+      bodyText: '',
+      articleBody: false,
+    });
+  });
   it('reports all-provider failure with original causes and redacted diagnostic context', async () => {
     const original = Object.assign(new Error('transport token=fixture-secret-token'), {
       code: 'ECONNRESET',

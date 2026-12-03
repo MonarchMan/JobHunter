@@ -231,16 +231,37 @@ export class AnthropicModelClient implements ModelClient {
         {
           role: 'user',
           content: JSON.stringify({
-            input: request.input,
             outputContract: {
               name: request.outputSchemaName,
               jsonSchema: request.outputJsonSchema,
               instruction: 'Return only the JSON value that satisfies this schema.',
             },
-            ...(request.toolResults.length === 0 ? {} : { toolResults: request.toolResults }),
+            input: request.input,
             ...(request.repair ? { repair: request.repair } : {}),
           }),
         },
+        ...(request.toolRounds ?? []).flatMap(({ text, results }) => [
+          {
+            role: 'assistant',
+            content: [
+              ...(text ? [{ type: 'text', text }] : []),
+              ...results.map(({ callId, toolKey, input }) => ({
+                type: 'tool_use',
+                id: callId,
+                name: toolKey,
+                input,
+              })),
+            ],
+          },
+          {
+            role: 'user',
+            content: results.map(({ callId, output }) => ({
+              type: 'tool_result',
+              tool_use_id: callId,
+              content: JSON.stringify(output ?? null),
+            })),
+          },
+        ]),
       ],
       ...(request.tools.length === 0
         ? {}
@@ -303,26 +324,31 @@ export class AnthropicModelClient implements ModelClient {
       const responseUsage = trace.usage(billing);
       if (parsed.stop_reason === 'refusal')
         throw new ModelClientError('content_rejected', 'Model provider rejected the content.');
-      if (calls.length > 0) return { kind: 'tool_calls', calls, usage: responseUsage };
-
-      const content = parsed.content.flatMap((block) => {
-        const text = textBlockSchema.safeParse(block);
-        return text.success ? [text.data.text] : [];
-      });
-      if (content.length === 0)
-        throw new ModelClientError('invalid_output', 'Model response content was empty.');
-      let output: unknown;
-      try {
-        output = JSON.parse(content.join('')) as unknown;
-      } catch (error) {
+      const content = parsed.content
+        .flatMap((block) => {
+          const text = textBlockSchema.safeParse(block);
+          return text.success ? [text.data.text] : [];
+        })
+        .join('');
+      if (calls.length > 0) {
+        return {
+          kind: 'tool_calls',
+          calls,
+          ...(content ? { text: content } : {}),
+          usage: responseUsage,
+        };
+      }
+      if (parsed.stop_reason === 'tool_use')
         throw new ModelClientError(
           'invalid_output',
-          'Model response content was not JSON.',
-          false,
-          { cause: error },
+          'Model response contained no valid tool call.',
         );
+      // 2、HTTP 成功但终止正文无法解析时，保留原请求用量并交给 Runner 统一记录与纠正。
+      try {
+        return { kind: 'output', output: JSON.parse(content) as unknown, usage: responseUsage };
+      } catch {
+        return { kind: 'unparsed_output', text: content, usage: responseUsage };
       }
-      return { kind: 'output', output, usage: responseUsage };
     } catch (error) {
       if (error instanceof ModelClientError) throw error;
       if (error instanceof ModelRequestPersistenceError) throw error;

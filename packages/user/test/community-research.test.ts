@@ -1,10 +1,12 @@
 import {
   communityResearchSchemaVersion,
+  experienceResearchBriefSchema,
   researchRequestFingerprint,
   type CommunityResearchBundle,
   type ExperienceResearchBrief,
 } from '@jobhunter/user/domain';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   communityResearchJsonSchema,
   createCommunityResearchCollectionPlan,
@@ -79,7 +81,7 @@ describe('community research prompt and normalization', () => {
     expect(prompt).toContain('JobHunter 预采集证据包');
     expect(prompt).toContain('不得调用 MCP、Shell、终端、本地文件、通用浏览器');
     expect(prompt).toContain('语义级归并');
-    expect(prompt).toContain('SFT 算法如何优化');
+    expect(prompt).toContain('同一编号含连续追问时保留完整题干');
     expect(prompt).toContain('不得为了合并而补写答案');
     expect(prompt).toContain('不要输出或保存问题周边的证据摘录');
     expect(schema).toMatchObject({ type: 'object' });
@@ -107,6 +109,54 @@ describe('community research prompt and normalization', () => {
         expectedFingerprint: researchRequestFingerprint(brief),
       }),
     ).toThrow();
+  });
+
+  it('每篇允许 50 道题，并按任务创建时的较低上限校验导入', () => {
+    const fullBrief = experienceResearchBriefSchema.parse({ ...brief, maxQuestionsPerSource: 50 });
+    expect(
+      experienceResearchBriefSchema.safeParse({ ...brief, maxQuestionsPerSource: 51 }).success,
+    ).toBe(false);
+    const questions = Array.from({ length: 50 }, (_, index) => ({
+      text: `如何处理第 ${String(index + 1)} 种数据库故障？`,
+      answerExcerpt: null,
+      topics: [],
+    }));
+    const sourceBundle = bundle();
+    const experience = { ...sourceBundle.experiences[0], questions };
+    const deliverySchema = z.fromJSONSchema(communityResearchJsonSchema());
+    expect(deliverySchema.safeParse({ ...sourceBundle, experiences: [experience] }).success).toBe(
+      true,
+    );
+    const extraQuestion = { text: '如何恢复数据库副本？', answerExcerpt: null, topics: [] };
+    expect(
+      deliverySchema.safeParse({
+        ...sourceBundle,
+        experiences: [{ ...experience, questions: [...questions, extraQuestion] }],
+      }).success,
+    ).toBe(false);
+    function importQuestions(
+      frozenBrief: ExperienceResearchBrief,
+      experiences: unknown[],
+    ): CommunityResearchBundle {
+      const fingerprint = researchRequestFingerprint(frozenBrief);
+      return normalizeCommunityResearchBundle({
+        value: { ...sourceBundle, requestFingerprint: fingerprint, experiences },
+        brief: frozenBrief,
+        expectedFingerprint: fingerprint,
+      });
+    }
+    expect(importQuestions(fullBrief, [experience]).experiences[0]?.questions).toHaveLength(50);
+    expect(() => importQuestions(brief, [experience])).toThrow(/per-source question limit/u);
+    expect(() =>
+      importQuestions(fullBrief, [
+        experience,
+        {
+          ...experience,
+          stage: '二面',
+          questions: [extraQuestion],
+        },
+      ]),
+    ).toThrow(/per-source question limit/u);
   });
 
   it('prioritizes stable domain-by-role queries and uses generic queries only as budget allows', () => {
@@ -173,7 +223,7 @@ describe('community research prompt and normalization', () => {
     expect(normalized.sources[0]?.url).toBe('https://nowcoder.com/interview/1');
     expect(normalized.experiences[0]?.questions).toEqual([
       expect.objectContaining({
-        text: '如何 定位 慢查询?',
+        text: '如何  定位\n慢查询？',
         answerExcerpt: '原文只提到了执行计划。',
         topics: ['数据库'],
       }),
@@ -299,7 +349,7 @@ describe('community research prompt and normalization', () => {
       expectedFingerprint: researchRequestFingerprint(brief),
     });
 
-    expect(normalized.experiences[0]?.questions[0]?.text).toBe('如何 定位 慢查询?');
+    expect(normalized.experiences[0]?.questions[0]?.text).toBe('如何  定位\n慢查询？');
   });
 
   it('keeps an explicit interview question about no-result fallback despite a search warning', () => {
@@ -325,6 +375,6 @@ describe('community research prompt and normalization', () => {
       expectedFingerprint: researchRequestFingerprint(brief),
     });
 
-    expect(normalized.experiences[0]?.questions[0]?.text).toContain('如何设计降级策略?');
+    expect(normalized.experiences[0]?.questions[0]?.text).toContain('如何设计降级策略？');
   });
 });

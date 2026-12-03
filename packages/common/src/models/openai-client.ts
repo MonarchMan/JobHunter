@@ -346,15 +346,30 @@ export class OpenAiCompatibleModelClient implements ModelClient {
       {
         role: 'user',
         content: JSON.stringify({
-          input: request.input,
           outputContract: {
             name: request.outputSchemaName,
             jsonSchema: request.outputJsonSchema,
           },
-          ...(request.toolResults.length === 0 ? {} : { toolResults: request.toolResults }),
+          input: request.input,
           ...(request.repair ? { repair: request.repair } : {}),
         }),
       },
+      ...(request.toolRounds ?? []).flatMap(({ text, results }) => [
+        {
+          role: 'assistant',
+          content: text ?? null,
+          tool_calls: results.map(({ callId, toolKey, input }) => ({
+            id: callId,
+            type: 'function',
+            function: { name: toolKey, arguments: JSON.stringify(input) },
+          })),
+        },
+        ...results.map(({ callId, output }) => ({
+          role: 'tool',
+          tool_call_id: callId,
+          content: JSON.stringify(output ?? null),
+        })),
+      ]),
     ];
     try {
       const baseBody = {
@@ -442,6 +457,7 @@ export class OpenAiCompatibleModelClient implements ModelClient {
       if (calls && calls.length > 0) {
         return {
           kind: 'tool_calls',
+          ...(choice.message.content ? { text: choice.message.content } : {}),
           calls: calls.map((call) => {
             try {
               return {

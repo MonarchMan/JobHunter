@@ -381,7 +381,7 @@ export function ResearchWorkbench({
                 <strong>自动研究</strong>
                 <p>
                   {executorKey === 'configured-model'
-                    ? 'Worker 统一采集公开正文，再由已配置模型筛选并归并问题。'
+                    ? '从公开原文提取面试题，证据不足时可补搜一次。'
                     : executorKey === 'claude-local'
                       ? 'Claude Code 使用受限网页工具自行联网研究，不读取本地业务数据。'
                       : 'Codex CLI 使用原生网页搜索自行联网研究。'}

@@ -125,6 +125,8 @@ export function createExperienceResearchTaskHandler(
         const result = await executor.execute(
           {
             requestId,
+            requestFingerprint: payload.requestFingerprint,
+            brief: detail.request.brief,
             ...(context.taskId ? { taskId: context.taskId } : {}),
             prompt,
             outputSchema,

@@ -17,7 +17,6 @@ const request = {
   outputJsonSchema: { type: 'object' },
   maxOutputTokens: 10,
   tools: [],
-  toolResults: [],
 };
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
@@ -33,6 +32,127 @@ function requestBody(init: RequestInit | undefined): Record<string, unknown> {
 }
 
 describe('model clients', () => {
+  it.each(['openai', 'anthropic'] as const)(
+    'preserves the contract prefix across %s tool and repair requests',
+    async (protocol) => {
+      const anthropic = protocol === 'anthropic';
+      const bodies: Record<string, unknown>[] = [];
+      const Client = anthropic ? AnthropicModelClient : OpenAiCompatibleModelClient;
+      const client = new Client({
+        baseUrl: 'https://fixture.test',
+        apiKey: 'fixture',
+        model: 'fixture',
+        fetchImplementation: (_url, init) => {
+          bodies.push(requestBody(init));
+          return Promise.resolve(
+            Response.json(
+              anthropic
+                ? { content: [{ type: 'text', text: '{}' }], stop_reason: 'end_turn' }
+                : { choices: [{ message: { content: '{}' } }] },
+            ),
+          );
+        },
+      });
+      await client.complete(
+        {
+          ...request,
+          tools: [
+            { key: 'search', description: 'Search by term', inputJsonSchema: { type: 'object' } },
+          ],
+          toolRounds: [
+            {
+              text: 'Compare two sources.',
+              results: [
+                { callId: 'a', toolKey: 'search', input: { q: 'first' }, output: 1 },
+                { callId: 'b', toolKey: 'search', input: { q: 'second' }, output: 2 },
+              ],
+            },
+            { results: [{ callId: 'c', toolKey: 'search', input: { q: 'followup' }, output: 3 }] },
+          ],
+        },
+        new AbortController().signal,
+      );
+      const outputContract = {
+        name: request.outputSchemaName,
+        jsonSchema: request.outputJsonSchema,
+        ...(anthropic
+          ? { instruction: 'Return only the JSON value that satisfies this schema.' }
+          : {}),
+      };
+      const userMessage = {
+        role: 'user',
+        content: JSON.stringify({ outputContract, input: request.input }),
+      };
+      expect(bodies[0]?.messages).toEqual(
+        anthropic
+          ? [
+              userMessage,
+              {
+                role: 'assistant',
+                content: [
+                  { type: 'text', text: 'Compare two sources.' },
+                  { type: 'tool_use', id: 'a', name: 'search', input: { q: 'first' } },
+                  { type: 'tool_use', id: 'b', name: 'search', input: { q: 'second' } },
+                ],
+              },
+              {
+                role: 'user',
+                content: [
+                  { type: 'tool_result', tool_use_id: 'a', content: '1' },
+                  { type: 'tool_result', tool_use_id: 'b', content: '2' },
+                ],
+              },
+              {
+                role: 'assistant',
+                content: [{ type: 'tool_use', id: 'c', name: 'search', input: { q: 'followup' } }],
+              },
+              { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c', content: '3' }] },
+            ]
+          : [
+              expect.objectContaining({ role: 'system' }),
+              userMessage,
+              {
+                role: 'assistant',
+                content: 'Compare two sources.',
+                tool_calls: [
+                  {
+                    type: 'function',
+                    id: 'a',
+                    function: { name: 'search', arguments: '{"q":"first"}' },
+                  },
+                  {
+                    type: 'function',
+                    id: 'b',
+                    function: { name: 'search', arguments: '{"q":"second"}' },
+                  },
+                ],
+              },
+              { role: 'tool', tool_call_id: 'a', content: '1' },
+              { role: 'tool', tool_call_id: 'b', content: '2' },
+              {
+                role: 'assistant',
+                content: null,
+                tool_calls: [
+                  {
+                    type: 'function',
+                    id: 'c',
+                    function: { name: 'search', arguments: '{"q":"followup"}' },
+                  },
+                ],
+              },
+              { role: 'tool', tool_call_id: 'c', content: '3' },
+            ],
+      );
+      const input = { value: 2 };
+      const repair = { invalidOutput: 'invalid', validationSummary: 'Expected an object.' };
+      await client.complete({ ...request, input, repair }, new AbortController().signal);
+      expect(bodies[1]?.messages).toContainEqual({
+        role: 'user',
+        content: JSON.stringify({ outputContract, input, repair }),
+      });
+    },
+  );
+
   it('runs deterministic queued responses and records requests', async () => {
     const client = new FakeModelClient([{ kind: 'output', output: { ok: true }, usage }]);
     await expect(client.complete(request, new AbortController().signal)).resolves.toMatchObject({

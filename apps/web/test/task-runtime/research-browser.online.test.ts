@@ -46,9 +46,16 @@ describe.skipIf(!online)('restricted research browser online smoke', () => {
         `No relevant page was collected. Trace: ${JSON.stringify(diagnosticTrace)}`,
       ).not.toHaveLength(0);
       expect(pages[0]?.finalUrl).toMatch(/^https?:\/\//u);
-      expect(pages[0]?.bodyText.length).toBeGreaterThanOrEqual(300);
+      expect(pages[0]?.bodyText.length).toBeGreaterThan(0);
       expect(pages[0]?.bodySha256).toMatch(/^[0-9a-f]{64}$/u);
-      expect(gateway.readTrace().some((entry) => entry.tool === 'readPage' && entry.ok)).toBe(true);
+      expect(diagnosticTrace).toContainEqual(
+        expect.objectContaining({
+          tool: 'readPage',
+          ok: true,
+          finalUrl: pages[0]?.finalUrl,
+          collectionDecision: 'accepted',
+        }),
+      );
     } finally {
       clearTimeout(timeout);
       await gateway.close();
@@ -136,7 +143,17 @@ describe.skipIf(!nowcoderCoverageOnline)('Nowcoder interview-source coverage', (
           return hostname === 'nowcoder.com' || hostname.endsWith('.nowcoder.com');
         }),
       ).toBe(true);
-      expect(pages.every((page) => page.bodyLength >= 300)).toBe(true);
+      for (const page of pages) {
+        expect(page.bodyLength).toBeGreaterThan(0);
+        expect(trace).toContainEqual(
+          expect.objectContaining({
+            tool: 'readPage',
+            ok: true,
+            finalUrl: page.finalUrl,
+            collectionDecision: 'accepted',
+          }),
+        );
+      }
       expect(pages.every((page) => /^[0-9a-f]{64}$/u.test(page.bodySha256))).toBe(true);
     } finally {
       clearTimeout(timeout);

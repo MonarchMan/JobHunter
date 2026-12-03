@@ -123,7 +123,6 @@ describe('legacy domestic USD reference pricing', () => {
         outputSchemaName: 'test',
         outputJsonSchema: {},
         tools: [],
-        toolResults: [],
       },
       new AbortController().signal,
     );

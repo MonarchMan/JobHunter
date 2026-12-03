@@ -82,7 +82,6 @@ export async function testSavedModel(signal: AbortSignal): Promise<void> {
         },
         maxOutputTokens: 32,
         tools: [],
-        toolResults: [],
       },
       AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     );

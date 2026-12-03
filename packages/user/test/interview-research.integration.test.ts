@@ -647,9 +647,13 @@ describe('community interview research persistence', () => {
     ).toBe(2);
     expect(
       handle.client
-        .prepare('SELECT answer, answer_excerpt FROM interview_question_entries LIMIT 1')
+        .prepare('SELECT question, answer, answer_excerpt FROM interview_question_entries LIMIT 1')
         .get(),
-    ).toMatchObject({ answer: null, answer_excerpt: '原文提到先查执行计划。' });
+    ).toMatchObject({
+      question: '如何定位一次线上慢查询？',
+      answer: null,
+      answer_excerpt: '原文提到先查执行计划。',
+    });
 
     const reimported = await service.importBundle({
       requestId: created.detail.request.id,

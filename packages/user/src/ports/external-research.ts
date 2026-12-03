@@ -1,3 +1,5 @@
+import type { ExperienceResearchBrief } from '../domain/interview/community-research.js';
+
 /** 应用层使用的类型约束。 */
 export type ExternalResearchExecutorKey = 'configured-model' | 'codex-local' | 'claude-local';
 
@@ -25,6 +27,8 @@ export interface ExternalResearchCollectionPlan {
 /** 应用层数据结构或端口契约。 */
 export interface ExternalResearchInput {
   readonly requestId: string;
+  readonly requestFingerprint: string;
+  readonly brief: ExperienceResearchBrief;
   /** 实际执行任务身份；研究流程 ID 仅作为业务资源身份。 */
   readonly taskId?: string;
   readonly prompt: string;
