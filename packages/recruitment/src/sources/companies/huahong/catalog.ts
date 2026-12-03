@@ -55,6 +55,14 @@ export const companySourceMember: CompanySourceMember = {
         id: '018f0000-0000-7000-8200-000000013503',
         slug: 'huahong-social',
         type: 'social',
+        links: {
+          // 猎聘企业页未公布统一截止时间，先展示至年底，后续复核在招岗位再延长。
+          'liepin-huahong-grace': {
+            label: '华虹宏力社招（猎聘）',
+            url: 'https://www.liepin.com/company/8364655/',
+            expiresAt: '2027-01-01T00:00:00+08:00',
+          },
+        },
         enabledByDefault: false,
         supportNote: '集团社会招聘栏目当前为空，成员企业社会招聘覆盖待核实，暂不启用。',
       },
