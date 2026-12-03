@@ -1,6 +1,6 @@
 import { platformDefinitions, platformProviderKeys } from '../platform/contracts/catalog.js';
 import type { IndustrySourcePackage } from '../sources/catalog/industry-package.js';
-import { pluginMediaUrl } from '../contracts/extensions.js';
+import { pluginMediaUrl, type IndustrySourceVisibility } from '../contracts/extensions.js';
 import { composePluginMedia } from './media.js';
 
 export { composePluginMedia, type PluginMediaDirectory } from './media.js';
@@ -33,10 +33,11 @@ export interface ExtensionPreferences {
   draining(id: string, sourceIds: readonly string[]): boolean;
 }
 
-/** 仅枚举当前宿主的纯目录；按实际物理来源身份记录多行业归属。 */
+/** 仅枚举当前宿主的纯目录；按渠道和物理来源的稳定身份记录多行业归属。 */
 export class ExtensionService {
   readonly #items: Omit<ExtensionItem, 'enabled' | 'stopping'>[];
   readonly #owners = new Map<string, Set<string>>();
+  readonly #channelOwners = new Map<string, Set<string>>();
   readonly #defaultOff = new Set<string>();
   public constructor(
     private readonly preferences: ExtensionPreferences,
@@ -64,10 +65,10 @@ export class ExtensionService {
       if (pack.enabledByDefault === false) this.#defaultOff.add(id);
       const companies = pack.companies.flatMap((member) => {
         for (const channel of member.catalog) {
+          // 即使渠道尚无可执行来源，也按其所属行业决定是否展示。
+          this.#addOwner(this.#channelOwners, channel.channel.id, id);
           for (const source of channel.sources) {
-            const owners = this.#owners.get(source.id) ?? new Set<string>();
-            owners.add(id);
-            this.#owners.set(source.id, owners);
+            this.#addOwner(this.#owners, source.id, id);
           }
         }
         return member.catalog[0]?.company.name ?? [];
@@ -85,10 +86,16 @@ export class ExtensionService {
 
   /** 1、同一份快照计算每个物理来源，尚有启用所有者的来源继续工作。 */
   public blockedSources(states = this.preferences.states()): ReadonlySet<string> {
-    const blocked = new Set<string>();
-    for (const [source, owners] of this.#owners)
-      if ([...owners].every((id) => !this.#enabled(id, states))) blocked.add(source);
-    return blocked;
+    return this.#blocked(this.#owners, states);
+  }
+
+  /** 从同一份偏好快照计算官网列表应隐藏的渠道与物理来源。 */
+  public sourceVisibility(): IndustrySourceVisibility {
+    const states = this.preferences.states();
+    return {
+      blockedSources: this.blockedSources(states),
+      blockedChannels: this.#blocked(this.#channelOwners, states),
+    };
   }
 
   /** 2、仅为已禁用项检查尚未完成的任务或专用连接。 */
@@ -111,6 +118,24 @@ export class ExtensionService {
   public set(id: string, enabled: boolean, reconcile: () => void): void {
     if (!this.#items.some((item) => item.id === id)) throw new TypeError('扩展不存在。');
     this.preferences.set(id, enabled, reconcile, !this.#defaultOff.has(id));
+  }
+
+  /** 为同一稳定条目累积声明它的行业，保留多重归属。 */
+  #addOwner(index: Map<string, Set<string>>, key: string, industryId: string): void {
+    const owners = index.get(key) ?? new Set<string>();
+    owners.add(industryId);
+    index.set(key, owners);
+  }
+
+  /** 只有全部归属停用时才将条目视为阻塞。 */
+  #blocked(
+    index: ReadonlyMap<string, ReadonlySet<string>>,
+    states: Readonly<Record<string, Activation>>,
+  ): ReadonlySet<string> {
+    const blocked = new Set<string>();
+    for (const [key, owners] of index)
+      if ([...owners].every((id) => !this.#enabled(id, states))) blocked.add(key);
+    return blocked;
   }
 
   /** 用户偏好优先，未设置时按所属插件清单计算。 */

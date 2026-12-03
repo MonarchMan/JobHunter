@@ -63,7 +63,7 @@ export class WebSourceService {
     return this.#repository.companyNames();
   }
 
-  /** 执行应用组件对外暴露的操作。 */
+  /** 查询官网列表展示的渠道及其物理来源，不包含已停用扩展的独占条目。 */
   public listChannels(): readonly WebSourceChannel[] {
     return this.#repository.listChannels().map((channel) => webSourceChannelSchema.parse(channel));
   }

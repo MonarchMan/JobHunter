@@ -22,6 +22,12 @@ export interface ExtensionPresentation {
   readonly media?: Readonly<Record<string, string>>;
 }
 
+/** 官网来源列表的隐藏集合；共享条目须在全部行业归属停用后才加入。 */
+export interface IndustrySourceVisibility {
+  readonly blockedSources: ReadonlySet<string>;
+  readonly blockedChannels: ReadonlySet<string>;
+}
+
 /** 所有页面使用同一逻辑地址；具体文件由宿主按插件扫描顺序选择。 */
 export function pluginMediaUrl(key: string): string {
   return `/plugin-media/${encodeURIComponent(key)}`;

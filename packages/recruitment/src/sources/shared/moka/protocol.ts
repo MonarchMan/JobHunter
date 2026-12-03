@@ -37,6 +37,14 @@ export const mokaSites = {
     name: '中微公司',
     route: 'apply',
   },
+  'hygon.campus': {
+    orgId: 'hygon',
+    siteId: '169939',
+    site: 'campus',
+    channel: 'campus',
+    name: '海光信息',
+    route: 'campus-recruitment',
+  },
   'hygon.social': {
     orgId: 'hygon',
     siteId: '169938',

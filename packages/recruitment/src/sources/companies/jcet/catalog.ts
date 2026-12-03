@@ -1,6 +1,6 @@
 import type { CompanySourceMember } from '../../catalog/industry-package.js';
 import type { FirstPartySourceChannelSeed } from '../../catalog/types.js';
-/** 长电各入口共享固定身份，未核实招聘类型保持禁用。 */
+/** 长电各渠道共享固定身份，未核实或不符合来源政策的渠道保持禁用。 */
 const company: FirstPartySourceChannelSeed['company'] = {
   id: '018f0000-0000-7000-8000-000000000137',
   slug: 'jcet',
@@ -9,6 +9,7 @@ const company: FirstPartySourceChannelSeed['company'] = {
   industry: '半导体',
   sizeTag: 'large',
 };
+const campusSupportNote = '未核实官网校招入口；前程无忧校招专题已停止同步，仅保留历史记录。';
 /** 公司纯目录不加载 HTML、网络或浏览器运行时。 */
 export const companySourceMember: CompanySourceMember = {
   key: 'jcet',
@@ -30,10 +31,11 @@ export const companySourceMember: CompanySourceMember = {
         id: '018f0000-0000-7000-8200-000000013702',
         slug: 'jcet-campus',
         type: 'campus',
-        enabledByDefault: true,
-        supportNote: null,
+        enabledByDefault: false,
+        supportNote: campusSupportNote,
       },
       sources: [
+        // 保留旧来源身份供历史职位与同步运行引用，不再注册采集实现。
         {
           id: '018f0000-0000-7000-8000-000000000514',
           slug: 'jcet-campus',
@@ -41,9 +43,9 @@ export const companySourceMember: CompanySourceMember = {
           recruitmentType: 'campus',
           baseUrl: 'https://campus.51job.com/cdkj26/job.html',
           config: {},
-          enabledByDefault: true,
-          supportStatus: 'supported',
-          supportNote: null,
+          enabledByDefault: false,
+          supportStatus: 'blocked',
+          supportNote: campusSupportNote,
           coverageRole: 'required',
           defaultRateLimit: { requestsPerMinute: 60, burst: 1 },
         },

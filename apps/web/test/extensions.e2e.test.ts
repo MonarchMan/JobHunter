@@ -38,6 +38,9 @@ it('共享来源保留另一行业的许可，旧数据与来源开关保持可�
     const unique = original.find((source) => source.adapterKey !== 'didi.campus');
     if (!shared || !unique) throw new Error('测试行业需要共享来源与专属来源。');
     workspace.set('industry.smart-auto', false);
+    expect(webSources.listChannels()).toMatchObject([
+      { companyName: '滴滴', sources: [{ id: shared.id }] },
+    ]);
     expect(webSources.list().find((source) => source.id === unique.id)?.extensionDisabled).toBe(
       true,
     );
@@ -47,8 +50,12 @@ it('共享来源保留另一行业的许可，旧数据与来源开关保持可�
       extensionDisabled: true,
     });
     workspace.set('industry.internet-technology', false);
+    expect(webSources.listChannels()).toEqual([]);
     expect(sync.getSource(parseId(shared.id, 'JobSource'))?.extensionDisabled).toBe(true);
     workspace.set('industry.smart-auto', true);
+    expect(
+      webSources.listChannels().flatMap((channel) => channel.sources.map(({ id }) => id)),
+    ).toEqual(original.map(({ id }) => id));
     expect(
       webSources.list().map((source) => [source.id, source.enabled, source.effectiveEnabled]),
     ).toEqual(original.map((source) => [source.id, source.enabled, source.effectiveEnabled]));

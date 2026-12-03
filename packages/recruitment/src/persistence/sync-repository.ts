@@ -124,6 +124,7 @@ export class SqliteSyncRepository implements SyncRepository {
         `SELECT s.id, s.company_id, s.adapter_key, s.config_json, s.sync_policy_version,
                 s.sync_policy_json,
                 CASE WHEN s.enabled = 1 AND company.enabled = 1 AND channel.enabled = 1
+                          AND s.support_status <> 'blocked'
                      THEN 1 ELSE 0 END AS enabled,
                 s.consecutive_failures, s.health_status, s.last_success_at,
                 (SELECT r.cursor_out_json FROM ${scanTaskProjection} r

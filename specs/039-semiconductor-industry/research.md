@@ -39,12 +39,16 @@
 | --- | --- | --- |
 | 华虹集团 | `app.mokahr.com/campus-recruitment/huahong/78009#/jobs`，Moka | 官方校园入口；集团官网社会招聘栏目为空，成员企业社会招聘及独立实习入口尚未核实，不声称集团全部覆盖。 |
 | 中微公司 | Moka 实习站 `146254`、校园站 `4362`、社会站 `28371` | 实习项目与独立分区提供类别，正文优先列表，缺正文查同 ID 官方详情。 |
-| 长电科技 | `campus.51job.com/cdkj26/job.html`；`career15.sapsf.cn/career?company=JCET&career_ns=job_listing_summary` | 2027 校园专题内联岗位正文与投递 ID；用户确认 SAP 通用入口全部为社招。独立实习尚未核实。 |
+| 长电科技 | `www.jcetglobal.com/site/careers` 嵌入 `career15.sapsf.cn/career?company=JCET&career_ns=job_listing_summary` | 用户确认官网内嵌的 SAP 通用入口全部为社招。前程无忧独立校招专题已停止采集；未核实官网校招或实习入口。 |
 | 紫光展锐 | `wecruit.hotjob.cn`，大易校园套件 `SU629649680dcad452299568a2`、社会套件 `SU650d409e6202cc7d7a295264` | 官方 `recruitType=12/1/2` 对应实习/校园/社会，不按标题或 `workTypeStr` 猜测。 |
 | 豪威集团 | `ovt-omnivision.zhiye.com/social/jobs`、`campus/jobs`，北森 | 官方 `CategoryId=3/2/1` 对应实习/校园/社会；本次范围为集团官网指向的国内门户，不混入海外 Jobvite。 |
 | 澜起科技 | `www.montage-tech.com/cn/Open_Positions` | 官网完整 `jobData` 数组 `4/5` 对应社会/校园；前端分页只是切片。校园当前为空，独立实习未核实。 |
-| 海光信息 | `app.mokahr.com/social-recruitment/hygon/169938#/jobs`，Moka | 官网导航明确指向社会招聘；校园和实习入口未核实。 |
+| 海光信息 | `app.mokahr.com/social-recruitment/hygon/169938#/jobs`；`app.mokahr.com/campus-recruitment/hygon/169939#/jobs`，Moka | 社会招聘与 2027 校招站独立；校招站公开在招列表与岗位详情。校招站的「职位性质 → 实习」筛选本次无匹配，不据此推断其他实习入口不存在。 |
 | 寒武纪 | `app.mokahr.com/campus-recruitment/cambricon/44201#/jobs`、`apply/cambricon/1113#/jobs`，Moka | 校园集合依官方 commitment、项目分类分流实习/校园；独立社会站保留官方类别。 |
+
+### 海光校招补接验收
+
+2026-12-02，在隔离数据库备份中使用半导体行业运行时与生产同步服务执行 `hygon.campus`。官网列表共 1 页、18 个不同的在招校招职位，18 个均有正文。沿用现有入库筛选规则，入库 17 个，另 1 个因地区未知跳过；无缺正文、重复或隔离，覆盖为 `complete`，设置未变，SQLite 完整性与外键检查通过。补接海光校招并撤下长电校招采集后，半导体包共有 24 个可执行物理来源，另留 1 条停采的历史来源记录。
 
 ### 协议校验
 

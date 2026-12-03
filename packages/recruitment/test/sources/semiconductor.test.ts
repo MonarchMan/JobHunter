@@ -70,13 +70,17 @@ describe('semiconductor official source contracts (SEM-001..006)', () => {
     );
     expect(runtime.catalog).toHaveLength(30);
     expect(runtime.registry.keys()).toHaveLength(24);
+    const sources = runtime.catalog.flatMap((entry) => entry.sources);
+    expect(sources.filter((source) => source.supportStatus === 'blocked')).toEqual([
+      expect.objectContaining({ adapterKey: 'jcet.campus', enabledByDefault: false }),
+    ]);
+    expect(runtime.registry.keys()).not.toContain('jcet.campus');
     expect(
-      runtime.catalog
-        .flatMap((entry) => entry.sources)
-        .every((source) => source.supportStatus === 'supported' && source.enabledByDefault),
-    ).toBe(true);
-    expect(
-      runtime.catalog.every((entry) => entry.channel.enabledByDefault === entry.sources.length > 0),
+      runtime.catalog.every(
+        (entry) =>
+          entry.channel.enabledByDefault ===
+          entry.sources.some((source) => source.enabledByDefault),
+      ),
     ).toBe(true);
     expect(runtime.registry.keys()).toEqual(
       expect.arrayContaining([
@@ -90,7 +94,6 @@ describe('semiconductor official source contracts (SEM-001..006)', () => {
         'amec.intern',
         'amec.campus',
         'amec.social',
-        'jcet.campus',
         'jcet.social',
         'unisoc.intern',
         'unisoc.campus',
@@ -100,12 +103,27 @@ describe('semiconductor official source contracts (SEM-001..006)', () => {
         'omnivision.social',
         'montage.campus',
         'montage.social',
+        'hygon.campus',
         'hygon.social',
         'cambricon.intern',
         'cambricon.campus',
         'cambricon.social',
       ]),
     );
+    expect(runtime.catalog.find((entry) => entry.channel.slug === 'hygon-campus')).toMatchObject({
+      channel: { enabledByDefault: true },
+      sources: [
+        {
+          adapterKey: 'hygon.campus',
+          baseUrl: 'https://app.mokahr.com/campus-recruitment/hygon/169939#/jobs',
+          recruitmentType: 'campus',
+        },
+      ],
+    });
+    expect(runtime.catalog.find((entry) => entry.channel.slug === 'hygon-intern')).toMatchObject({
+      channel: { enabledByDefault: false },
+      sources: [],
+    });
     const media = composePluginMedia([semiconductorRuntime.manifest]);
     expect(media.companyLogos.SMIC).toBe(media.companyLogos['中芯国际']);
     expect(media.companyLogos.YMTC).toBe(media.companyLogos['长江存储']);

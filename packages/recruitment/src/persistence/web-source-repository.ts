@@ -6,6 +6,7 @@ import {
   type WebSourceChannel,
 } from '@jobhunter/recruitment/contracts/web';
 import type { WebSourceRepository } from '../sync/web-source-service.js';
+import type { IndustrySourceVisibility } from '../contracts/extensions.js';
 import type { JobSourceId } from '@jobhunter/common/domain';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
@@ -90,6 +91,7 @@ function source(row: SourceRow, blocked?: ReadonlySet<string>): WebSource {
     ...(blocked?.has(row.id) ? { extensionDisabled: true } : {}),
     effectiveEnabled:
       !blocked?.has(row.id) &&
+      row.support_status !== 'blocked' &&
       row.enabled === 1 &&
       row.company_enabled === 1 &&
       row.channel_enabled === 1,
@@ -167,7 +169,7 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
 
   public constructor(
     client: Database.Database,
-    private readonly blockedSources?: () => ReadonlySet<string>,
+    private readonly extensionVisibility?: () => IndustrySourceVisibility,
   ) {
     this.#client = client;
   }
@@ -191,7 +193,11 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
 
   /** 执行数据库组件对外暴露的操作。 */
   public list(): readonly WebSource[] {
-    const blocked = this.blockedSources?.();
+    return this.#readSources(this.extensionVisibility?.().blockedSources);
+  }
+
+  /** 使用调用方已取得的偏好快照投影物理来源，不改变目录存储。 */
+  #readSources(blocked?: ReadonlySet<string>): readonly WebSource[] {
     return (
       this.#client.prepare(`${selection} ORDER BY company.name, source.id`).all() as SourceRow[]
     ).map((row) => source(row, blocked));
@@ -201,7 +207,7 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
   public get(id: JobSourceId): WebSource | null {
     const row = this.#client.prepare(`${selection} WHERE source.id = ?`).get(id) as
       SourceRow | undefined;
-    return row ? source(row, this.blockedSources?.()) : null;
+    return row ? source(row, this.extensionVisibility?.().blockedSources) : null;
   }
 
   /** 执行数据库组件对外暴露的操作。 */
@@ -214,10 +220,17 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
     return updated;
   }
 
-  /** 执行数据库组件对外暴露的操作。 */
+  /** 为官网列表读取可见渠道；隐藏项不计入健康状态与分页。 */
   public listChannels(): readonly WebSourceChannel[] {
+    return this.#readChannels(true);
+  }
+
+  /** 列表在聚合前过滤停用扩展；单条配置查询继续读取完整目录。 */
+  #readChannels(visibleOnly: boolean): readonly WebSourceChannel[] {
+    const visibility = this.extensionVisibility?.();
     const sourcesByChannel = new Map<string, WebSource[]>();
-    for (const member of this.list()) {
+    for (const member of this.#readSources(visibility?.blockedSources)) {
+      if (visibleOnly && member.extensionDisabled) continue;
       const sources = sourcesByChannel.get(member.channelId) ?? [];
       sources.push(member);
       sourcesByChannel.set(member.channelId, sources);
@@ -232,7 +245,10 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
          ORDER BY company.name, channel.channel`,
       )
       .all() as ChannelRow[];
-    return rows.map((row) => {
+    const visibleRows = visibleOnly
+      ? rows.filter((row) => !visibility?.blockedChannels.has(row.id))
+      : rows;
+    return visibleRows.map((row) => {
       const sources = sourcesByChannel.get(row.id) ?? [];
       return {
         id: row.id,
@@ -244,7 +260,10 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
         effectiveEnabled:
           row.enabled === 1 &&
           row.company_enabled === 1 &&
-          (sources.length === 0 || sources.some((source) => !source.extensionDisabled)),
+          (sources.length === 0 ||
+            sources.some(
+              (source) => !source.extensionDisabled && source.supportStatus !== 'blocked',
+            )),
         supportNote: row.support_note,
         supportStatus: channelSupport(sources),
         healthStatus: channelHealth(sources),
@@ -255,7 +274,7 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
 
   /** 执行数据库组件对外暴露的操作。 */
   public getChannel(id: Parameters<WebSourceRepository['getChannel']>[0]): WebSourceChannel | null {
-    return this.listChannels().find((channel) => channel.id === id) ?? null;
+    return this.#readChannels(false).find((channel) => channel.id === id) ?? null;
   }
 
   /** 执行数据库组件对外暴露的操作。 */

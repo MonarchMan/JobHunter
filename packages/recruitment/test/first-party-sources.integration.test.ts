@@ -28,14 +28,21 @@ import {
   firstPartySourceCatalog,
 } from '@jobhunter/recruitment';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   openSqliteDatabase,
   type SqliteDatabaseHandle,
 } from '@jobhunter/common/persistence/connection';
-import { seedSourceCatalog } from '@jobhunter/recruitment/persistence/source-catalog-seed';
+import {
+  assertSourceCatalogAvailable,
+  seedSourceCatalog,
+} from '@jobhunter/recruitment/persistence/source-catalog-seed';
+import { SqliteSourceManagementRepository } from '../src/persistence/source-management-repository.js';
 import { SqliteUnitOfWork } from '@jobhunter/recruitment/persistence/unit-of-work';
 import { SqliteWebSourceRepository } from '@jobhunter/recruitment/persistence/web-source-repository';
+import { semiconductorRuntime } from '../src/sources/catalog/industries/semiconductor-runtime.js';
+import { composeSourceRuntime } from '../src/sources/catalog/runtime.js';
+import { SourceScheduleReconciliationService } from '../src/sync/source-schedule-reconciliation-service.js';
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 class FixedClock implements Clock {
@@ -810,6 +817,105 @@ describe('first-party source seed and sync', () => {
       { source_id: sourceIds[0], missing_count: 1 },
       { source_id: sourceIds[1], missing_count: 0 },
     ]);
+  });
+
+  it('blocks legacy JCET campus sync without deleting jobs or scan history', async () => {
+    const { handle } = await database();
+    const db = handle.client;
+    const { catalog, registry } = composeSourceRuntime([semiconductorRuntime]);
+    const jcet = catalog.filter((record) => record.company.slug === 'jcet');
+    const campus = jcet.find((record) => record.channel.type === 'campus');
+    const campusSource = campus?.sources[0];
+    const socialSource = jcet.find((record) => record.channel.type === 'social')?.sources[0];
+    if (!campus || !campusSource || !socialSource) throw new Error('Missing JCET catalog entries');
+    const campusId = parseId(campusSource.id, 'JobSource');
+    const socialId = parseId(socialSource.id, 'JobSource');
+    const campusChannelId = parseId(campus.channel.id, 'SourceChannel');
+
+    // 1、模拟仍保有启用位、职位和扫描记录的旧目录。
+    seedSourceCatalog(
+      db,
+      jcet.map((record) =>
+        record === campus
+          ? {
+              ...record,
+              channel: { ...record.channel, enabledByDefault: true },
+              sources: [{ ...campusSource, enabledByDefault: true, supportStatus: 'supported' }],
+            }
+          : record,
+      ),
+      { now: 1 },
+    );
+    const ids = new SequentialIds();
+    db.prepare(
+      `INSERT INTO jobs
+       (id, company_id, source_id, external_job_id, title, locations_json, description,
+        detail_url, apply_url, status, missing_count, content_hash,
+        first_seen_at, last_seen_at, created_at, updated_at)
+       VALUES (?, ?, ?, 'legacy-campus-id', '历史校招岗位', '[]', '历史正文',
+               'https://example.com/detail', 'https://example.com/apply', 'active', 0, 'hash', 1, 1, 1, 1)`,
+    ).run(ids.generate(), campus.company.id, campusId);
+    db.prepare(
+      `INSERT INTO tasks (id, task_type, private_state, status, idempotency_key, available_at,
+                          created_at, started_at, finished_at)
+       VALUES (?, 'source.scan', ?, 'succeeded', 'legacy-campus-scan', 1, 1, 1, 1)`,
+    ).run(ids.generate(), JSON.stringify({ sourceId: campusId, trigger: 'manual' }));
+
+    // 2、重新加载目录，旧启用位和历史不变，但同步按新的支持状态判定。
+    assertSourceCatalogAvailable(db, jcet);
+    seedSourceCatalog(db, jcet, { now: 2 });
+    const management = new SqliteSourceManagementRepository(db);
+    const web = new SqliteWebSourceRepository(db);
+    for (const repository of [management, web]) {
+      expect(repository.get(campusId)).toMatchObject({
+        supportStatus: 'blocked',
+        effectiveEnabled: false,
+      });
+      expect(repository.getChannel(campusChannelId)).toMatchObject({
+        supportStatus: 'blocked',
+        effectiveEnabled: false,
+      });
+      expect(repository.get(socialId)).toMatchObject({
+        supportStatus: 'supported',
+        effectiveEnabled: true,
+      });
+    }
+    expect(db.prepare('SELECT enabled FROM job_sources WHERE id = ?').pluck().get(campusId)).toBe(
+      1,
+    );
+    expect(
+      db.prepare('SELECT enabled FROM source_channels WHERE id = ?').pluck().get(campusChannelId),
+    ).toBe(1);
+    expect(db.prepare('SELECT source_id, external_job_id, status FROM jobs').all()).toEqual([
+      { source_id: campusId, external_job_id: 'legacy-campus-id', status: 'active' },
+    ]);
+    expect(db.prepare(`SELECT source_id, status FROM ${scanTaskProjection}`).all()).toEqual([
+      { source_id: campusId, status: 'succeeded' },
+    ]);
+
+    const upsert = vi.fn();
+    new SourceScheduleReconciliationService({
+      sources: management,
+      schedules: { upsert },
+      jobIntakePolicy: { isReady: () => true, accepts: () => true, allowedJobFamilies: () => [] },
+      activeChannel: () => 'campus',
+      automation: () => ({ enabled: true, frequency: 'daily', time: '09:00' }),
+    }).reconcile();
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ id: campusId, enabled: false }));
+
+    const request = vi.fn();
+    const service = new JobSyncService({
+      uow: new SqliteUnitOfWork(db),
+      registry,
+      http: { request },
+      clock: new FixedClock(),
+      ids,
+      options: { normalizerVersion: 'normalize-v1' },
+    });
+    await expect(
+      service.run({ sourceId: campusId, trigger: 'manual' }, new AbortController().signal),
+    ).rejects.toThrow('Source is not enabled.');
+    expect(request).not.toHaveBeenCalled();
   });
 
   it('runs Meituan with a reference total mismatch without degrading the source', async () => {

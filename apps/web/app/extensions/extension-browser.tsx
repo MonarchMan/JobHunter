@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useRouter } from 'next/navigation.js';
 import type { ExtensionItem } from '@jobhunter/recruitment/extensions';
 import { extensionStatesSchema } from '@jobhunter/recruitment/contracts/extensions';
 import { mutationHeaders } from '../../src/client/csrf.js';
@@ -100,6 +101,7 @@ function Details({ item }: { readonly item: ExtensionItem }): ReactElement {
 
 /** 管理列表选择、独立启停和窄屏焦点恢复；刷新只读本地状态。 */
 export function ExtensionBrowser({ initial }: { readonly initial: ExtensionItem[] }): ReactElement {
+  const router = useRouter();
   const [items, setItems] = useState(initial);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(initial[0]?.id);
@@ -179,6 +181,8 @@ export function ExtensionBrowser({ initial }: { readonly initial: ExtensionItem[
       if (!response.ok) throw new Error();
       const result = (await response.json()) as { data: unknown };
       accept(result.data);
+      // 扩展启停会改变官网来源列表，返回来源页时不能沿用旧的导航快照。
+      if (item.kind === 'industry') router.refresh();
     } catch {
       setError('未能确认扩展设置，请重试。');
     } finally {

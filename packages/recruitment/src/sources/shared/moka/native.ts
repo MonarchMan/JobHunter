@@ -45,6 +45,7 @@ export async function invokeMoka(input: {
     'amec:146254': 'campus',
     'huahong:78009': 'campus',
     'hygon:169938': 'social',
+    'hygon:169939': 'campus',
     'cambricon:1113': 'social',
     'cambricon:44201': 'campus',
   };

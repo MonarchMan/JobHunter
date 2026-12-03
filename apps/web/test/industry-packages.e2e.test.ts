@@ -55,11 +55,19 @@ describe('host industry selection', () => {
       });
       const source = (): ReturnType<typeof webSources.list>[number] | undefined =>
         webSources.list().find((entry) => entry.adapterKey === 'sunwoda.campus');
+      const visibleCompanies = (): Set<string> =>
+        new Set(webSources.listChannels().map((channel) => channel.companyName));
+      const before = visibleCompanies();
+      expect(before.has('欣旺达')).toBe(false);
+      expect(before.size).toBeGreaterThan(0);
       expect(source()?.extensionDisabled).toBe(true);
       extensions.set('industry.new-energy', true);
       expect(source()?.extensionDisabled).toBeFalsy();
+      expect(visibleCompanies()).toEqual(new Set([...before, ...(item?.values ?? [])]));
       extensions.set('industry.new-energy', false);
       expect(source()?.extensionDisabled).toBe(true);
+      expect(visibleCompanies()).toEqual(before);
+      expect(webSources.companyNames()).toContain('欣旺达');
     } finally {
       web.close();
       await root.cleanup();
@@ -112,6 +120,8 @@ describe('host industry selection', () => {
         title: 'manufacturing工程实习生',
       });
       expect(web.services.webSources.list()[0]?.healthStatus).toBe('healthy');
+      web.services.extensions.set('industry.manufacturing', false);
+      expect(web.services.webSources.listChannels()).toEqual([]);
       expect(() => createLocalWebContainer(config, { sourcePackages: [] })).toThrow(
         /Source plugin unavailable/,
       );

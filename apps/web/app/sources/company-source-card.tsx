@@ -411,7 +411,9 @@ export function CompanySourceCard({
   const visibleChannels = selectedChannel ? [selectedChannel] : channels;
   const companyName = channels[0]?.companyName ?? '未知公司';
   const showsOverview = selected === 'all';
-  const officialUrl = visibleSources[0]?.officialUrl ?? sources[0]?.officialUrl;
+  const officialUrl =
+    visibleSources.find((source) => source.supportStatus !== 'blocked')?.officialUrl ??
+    sources.find((source) => source.supportStatus !== 'blocked')?.officialUrl;
   const companyHealth = aggregateHealth(sources);
   const activeChannelHealth = aggregateHealth(
     channels.find((channel) => channel.channel === activeSyncChannel)?.sources ?? [],
@@ -495,7 +497,8 @@ export function CompanySourceCard({
       <div className={styles['company-source-panels']} data-company-source-panels>
         {showsOverview ? (
           <CompanyOverview companyName={companyName} sources={sources} channels={channels} />
-        ) : selectedChannel?.sources.length === 0 ? (
+        ) : selectedChannel &&
+          visibleSources.every((source) => source.supportStatus === 'blocked') ? (
           <section className={styles['company-source-view']}>
             <p className={styles['source-channel-kicker']}>
               {channelLabels[selectedChannel.channel]}渠道

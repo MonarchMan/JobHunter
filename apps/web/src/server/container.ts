@@ -415,7 +415,9 @@ export function createLocalWebContainer(
       }),
       sources,
       webSources: new WebSourceService({
-        repository: new SqliteWebSourceRepository(database.client, blockedSources),
+        repository: new SqliteWebSourceRepository(database.client, () =>
+          extensions.sourceVisibility(),
+        ),
         sources,
         tasks,
         configureSchedule: (sourceId, value) => {

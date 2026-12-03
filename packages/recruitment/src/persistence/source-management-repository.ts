@@ -60,6 +60,7 @@ function overview(row: SourceOverviewRow, blocked?: ReadonlySet<string>): Source
     ...(blocked?.has(row.id) ? { extensionDisabled: true } : {}),
     effectiveEnabled:
       !blocked?.has(row.id) &&
+      row.support_status !== 'blocked' &&
       row.enabled === 1 &&
       row.company_enabled === 1 &&
       row.channel_enabled === 1,
@@ -175,7 +176,10 @@ export class SqliteSourceManagementRepository implements SourceManagementReposit
         effectiveEnabled:
           row.enabled === 1 &&
           row.company_enabled === 1 &&
-          (members.length === 0 || members.some((source) => !source.extensionDisabled)),
+          (members.length === 0 ||
+            members.some(
+              (source) => !source.extensionDisabled && source.supportStatus !== 'blocked',
+            )),
         supportNote: row.support_note,
         supportStatus: aggregateSupport(members),
         healthStatus: aggregateHealth(members),

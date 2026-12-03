@@ -11,11 +11,7 @@ import {
   createMontageAdapter,
   parseMontageJobs,
 } from '../../src/sources/companies/montage/adapter.js';
-import {
-  createJcetCampusAdapter,
-  createJcetSocialAdapter,
-  parseJcetCampus,
-} from '../../src/sources/companies/jcet/adapter.js';
+import { createJcetSocialAdapter } from '../../src/sources/companies/jcet/adapter.js';
 import {
   parseJcetSapPage,
   parseJcetSapBody,
@@ -24,7 +20,6 @@ import {
 import {
   mokaSemiconductorFixture as moka,
   montageSemiconductorFixture as montage,
-  jcetCampusFixture,
   jcetSapBodyFixture,
 } from '../fixtures/semiconductor.js';
 
@@ -46,38 +41,6 @@ function context(): DiscoverContext<Record<string, never>> {
   };
 }
 describe('semiconductor wave two public contracts (SEM-007..010)', () => {
-  it('keeps JCET campus apply IDs and locations without treating training directions or comments as jobs', async () => {
-    const jobs = parseJcetCampus(jcetCampusFixture);
-    expect(jobs.map((j) => [j.externalJobId, j.locations])).toEqual([
-      ['90001', ['上海']],
-      ['90002', ['江苏省·无锡市·江阴市']],
-    ]);
-    expect(jobs[0]?.description).not.toContain('submit.png');
-    expect(jobs[0]?.detailUrl).toContain('jobid=90001');
-    for (const html of [
-      jcetCampusFixture.replace('ctmid=6628681', 'ctmid=1'),
-      jcetCampusFixture.replace('jobid=90002', 'jobid=90001'),
-      '<html>长电校园招聘</html>',
-    ])
-      expect(() => parseJcetCampus(html)).toThrow();
-    const adapter = createJcetCampusAdapter();
-    const ctx = context();
-    ctx.http.request = (r) =>
-      Promise.resolve({
-        status: 200,
-        url: r.url,
-        headers: new Headers(),
-        body: jcetCampusFixture as never,
-      });
-    const events: DiscoveryEvent[] = [];
-    for await (const e of adapter.discover(ctx)) events.push(e);
-    expect(events.at(-1)).toMatchObject({ coverage: 'complete', discoveredCount: 2 });
-    const first = events[0];
-    if (first?.type !== 'job') throw new Error('Missing synthetic JCET job');
-    expect(
-      (await adapter.normalize({ discovered: first.job, detail: null }, ctx)).job,
-    ).toMatchObject({ recruitmentCategory: 'campus', locations: ['上海'] });
-  });
   it('strips JCET SAP private fields, checks pagination/body identity and preserves verified empty-body observations', async () => {
     const raw = {
       results: {
@@ -253,18 +216,26 @@ describe('semiconductor wave two public contracts (SEM-007..010)', () => {
           }),
       },
     };
-    for (const channel of ['intern', 'campus'] as const) {
-      const adapter = createMokaAdapter(`cambricon.${channel}`);
+    for (const [key, category] of [
+      ['cambricon.intern', 'internship'],
+      ['cambricon.campus', 'campus'],
+      ['hygon.campus', 'campus'],
+    ] as const) {
+      const adapter = createMokaAdapter(key);
       const events: DiscoveryEvent[] = [];
       for await (const event of adapter.discover(ctx)) events.push(event);
       const jobs = events.filter((e) => e.type === 'job');
       expect(jobs).toHaveLength(1);
       const job = jobs[0];
       if (!job) throw new Error('Missing synthetic job');
-      expect(
-        (await adapter.normalize({ discovered: job.job, detail: null }, ctx)).job
-          .recruitmentCategory,
-      ).toBe(channel === 'intern' ? 'internship' : 'campus');
+      const normalized = (await adapter.normalize({ discovered: job.job, detail: null }, ctx)).job;
+      expect(normalized.recruitmentCategory).toBe(category);
+      if (key === 'hygon.campus') {
+        expect(job.job.externalJobId).toBe(campus.id);
+        expect(normalized.detailUrl).toBe(
+          `https://app.mokahr.com/campus-recruitment/hygon/169939#/job/${campus.id}`,
+        );
+      }
       expect(events.at(-1)).toMatchObject({
         coverage: 'complete',
         diagnostics: { absenceReliable: true, expectedCount: 1 },
