@@ -5,6 +5,15 @@ export const site: DayeeCompany = {
   id: 225,
   slug: 'eve',
   name: '亿纬锂能',
+  links: {
+    intern: {
+      'intern-jobs': {
+        label: '实习岗位网申',
+        url: 'https://wecruit.hotjob.cn/SU630487ca0dcad45aa7768a79/pb/social.html?postName=实习',
+        expiresAt: '2027-01-01T00:00:00+08:00',
+      },
+    },
+  },
   aliases: ['惠州亿纬锂能股份有限公司', 'EVE'],
   partitions: [
     { id: 674, supported: true, channel: 'campus', type: 1, suite: 'SU630487ca0dcad45aa7768a79' },

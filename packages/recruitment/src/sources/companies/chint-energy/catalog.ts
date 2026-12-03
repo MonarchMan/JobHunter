@@ -5,6 +5,15 @@ export const companySourceMember = defineOfficialPortalCompany({
   companyId: 285,
   slug: 'chint-energy',
   name: '正泰新能源',
+  links: {
+    intern: {
+      'intern-2027': {
+        label: '2027 届实习生网申',
+        url: 'https://www.zhaopin.com/jobdetail/CC437597010J40890999813.htm',
+        expiresAt: '2027-01-01T00:00:00+08:00',
+      },
+    },
+  },
   aliases: ['浙江正泰新能源开发有限公司'],
   industry: '新能源',
   portals: [

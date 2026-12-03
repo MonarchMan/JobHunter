@@ -1,6 +1,5 @@
 import type { CompanySourceMember } from '../industry-package.js';
-import { completeCompanyChannels } from './channels.js';
-import type { ChannelLinks } from '../channel-link.js';
+import { completeCompanyChannels, type CompanyChannelLinks } from './channels.js';
 import type {
   FirstPartyPhysicalSourceSeed,
   FirstPartySourceChannelSeed,
@@ -27,7 +26,7 @@ export function defineOfficialPortalCompany(input: {
   readonly aliases: readonly string[];
   readonly industry: string;
   readonly portals: readonly OfficialPortal[];
-  readonly links?: Readonly<Partial<Record<SourceChannel, ChannelLinks>>>;
+  readonly links?: CompanyChannelLinks;
   /** 有官方入口但仅展示公告或访问验证时，保留渠道说明且不调度。 */
   readonly unavailable?: Readonly<Partial<Record<SourceChannel, string>>>;
 }): CompanySourceMember {
@@ -49,7 +48,7 @@ export function defineOfficialPortalCompany(input: {
         ...new Set([
           ...input.portals.map((portal) => portal.channel),
           ...(['intern', 'campus', 'social'] as const).filter(
-            (channel) => input.unavailable?.[channel] ?? input.links?.[channel],
+            (channel) => input.unavailable?.[channel],
           ),
         ]),
       ].map((channel) => {
@@ -60,7 +59,6 @@ export function defineOfficialPortalCompany(input: {
             id: `018f0000-0000-7000-8200-${String(input.companyId * 100 + suffix[channel]).padStart(12, '0')}`,
             slug,
             type: channel,
-            ...(input.links?.[channel] ? { links: input.links[channel] } : {}),
             enabledByDefault:
               !input.unavailable?.[channel] && input.portals.some((p) => p.channel === channel),
             supportNote: input.unavailable?.[channel] ?? null,
@@ -82,6 +80,7 @@ export function defineOfficialPortalCompany(input: {
             })),
         };
       }),
+      input.links,
     ),
   };
 }

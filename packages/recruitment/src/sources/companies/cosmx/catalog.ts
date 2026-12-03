@@ -6,6 +6,15 @@ export const companySourceMember = defineBeisenCompany({
   slug: 'cosmx',
   supportStatus: 'supported',
   name: '珠海冠宇',
+  links: {
+    intern: {
+      'manufacturing-intern-2026': {
+        label: '智能生产制造技工实习网申',
+        url: 'https://jy.hunau.edu.cn/detail/job?id=2161895',
+        expiresAt: '2026-12-28T00:00:00+08:00',
+      },
+    },
+  },
   aliases: ['珠海冠宇电池股份有限公司'],
   sources: [
     {

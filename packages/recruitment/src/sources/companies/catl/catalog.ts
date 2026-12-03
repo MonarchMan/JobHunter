@@ -16,6 +16,15 @@ export const companySourceMember = defineOfficialPortalCompany({
   companyId: 264,
   slug: 'catl',
   name: '宁德时代',
+  links: {
+    intern: {
+      'intern-jobs': {
+        label: '实习岗位网申',
+        url: 'https://talent.catl.com/social-recruitment/catlhr/98098#/jobs?keyword=实习',
+        expiresAt: '2027-01-01T00:00:00+08:00',
+      },
+    },
+  },
   aliases: ['宁德时代新能源科技股份有限公司'],
   industry: '新能源',
   portals: [

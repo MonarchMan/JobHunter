@@ -67,6 +67,23 @@ describe('host industry selection', () => {
       // 固定当前时刻验证展示边界，日期跨年和服务进程所在时区不影响结果。
       const readingTime = vi.spyOn(Date, 'now');
       try {
+        readingTime.mockReturnValue(Date.parse('2026-12-03T12:00:00+08:00'));
+        const bySlug = new Map(webSources.listChannels().map((row) => [row.slug, row]));
+        // 官网共用列表、北森和大易的实习卡片均可展示人工入口，且不新增同步来源。
+        for (const slug of ['ecoflow-intern', 'cosmx-intern', 'eve-intern']) {
+          const channel = bySlug.get(slug);
+          expect(channel?.sources).toEqual([]);
+          expect(channel?.links).toHaveLength(1);
+          expect(channel?.links?.[0]?.url).toMatch(/^https:/);
+        }
+        expect(bySlug.get('desay-hunan-campus')?.links).toMatchObject([
+          { label: '2027 届校招网申' },
+        ]);
+        expect(bySlug.get('desay-hunan-social')?.links).toBeUndefined();
+        readingTime.mockReturnValue(Date.parse('2026-12-26T00:00:00+08:00'));
+        const vision = webSources.listChannels().filter((row) => row.companyName === '雄韬');
+        expect(vision.find((row) => row.channel === 'campus')?.links).toBeUndefined();
+        expect(vision.find((row) => row.channel === 'social')?.links).toHaveLength(1);
         readingTime.mockReturnValue(Date.parse('2026-12-31T23:59:59.999+08:00'));
         const channels = webSources.listChannels().filter((row) => row.companyName === '清陶');
         expect(channels.find((row) => row.channel === 'social')).toMatchObject({

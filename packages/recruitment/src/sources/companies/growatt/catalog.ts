@@ -5,6 +5,15 @@ export const companySourceMember = defineOfficialPortalCompany({
   companyId: 247,
   slug: 'growatt',
   name: '古瑞瓦特',
+  links: {
+    campus: {
+      'campus-2027': {
+        label: '2027 届校招网申',
+        url: 'https://www.feishu.cn/share/base/form/shrcnXJJd8IDiBcGejE9v4lVpjr',
+        expiresAt: '2027-01-01T00:00:00+08:00',
+      },
+    },
+  },
   aliases: ['深圳古瑞瓦特新能源有限公司'],
   industry: '新能源',
   portals: [

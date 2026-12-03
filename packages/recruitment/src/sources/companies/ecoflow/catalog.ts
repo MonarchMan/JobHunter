@@ -5,6 +5,15 @@ export const companySourceMember = defineOfficialPortalCompany({
   companyId: 260,
   slug: 'ecoflow',
   name: '正浩创新',
+  links: {
+    intern: {
+      'intern-jobs': {
+        label: '实习岗位网申',
+        url: 'https://jobs.ecoflow.com/602892/position/list?keywords=实习',
+        expiresAt: '2027-01-01T00:00:00+08:00',
+      },
+    },
+  },
   aliases: ['EcoFlow', '深圳市正浩创新科技股份有限公司'],
   industry: '新能源',
   portals: [

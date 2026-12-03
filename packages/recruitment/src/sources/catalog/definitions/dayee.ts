@@ -1,6 +1,6 @@
 import type { CompanySourceMember } from '../industry-package.js';
 import type { FirstPartySourceChannelSeed, SourceChannel } from '../types.js';
-import { completeCompanyChannels } from './channels.js';
+import { completeCompanyChannels, type CompanyChannelLinks } from './channels.js';
 
 /** 大易固定页面模板；数字为官网接口的 recruitType，具体业务含义须按租户配置确认。 */
 const routes = {
@@ -29,6 +29,7 @@ export interface DayeeCompany {
   aliases: string[];
   employer?: { orgCode: string; name: string; includeDescendants?: true };
   partitions: DayeePartition[];
+  links?: CompanyChannelLinks;
 }
 
 /** 用于职位列表和详情核对的单个租户分区。 */
@@ -104,5 +105,8 @@ export function createDayeeCompanyMember(input: DayeeCompany): CompanySourceMemb
       }),
     });
   }
-  return { key: input.slug, catalog: completeCompanyChannels(company, input.id, catalog) };
+  return {
+    key: input.slug,
+    catalog: completeCompanyChannels(company, input.id, catalog, input.links),
+  };
 }

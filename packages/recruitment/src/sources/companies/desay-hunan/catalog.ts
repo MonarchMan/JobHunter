@@ -5,6 +5,15 @@ export const companySourceMember = defineOfficialPortalCompany({
   companyId: 287,
   slug: 'desay-hunan',
   name: '湖南德赛',
+  links: {
+    campus: {
+      'campus-2027': {
+        label: '2027 届校招网申',
+        url: 'https://docs.qq.com/form/page/DUWFpZFRIbHFqWm9z',
+        expiresAt: '2027-01-01T00:00:00+08:00',
+      },
+    },
+  },
   aliases: ['湖南德赛电池有限公司'],
   industry: '新能源',
   portals: [

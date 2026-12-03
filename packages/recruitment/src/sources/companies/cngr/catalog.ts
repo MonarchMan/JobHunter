@@ -5,6 +5,15 @@ export const site: DayeeCompany = {
   id: 223,
   slug: 'cngr',
   name: '中伟新材料',
+  links: {
+    intern: {
+      'intern-jobs': {
+        label: '实习岗位网申',
+        url: 'https://wecruit.hotjob.cn/SU61ebbdfdbef57c632beecbc5/pb/social.html?postKey=实习',
+        expiresAt: '2027-01-01T00:00:00+08:00',
+      },
+    },
+  },
   aliases: ['中伟新材', '中伟控股集团'],
   partitions: [
     { id: 669, supported: true, channel: 'campus', type: 1, suite: 'SU61ebbdfdbef57c632beecbc5' },

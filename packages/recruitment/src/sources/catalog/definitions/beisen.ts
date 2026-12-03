@@ -1,5 +1,5 @@
 import type { CompanySourceMember } from '../industry-package.js';
-import { completeCompanyChannels } from './channels.js';
+import { completeCompanyChannels, type CompanyChannelLinks } from './channels.js';
 import type { FirstPartySourceChannelSeed, SourceChannel, SourceSupportStatus } from '../types.js';
 
 /** 公开门户已核实的分类、列表与详情路由；同一渠道可一次请求多个官方分类。 */
@@ -29,6 +29,7 @@ export function defineBeisenCompany(input: {
   readonly aliases: readonly string[];
   readonly supportStatus?: SourceSupportStatus;
   readonly sources: readonly BeisenPortalSource[];
+  readonly links?: CompanyChannelLinks;
 }): BeisenCompanyMember {
   const company = {
     id: `018f0000-0000-7000-8000-${String(input.id).padStart(12, '0')}`,
@@ -75,6 +76,7 @@ export function defineBeisenCompany(input: {
           ],
         };
       }),
+      input.links,
     ),
   };
 }
