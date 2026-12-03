@@ -2,7 +2,7 @@
 
 import type { WebSource, WebSourceChannel } from '@jobhunter/recruitment/contracts/web';
 import type { ReactElement } from 'react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Icon } from '../components/ui-icon.js';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import styles from './source-actions.module.css';
@@ -17,37 +17,33 @@ interface ActionResponse {
   readonly error?: { readonly message?: string };
 }
 
+/** 同步已筛选的渠道；重复点击同一渠道沿用本次挂载的幂等令牌。 */
 export function SourceChannelSyncAction({
-  channels,
+  channelIds,
   contextLabel,
   actionLabel = '立即同步',
   syncReady,
 }: Readonly<{
-  channels: readonly WebSourceChannel[];
+  channelIds: readonly string[];
   contextLabel: string;
   actionLabel?: string;
   syncReady: boolean;
 }>): ReactElement {
-  const [tokens] = useState(() =>
-    Object.fromEntries(channels.map((channel) => [channel.id, crypto.randomUUID()])),
-  );
+  const tokens = useRef(new Map<string, string>());
   const { showToast } = useToast();
   const [busy, setBusy] = useState(false);
-  const enabledChannels = channels.filter(
-    (channel) =>
-      channel.effectiveEnabled && channel.sources.some((source) => source.effectiveEnabled),
-  );
-
   const sync = async (): Promise<void> => {
     setBusy(true);
     try {
       const headers = await mutationHeaders();
       const responses = await Promise.allSettled(
-        enabledChannels.map(async (channel) => {
-          const response = await fetch(`/api/source-channels/${channel.id}/sync`, {
+        channelIds.map(async (channelId) => {
+          const token = tokens.current.get(channelId) ?? crypto.randomUUID();
+          tokens.current.set(channelId, token);
+          const response = await fetch(`/api/source-channels/${channelId}/sync`, {
             method: 'POST',
             headers,
-            body: JSON.stringify({ idempotencyToken: tokens[channel.id] }),
+            body: JSON.stringify({ idempotencyToken: token }),
           });
           const result = (await response.json()) as ActionResponse;
           if (!response.ok) throw new Error(result.error?.message ?? '渠道同步失败。');
@@ -83,7 +79,7 @@ export function SourceChannelSyncAction({
         className={styles.syncButton}
         aria-label={`${actionLabel} ${contextLabel}`}
         aria-busy={busy}
-        disabled={busy || enabledChannels.length === 0 || !syncReady}
+        disabled={busy || channelIds.length === 0 || !syncReady}
         aria-describedby={!syncReady ? 'source-sync-prerequisite' : undefined}
         onClick={() => void sync()}
       >

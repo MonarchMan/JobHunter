@@ -1,5 +1,41 @@
 import { expect, test } from '@playwright/test';
 
+test('站内链接默认显示等待反馈，未定制的页面使用全局占位', async ({ page }) => {
+  const release = Promise.withResolvers<undefined>();
+  // 1、分开卡住导航响应和目标数据，分别验证链接反馈与根级占位。
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/jobs');
+  await expect(page.getByRole('heading', { name: '职位列表' })).toBeVisible();
+  const mainNav = page.getByRole('navigation', { name: '主导航' });
+  const current = mainNav.getByRole('link', { name: '职位', exact: true });
+  const target = mainNav.getByRole('link', { name: '扩展', exact: true });
+  const pending = target.locator('[data-navigation-pending]');
+  await page.setExtraHTTPHeaders({ 'x-jobhunter-test-delay-section': 'extensions' });
+  await page.route('**/extensions?*', async (route) => {
+    if (route.request().headers().rsc === '1') await release.promise;
+    await route.continue();
+  });
+
+  try {
+    await target.click();
+    await expect(pending).toBeAttached();
+    await expect(current).toHaveAttribute('aria-current', 'page');
+    await expect(target).not.toHaveAttribute('aria-current', 'page');
+  } finally {
+    release.resolve(undefined);
+  }
+
+  // 2、占位展示期间导航仍可操作；内容到达后不残留等待状态。
+  await expect(page.getByRole('status', { name: '正在加载页面' })).toBeVisible();
+  await expect(mainNav).toBeVisible();
+  await expect(page.getByRole('heading', { name: '扩展', exact: true })).toBeVisible();
+  await expect(target).toHaveAttribute('aria-current', 'page');
+  await expect(pending).toHaveCount(0);
+  await expect(page.getByRole('status', { name: '正在加载页面' })).toHaveCount(0);
+  await page.goBack();
+  await expect(current).toHaveAttribute('aria-current', 'page');
+});
+
 for (const delayed of ['dashboard-calendar', 'dashboard-overview']) {
   test(`工作台在 ${delayed} 等待时显示外框及另一数据区`, async ({ page }) => {
     // 1、从职位页点击导航，分别延迟日历和概览，验证真实路由切换顺序。

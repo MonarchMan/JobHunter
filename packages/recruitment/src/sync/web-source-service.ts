@@ -22,6 +22,12 @@ export interface WebSourceRepository {
   get(id: JobSourceId): WebSource | null;
   setEnabled(id: JobSourceId, enabled: boolean): WebSource;
   listChannels(): readonly WebSourceChannel[];
+  /** 只计数可见公司，不装配运行和调度。 */
+  countVisibleCompanies(): number;
+  /** 先分页公司，再返回该页公司的全部可见渠道。 */
+  listCompanyChannels(offset: number, limit: number): readonly WebSourceChannel[];
+  /** 全目录中具备可执行物理来源的可见渠道，不受分页限制。 */
+  listSyncableChannelIds(): readonly string[];
   getChannel(id: SourceChannelId): WebSourceChannel | null;
   setChannelEnabled(id: SourceChannelId, enabled: boolean): WebSourceChannel;
 }
@@ -66,6 +72,23 @@ export class WebSourceService {
   /** 查询官网列表展示的渠道及其物理来源，不包含已停用扩展的独占条目。 */
   public listChannels(): readonly WebSourceChannel[] {
     return this.#repository.listChannels().map((channel) => webSourceChannelSchema.parse(channel));
+  }
+
+  /** 为来源页签读取可见公司数量。 */
+  public countVisibleCompanies(): number {
+    return this.#repository.countVisibleCompanies();
+  }
+
+  /** 为官网面板读取该页公司的渠道详情。 */
+  public listCompanyChannels(offset: number, limit: number): readonly WebSourceChannel[] {
+    return this.#repository
+      .listCompanyChannels(offset, limit)
+      .map((channel) => webSourceChannelSchema.parse(channel));
+  }
+
+  /** 供全部同步提交渠道标识；每次写入仍由同步用例校验。 */
+  public listSyncableChannelIds(): readonly string[] {
+    return this.#repository.listSyncableChannelIds();
   }
 
   /** 修改来源渠道并同步关联来源状态。 */

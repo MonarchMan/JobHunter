@@ -5,8 +5,8 @@ import { NavigationForm } from '../components/forms/navigation-form.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { listPageSize } from '../../src/server/job-query.js';
 import type { Metadata } from 'next';
-import { Suspense, type ReactElement } from 'react';
-import { SectionLoading } from '../components/layout/section-loading.js';
+import type { ReactElement } from 'react';
+import { NavigationPanel } from '../components/layout/navigation-panel.js';
 import {
   agentRunStatusLabels,
   labelStatus,
@@ -95,16 +95,16 @@ export default async function TasksPage({
   return (
     <main id="main-content" tabIndex={-1}>
       <TaskTabs usage={usage} />
-      <Suspense
-        key={usage ? 'usage' : 'tasks'}
-        fallback={<SectionLoading label={usage ? '正在加载用量统计' : '正在加载任务与 Agent'} />}
+      <NavigationPanel
+        viewKey={usage ? 'usage' : 'tasks'}
+        loadingLabel={usage ? '正在加载用量统计' : '正在加载任务与 Agent'}
       >
         {usage ? (
           <UsageContent parameters={parameters} />
         ) : (
           <TasksContent parameters={parameters} />
         )}
-      </Suspense>
+      </NavigationPanel>
     </main>
   );
 }

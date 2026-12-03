@@ -204,9 +204,14 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
   }
 
   /** 使用调用方已取得的偏好快照投影物理来源，不改变目录存储。 */
-  #readSources(blocked?: ReadonlySet<string>): readonly WebSource[] {
+  #readSources(blocked?: ReadonlySet<string>, companyIds?: string): readonly WebSource[] {
+    const companyFilter = companyIds
+      ? 'WHERE source.company_id IN (SELECT value FROM json_each(?))'
+      : '';
     return (
-      this.#client.prepare(`${selection} ORDER BY company.name, source.id`).all() as SourceRow[]
+      this.#client
+        .prepare(`${selection} ${companyFilter} ORDER BY company.name, source.id`)
+        .all(...(companyIds ? [companyIds] : [])) as SourceRow[]
     ).map((row) => source(row, blocked));
   }
 
@@ -232,11 +237,74 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
     return this.#readChannels(true);
   }
 
-  /** 列表在聚合前过滤停用扩展；单条配置查询继续读取完整目录。 */
-  #readChannels(visibleOnly: boolean): readonly WebSourceChannel[] {
+  /** 只统计有可见渠道的公司，停用但仍在目录中的渠道照常计入。 */
+  public countVisibleCompanies(): number {
     const visibility = this.extensionVisibility?.();
+    return z.number().parse(
+      this.#client
+        .prepare(
+          `SELECT count(DISTINCT channel.company_id)
+           FROM source_channels channel
+           WHERE channel.id NOT IN (SELECT value FROM json_each(?))`,
+        )
+        .pluck()
+        .get(JSON.stringify([...(visibility?.blockedChannels ?? [])])),
+    );
+  }
+
+  /** 按公司稳定分页，确保同一公司的渠道不会被拆到不同页面。 */
+  public listCompanyChannels(offset: number, limit: number): readonly WebSourceChannel[] {
+    const visibility = this.extensionVisibility?.();
+    const ids = z.array(z.string()).parse(
+      this.#client
+        .prepare(
+          `SELECT company.id FROM source_channels channel
+           JOIN companies company ON company.id = channel.company_id
+           WHERE channel.id NOT IN (SELECT value FROM json_each(?))
+           GROUP BY company.id
+           ORDER BY company.name, company.id
+           LIMIT ? OFFSET ?`,
+        )
+        .pluck()
+        .all(JSON.stringify([...(visibility?.blockedChannels ?? [])]), limit, offset),
+    );
+    return ids.length > 0 ? this.#readChannels(true, JSON.stringify(ids), visibility) : [];
+  }
+
+  /** 不读取历史，只投影至少有一个有效物理来源的渠道 ID。 */
+  public listSyncableChannelIds(): readonly string[] {
+    const visibility = this.extensionVisibility?.();
+    return z.array(z.string()).parse(
+      this.#client
+        .prepare(
+          `SELECT channel.id FROM source_channels channel
+           JOIN companies company ON company.id = channel.company_id
+           WHERE channel.enabled = 1 AND company.enabled = 1
+             AND channel.id NOT IN (SELECT value FROM json_each(?))
+             AND EXISTS (
+               SELECT 1 FROM job_sources source
+               WHERE source.channel_id = channel.id AND source.enabled = 1
+                 AND source.support_status <> 'blocked'
+                 AND source.id NOT IN (SELECT value FROM json_each(?))
+             )
+           ORDER BY company.name, company.id, channel.channel`,
+        )
+        .pluck()
+        .all(
+          JSON.stringify([...(visibility?.blockedChannels ?? [])]),
+          JSON.stringify([...(visibility?.blockedSources ?? [])]),
+        ),
+    );
+  }
+
+  /** 列表在聚合前过滤停用扩展；单条配置查询继续读取完整目录。 */
+  #readChannels(
+    visibleOnly: boolean,
+    companyIds?: string,
+    visibility = this.extensionVisibility?.(),
+  ): readonly WebSourceChannel[] {
     const sourcesByChannel = new Map<string, WebSource[]>();
-    for (const member of this.#readSources(visibility?.blockedSources)) {
+    for (const member of this.#readSources(visibility?.blockedSources, companyIds)) {
       if (visibleOnly && member.extensionDisabled) continue;
       const sources = sourcesByChannel.get(member.channelId) ?? [];
       sources.push(member);
@@ -249,9 +317,10 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
                 company.enabled AS company_enabled, channel.support_note
          FROM source_channels channel
          JOIN companies company ON company.id = channel.company_id
-         ORDER BY company.name, channel.channel`,
+         ${companyIds ? 'WHERE company.id IN (SELECT value FROM json_each(?))' : ''}
+         ORDER BY company.name, company.id, channel.channel`,
       )
-      .all() as ChannelRow[];
+      .all(...(companyIds ? [companyIds] : [])) as ChannelRow[];
     const visibleRows = visibleOnly
       ? rows.filter((row) => !visibility?.blockedChannels.has(row.id))
       : rows;

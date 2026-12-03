@@ -511,7 +511,13 @@ export function CompanySourceCard({
             data-company-source-header-actions
           >
             <SourceChannelSyncAction
-              channels={visibleChannels}
+              channelIds={visibleChannels
+                .filter(
+                  (channel) =>
+                    channel.effectiveEnabled &&
+                    channel.sources.some((source) => source.effectiveEnabled),
+                )
+                .map((channel) => channel.id)}
               contextLabel={syncContextLabel}
               syncReady={syncReady}
             />

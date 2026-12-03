@@ -1,14 +1,27 @@
-.toolbar {
-  display: flex;
+.layout {
+  display: grid;
+  grid-template-areas: 'tabs sync' 'panel panel';
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin: 0 0 1.25rem;
+  row-gap: 1.25rem;
+}
+
+.toolbar {
+  grid-area: tabs;
 }
 
 .toolbar > nav {
-  flex: 1;
   margin-bottom: 0;
+}
+
+.syncAll {
+  grid-area: sync;
+  margin-inline-start: 0.75rem;
+}
+
+.panel {
+  grid-area: panel;
+  min-width: 0;
 }
 
 .list {
@@ -47,8 +60,8 @@
 }
 
 @media (max-width: 600px) {
-  .toolbar {
-    gap: 0.5rem;
+  .syncAll {
+    margin-inline-start: 0.5rem;
   }
 
   .prerequisite {

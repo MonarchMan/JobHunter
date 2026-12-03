@@ -19,7 +19,6 @@ export function PageTabs({
         <NavigationLink
           key={item.href}
           href={item.href}
-          prefetch={false}
           aria-current={item.active ? 'page' : undefined}
         >
           {item.active && heading ? <h1>{item.label}</h1> : item.label}

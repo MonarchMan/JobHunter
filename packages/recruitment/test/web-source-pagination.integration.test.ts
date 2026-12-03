@@ -1,0 +1,66 @@
+import { expect, it, vi } from 'vitest';
+import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
+import { createTemporaryDataRoot } from '@jobhunter/common/testing';
+import { seedSourceCatalog } from '../src/persistence/source-catalog-seed.js';
+import { SqliteWebSourceRepository } from '../src/persistence/web-source-repository.js';
+import { composeSourceRuntime } from '../src/sources/catalog/runtime.js';
+import { fixtureIndustry } from './fixtures/industry-packages.js';
+
+it('分离轻量目录、当前页诊断与跨页同步范围', async () => {
+  const root = await createTemporaryDataRoot('web-source-page-');
+  const database = openSqliteDatabase({ dataRoot: root.path });
+  try {
+    const { catalog } = composeSourceRuntime([
+      fixtureIndustry('energy', 70),
+      fixtureIndustry('manufacturing', 71),
+      fixtureIndustry('shipping', 72),
+      fixtureIndustry('storage', 73),
+    ]);
+    seedSourceCatalog(database.client, catalog);
+    const channelId = (slug: string): string => {
+      const id = catalog.find((entry) => entry.company.slug === slug)?.channel.id;
+      if (!id) throw new Error(`夹具中缺少渠道：${slug}`);
+      return id;
+    };
+    const hiddenSource = catalog.find((entry) => entry.company.slug === 'storage')?.sources[0];
+    if (!hiddenSource) throw new Error('夹具中缺少隐藏物理来源');
+    const repository = new SqliteWebSourceRepository(database.client, () => ({
+      blockedChannels: new Set([channelId('shipping')]),
+      blockedSources: new Set([hiddenSource.id]),
+    }));
+    const original = repository.listChannels();
+    const queries = vi.spyOn(database.client, 'prepare');
+
+    // 1、平台页使用的公司计数与全部同步入口均不读取运行历史或调度。
+    expect(repository.countVisibleCompanies()).toBe(3);
+    expect(repository.listSyncableChannelIds()).toEqual([
+      channelId('energy'),
+      channelId('manufacturing'),
+    ]);
+    for (const [sql] of queries.mock.calls) {
+      expect(sql).not.toMatch(/\b(?:tasks|application_settings)\b/i);
+    }
+    queries.mockClear();
+
+    // 2、分页不能改变卡片数据或把跨页渠道从同步范围中去掉。
+    expect(repository.listCompanyChannels(0, 1)).toEqual(original.slice(0, 1));
+    expect(repository.listCompanyChannels(1, 2)).toEqual(original.slice(1));
+    expect(repository.listCompanyChannels(3, 1)).toEqual([]);
+    const historyReads = queries.mock.calls.filter(([sql]) => /\bFROM tasks\b/i.test(sql));
+    expect(historyReads).toHaveLength(2);
+    for (const [sql] of historyReads) {
+      expect(sql).toContain('WHERE source.company_id IN');
+    }
+    queries.mockRestore();
+
+    // 3、手动停用仍显示在目录，但不能提交全部同步。
+    database.client
+      .prepare('UPDATE source_channels SET enabled = 0 WHERE id = ?')
+      .run(channelId('manufacturing'));
+    expect(repository.countVisibleCompanies()).toBe(3);
+    expect(repository.listSyncableChannelIds()).toEqual([channelId('energy')]);
+  } finally {
+    database.close();
+    await root.cleanup();
+  }
+});
