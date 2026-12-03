@@ -6,7 +6,7 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
   // 隔离开发服务器首次访问任务页时需要现场编译路由。
   test.setTimeout(90_000);
   await page.goto('/tasks');
-  await page.getByRole('link', { name: '用量统计', exact: true }).click();
+  await page.getByRole('link', { name: /^用量统计/ }).click();
   await expect(page.getByText('$0.09', { exact: true })).toBeVisible();
   await expect(
     page.getByRole('region', { name: '使用趋势' }).getByRole('button', { name: /00:00 Tokens / }),
@@ -18,7 +18,7 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
   await expect(page.getByRole('cell', { name: 'network-failed-fixture', exact: true })).toHaveCount(
     0,
   );
-  await expect(page.getByRole('combobox', { name: '币种', exact: true })).toHaveText('USD · 美元');
+  await expect(page.getByRole('combobox', { name: '币种', exact: true })).toHaveCount(0);
   await expect(
     page.getByRole('cell', { name: 'deepseek-fixture-model', exact: true }),
   ).toBeVisible();
@@ -28,10 +28,10 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
     '应用',
     '供应商',
     '模型',
+    '成本',
     '新增输入',
     '输出',
     '缓存命中',
-    '成本',
     '速度 ?',
     '首字 ?',
   ]);
@@ -72,21 +72,19 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
   );
   expect(reportRequests).toEqual([]);
   await expect(page.getByRole('combobox', { name: '时间范围' })).toBeVisible();
-  await page.getByRole('combobox', { name: '供应商', exact: true }).click();
+  const scope = page.getByRole('combobox', { name: '供应商 / 模型' });
+  await scope.click();
   await page.getByRole('option', { name: 'api.example.test', exact: true }).click();
-  await expect(page).toHaveURL(/[?&]provider=api\.example\.test(?:&|$)/);
-  await page.getByRole('combobox', { name: '模型', exact: true }).click();
+  await page.getByRole('option', { name: '全部模型', exact: true }).click();
+  await expect(page).toHaveURL(/provider=api.example.test/);
+  await scope.click();
+  await page.getByRole('option', { name: '全部供应商', exact: true }).click();
   await page.getByRole('option', { name: 'usage-fixture-model', exact: true }).click();
   await expect(page).toHaveURL(/model=usage-fixture-model/);
-  await page.getByRole('combobox', { name: '供应商', exact: true }).click();
-  await page.getByRole('option', { name: '供应商', exact: true }).click();
-  await expect(page.getByRole('combobox', { name: '模型', exact: true })).toHaveText('模型');
-  // 同一轮页面验收会生成其他合成调用；分页断言只统计本测试的 28 条固定账单。
-  await page.getByRole('combobox', { name: '模型', exact: true }).click();
-  await page.getByRole('option', { name: 'usage-fixture-model', exact: true }).click();
-  await expect(page).toHaveURL(/[?&]model=usage-fixture-model(?:&|$)/);
   await page.getByRole('button', { name: '更多指标' }).click();
-  await expect(page.getByText('Output', { exact: true })).toBeVisible();
+  await expect(
+    page.locator('#usage-extra-metrics').getByText('输出', { exact: true }),
+  ).toBeVisible();
   await page.getByRole('button', { name: '更多指标' }).click();
   await page.getByRole('button', { name: '成本', exact: true }).click();
   await expect(page.getByRole('button', { name: '成本', exact: true })).toHaveAttribute(
@@ -120,6 +118,7 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
     '请求数',
     'Tokens',
     '成本',
+    '缓存命中率',
     '成功率',
     '速度 ?',
     '首字 ?',
@@ -135,34 +134,29 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
   await page.keyboard.press('Escape');
   await expect(page.getByRole('listbox')).toHaveCount(0);
   await page.screenshot({ path: '../../var/research/usage-desktop.png', fullPage: true });
-  await page
-    .getByRole('navigation', { name: '统计明细' })
-    .getByRole('link', { name: '设置', exact: true })
-    .click();
-  await expect(
-    page.getByRole('table', { name: '模型定价' }).getByRole('cell', { name: '$5.00', exact: true }),
-  ).toHaveCount(2);
-  await page.getByRole('combobox', { name: '趋势图样式' }).click();
-  await page.getByRole('option', { name: '折线图', exact: true }).click();
-  await expect(page.locator('svg[aria-label="折线图"]')).toBeVisible();
-  await page.getByRole('combobox', { name: '请求日志的列' }).click();
-  await page.getByRole('option', { name: '总耗时', exact: true }).click();
-  await page.getByRole('option', { name: '显示', exact: true }).click();
-  await expect(page).toHaveURL(/duration/);
-  await page
-    .getByRole('navigation', { name: '统计明细' })
-    .getByRole('link', { name: '请求日志', exact: true })
-    .click();
+  await page.getByRole('button', { name: '用量设置', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: '用量设置' });
+  await drawer.getByRole('combobox', { name: '趋势图样式' }).click();
+  await page.getByRole('option', { name: '曲线面积图' }).click();
+  await expect(page.locator('svg[aria-label="曲线面积图"]')).toBeVisible();
+  await expect(drawer.getByRole('checkbox', { name: '总耗时' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  const columns = page.getByRole('button', { name: '请求日志的列' });
+  await columns.hover();
+  await expect(columns.getByRole('tooltip')).toHaveCSS('opacity', '1');
+  await expect(columns).not.toHaveAttribute('title');
+  await columns.click();
+  await expect(columns.getByRole('tooltip')).toHaveCount(0);
+  await page.getByRole('checkbox', { name: '总耗时' }).check();
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('columnheader', { name: '总耗时', exact: true })).toBeVisible();
-  await page
-    .getByRole('navigation', { name: '统计明细' })
-    .getByRole('link', { name: '设置', exact: true })
-    .click();
+  await page.getByRole('button', { name: '用量设置', exact: true }).click();
   await page.getByRole('combobox', { name: '币种', exact: true }).click();
   await page.getByRole('option', { name: 'CNY · 人民币', exact: true }).click();
+  await page.getByRole('button', { name: '关闭用量设置' }).click();
   await expect(page).toHaveURL(/currency=CNY/);
-  await page.getByRole('combobox', { name: '模型', exact: true }).click();
-  await page.getByRole('option', { name: '模型', exact: true }).click();
+  await scope.click();
+  await page.getByRole('option', { name: '供应商 / 模型', exact: true }).click();
   await expect(page).toHaveURL(/[?&]model=(?:&|$)/);
   await page
     .getByRole('navigation', { name: '统计明细' })
@@ -179,17 +173,19 @@ test('display currency converts all costs without hiding requests or changing To
   page,
 }) => {
   await page.goto('/tasks?tab=usage');
-  const requests = page.locator('article').filter({ hasText: '总请求数' }).locator('strong');
-  const tokens = page.locator('article').filter({ hasText: '真实消耗 Tokens' }).locator('strong');
+  const requests = page.getByRole('button', { name: '请求数', exact: true }).locator('strong');
+  const tokens = page.getByRole('button', { name: 'Tokens', exact: true }).locator('strong');
   const requestText = await requests.innerText();
   const tokenText = await tokens.innerText();
   await page.getByRole('button', { name: '成本', exact: true }).click();
+  await page.getByRole('button', { name: '用量设置', exact: true }).click();
   await page.getByRole('combobox', { name: '币种', exact: true }).click();
   await page.getByRole('option', { name: 'CNY · 人民币', exact: true }).click();
+  await page.getByRole('button', { name: '关闭用量设置' }).click();
   await expect(page.getByText('¥0.62', { exact: true })).toBeVisible();
   await expect(requests).toHaveText(requestText);
   await expect(tokens).toHaveText(tokenText);
-  await expect(page.getByText('成本 · CNY', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '成本 · 按小时' })).toBeVisible();
   await expect(
     page.getByRole('cell', { name: 'deepseek-fixture-model', exact: true }),
   ).toBeVisible();
@@ -211,4 +207,174 @@ test('usage is readable on mobile and chart data supports keyboard focus', async
   await page.screenshot({ path: '../../var/research/usage-mobile.png', fullPage: true });
   await page.getByRole('link', { name: '任务与Agent', exact: true }).click();
   await expect(page.getByRole('heading', { name: '后台任务', exact: true })).toBeVisible();
+});
+
+test('drills into a bucket and manages an unused gateway price on its own tab', async ({
+  page,
+}) => {
+  await page.goto('/tasks?tab=usage&model=usage-fixture-model');
+  await page.getByRole('button', { name: '缓存命中率', exact: true }).click();
+  const chart = page.getByRole('region', { name: '使用趋势' });
+  await chart
+    .getByRole('button', { name: /缓存命中率 .*%/ })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/bucket=\d+/);
+  await expect(page.getByRole('button', { name: /清除时段/ })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '供应商 / 模型', exact: true })).toContainText(
+    'usage-fixture-model',
+  );
+  await page.getByRole('button', { name: /清除时段/ }).click();
+  await page.getByRole('button', { name: '用量设置', exact: true }).click();
+  await page.getByRole('link', { name: '管理定价' }).click();
+  await expect(page).toHaveURL(/tab=pricing/);
+  await page.reload();
+  await expect(page.getByRole('link', { name: '模型定价' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  const prices = page.getByRole('table', { name: '模型定价' });
+  await expect(prices.getByRole('columnheader')).toHaveText([
+    '模型',
+    '币种',
+    '新增输入',
+    '输出',
+    '缓存命中',
+    '缓存写入',
+    '操作',
+  ]);
+  await page.screenshot({ path: '../../var/research/model-pricing.png', animations: 'disabled' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: '新增定价' }).click();
+  await page.getByLabel('供应商主机').fill('unused.example.test');
+  await page.getByLabel('模型', { exact: true }).fill('unused-fixture');
+  await page.getByLabel('新增输入').fill('0');
+  await page.getByLabel('输出', { exact: true }).fill('2.25');
+  await page.getByRole('button', { name: '保存' }).click();
+  await page.getByRole('searchbox').fill('unused.example.test');
+  const row = prices.getByRole('row', { name: /unused-fixture/ });
+  await expect(row.getByRole('cell')).toHaveText(['USD', '0', '2.25', '—', '—', '']);
+  for (const cell of await prices.locator('th, td').all()) {
+    await expect(cell).toHaveCSS('text-align', 'start');
+  }
+  await expect(row.getByRole('cell').last().locator('div')).toHaveCSS(
+    'justify-content',
+    'flex-start',
+  );
+  await row.getByRole('button', { name: /编辑/ }).click();
+  await expect(page.getByLabel('新增输入')).toHaveValue('0');
+  await page.getByRole('button', { name: '恢复默认定价' }).click();
+  await expect(page.getByText('没有匹配的定价')).toBeVisible();
+  await expect(page.getByRole('searchbox')).toHaveValue('unused.example.test');
+  await page.goBack();
+  await expect(page.getByRole('combobox', { name: '供应商 / 模型' })).toContainText(
+    'usage-fixture-model',
+  );
+});
+
+test('paginates the price catalog and deletes the selected quote across reloads', async ({
+  page,
+}) => {
+  await page.goto('/tasks?tab=pricing');
+  const table = page.getByRole('table', { name: '模型定价' });
+  const rows = table.locator('tbody tr');
+  const pager = page.getByRole('navigation', { name: '模型定价分页' });
+  await expect(rows).toHaveCount(20);
+  const first = await rows.first().getByRole('rowheader').innerText();
+  await pager.getByRole('link', { name: '2', exact: true }).click();
+  await expect(pager.getByRole('link', { name: '2', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await expect(rows.first().getByRole('rowheader')).not.toHaveText(first);
+  const model = await rows.first().getByRole('rowheader').innerText();
+  const currency = await rows.first().getByRole('cell').first().innerText();
+  await rows.first().getByRole('button', { name: /^编辑/ }).click();
+  const host = await page.getByLabel('供应商主机').inputValue();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  const remove = page.getByRole('button', {
+    name: `删除 ${model}（${host}，${currency}）`,
+    exact: true,
+  });
+  await page.getByRole('searchbox').fill(host + ' ' + model);
+  await expect(pager.getByRole('link', { name: '1', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  page.once('dialog', (dialog) => void dialog.dismiss());
+  await remove.click();
+  await expect(remove).toBeVisible();
+  page.once('dialog', (dialog) => void dialog.accept());
+  await remove.click();
+  await expect(remove).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('searchbox')).toHaveValue(host + ' ' + model);
+  await expect(page.getByText('正在加载定价…')).toHaveCount(0);
+  await expect(remove).toHaveCount(0);
+});
+
+test('unknown costs break the area while empty hours remain zero', async ({ page }) => {
+  await page.goto('/tasks?tab=usage&model=unknown-cost-fixture&chart=area&range=24h');
+  await page.getByRole('button', { name: '成本', exact: true }).click();
+  const chart = page.getByRole('region', { name: '使用趋势' });
+  const unknown = chart.getByRole('button', { name: /成本 —$/ });
+  await expect(unknown).toHaveCount(1);
+  await unknown.focus();
+  await expect(chart.getByText('—', { exact: true })).toBeVisible();
+  await expect(chart.getByRole('button', { name: /成本 [$]0[.]0000$/ }).first()).toBeVisible();
+  await expect(unknown.locator('span')).toHaveCount(0);
+  // 缺价样本是当前小时的最后一个桶。路径必须止于它之前的桶。
+  const path = await chart.locator('path[fill="none"]').last().getAttribute('d');
+  const lastX = Number(path?.split(' ').at(-2));
+  const count = await chart.getByRole('button').count();
+  expect(lastX).toBeLessThan((1000 * (count - 1)) / count);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: '用量设置', exact: true }).click();
+  await page.getByRole('combobox', { name: '趋势图样式' }).click();
+  await page.getByRole('option', { name: '柱形图' }).click();
+  await page.keyboard.press('Escape');
+  await page.goto('/tasks?tab=usage');
+  await expect(page.locator('svg[aria-label="曲线面积图"]')).toHaveCount(0);
+});
+test('remembers daily summary, metric and currency across filtered usage and task views', async ({
+  page,
+}) => {
+  await page.goto('/tasks?tab=usage&range=30d&model=missing-fixture');
+  await expect(page.getByRole('combobox', { name: '供应商 / 模型' })).toHaveText('missing-fixture');
+  const tabs = page.getByRole('navigation', { name: '任务视图' });
+  const summary = tabs.locator('small');
+  await expect(summary).toContainText('$');
+  await page.getByRole('button', { name: '请求数', exact: true }).click();
+  await page.getByRole('button', { name: '用量设置', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: '用量设置' });
+  await expect(drawer).toBeVisible();
+  await page.screenshot({ path: '../../var/research/usage-settings.png', animations: 'disabled' });
+  await drawer.getByRole('combobox', { name: '币种', exact: true }).click();
+  await page.getByRole('option', { name: 'CNY · 人民币' }).click();
+  await drawer.getByRole('button', { name: '今日用量摘要' }).click();
+  await drawer.getByRole('checkbox', { name: '请求数' }).check();
+  await expect(drawer.getByRole('checkbox', { name: 'Token' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole('button', { name: '关闭用量设置' }).click();
+  await expect(summary).toContainText(/¥.+次/);
+  const today = await summary.innerText();
+  await tabs.getByRole('link', { name: '任务与Agent' }).click();
+  await expect(summary).toHaveText(today);
+  await tabs.getByRole('link', { name: /用量统计/ }).click();
+  await expect(page.getByRole('button', { name: '请求数', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.getByRole('button', { name: '用量设置', exact: true }).click();
+  await expect(drawer.getByRole('combobox', { name: '币种', exact: true })).toHaveText(
+    'CNY · 人民币',
+  );
+  await drawer.getByRole('button', { name: '今日用量摘要' }).click();
+  await drawer.getByRole('checkbox', { name: '金额' }).uncheck();
+  await drawer.getByRole('checkbox', { name: '请求数' }).uncheck();
+  await drawer.getByRole('button', { name: '关闭用量设置' }).click();
+  await page.reload();
+  await expect(summary).toHaveCount(0);
 });

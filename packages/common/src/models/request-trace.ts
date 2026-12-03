@@ -1,3 +1,4 @@
+import { ModelPriceSettings, type RequestPriceOverrides } from '../config/pricing-settings.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import {
@@ -237,11 +238,23 @@ interface Attempt {
 /** 每个 complete 独立观测所有协商尝试，避免多请求合并和失败漏账。 */
 export class ModelRequestTrace {
   readonly #attempts: Attempt[] = [];
+  #priceOverrides: RequestPriceOverrides = {};
+  readonly #prices?: ModelPriceSettings;
+  public get priceOverrides(): RequestPriceOverrides {
+    return this.#priceOverrides;
+  }
   public constructor(
-    private readonly config: { baseUrl: string; model: string; costCurrency: 'USD' | 'CNY' },
+    private readonly config: {
+      pricingDataRoot?: string | undefined;
+      baseUrl: string;
+      model: string;
+      costCurrency: 'USD' | 'CNY';
+    },
     private readonly now: () => number = Date.now,
     private readonly observer?: ModelRequestObserver,
-  ) {}
+  ) {
+    if (config.pricingDataRoot) this.#prices = new ModelPriceSettings(config.pricingDataRoot);
+  }
   public get requestedAt(): number {
     return this.#attempts.at(-1)?.at ?? this.now();
   }
@@ -256,6 +269,13 @@ export class ModelRequestTrace {
   ): Promise<Response> {
     const body = object.parse(JSON.parse(z.string().parse(init.body)));
     const send = async (stream: boolean): Promise<Response> => {
+      // 1、格式协商和流式降级均是新请求，发出前固定单价直到本次账单完成。
+      this.#priceOverrides =
+        this.#prices?.read({
+          provider: new URL(this.config.baseUrl).host,
+          model: this.config.model,
+          currency: this.config.costCurrency,
+        }) ?? {};
       const attempt: Attempt = {
         id: randomUUID(),
         completed: false,

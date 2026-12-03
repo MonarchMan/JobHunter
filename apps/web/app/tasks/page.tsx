@@ -1,11 +1,15 @@
 import { TaskTabs } from './task-tabs.js';
+import { UsagePricing } from './usage-pricing.js';
 import { UsagePanel } from './usage-panel.js';
 import { SearchButton } from '../components/forms/search-button.js';
 import { NavigationForm } from '../components/forms/navigation-form.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { listPageSize } from '../../src/server/job-query.js';
 import type { Metadata } from 'next';
-import type { ReactElement } from 'react';
+import { Suspense, type ReactElement } from 'react';
+import { cookies } from 'next/headers.js';
+import { readTodayItems, type TodayMetric } from './usage-display.js';
+import type { UsageReport } from '@jobhunter/common/usage';
 import { NavigationPanel } from '../components/layout/navigation-panel.js';
 import {
   agentRunStatusLabels,
@@ -35,6 +39,7 @@ import { SelectField } from '../components/forms/select-field.js';
 import { taskTimeRange } from '../../src/server/task-time-range.js';
 import dataTableStyles from '../components/lists/data-table.module.css';
 import styles from './page.module.css';
+import usageStyles from './usage.module.css';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: '任务与 Agent 运行' };
@@ -91,16 +96,39 @@ export default async function TasksPage({
   searchParams,
 }: TasksPageProperties): Promise<ReactElement> {
   const parameters = await searchParams;
-  const usage = firstSearchParameter(parameters, 'tab') === 'usage';
+  const tab = firstSearchParameter(parameters, 'tab');
+  const view = tab === 'usage' || tab === 'pricing' ? tab : 'tasks';
+  const saved = await cookies();
+  const requestedCurrency =
+    (view === 'usage' ? firstSearchParameter(parameters, 'currency') : undefined) ??
+    saved.get('usage-currency')?.value;
+  const currency = requestedCurrency === 'CNY' ? 'CNY' : 'USD';
+  const todayItems = readTodayItems(saved.get('usage-today')?.value);
+  const report = view === 'usage' ? loadUsage(parameters, currency) : null;
   return (
     <main id="main-content" tabIndex={-1}>
-      <TaskTabs usage={usage} />
+      <TaskTabs
+        view={view}
+        summary={
+          todayItems.length > 0 ? (
+            <Suspense fallback={null}>
+              <TodaySummary report={report} currency={currency} items={todayItems} />
+            </Suspense>
+          ) : null
+        }
+      />
       <NavigationPanel
-        viewKey={usage ? 'usage' : 'tasks'}
-        loadingLabel={usage ? '正在加载用量统计' : '正在加载任务与 Agent'}
+        viewKey={view}
+        loadingLabel={
+          { usage: '正在加载用量统计', pricing: '正在加载模型定价', tasks: '正在加载任务与 Agent' }[
+            view
+          ]
+        }
       >
-        {usage ? (
-          <UsageContent parameters={parameters} />
+        {view === 'pricing' ? (
+          <UsagePricing pageSize={listPageSize(parameters, 'pricePageSize')} />
+        ) : report ? (
+          <UsageContent result={report} todayItems={todayItems} />
         ) : (
           <TasksContent parameters={parameters} />
         )}
@@ -112,26 +140,103 @@ export default async function TasksPage({
 type TaskContentProperties = Readonly<{ parameters: SearchParameterSource }>;
 
 /** 只读取用量视图所需的数据。 */
-async function UsageContent({ parameters }: TaskContentProperties): Promise<ReactElement> {
-  await browserTestRenderDelay('usage');
+async function loadUsage(
+  parameters: SearchParameterSource,
+  currency: string | undefined,
+): Promise<UsageReport> {
   const container = await getWebContainer();
-  const report = container.services.usage.query({
+  return container.services.usage.query({
     range: firstSearchParameter(parameters, 'range'),
     model: firstSearchParameter(parameters, 'model'),
     status: firstSearchParameter(parameters, 'usageStatus'),
     provider: firstSearchParameter(parameters, 'provider'),
     statusCode: firstSearchParameter(parameters, 'statusCode'),
-    currency: firstSearchParameter(parameters, 'currency'),
+    currency,
     page: firstSearchParameter(parameters, 'usagePage'),
+    bucket: firstSearchParameter(parameters, 'bucket'),
   });
+}
+/** 从同一次请求账本快照生成今日摘要，忽略图表的时段及供应商选择。 */
+async function TodaySummary({
+  report,
+  currency,
+  items,
+}: {
+  report: Promise<UsageReport> | null;
+  currency: 'USD' | 'CNY';
+  items: TodayMetric[];
+}): Promise<ReactElement | null> {
+  const t = report
+    ? (await report).todayTotal
+    : (await getWebContainer()).services.usage.today(currency);
+  if (!t.requests) return null;
+  const values = {
+    cost:
+      t.cost !== null && t.cost > 0
+        ? new Intl.NumberFormat('zh-CN', {
+            style: 'currency',
+            currency,
+            currencyDisplay: 'narrowSymbol',
+          }).format(t.cost / 1e6)
+        : null,
+    tokens:
+      t.tokens > 0
+        ? new Intl.NumberFormat('zh-CN', { notation: 'compact' }).format(t.tokens) + ' Tokens'
+        : null,
+    requests: String(t.requests) + ' 次',
+    hitRate: t.cacheInput ? ((t.cacheRead / t.cacheInput) * 100).toFixed(1) + '%' : null,
+  };
+  const parts = items.map((key) => values[key]).filter(Boolean);
+  return parts.length ? (
+    <small className={usageStyles.today} aria-label={'今日 ' + parts.join(' · ')}>
+      今日 {parts.join(' · ')}
+    </small>
+  ) : null;
+}
+/** 用量报告和页签摘要分别流式呈现，共用一次查询。 */
+async function UsageContent({
+  result,
+  todayItems,
+}: {
+  result: Promise<UsageReport>;
+  todayItems: TodayMetric[];
+}): Promise<ReactElement> {
+  await browserTestRenderDelay('usage');
+  const {
+    filters,
+    total,
+    interval,
+    buckets,
+    calls,
+    providerModels,
+    providerGroups,
+    groups,
+    logCount,
+    statusCodes,
+    usdToCnyRate,
+    legacyRuns,
+  } = await result;
   return (
     <UsagePanel
+      todayItems={todayItems}
       report={{
-        ...report,
-        buckets: report.buckets.map(({ at, total: { tokens, requests, cost } }) => ({
-          at,
-          total: { tokens, requests, cost },
-        })),
+        filters,
+        total,
+        interval,
+        calls,
+        providerModels,
+        providerGroups,
+        groups,
+        logCount,
+        statusCodes,
+        usdToCnyRate,
+        legacyRuns,
+        buckets: buckets.map(
+          ({ at, total: { tokens, requests, cost, cacheRead, cacheInput, unknownTokens } }) => ({
+            at,
+            total: { tokens, requests, cost, cacheRead, cacheInput, unknownTokens },
+          }),
+        ),
       }}
     />
   );

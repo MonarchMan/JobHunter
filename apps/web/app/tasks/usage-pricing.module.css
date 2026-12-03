@@ -1,0 +1,103 @@
+.catalog {
+  min-width: 0;
+}
+.toolbar,
+.formActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.toolbar h2,
+.priceForm h2 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+.toolbar h2 small,
+.toolbar > span {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.toolbar input {
+  width: min(100%, 18rem);
+  margin-inline-start: auto;
+}
+.tableScroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.catalog table {
+  width: 100%;
+  min-width: 46rem;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+.catalog th,
+.catalog td {
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.catalog thead th:first-child {
+  width: 28%;
+}
+.catalog thead th:nth-child(2) {
+  width: 4.5rem;
+}
+.catalog thead th:last-child {
+  width: 6.5rem;
+}
+.rowActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.3rem;
+}
+.catalog thead {
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+}
+.catalog tbody th {
+  font-weight: 500;
+}
+.catalog tr:last-child td,
+.catalog tbody tr:last-child th {
+  border-bottom: 0;
+}
+.catalog td button {
+  min-height: 2rem;
+  padding: 0.35rem 0.55rem;
+}
+.priceForm {
+  display: grid;
+  gap: 1rem;
+  max-width: 38rem;
+}
+.priceForm label {
+  display: grid;
+  gap: 0.35rem;
+}
+.priceForm fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.priceForm input {
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  .toolbar input {
+    margin-inline-start: 0;
+    flex: 1 1 12rem;
+  }
+}

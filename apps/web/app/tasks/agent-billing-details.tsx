@@ -1,3 +1,4 @@
+import { requestPriceDetail } from './request-price.js';
 import type { WebAgentRunSummary } from '@jobhunter/recruitment/contracts/web';
 import type { ReactElement } from 'react';
 import styles from '../components/lists/data-table.module.css';
@@ -90,7 +91,7 @@ export function AgentBillingDetails({
                   <td className={styles.model}>{call.model}</td>
                   <td>{call.inputTokens ?? '—'}</td>
                   <td>{call.outputTokens ?? '—'}</td>
-                  <td>{money(call)}</td>
+                  <td title={requestPriceDetail(call)}>{money(call)}</td>
                   <td className={styles.requestError}>
                     {reason ? <TruncatedText value={reason} /> : '—'}
                   </td>

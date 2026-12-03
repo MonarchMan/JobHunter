@@ -311,6 +311,7 @@ export function createLocalCliContainer(
     const modelMetadata =
       config.model.modelName.value && config.model.apiKey.value
         ? createConfiguredModelClient({
+            pricingDataRoot: config.bootstrap.dataRoot.value,
             provider: config.model.provider.value,
             baseUrl: config.model.baseUrl.value,
             model: config.model.modelName.value,

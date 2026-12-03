@@ -24,6 +24,7 @@ export const usageFilterSchema = z.object({
     .catch(''),
   status: z.enum(['', 'running', 'succeeded', 'failed', 'cancelled']).catch(''),
   currency: z.enum(['USD', 'CNY']).catch('USD'),
+  bucket: z.coerce.number().int().nonnegative().optional().catch(undefined),
   page: z.coerce.number().int().positive().max(1000000).catch(1),
 });
 /** 请求聚合；金额和 Tokens 的未知计数随结果返回，不冒充零消费。 */
@@ -161,16 +162,25 @@ export interface UsageReport {
   end: number;
   legacyRuns: number;
   total: UsageTotals;
+  /** 上海当天未加业务筛选的统计，供任务页签展示。 */
+  todayTotal: UsageTotals;
+  providerModels: { provider: string; models: string[] }[];
   models: string[];
   providers: string[];
   applications: string[];
-  prices: Pick<ModelBilling, 'model' | 'currency' | 'pricingVersion' | 'period' | 'rates'>[];
+  logCount: number;
+  interval: number;
   statusCodes: number[];
   providerGroups: { provider: string; total: UsageTotals }[];
   groups: { model: string; total: UsageTotals }[];
   buckets: { at: number; total: UsageTotals }[];
   calls: UsageCall[];
   pages: number;
+}
+/** 上海自然日零点，摘要与报告共享日期边界。 */
+function shanghaiMidnight(at: number): number {
+  const offset = 8 * 3600000;
+  return Math.floor((at + offset) / 86400000) * 86400000 - offset;
 }
 /** 聚合模型请求账本；用例仅依赖仓储端口，不加载数据库运行时。 */
 export class UsageService {
@@ -181,12 +191,24 @@ export class UsageService {
     if (!Number.isFinite(usdToCnyRate) || usdToCnyRate <= 0)
       throw new TypeError('Display exchange rate must be positive and finite.');
   }
+  /** 任务页签只读取今日合计，避免创建用量页的分组、趋势和分页。 */
+  public today(currency: 'USD' | 'CNY', now = Date.now()): UsageTotals {
+    const midnight = shanghaiMidnight(now);
+    const { calls } = this.repository.read(midnight, now + 1);
+    return this.todayTotals(calls, midnight, currency);
+  }
+  private todayTotals(calls: UsageCall[], midnight: number, currency: 'USD' | 'CNY'): UsageTotals {
+    const today = empty();
+    for (const call of calls)
+      if (call.requestedAt >= midnight && call.transportError !== 'network') add(today, call);
+    return summarize(today, currency, this.usdToCnyRate);
+  }
   public query(input: unknown, now = Date.now()): UsageReport {
     // 1、按上海自然日定义窗口，不能依赖服务器所在时区。
     const filters = usageFilterSchema.parse(input);
     const day = 86400000,
       offset = 8 * 3600000;
-    const midnight = Math.floor((now + offset) / day) * day - offset;
+    const midnight = shanghaiMidnight(now);
     const days =
       filters.range === '7d' ? 7 : filters.range === '14d' ? 14 : filters.range === '30d' ? 30 : 1;
     const end = now + 1;
@@ -209,6 +231,13 @@ export class UsageService {
     const scoped = visibleCalls.filter(
       (call) => !filters.application || (call.application ?? 'JobHunter') === filters.application,
     );
+    const providerModels = new Map<string, Set<string>>();
+    for (const call of scoped) {
+      if (!call.provider) continue;
+      const models = providerModels.get(call.provider) ?? new Set<string>();
+      models.add(call.model);
+      providerModels.set(call.provider, models);
+    }
     const models = [
       ...new Set(
         scoped
@@ -216,9 +245,7 @@ export class UsageService {
           .map((call) => call.model),
       ),
     ].sort();
-    const providers = [
-      ...new Set(scoped.map((call) => call.provider).filter((value): value is string => !!value)),
-    ].sort();
+    const providers = [...providerModels.keys()].sort();
     const statusCodes = [
       ...new Set(
         visibleCalls
@@ -243,23 +270,18 @@ export class UsageService {
       filters.range === 'today' || filters.range === '24h'
         ? 3600000
         : day * Math.max(1, Math.ceil((now - start) / day / 366));
-    const buckets = Array.from({ length: Math.floor((now - start) / interval) + 1 }, (_, i) => ({
-      at: start + i * interval,
-      total: empty(),
-    }));
+    const bucketStart = filters.range === '24h' ? Math.floor(start / interval) * interval : start;
+    const buckets = Array.from(
+      { length: Math.floor((now - bucketStart) / interval) + 1 },
+      (_, i) => ({
+        at: bucketStart + i * interval,
+        total: empty(),
+      }),
+    );
     const total = empty(),
       groups = new Map<string, Accumulator>();
     const providerGroups = new Map<string, Accumulator>();
-    const prices = new Map<string, UsageReport['prices'][number]>();
     for (const call of calls) {
-      const price = {
-        model: call.model,
-        currency: call.currency,
-        pricingVersion: call.pricingVersion,
-        period: call.period,
-        rates: call.rates,
-      };
-      prices.set(JSON.stringify(price), price);
       add(total, call);
       const group = groups.get(call.model) ?? empty();
       add(group, call);
@@ -268,13 +290,28 @@ export class UsageService {
       const providerTotal = providerGroups.get(provider) ?? empty();
       add(providerTotal, call);
       providerGroups.set(provider, providerTotal);
-      const bucket = buckets[Math.floor((call.requestedAt - start) / interval)];
+      const bucket = buckets[Math.floor((call.requestedAt - bucketStart) / interval)];
       if (bucket) add(bucket.total, call);
     }
     // 3、仅日志分页；超出范围回到最后一页，空结果仍保留一页。
-    const pages = Math.max(1, Math.ceil(calls.length / 20));
+    const selected = buckets.find((bucket) => bucket.at === filters.bucket);
+    filters.bucket = selected?.at;
+    const logs = selected
+      ? calls.filter(
+          (call) => call.requestedAt >= selected.at && call.requestedAt < selected.at + interval,
+        )
+      : calls;
+    const pages = Math.max(1, Math.ceil(logs.length / 20));
     filters.page = Math.min(filters.page, pages);
     return {
+      todayTotal: this.todayTotals(visibleCalls, midnight, filters.currency),
+      providerModels: [
+        { provider: '', models: [...new Set(scoped.map((call) => call.model))].sort() },
+        ...providers.map((provider) => ({
+          provider,
+          models: [...(providerModels.get(provider) ?? [])].sort(),
+        })),
+      ],
       usdToCnyRate: this.usdToCnyRate,
       filters,
       start,
@@ -284,7 +321,8 @@ export class UsageService {
       models,
       providers,
       applications,
-      prices: [...prices.values()],
+      logCount: logs.length,
+      interval,
       statusCodes,
       providerGroups: [...providerGroups]
         .map(([provider, value]) => ({
@@ -302,7 +340,7 @@ export class UsageService {
           total: summarize(value, filters.currency, this.usdToCnyRate),
         }))
         .sort((a, b) => b.total.requests - a.total.requests),
-      calls: calls.slice((filters.page - 1) * 20, filters.page * 20),
+      calls: logs.slice((filters.page - 1) * 20, filters.page * 20),
       pages,
     };
   }

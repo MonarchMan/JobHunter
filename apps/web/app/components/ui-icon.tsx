@@ -17,6 +17,8 @@ export type IconName =
   | 'score'
   | 'rules'
   | 'calendar'
+  | 'columns'
+  | 'sliders'
   | 'refresh'
   | 'sparkles'
   | 'chevronDown'
@@ -127,6 +129,19 @@ const paths: Readonly<Record<IconName, ReactElement>> = {
       <rect x="3" y="5" width="18" height="16" rx="2" />
       <path d="M16 3v4M8 3v4M3 10h18" />
       <path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01" />
+    </>
+  ),
+  columns: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16m6-16v16" />
+    </>
+  ),
+  sliders: (
+    <>
+      <path d="M3 7h3m5 0h10M3 17h10m5 0h3" />
+      <circle cx="8.5" cy="7" r="2.5" />
+      <circle cx="15.5" cy="17" r="2.5" />
     </>
   ),
   refresh: (

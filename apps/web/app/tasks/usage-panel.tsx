@@ -1,5 +1,5 @@
 'use client';
-import { useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation.js';
 import {
   convertUsageCost,
@@ -7,17 +7,36 @@ import {
   type UsageReport,
   type UsageTotals,
 } from '@jobhunter/common/usage';
+import { requestPriceDetail } from './request-price.js';
+import { UsageChecklist } from './usage-checklist.js';
+import { todayMetrics, type TodayMetric } from './usage-display.js';
+import { Icon } from '../components/ui-icon.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { RouteSelectField } from '../components/forms/route-select-field.js';
 import { labelAgentKey } from '../components/status-labels.js';
 import { TaskAutoRefresh } from './task-auto-refresh.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
-import { UsageChart, type UsageChartBucket } from './usage-chart.js';
+import { UsageChart, type UsageMetric, type UsageChartBucket } from './usage-chart.js';
 import { UsageProvider } from './usage-provider.js';
 import styles from './usage.module.css';
 
 /** 服务端到用量组件的报告，仅趋势桶使用精简展示投影。 */
-export type UsagePanelReport = Omit<UsageReport, 'buckets'> & { buckets: UsageChartBucket[] };
+export type UsagePanelReport = Pick<
+  UsageReport,
+  | 'filters'
+  | 'total'
+  | 'interval'
+  | 'calls'
+  | 'providerModels'
+  | 'providerGroups'
+  | 'groups'
+  | 'logCount'
+  | 'statusCodes'
+  | 'usdToCnyRate'
+  | 'legacyRuns'
+> & {
+  buckets: UsageChartBucket[];
+};
 
 const compactNumber = new Intl.NumberFormat('en', {
   notation: 'compact',
@@ -71,12 +90,12 @@ const columns = [
   ['application', '应用'],
   ['provider', '供应商'],
   ['model', '模型'],
+  ['cost', '成本'],
   ['input', '新增输入'],
   ['output', '输出'],
   ['cacheRead', '缓存命中'],
   ['cacheWrite', '缓存写入'],
   ['cacheRate', '命中率'],
-  ['cost', '成本'],
   ['speed', '速度'],
   ['first', '首字'],
   ['duration', '总耗时'],
@@ -103,15 +122,75 @@ const ranges = [
 ];
 
 /** 统计主视图：公共下拉框更新 URL，所有聚合与分页使用同一筛选集。 */
-export function UsagePanel({ report }: { report: UsagePanelReport }): ReactElement {
+export function UsagePanel({
+  report,
+  todayItems,
+}: {
+  report: UsagePanelReport;
+  todayItems: TodayMetric[];
+}): ReactElement {
   const router = useRouter();
   const search = useSearchParams();
   const [expanded, setExpanded] = useState(false);
+  const [metric, updateMetric] = useState<UsageMetric>('tokens');
+  const [drawer, setDrawer] = useState(search.get('view') === 'settings');
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (drawer && !dialog.current?.open) dialog.current?.showModal();
+  }, [drawer]);
+  const [preferences, setPreferences] = useState({
+    chart: 'bar',
+    columns: defaultColumns.join(','),
+  });
+  useEffect(() => {
+    try {
+      const savedMetric = localStorage.getItem('usage.metric');
+      if (savedMetric === 'cost' || savedMetric === 'requests' || savedMetric === 'hitRate')
+        updateMetric(savedMetric);
+      setPreferences({
+        chart: localStorage.getItem('usage.chart') ?? 'bar',
+        columns: localStorage.getItem('usage.columns') ?? defaultColumns.join(','),
+      });
+    } catch {
+      /* 隐私模式沿用 URL 偏好。 */
+    }
+  }, []);
+  const setMetric = (key: UsageMetric): void => {
+    updateMetric(key);
+    try {
+      localStorage.setItem('usage.metric', key);
+    } catch {
+      /* 本次选择在当前页面生效。 */
+    }
+  };
+  const [summaryItems, setSummaryItems] = useState(todayItems);
+  useEffect(() => {
+    setSummaryItems(todayItems);
+  }, [todayItems]);
+  const toggleSummary = (key: TodayMetric): void => {
+    const next = todayMetrics
+      .map(([id]) => id)
+      .filter((id) => (id === key ? !summaryItems.includes(id) : summaryItems.includes(id)));
+    if (next.length > 2) return;
+    setSummaryItems(next);
+    document.cookie = 'usage-today=' + next.join(',') + '; Path=/; Max-Age=31536000; SameSite=Lax';
+    router.refresh();
+  };
   const { filters, total } = report;
+  const scopeValue =
+    filters.provider || filters.model ? JSON.stringify([filters.provider, filters.model]) : '';
+  // 切换时段后原筛选可能没有请求，仍显示链接中选定的供应商或模型名称。
+  const scopeAvailable = report.providerModels.some(
+    (group) =>
+      group.provider === filters.provider &&
+      (!filters.model || group.models.includes(filters.model)),
+  );
   const view = search.get('view') ?? 'logs';
-  const currentView = ['logs', 'providers', 'models', 'settings'].includes(view) ? view : 'logs';
-  const visible = (search.get('columns') ?? defaultColumns.join(',')).split(',');
-  const chartStyle = search.get('chart') === 'line' ? 'line' : 'bar';
+  const currentView = ['logs', 'providers', 'models'].includes(view) ? view : 'logs';
+  const visible = (search.get('columns') ?? preferences.columns).split(',');
+  const chartStyle = ['line', 'area'].includes(search.get('chart') ?? preferences.chart)
+    ? 'area'
+    : 'bar';
   /** 显示选项沿用当前 URL 的全部筛选条件，包括外部链接传入的条件。 */
   const displayHref = (key: string, value: string): string => {
     const query = new URLSearchParams(search.toString());
@@ -124,30 +203,44 @@ export function UsagePanel({ report }: { report: UsagePanelReport }): ReactEleme
   /** 汇总已统一换算，未知费用不作为零参与合计。 */
   const costs = (value: UsageTotals): string =>
     value.cost === null ? '—' : money(value.cost, filters.currency, 2);
-  const href = (changes: Record<string, string>): string =>
-    `/tasks?${new URLSearchParams({
+  const href = (changes: Record<string, string>): string => {
+    const query = new URLSearchParams({
       tab: 'usage',
       range: filters.range,
       model: filters.model,
       provider: filters.provider,
       currency: filters.currency,
       statusCode: filters.statusCode,
+      ...(filters.status ? { usageStatus: filters.status } : {}),
       usagePage: String(filters.page),
       view: currentView,
       chart: chartStyle,
       columns: visible.join(','),
+      ...(filters.bucket === undefined ? {} : { bucket: String(filters.bucket) }),
       ...changes,
-    })}`;
+    });
+    if (!query.get('bucket')) query.delete('bucket');
+    return '/tasks?' + query.toString();
+  };
   const select = (key: string, value: string): void => {
     // 图表和可见列只改变已有报告的呈现，保留筛选、页码和浏览器历史。
     if (key === 'chart' || key === 'columns') {
-      window.history.pushState(null, '', displayHref(key, value));
+      try {
+        localStorage.setItem('usage.' + key, value);
+      } catch {
+        /* URL 仍然记录本次选择。 */
+      }
+      setPreferences((previous) => ({ ...previous, [key]: value }));
+      window.history.replaceState(null, '', displayHref(key, value));
       return;
     }
+    if (key === 'currency')
+      document.cookie = 'usage-currency=' + value + '; Path=/; Max-Age=31536000; SameSite=Lax';
     router.push(
       href({
         [key]: value,
-        usagePage: '1',
+        usagePage: key === 'currency' ? String(page) : '1',
+        ...(key === 'range' ? { bucket: '' } : {}),
         ...(key === 'provider' ? { model: '' } : {}),
       }),
       { scroll: false },
@@ -157,9 +250,13 @@ export function UsagePanel({ report }: { report: UsagePanelReport }): ReactEleme
     currentView === 'providers'
       ? report.providerGroups.map((group) => ({ name: group.provider, total: group.total }))
       : report.groups.map((group) => ({ name: group.model, total: group.total }));
-  const count = currentView === 'logs' ? total.requests : groups.length;
+  const count = currentView === 'logs' ? report.logCount : groups.length;
   const pages = Math.max(1, Math.ceil(count / 20));
-  const page = Math.min(filters.page, pages);
+  const groupPage = Number(search.get('usagePage'));
+  const page =
+    currentView === 'logs'
+      ? filters.page
+      : Math.min(pages, Number.isSafeInteger(groupPage) && groupPage > 0 ? groupPage : 1);
   const success = (value: UsageTotals): string =>
     value.knownStatus ? `${((value.successful / value.knownStatus) * 100).toFixed(1)}%` : '—';
   /** 列选择只控制展示，原始计量与账单快照保持不变。 */
@@ -193,7 +290,7 @@ export function UsagePanel({ report }: { report: UsagePanelReport }): ReactEleme
         return call.totalCostMicros == null ? (
           <span title="未定价">—</span>
         ) : (
-          money(call.totalCostMicros, call.currency)
+          <span title={requestPriceDetail(call)}>{money(call.totalCostMicros, call.currency)}</span>
         );
       case 'speed':
         return speed(
@@ -216,42 +313,6 @@ export function UsagePanel({ report }: { report: UsagePanelReport }): ReactEleme
       <div className={styles.filters}>
         <div className={styles.filterFields}>
           <RouteSelectField
-            name="currency"
-            label="币种"
-            value={filters.currency}
-            onValueChange={(value) => {
-              select('currency', value);
-            }}
-            options={[
-              { value: 'USD', label: 'USD · 美元' },
-              { value: 'CNY', label: 'CNY · 人民币' },
-            ]}
-          />
-          <RouteSelectField
-            name="provider"
-            label="供应商"
-            value={filters.provider}
-            onValueChange={(value) => {
-              select('provider', value);
-            }}
-            options={[
-              { value: '', label: '供应商' },
-              ...report.providers.map((provider) => ({ value: provider, label: provider })),
-            ]}
-          />
-          <RouteSelectField
-            name="model"
-            label="模型"
-            value={filters.model}
-            onValueChange={(value) => {
-              select('model', value);
-            }}
-            options={[
-              { value: '', label: '模型' },
-              ...report.models.map((model) => ({ value: model, label: model })),
-            ]}
-          />
-          <RouteSelectField
             name="range"
             label="时间范围"
             value={filters.range}
@@ -260,108 +321,207 @@ export function UsagePanel({ report }: { report: UsagePanelReport }): ReactEleme
             }}
             options={ranges}
           />
+          <RouteSelectField
+            name="scope"
+            label="供应商 / 模型"
+            value={scopeValue}
+            options={[
+              { value: '', label: '供应商 / 模型' },
+              ...(scopeValue && !scopeAvailable
+                ? [
+                    {
+                      value: scopeValue,
+                      label: [filters.provider, filters.model].filter(Boolean).join(' / '),
+                    },
+                  ]
+                : []),
+              ...report.providerModels.map((group) => ({
+                label: group.provider || '全部供应商',
+                value: JSON.stringify([group.provider]),
+                children: [
+                  { label: '全部模型', value: JSON.stringify([group.provider, '']) },
+                  ...group.models.map((model) => ({
+                    label: model,
+                    value: JSON.stringify([group.provider, model]),
+                  })),
+                ],
+              })),
+            ]}
+            onValueChange={(value) => {
+              const [provider, model] = value ? (JSON.parse(value) as [string, string]) : ['', ''];
+              router.push(href({ provider, model, usagePage: '1' }), { scroll: false });
+            }}
+          />
         </div>
-        <TaskAutoRefresh />
+        <div className={styles.actions}>
+          <TaskAutoRefresh compact />
+          <button
+            type="button"
+            className={styles.iconTrigger}
+            aria-label="用量设置"
+            title="用量设置"
+            aria-haspopup="dialog"
+            onClick={() => {
+              setDrawer(true);
+            }}
+          >
+            <Icon name="sliders" />
+          </button>
+        </div>
       </div>
-      <div className={styles.metricRow}>
-        <div className={styles.metrics}>
-          <article title="按请求价格快照估算，仅合计已知金额">
-            <span
-              title={
-                '显示币种 ' + filters.currency + '；1 USD = ' + String(report.usdToCnyRate) + ' CNY'
-              }
+      <div className={styles.overview}>
+        <div className={styles.metricRow}>
+          <div className={styles.metrics}>
+            <button
+              type="button"
+              aria-label="成本"
+              aria-pressed={metric === 'cost'}
+              onClick={() => {
+                setMetric('cost');
+              }}
+              title="按请求价格快照估算，仅合计已知金额"
             >
-              总成本
-            </span>
-            <strong>
-              {total.requests && total.unpriced === total.requests ? '—' : costs(total)}
-            </strong>
-          </article>
-          <article
-            title={
-              report.legacyRuns
-                ? `${String(report.legacyRuns)} 次历史运行缺少逐请求明细`
-                : undefined
-            }
-          >
-            <span>总请求数</span>
-            <strong>{number(total.requests)}</strong>
-          </article>
-          <article
-            title={`新增输入 + 输出 + 缓存写入 + 缓存命中；输入已包含缓存，不重复累计${total.unknownTokens ? `，${String(total.unknownTokens)} 次请求用量不完整` : ''}`}
-          >
-            <span>
-              真实消耗 Tokens <span className={styles.info}>?</span>
-            </span>
-            <strong>
-              {compact(
-                total.requests && total.unknownTokens === total.requests && !total.tokens
-                  ? null
-                  : total.tokens,
-              )}
-            </strong>
-          </article>
-          <article title="缓存命中 ÷（新增输入 + 缓存写入 + 缓存命中）">
-            <span>
-              缓存命中率 <span className={styles.info}>?</span>
-            </span>
-            <strong>{rate(total)}</strong>
-          </article>
-        </div>
-        <button
-          type="button"
-          className={styles.more}
-          aria-expanded={expanded}
-          aria-controls="usage-extra-metrics"
-          onClick={() => {
-            setExpanded(!expanded);
-          }}
-        >
-          更多指标 <span aria-hidden="true">{expanded ? '⌃' : '⌄'}</span>
-        </button>
-        {expanded ? (
-          <div id="usage-extra-metrics" className={[styles.metrics, styles.extraMetrics].join(' ')}>
-            <article>
-              <span>新增输入</span>
-              <strong>
-                {compact(
-                  total.requests && total.unknownUncached === total.requests
-                    ? null
-                    : total.uncached,
-                )}
-              </strong>
-            </article>
-            <article>
-              <span>Output</span>
-              <strong>
-                {compact(
-                  total.requests && total.unknownOutput === total.requests ? null : total.output,
-                )}
-              </strong>
-            </article>
-            <article title="供应商未上报缓存写入时不推测为零">
-              <span>
-                创建 <span className={styles.info}>?</span>
+              <span
+                title={
+                  '显示币种 ' +
+                  filters.currency +
+                  '；1 USD = ' +
+                  String(report.usdToCnyRate) +
+                  ' CNY'
+                }
+              >
+                总成本
               </span>
               <strong>
-                {total.requests && total.unknownCacheWrite === total.requests
-                  ? 'N/A'
-                  : compact(total.cacheWrite)}
+                {total.requests && total.unpriced === total.requests ? '—' : costs(total)}
               </strong>
-            </article>
-            <article>
-              <span>命中</span>
+            </button>
+            <button
+              type="button"
+              aria-label="请求数"
+              aria-pressed={metric === 'requests'}
+              onClick={() => {
+                setMetric('requests');
+              }}
+              title={
+                report.legacyRuns
+                  ? `${String(report.legacyRuns)} 次历史运行缺少逐请求明细`
+                  : undefined
+              }
+            >
+              <span>总请求数</span>
+              <strong>{number(total.requests)}</strong>
+            </button>
+            <button
+              type="button"
+              aria-label="Tokens"
+              aria-pressed={metric === 'tokens'}
+              onClick={() => {
+                setMetric('tokens');
+              }}
+              title={`新增输入 + 输出 + 缓存写入 + 缓存命中；输入已包含缓存，不重复累计${total.unknownTokens ? `，${String(total.unknownTokens)} 次请求用量不完整` : ''}`}
+            >
+              <span>
+                真实消耗 Tokens <span className={styles.info}>?</span>
+              </span>
               <strong>
                 {compact(
-                  total.requests && total.unknownCache === total.requests ? null : total.cacheRead,
+                  total.requests && total.unknownTokens === total.requests && !total.tokens
+                    ? null
+                    : total.tokens,
                 )}
               </strong>
-            </article>
+            </button>
+            <button
+              type="button"
+              aria-label="缓存命中率"
+              aria-pressed={metric === 'hitRate'}
+              onClick={() => {
+                setMetric('hitRate');
+              }}
+              title="缓存命中 ÷（新增输入 + 缓存写入 + 缓存命中）"
+            >
+              <span>
+                缓存命中率 <span className={styles.info}>?</span>
+              </span>
+              <strong>{rate(total)}</strong>
+            </button>
           </div>
-        ) : null}
+          {expanded ? (
+            <div
+              id="usage-extra-metrics"
+              className={[styles.metrics, styles.extraMetrics].join(' ')}
+            >
+              <article>
+                <span>新增输入</span>
+                <strong>
+                  {compact(
+                    total.requests && total.unknownUncached === total.requests
+                      ? null
+                      : total.uncached,
+                  )}
+                </strong>
+              </article>
+              <article>
+                <span>输出</span>
+                <strong>
+                  {compact(
+                    total.requests && total.unknownOutput === total.requests ? null : total.output,
+                  )}
+                </strong>
+              </article>
+              <article title="供应商未上报缓存写入时不推测为零">
+                <span>
+                  缓存写入 <span className={styles.info}>?</span>
+                </span>
+                <strong>
+                  {total.requests && total.unknownCacheWrite === total.requests
+                    ? 'N/A'
+                    : compact(total.cacheWrite)}
+                </strong>
+              </article>
+              <article>
+                <span>缓存命中</span>
+                <strong>
+                  {compact(
+                    total.requests && total.unknownCache === total.requests
+                      ? null
+                      : total.cacheRead,
+                  )}
+                </strong>
+              </article>
+            </div>
+          ) : null}
+          <button
+            type="button"
+            className={styles.more}
+            aria-label="更多指标"
+            title={expanded ? '收起更多指标' : '展开更多指标'}
+            aria-expanded={expanded}
+            aria-controls="usage-extra-metrics"
+            onClick={() => {
+              setExpanded(!expanded);
+            }}
+          >
+            <Icon name={expanded ? 'chevronUp' : 'chevronDown'} size={16} />
+          </button>
+        </div>
+        <UsageChart
+          report={{ buckets: report.buckets, filters, interval: report.interval }}
+          chartStyle={chartStyle}
+          metric={metric}
+          selectedAt={filters.bucket}
+          onSelect={(at) => {
+            router.push(
+              href({ view: 'logs', usagePage: '1', bucket: String(at) }) + '#usage-logs',
+              {
+                scroll: true,
+              },
+            );
+          }}
+        />
       </div>
-      <UsageChart report={{ buckets: report.buckets, filters }} chartStyle={chartStyle} />
-      <section className={styles.logs} aria-label="用量明细">
+      <section id="usage-logs" className={styles.logs} aria-label="用量明细">
         <div className={styles.logHeading}>
           <nav className={styles.tabs} aria-label="统计明细">
             {(
@@ -369,7 +529,6 @@ export function UsagePanel({ report }: { report: UsagePanelReport }): ReactEleme
                 ['logs', '请求日志'],
                 ['providers', '供应商'],
                 ['models', '模型'],
-                ['settings', '设置'],
               ] as const
             ).map(([key, label]) => (
               <NavigationLink
@@ -377,8 +536,8 @@ export function UsagePanel({ report }: { report: UsagePanelReport }): ReactEleme
                 href={displayHref('view', key)}
                 prefetch={false}
                 onNavigate={(event) => {
-                  // 报告已包含四个分区的数据。仅跨页返回第一页时需要重新查询。
-                  if (filters.page !== 1) return;
+                  // 报告已包含三个视图的数据。仅跨页返回第一页时需要重新查询。
+                  if (page !== 1 || filters.page !== 1) return;
                   event.preventDefault();
                   if (key === currentView) return;
                   window.history.pushState(null, '', displayHref('view', key));
@@ -386,138 +545,86 @@ export function UsagePanel({ report }: { report: UsagePanelReport }): ReactEleme
                 aria-current={currentView === key ? 'page' : undefined}
               >
                 {label}
+                <small className={styles.tabCount} aria-hidden="true">
+                  {key === 'logs'
+                    ? report.logCount
+                    : key === 'providers'
+                      ? report.providerGroups.length
+                      : report.groups.length}
+                </small>
               </NavigationLink>
             ))}
           </nav>
           {currentView === 'logs' ? (
-            <div className={styles.statusSelect}>
-              <RouteSelectField
-                name="statusCode"
-                label="状态码"
-                value={filters.statusCode}
-                onValueChange={(value) => {
-                  select('statusCode', value);
-                }}
-                options={[
-                  { value: '', label: '全部状态码' },
-                  ...report.statusCodes.map((code) => ({
-                    value: String(code),
-                    label: String(code),
-                  })),
-                  { value: 'unknown', label: '无状态码' },
-                ]}
-              />
-            </div>
-          ) : currentView !== 'settings' ? (
-            <span className={styles.sortLabel}>按请求数排序</span>
-          ) : null}
-        </div>
-        {currentView === 'settings' ? (
-          <>
-            <h3 className={styles.settingsHeading}>显示</h3>
-            <div className={styles.settings}>
-              <label>
-                趋势图样式
-                <SelectField
-                  name="chart"
-                  label="趋势图样式"
-                  value={chartStyle}
+            <div className={styles.logTools}>
+              <div className={styles.statusSelect}>
+                <RouteSelectField
+                  name="statusCode"
+                  label="状态码"
+                  value={filters.statusCode}
                   onValueChange={(value) => {
-                    select('chart', value);
+                    select('statusCode', value);
                   }}
                   options={[
-                    { value: 'bar', label: '柱形图' },
-                    { value: 'line', label: '折线图' },
-                  ]}
-                />
-              </label>
-              <label>
-                请求日志的列
-                <SelectField
-                  name="columns"
-                  label="请求日志的列"
-                  value=""
-                  onValueChange={(value) => {
-                    if (!value) return;
-                    if (value === 'default') {
-                      select('columns', defaultColumns.join(','));
-                      return;
-                    }
-                    const [key, action] = value.split(':');
-                    if (key)
-                      select(
-                        'columns',
-                        action === 'show'
-                          ? [...new Set([...visible, key])].join(',')
-                          : visible.filter((item) => item !== key).join(','),
-                      );
-                  }}
-                  options={[
-                    {
-                      value: '',
-                      label: `${String(columns.filter(([key]) => visible.includes(key)).length)} / 13 列`,
-                    },
-                    ...columns.map(([key, label]) => ({
-                      value: key,
-                      label: `${visible.includes(key) ? '✓ ' : ''}${label}`,
-                      children: [
-                        { value: `${key}:show`, label: '显示' },
-                        { value: `${key}:hide`, label: '隐藏' },
-                      ],
+                    { value: '', label: '全部状态码' },
+                    ...report.statusCodes.map((code) => ({
+                      value: String(code),
+                      label: String(code),
                     })),
-                    { value: 'default', label: '恢复默认列' },
+                    { value: 'unknown', label: '无状态码' },
                   ]}
                 />
-              </label>
+              </div>
+              <UsageChecklist label="请求日志的列">
+                {columns.map(([key, label]) => (
+                  <label key={key}>
+                    <input
+                      type="checkbox"
+                      checked={visible.includes(key)}
+                      onChange={(event) => {
+                        select(
+                          'columns',
+                          (event.target.checked
+                            ? [...visible, key]
+                            : visible.filter((item) => item !== key)
+                          ).join(','),
+                        );
+                      }}
+                    />
+                    {label}
+                  </label>
+                ))}
+                {columns.some(
+                  ([key]) => visible.includes(key) !== defaultColumns.includes(key),
+                ) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      select('columns', defaultColumns.join(','));
+                    }}
+                  >
+                    恢复默认列
+                  </button>
+                )}
+              </UsageChecklist>
             </div>
-            <div className={styles.pricingHeading}>
-              <h3>定价</h3>
-              <span title="请求价格快照按显示币种及配置汇率换算，不修改原始报价">
-                {filters.currency} / 每百万 Tokens
-              </span>
-            </div>
-            <div className={styles.tableScroll}>
-              <table>
-                <caption className="sr-only">模型定价</caption>
-                <thead>
-                  <tr>
-                    <th>模型</th>
-                    <th>输入</th>
-                    <th>输出</th>
-                    <th>缓存命中</th>
-                    <th>缓存写入</th>
-                    <th>版本</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.prices.length ? (
-                    report.prices.map((price, index) => (
-                      <tr key={index}>
-                        <td>{price.model}</td>
-                        {(['input', 'output', 'cacheRead', 'cacheWrite'] as const).map((key) => (
-                          <td key={key}>
-                            {price.rates?.[key] == null
-                              ? '—'
-                              : money(price.rates[key], price.currency, 2)}
-                          </td>
-                        ))}
-                        <td>
-                          {price.pricingVersion} · {price.period}
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan={6} className={styles.empty}>
-                        暂无定价记录
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </>
-        ) : total.requests === 0 ? (
+          ) : (
+            <span className={styles.sortLabel}>按请求数排序</span>
+          )}
+        </div>
+        {currentView === 'logs' && filters.bucket !== undefined && (
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => {
+              router.push(href({ bucket: '', usagePage: '1' }), { scroll: false });
+            }}
+          >
+            {shanghaiLogDateTime.format(filters.bucket)} 至{' '}
+            {shanghaiLogDateTime.format(filters.bucket + report.interval)} × 清除时段
+          </button>
+        )}
+        {count === 0 ? (
           <div className={styles.empty}>
             <h3>暂无用量记录</h3>
           </div>
@@ -564,6 +671,7 @@ export function UsagePanel({ report }: { report: UsagePanelReport }): ReactEleme
                     <th>请求数</th>
                     <th>Tokens</th>
                     <th>成本</th>
+                    <th>缓存命中率</th>
                     <th>成功率</th>
                     <th title="有效输出总数 / 生成时间总和，仅成功流式且输出至少 100 Tokens">
                       速度 <span className={styles.info}>?</span>
@@ -607,6 +715,7 @@ export function UsagePanel({ report }: { report: UsagePanelReport }): ReactEleme
                         <td>
                           {group.total.unpriced === group.total.requests ? '—' : costs(group.total)}
                         </td>
+                        <td>{rate(group.total)}</td>
                         <td>{success(group.total)}</td>
                         <td>{speed(group.total.outputTokensPerSecond)}</td>
                         <td>{seconds(group.total.firstTokenMs)}</td>
@@ -616,37 +725,131 @@ export function UsagePanel({ report }: { report: UsagePanelReport }): ReactEleme
             </table>
           </div>
         )}
-        {currentView !== 'settings' ? (
-          <nav className={styles.pagination} aria-label="用量日志分页">
-            <span className={styles.recordCount}>共 {count} 条记录</span>
-            {page > 1 ? (
-              <NavigationLink
-                aria-label="上一页"
-                href={href({ usagePage: String(page - 1) })}
-                prefetch={false}
-              >
-                ‹
-              </NavigationLink>
-            ) : (
-              <span aria-label="上一页">‹</span>
-            )}
-            <span>
-              {page} / {pages}
-            </span>
-            {page < pages ? (
-              <NavigationLink
-                aria-label="下一页"
-                href={href({ usagePage: String(page + 1) })}
-                prefetch={false}
-              >
-                ›
-              </NavigationLink>
-            ) : (
-              <span aria-label="下一页">›</span>
-            )}
-          </nav>
-        ) : null}
+        <nav className={styles.pagination} aria-label="用量日志分页">
+          <span className={styles.recordCount}>共 {count} 条记录</span>
+          {page > 1 ? (
+            <NavigationLink
+              aria-label="上一页"
+              href={href({ usagePage: String(page - 1) })}
+              prefetch={false}
+            >
+              ‹
+            </NavigationLink>
+          ) : (
+            <span aria-label="上一页">‹</span>
+          )}
+          <span>
+            {page} / {pages}
+          </span>
+          {page < pages ? (
+            <NavigationLink
+              aria-label="下一页"
+              href={href({ usagePage: String(page + 1) })}
+              prefetch={false}
+            >
+              ›
+            </NavigationLink>
+          ) : (
+            <span aria-label="下一页">›</span>
+          )}
+        </nav>
       </section>
+      <dialog
+        ref={dialog}
+        aria-labelledby="usage-settings-title"
+        className={styles.drawer}
+        onClose={() => {
+          setDrawer(false);
+        }}
+        onClick={(e) => {
+          if (
+            e.target === dialog.current &&
+            e.clientX < e.currentTarget.getBoundingClientRect().left
+          )
+            e.currentTarget.close();
+        }}
+      >
+        <header>
+          <h2 id="usage-settings-title">用量设置</h2>
+          <button type="button" aria-label="关闭用量设置" onClick={() => dialog.current?.close()}>
+            ×
+          </button>
+        </header>
+        {drawer ? (
+          <>
+            <section className={styles.settingsSection}>
+              <h3>显示</h3>
+              <div className={styles.settingsCard}>
+                <div className={styles.settingRow}>
+                  <span>币种</span>
+                  <RouteSelectField
+                    name="currency"
+                    label="币种"
+                    value={filters.currency}
+                    onValueChange={(value) => {
+                      select('currency', value);
+                    }}
+                    options={[
+                      { value: 'USD', label: 'USD · 美元' },
+                      { value: 'CNY', label: 'CNY · 人民币' },
+                    ]}
+                  />
+                </div>
+                <div className={styles.settingRow}>
+                  <span>趋势图样式</span>
+                  <SelectField
+                    name="chart"
+                    label="趋势图样式"
+                    value={chartStyle}
+                    options={[
+                      { value: 'bar', label: '柱形图' },
+                      { value: 'area', label: '曲线面积图' },
+                    ]}
+                    onValueChange={(value) => {
+                      select('chart', value);
+                    }}
+                  />
+                </div>
+                <div className={styles.settingRow}>
+                  <span>今日用量摘要</span>
+                  <UsageChecklist
+                    label="今日用量摘要"
+                    summary={
+                      todayMetrics
+                        .filter(([key]) => summaryItems.includes(key))
+                        .map(([, label]) => label)
+                        .join(' + ') || '不显示'
+                    }
+                  >
+                    {todayMetrics.map(([key, label]) => (
+                      <label key={key}>
+                        <input
+                          type="checkbox"
+                          checked={summaryItems.includes(key)}
+                          disabled={!summaryItems.includes(key) && summaryItems.length >= 2}
+                          onChange={() => {
+                            toggleSummary(key);
+                          }}
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </UsageChecklist>
+                </div>
+              </div>
+            </section>
+            <section className={styles.settingsSection}>
+              <h3>定价</h3>
+              <div className={styles.pricingRow}>
+                <span>模型单价</span>
+                <NavigationLink href="/tasks?tab=pricing" className="button-secondary">
+                  管理定价
+                </NavigationLink>
+              </div>
+            </section>
+          </>
+        ) : null}
+      </dialog>
     </div>
   );
 }

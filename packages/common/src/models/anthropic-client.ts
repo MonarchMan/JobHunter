@@ -1,5 +1,6 @@
 import type { ModelBilling } from '../contracts/model-usage.js';
 import { calculateBilling } from './billing.js';
+import type { RequestPriceOverrides } from '../config/pricing-settings.js';
 import { resolveModelPricing } from '../config/model-pricing.js';
 import { ModelRequestTrace } from './request-trace.js';
 import { cacheCreationSchema, cacheWriteTotal, optionalTokenCount } from './cache-usage.js';
@@ -30,6 +31,7 @@ const configSchema = z
       }, 'Base URL must be an HTTP(S) URL.'),
     apiKey: z.string().trim().min(1),
     model: z.string().trim().min(1),
+    pricingDataRoot: z.string().optional(),
     costCurrency: z.enum(['USD', 'CNY']).default('USD'),
     timeoutMs: z
       .number()
@@ -73,6 +75,7 @@ export interface AnthropicClientConfig {
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly model: string;
+  readonly pricingDataRoot?: string | undefined;
   readonly costCurrency?: 'USD' | 'CNY';
   readonly timeoutMs?: number;
   readonly inputCostPerMillionUsd?: number | null | undefined;
@@ -146,6 +149,7 @@ export class AnthropicModelClient implements ModelClient {
   /** 执行模块组件对外暴露的操作。 */
   public constructor(input: AnthropicClientConfig) {
     this.#config = configSchema.parse({
+      pricingDataRoot: input.pricingDataRoot,
       cacheReadPrice: input.cacheReadPrice,
       cacheWritePrice: input.cacheWritePrice,
       cacheWrite1hPrice: input.cacheWrite1hPrice,
@@ -185,7 +189,7 @@ export class AnthropicModelClient implements ModelClient {
   }
 
   /** 正常响应与中断快照共用协议归一化和计价，缺失分项保持未知。 */
-  #billing(value: unknown, requestedAt: number): ModelBilling {
+  #billing(value: unknown, requestedAt: number, overrides: RequestPriceOverrides): ModelBilling {
     // Anthropic 输入为未缓存部分，归一化总量后按互斥分量计价。
     const raw = responseSchema.shape.usage.parse(value);
     const totals = usage(raw);
@@ -210,6 +214,7 @@ export class AnthropicModelClient implements ModelClient {
       cacheReadPrice: this.#config.cacheReadPrice,
       cacheWritePrice: this.#config.cacheWritePrice,
       cacheWrite1hPrice: this.#config.cacheWrite1hPrice,
+      ...overrides,
     });
     return calculateBilling(billingInput, quote);
   }
@@ -297,9 +302,8 @@ export class AnthropicModelClient implements ModelClient {
           signal: combined,
         },
         'anthropic',
-        (value, context) => this.#billing(value, context.requestedAt),
+        (value, context) => this.#billing(value, context.requestedAt, trace.priceOverrides),
       );
-
     try {
       // 1、协商成功的模式直接复用；仅在未协商时先尝试结构化输出并在 400 时回退纯提示。
       let structured = this.#negotiatedStructured ?? true;
@@ -320,7 +324,7 @@ export class AnthropicModelClient implements ModelClient {
           ? [{ id: call.data.id, toolKey: call.data.name, input: call.data.input }]
           : [];
       });
-      const billing = this.#billing(parsed.usage, trace.requestedAt);
+      const billing = this.#billing(parsed.usage, trace.requestedAt, trace.priceOverrides);
       const responseUsage = trace.usage(billing);
       if (parsed.stop_reason === 'refusal')
         throw new ModelClientError('content_rejected', 'Model provider rejected the content.');

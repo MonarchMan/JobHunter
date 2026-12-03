@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation.js';
 import { Icon } from '../components/ui-icon.js';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import styles from './source-actions.module.css';
+import tipStyles from '../components/button-tooltip.module.css';
 import { useToast } from '../components/toast-provider.js';
 
 interface ActionResponse {
@@ -87,7 +88,7 @@ export function SourceChannelSyncAction({
         <span className={busy ? styles.syncIconBusy : styles.syncIcon}>
           <Icon name="refresh" size={20} />
         </span>
-        <span className={styles.syncTooltip} role="tooltip">
+        <span className={tipStyles.tooltip} role="tooltip">
           {actionLabel}
         </span>
       </button>
@@ -206,7 +207,7 @@ export function SourceSyncAction({
         <span className={busy ? styles.syncIconBusy : styles.syncIcon}>
           <Icon name="refresh" size={20} />
         </span>
-        <span className={styles.syncTooltip} role="tooltip">
+        <span className={tipStyles.tooltip} role="tooltip">
           {actionLabel}
         </span>
       </button>

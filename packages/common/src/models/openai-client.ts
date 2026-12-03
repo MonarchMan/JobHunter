@@ -1,5 +1,6 @@
 import type { ModelBilling } from '../contracts/model-usage.js';
 import { calculateBilling } from './billing.js';
+import type { RequestPriceOverrides } from '../config/pricing-settings.js';
 import { resolveModelPricing } from '../config/model-pricing.js';
 import { ModelRequestTrace } from './request-trace.js';
 import {
@@ -36,6 +37,7 @@ const configSchema = z
       }, 'Base URL must be an HTTP(S) URL.'),
     apiKey: z.string().trim().min(1),
     model: z.string().trim().min(1),
+    pricingDataRoot: z.string().optional(),
     costCurrency: z.enum(['USD', 'CNY']).default('USD'),
     timeoutMs: z
       .number()
@@ -95,6 +97,7 @@ export interface OpenAiCompatibleClientConfig {
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly model: string;
+  readonly pricingDataRoot?: string | undefined;
   readonly costCurrency?: 'USD' | 'CNY';
   readonly timeoutMs?: number;
   readonly inputCostPerMillionUsd?: number | null | undefined;
@@ -228,6 +231,7 @@ export class OpenAiCompatibleModelClient implements ModelClient {
   /** 执行模块组件对外暴露的操作。 */
   public constructor(input: OpenAiCompatibleClientConfig) {
     this.#config = configSchema.parse({
+      pricingDataRoot: input.pricingDataRoot,
       cacheReadPrice: input.cacheReadPrice,
       cacheWritePrice: input.cacheWritePrice,
       cacheWrite1hPrice: input.cacheWrite1hPrice,
@@ -273,6 +277,7 @@ export class OpenAiCompatibleModelClient implements ModelClient {
     requestedAt: number,
     headers: Headers,
     serviceTier: unknown,
+    overrides: RequestPriceOverrides,
   ): ModelBilling {
     // 1、优先采用官方缓存字段；显式零必须保留，缺失才回退兼容字段。
     const raw = responseSchema.shape.usage.parse(value);
@@ -329,6 +334,7 @@ export class OpenAiCompatibleModelClient implements ModelClient {
       cacheReadPrice: this.#config.cacheReadPrice,
       cacheWritePrice: this.#config.cacheWritePrice,
       cacheWrite1hPrice: this.#config.cacheWrite1hPrice,
+      ...overrides,
     });
     return calculateBilling(usage, quote);
   }
@@ -410,7 +416,13 @@ export class OpenAiCompatibleModelClient implements ModelClient {
           },
           'openai',
           (value, context) =>
-            this.#billing(value, context.requestedAt, context.headers, context.serviceTier),
+            this.#billing(
+              value,
+              context.requestedAt,
+              context.headers,
+              context.serviceTier,
+              trace.priceOverrides,
+            ),
         );
       const deepSeek = isDeepSeekApi(this.#config.baseUrl);
       // 1、协商成功的格式直接复用；未协商时 DeepSeek 直接 json_object，其余网关优先 json_schema。
@@ -444,7 +456,13 @@ export class OpenAiCompatibleModelClient implements ModelClient {
       if (!response.ok) throw await responseError(response);
       const parsed = responseSchema.parse(await response.json());
       const raw = parsed.usage;
-      const billing = this.#billing(raw, trace.requestedAt, response.headers, parsed.service_tier);
+      const billing = this.#billing(
+        raw,
+        trace.requestedAt,
+        response.headers,
+        parsed.service_tier,
+        trace.priceOverrides,
+      );
       const responseUsage = {
         ...usage(raw),
         ...trace.usage(billing),

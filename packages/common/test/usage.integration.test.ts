@@ -88,6 +88,11 @@ describe('usage ledger (USG-002, USG-003, USG-004)', () => {
       ]);
       const report = service.query({}, now);
       expect(report.start).toBe(midnight);
+      const filtered = service.query({ range: '7d', model: 'missing-model', currency: 'CNY' }, now);
+      expect(filtered.total.requests).toBe(0);
+      expect(filtered.providerModels).toContainEqual({ provider: '', models: ['fixture-model'] });
+      expect(filtered.todayTotal).toMatchObject({ requests: 3, cost: 154 });
+      expect(service.today('CNY', now)).toEqual(filtered.todayTotal);
       expect(report.total).toMatchObject({
         requests: 3,
         tokens: 360,
@@ -98,6 +103,11 @@ describe('usage ledger (USG-002, USG-003, USG-004)', () => {
       expect(report.buckets).toHaveLength(21);
       expect(report.buckets[0]?.total.requests).toBe(1);
       expect(report.buckets[1]?.total.requests).toBe(0);
+      const drilled = service.query({ bucket: midnight }, now);
+      expect(drilled.logCount).toBe(1);
+      expect(drilled.calls.map((call) => call.requestedAt)).toEqual([midnight]);
+      expect(drilled.total).toEqual(report.total);
+      expect(service.query({ bucket: midnight + 3600000 }, now).calls).toHaveLength(0);
       expect(report.total.cost).toBeCloseTo(20 + 10 / 7.2);
       expect(service.query({ currency: 'CNY' }, now).total).toMatchObject({
         requests: 3,

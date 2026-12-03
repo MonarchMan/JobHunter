@@ -5,6 +5,7 @@ import { ModelProviderRegistry } from './provider-registry.js';
 
 /** 模块数据结构或契约。 */
 export interface ConfiguredModelClientInput {
+  readonly pricingDataRoot?: string | undefined;
   readonly provider: string;
   readonly baseUrl: string;
   readonly apiKey: string;
@@ -24,6 +25,7 @@ export function createConfiguredModelClient(input: ConfiguredModelClientInput): 
   registerOpenAiCompatibleProvider(registry);
   registerAnthropicProvider(registry);
   return registry.create(input.provider, {
+    pricingDataRoot: input.pricingDataRoot,
     cacheReadPrice: input.cacheReadPrice,
     cacheWritePrice: input.cacheWritePrice,
     cacheWrite1hPrice: input.cacheWrite1hPrice,

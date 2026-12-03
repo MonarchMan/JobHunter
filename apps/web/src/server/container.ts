@@ -1,3 +1,4 @@
+import { ModelPriceSettings, type ManagedPrice } from '@jobhunter/common/config/pricing-settings';
 import {
   platformProviderKeys,
   type PlatformProviderKey,
@@ -168,6 +169,11 @@ export interface WebApplicationContainer {
   readonly dataRoot: string;
   /** 写操作与当前宿主使用相同的启动配置，磁盘草稿在下次启动生效。 */
   ensureTaskHost(): Promise<void>;
+  readonly pricing: {
+    list(): ManagedPrice[];
+    save(input: unknown): void;
+    remove(input: unknown): void;
+  };
   readonly services: WebApplicationServices;
   readonly mailOAuth: {
     readonly gmail: {
@@ -502,10 +508,20 @@ export function createLocalWebContainer(
         ids,
       }),
     };
+    const pricing = new ModelPriceSettings(config.bootstrap.dataRoot.value);
     const gmailClientId = config.mail.gmail.clientId.value;
     const microsoftClientId = config.mail.microsoftGraph.clientId.value;
     return {
       services,
+      pricing: {
+        list: () => pricing.list(config.model),
+        save: (input) => {
+          pricing.save(input);
+        },
+        remove: (input) => {
+          pricing.remove(input);
+        },
+      },
       dataRoot: config.bootstrap.dataRoot.value,
       async ensureTaskHost() {
         if (fixtureIdentity) return;

@@ -40,17 +40,24 @@ const minimax: Readonly<Record<string, TokenPrices>> = {
   'minimax-m3.1-flash': [1, 4, 0.1, 0, 0],
 };
 
-/** 国内按量入口；海外版本和第三方代理不在本次自动报价范围内。 */
+/** 管理页枚举原生人民币目录，具体报价仍由请求条件决定。 */
+export const domesticPricingModels: Readonly<Record<string, readonly string[]>> = {
+  'api.deepseek.com': [
+    'deepseek-flash',
+    'deepseek-v4-flash',
+    'deepseek-v4-flash-vision-exp',
+    'deepseek-v4-pro',
+  ],
+  'open.bigmodel.cn': [...Object.keys(bigmodel), 'glm-5.1', 'glm-5', 'glm-4.7'],
+  'dashscope.aliyuncs.com': ['qwen-max', 'qwen-turbo', 'qwen-plus'],
+  'api.moonshot.cn': Object.keys(kimi),
+  'api.kimi.com': Object.keys(kimi),
+  'api.minimaxi.com': Object.keys(minimax),
+  'api.minimax.cn': Object.keys(minimax),
+};
+
 export function isDomesticModelApi(baseUrl: string): boolean {
-  return [
-    'api.deepseek.com',
-    'open.bigmodel.cn',
-    'dashscope.aliyuncs.com',
-    'api.moonshot.cn',
-    'api.kimi.com',
-    'api.minimaxi.com',
-    'api.minimax.cn',
-  ].includes(new URL(baseUrl).hostname);
+  return Object.hasOwn(domesticPricingModels, new URL(baseUrl).hostname);
 }
 
 /** 仅查询当前同步文本请求可确定的官方价格；未知必要条件返回空，不假定最低阶梯。 */
@@ -74,7 +81,7 @@ export function resolveCatalogPricing(input: {
   let suffix = 'standard';
   if (input.currency !== 'CNY') return null;
   if (host === 'open.bigmodel.cn') {
-    prices = bigmodel[model];
+    prices = Object.hasOwn(bigmodel, model) ? bigmodel[model] : undefined;
     if (['glm-5.1', 'glm-5', 'glm-4.7'].includes(model)) {
       if (input.inputTokens === null) return null;
       const long = input.inputTokens >= 32_000;
@@ -92,9 +99,9 @@ export function resolveCatalogPricing(input: {
       }
     }
   } else if (['api.moonshot.cn', 'api.kimi.com'].includes(host)) {
-    prices = kimi[model];
+    prices = Object.hasOwn(kimi, model) ? kimi[model] : undefined;
   } else if (['api.minimaxi.com', 'api.minimax.cn'].includes(host)) {
-    prices = minimax[model];
+    prices = Object.hasOwn(minimax, model) ? minimax[model] : undefined;
     if (model === 'minimax-m3') {
       if (input.inputTokens === null) return null;
       if (input.inputTokens > 512_000) {

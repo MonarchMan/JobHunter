@@ -43,6 +43,7 @@ export interface ModelPricingQuote {
 
 /** 供应商、请求时间和用量决定报价档位，显式单价只覆盖对应分项。 */
 export interface ModelPricingInput {
+  readonly pricingDeleted?: boolean;
   readonly model: string;
   readonly baseUrl: string;
   readonly requestedAt: number;
@@ -60,6 +61,8 @@ export interface ModelPricingInput {
 
 /** 1、选取目录报价；2、按请求时间解析官方时段；3、逐项应用配置覆盖。 */
 export function resolveModelPricing(input: ModelPricingInput): ModelPricingQuote {
+  if (input.pricingDeleted)
+    return { prices: [null, null, null, null, null], period: 'fixed', version: 'unpriced' };
   const catalog =
     resolveCatalogPricing(input) ??
     (input.currency === 'USD' &&

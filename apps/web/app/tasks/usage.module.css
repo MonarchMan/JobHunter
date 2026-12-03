@@ -15,24 +15,50 @@
 }
 .tabs a[aria-current] {
   color: var(--text-primary);
-  border-color: var(--text-primary);
+  border-bottom-color: var(--text-primary);
 }
 .dashboard {
   display: grid;
   gap: 1.2rem;
   min-width: 0;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .drawer[open] {
+    animation: usage-slide-in 160ms ease-out;
+  }
+  @keyframes usage-slide-in {
+    from {
+      transform: translateX(100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+}
+.overview,
+.logs {
+  border: 1px solid var(--line);
+  border-radius: 0.85rem;
+  background: var(--surface);
+  min-width: 0;
+}
 .metricRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 1rem 1.6rem;
-  align-items: flex-start;
+  position: relative;
+  border-bottom: 1px solid var(--line);
+}
+.today {
+  font-weight: 500;
+  color: var(--text-secondary);
+  margin-inline-start: 0.45rem;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
 }
 .filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 1rem;
 }
 .filterFields {
@@ -47,20 +73,20 @@
 .metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1rem;
   flex: 1;
   min-width: 0;
 }
-.metrics article {
-  border: 1px solid var(--line);
-  border-radius: 0.9rem;
-  padding: 1.2rem;
+.metrics :is(article, button) {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 1rem 1rem 1.2rem;
   background: var(--surface);
   display: grid;
   gap: 0.35rem;
   min-width: 0;
 }
-.metrics article > span {
+.metrics :is(article, button) > span {
   color: var(--text-secondary);
   font-size: 0.95rem;
   white-space: nowrap;
@@ -87,29 +113,35 @@
   color: var(--text-secondary);
 }
 .more {
-  border: 0;
-  background: transparent;
-  padding: 0.8rem 0;
-  color: var(--text-secondary);
-  font-size: 0.95rem;
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translate(-50%, 50%);
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  min-height: 0;
+  border-radius: 50%;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--surface);
   cursor: pointer;
-  white-space: nowrap;
+  color: var(--text-secondary);
 }
 .extraMetrics {
-  grid-column: 1;
+  border-top: 1px solid var(--line);
 }
 .extraMetrics article {
-  background: #efeff2;
-  border-color: transparent;
-  padding: 0.9rem 1.2rem;
+  padding: 0.8rem 1rem;
 }
 .extraMetrics strong {
   font-size: 1.5rem;
 }
 .chart {
-  border: 1px solid var(--line);
-  border-radius: 0.9rem;
-  padding: 1.25rem;
+  padding: 1.8rem 1.25rem 1rem;
+  border-radius: 0 0 0.85rem 0.85rem;
   background: var(--surface);
   min-width: 0;
 }
@@ -138,27 +170,6 @@
   height: 0.75rem;
   background: #0891b2;
   border-radius: 3px;
-}
-.segment {
-  display: flex;
-  margin-left: auto;
-  padding: 4px;
-  background: #efeff2;
-  border-radius: 0.65rem;
-}
-.segment button {
-  border: 0;
-  border-radius: 0.5rem;
-  padding: 0.4rem 0.9rem;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-size: 0.95rem;
-}
-.segment button[aria-pressed='true'] {
-  background: var(--surface);
-  color: var(--text-primary);
-  box-shadow: 0 1px 4px #0001;
 }
 .chartBody {
   display: flex;
@@ -299,7 +310,7 @@
 .logs th {
   color: var(--text-secondary);
   font-weight: 600;
-  background: transparent;
+  background: var(--surface-muted, #f5f5f7);
 }
 .logs td small {
   font-size: 0.8rem;
@@ -312,7 +323,7 @@
   display: flex;
   justify-content: flex-end;
   gap: 1rem;
-  margin: 1rem 0;
+  margin: 1rem;
   font-size: 0.85rem;
 }
 .pagination span {
@@ -333,59 +344,12 @@
   padding: 3rem 1rem;
   color: var(--text-secondary);
 }
-.settings {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem 2rem;
-  padding: 1.2rem;
-  background: #efeff2;
-  border-radius: 0.8rem;
-}
-.settings label {
-  display: grid;
-  grid-template-columns: minmax(90px, 0.8fr) minmax(0, 1.5fr);
-  align-items: center;
-  gap: 1rem;
-  font-size: 0.9rem;
-  color: var(--text-secondary);
-  min-width: 0;
-}
-.settings :global([data-authored-select-trigger]) {
-  width: 100%;
-}
-.settingsHeading {
-  font-size: 1rem;
-  margin: 1.4rem 0 0.8rem;
-}
-.pricingHeading {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 1rem;
-  margin-top: 0.8rem;
-}
-.pricingHeading h3 {
-  font-size: 1rem;
-}
-.pricingHeading > span {
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-}
 @media (max-width: 900px) {
-  .metricRow {
-    gap: 0.7rem;
-    grid-template-columns: minmax(0, 1fr);
-  }
   .filters {
     flex-wrap: wrap;
   }
   .metrics {
     flex-basis: 100%;
-  }
-  .more {
-    margin-left: auto;
-    padding: 0;
-    grid-row: 2;
   }
   .axis span:nth-child(even) {
     display: none;
@@ -396,25 +360,25 @@
 }
 @media (max-width: 600px) {
   .filterFields {
-    width: 100%;
+    flex: 1 1 100%;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: auto minmax(0, 1fr);
   }
   .filterFields :global([data-authored-select-trigger]) {
     max-width: 100%;
   }
   .metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.6rem;
+    gap: 0;
   }
-  .metrics article {
+  .metrics :is(article, button) {
     padding: 1rem;
   }
-  .metrics article > span {
+  .metrics :is(article, button) > span {
     font-size: 0.85rem;
   }
   .chart {
-    padding: 1rem 0.7rem;
+    padding: 1.65rem 0.7rem 1rem;
   }
   .heading {
     flex-wrap: wrap;
@@ -425,13 +389,6 @@
   }
   .heading > .legend {
     font-size: 0.8rem;
-  }
-  .segment {
-    margin-left: 0;
-  }
-  .segment button {
-    font-size: 0.85rem;
-    padding: 0.3rem 0.8rem;
   }
   .plot {
     gap: 2px;
@@ -457,14 +414,11 @@
     gap: 0.3rem;
   }
   .logHeading .tabs {
-    gap: 1.3rem;
+    gap: 0.85rem;
   }
   .statusSelect {
     margin-left: auto;
     width: 145px;
-  }
-  .settings {
-    grid-template-columns: 1fr;
   }
   .pagination {
     justify-content: center;
@@ -482,4 +436,244 @@
 .provider img {
   flex: none;
   object-fit: contain;
+}
+
+/* 指标卡兼作趋势选择器，通过边框标示当前指标。 */
+.metrics button {
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+}
+.metrics button[aria-pressed='true'] {
+  border-color: var(--text-primary);
+}
+.plot {
+  gap: 0;
+}
+.barSlot {
+  flex: 1 1 0;
+  padding: 0;
+}
+.barSlot:is(:hover, :focus-visible, [aria-pressed='true']) {
+  background: rgb(8 145 178 / 9%);
+}
+.lineChart {
+  color: #0891b2;
+  overflow: visible;
+}
+.drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(29rem, 100vw);
+  height: 100dvh;
+  max-width: 100%;
+  max-height: 100dvh;
+  box-sizing: border-box;
+  border: 0;
+  border-left: 1px solid var(--line);
+  padding: 1.5rem;
+  background: var(--surface);
+  color: var(--text-primary);
+  overflow-y: auto;
+}
+.drawer[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1rem;
+}
+.drawer::backdrop {
+  background: rgb(0 0 0 / 18%);
+}
+.drawer header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+.drawer h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.drawer button {
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: inherit;
+  padding: 0.5rem 0.75rem;
+}
+.drawer input:is([type='radio'], [type='checkbox']) {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+}
+.overview .metricRow .metrics:first-child button:first-child {
+  border-top-left-radius: 0.85rem;
+}
+.overview .metricRow .metrics:first-child button:last-child {
+  border-top-right-radius: 0.85rem;
+}
+.logHeading {
+  padding: 0 0.9rem;
+  flex-wrap: wrap;
+}
+.logHeading .tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.tabCount {
+  background: var(--surface-muted, #eeeef2);
+  color: var(--text-secondary);
+  border-radius: 0.3rem;
+  padding: 0 0.3rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.actions,
+.logTools {
+  display: flex;
+  align-items: center;
+}
+.actions {
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  background: var(--surface);
+}
+.actions [data-task-refresh] {
+  margin: 0;
+  gap: 0;
+}
+.actions [data-task-refresh] button {
+  width: auto;
+  padding: 0 0.55rem;
+  border: 0;
+  background: transparent;
+  gap: 0.3rem;
+}
+.actions .iconTrigger,
+.logTools .iconTrigger {
+  border-left: 1px solid var(--line);
+}
+.iconTrigger,
+.choiceTrigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  min-height: 2rem;
+  background: var(--surface);
+  color: var(--text-secondary);
+}
+.iconTrigger {
+  border: 0;
+  padding: 0.35rem 0.6rem;
+}
+.actions .iconTrigger {
+  border-radius: 0 0.5rem 0.5rem 0;
+}
+.checklist {
+  position: relative;
+  min-width: 0;
+}
+.checkMenu {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 10rem;
+  padding: 0.45rem;
+  max-height: min(19rem, 50vh);
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  box-shadow: 0 0.4rem 1.2rem #0002;
+}
+.logTools .checkMenu {
+  font-size: 0.8125rem;
+}
+.logTools .iconTrigger {
+  position: relative;
+}
+.checkMenu label {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  white-space: nowrap;
+  padding: 0.35rem;
+  cursor: pointer;
+}
+.checkMenu input {
+  width: 1rem;
+  height: 1rem;
+  min-height: 0;
+  margin: 0;
+}
+.checkMenu button {
+  width: 100%;
+  cursor: pointer;
+}
+.settingsSection h3 {
+  font-size: 0.95rem;
+  color: var(--text-secondary);
+  margin: 0.65rem 0 0.6rem;
+}
+.settingsCard,
+.pricingRow {
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  padding: 0.9rem;
+  display: grid;
+  gap: 0.6rem;
+}
+.settingRow {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.75rem;
+}
+.settingRow > span,
+.pricingRow > span {
+  color: var(--text-secondary);
+}
+.settingRow :global([data-authored-select-trigger]),
+.choiceTrigger {
+  width: 100%;
+  justify-content: space-between;
+}
+.pricingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.drawer header {
+  position: sticky;
+  top: -1.5rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding: 1rem 0;
+  z-index: 2;
+}
+.drawer header button {
+  border: 0;
+  font-size: 1.25rem;
+}
+@media (max-width: 600px) {
+  .filters {
+    gap: 0.5rem;
+  }
+  .filterFields {
+    order: 2;
+  }
+  .logTools {
+    margin-left: auto;
+  }
+  .settingRow {
+    grid-template-columns: 6rem minmax(0, 1fr);
+  }
 }

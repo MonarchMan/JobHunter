@@ -1,0 +1,29 @@
+.tooltip {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 0.45rem);
+  right: 0;
+  width: max-content;
+  padding: 0.42rem 0.58rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--ink);
+  box-shadow: var(--shadow-sm);
+  color: var(--surface);
+  font-size: 0.76rem;
+  font-weight: 700;
+  line-height: 1.3;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition:
+    opacity var(--motion-fast) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out);
+  white-space: nowrap;
+}
+
+:global(button:hover:not(:disabled)) .tooltip,
+:global(button:focus-visible) .tooltip {
+  opacity: 1;
+  transform: translateY(0);
+}

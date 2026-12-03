@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState, useTransition } from 'react';
 import styles from './task-auto-refresh.module.css';
 import { Icon } from '../components/ui-icon.js';
 
-export function TaskAutoRefresh(): ReactElement {
+export function TaskAutoRefresh({ compact = false }: { compact?: boolean } = {}): ReactElement {
   const router = useRouter();
   const [paused, setPaused] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
@@ -36,8 +36,8 @@ export function TaskAutoRefresh(): ReactElement {
 
   return (
     <div className={styles.refresh} aria-live="polite" data-task-refresh>
-      <span>{paused ? '自动刷新已暂停' : '自动刷新 · 每 10 秒'}</span>
-      {updatedAt ? <small>刚刚更新</small> : null}
+      {!compact && <span>{paused ? '自动刷新已暂停' : '自动刷新 · 每 10 秒'}</span>}
+      {updatedAt && !compact ? <small>刚刚更新</small> : null}
       <button
         type="button"
         className="button-muted"
@@ -47,6 +47,7 @@ export function TaskAutoRefresh(): ReactElement {
         title="立即刷新"
       >
         <Icon name="refresh" size={18} />
+        {compact && <span>刷新</span>}
       </button>
       <button
         type="button"

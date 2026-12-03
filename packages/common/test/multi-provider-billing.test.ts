@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ModelPriceSettings } from '../src/config/pricing-settings.js';
 import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { calculateBilling } from './fixtures/calculate-model-billing.js';
@@ -34,6 +38,106 @@ function response(body: unknown): typeof fetch {
 }
 
 describe('multi-provider cache pricing', () => {
+  it.each(['anthropic', 'openai'] as const)(
+    'fixes %s rates per request and observes later price changes',
+    async (protocol) => {
+      const root = mkdtempSync(join(tmpdir(), 'usage-price-'));
+      try {
+        const settings = new ModelPriceSettings(root);
+        const key = { provider: 'sample.test', model: 'gpt-4o', currency: 'USD' };
+        const prices = (value: number): void => {
+          settings.save({ ...key, rates: { inputPrice: value, outputPrice: 0 } });
+        };
+        prices(2);
+        let changed = false;
+        const config = {
+          pricingDataRoot: root,
+          model: key.model,
+          baseUrl: 'https://sample.test',
+          apiKey: 'fake',
+          fetchImplementation: () => {
+            if (!changed) {
+              prices(7);
+              changed = true;
+            }
+            return Promise.resolve(
+              Response.json(
+                protocol === 'anthropic'
+                  ? {
+                      content: [{ type: 'text', text: '{}' }],
+                      usage: { input_tokens: 10, output_tokens: 2 },
+                      stop_reason: 'end_turn',
+                    }
+                  : {
+                      choices: [{ message: { content: '{}' } }],
+                      usage: { prompt_tokens: 10, completion_tokens: 2 },
+                    },
+              ),
+            );
+          },
+        };
+        const client =
+          protocol === 'anthropic'
+            ? new AnthropicModelClient(config)
+            : new OpenAiCompatibleModelClient(config);
+        const run = async (): Promise<
+          Awaited<ReturnType<typeof client.complete>>['usage']['billing']
+        > => (await client.complete(request, new AbortController().signal)).usage.billing;
+        const first = await run();
+        expect(first?.totalCostMicros).toBe(20);
+        expect((await run())?.totalCostMicros).toBe(70);
+        expect(
+          settings.read({ provider: 'other.test', model: key.model, currency: 'USD' }),
+        ).toEqual({});
+        settings.save({ ...key, rates: {} });
+        expect((await run())?.totalCostMicros).toBe(45);
+        settings.remove(key);
+        expect(await run()).toMatchObject({
+          inputTokens: 10,
+          outputTokens: 2,
+          totalCostMicros: null,
+        });
+        prices(3);
+        expect((await run())?.totalCostMicros).toBe(30);
+        expect(first?.totalCostMicros).toBe(20);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+  it('reloads the matching currency price for the HTTP stream fallback', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'usage-price-'));
+    try {
+      const settings = new ModelPriceSettings(root);
+      const key = { provider: 'gateway.test', model: 'gpt-4o', currency: 'USD' };
+      settings.save({ ...key, currency: 'CNY', rates: { inputPrice: 99 } });
+      let attempts = 0;
+      const client = new OpenAiCompatibleModelClient({
+        model: key.model,
+        apiKey: 'fake',
+        baseUrl: 'https://gateway.test',
+        pricingDataRoot: root,
+        fetchImplementation: () => {
+          attempts++;
+          if (attempts === 1) {
+            settings.save({ ...key, rates: { inputPrice: 3 } });
+            return Promise.resolve(new Response('stream unsupported', { status: 400 }));
+          }
+          return Promise.resolve(
+            Response.json({
+              choices: [{ message: { content: '{}' } }],
+              usage: { prompt_tokens: 10, completion_tokens: 1 },
+            }),
+          );
+        },
+      });
+      const result = await client.complete(request, new AbortController().signal);
+      expect(result.usage.billingCalls?.map((call) => call.totalCostMicros)).toEqual([null, 40]);
+      expect(result.usage.billing?.rates).toMatchObject({ input: 3_000_000, output: 10_000_000 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it('defaults domestic endpoints to CNY and preserves an explicit currency', () => {
     const bootstrap = resolveBootstrapConfig({ environment: {} });
     const environment = {

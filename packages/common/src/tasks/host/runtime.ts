@@ -154,7 +154,11 @@ export function createTaskRuntime(
           store: new SqliteAgentRunStore(database.client),
           tools: agentTools,
           model: limitModel(
-            createConfiguredModelClient({ ...input.model, ...(timeoutMs ? { timeoutMs } : {}) }),
+            createConfiguredModelClient({
+              ...input.model,
+              pricingDataRoot: input.dataRoot,
+              ...(timeoutMs ? { timeoutMs } : {}),
+            }),
             networkSemaphore,
           ),
           createId: () => ids.generate(),

@@ -75,6 +75,11 @@ const supplementalReferencePrices: Readonly<Record<string, TokenPrices>> = {
 };
 
 /** 为兼容网关的标准美元计费提供参考报价，未公开的缓存分项保持未知。 */
+export const gatewayPricingModels = Object.keys({
+  ...gatewayReferencePrices,
+  ...supplementalReferencePrices,
+});
+
 export function resolveGatewayReferencePricing(input: {
   model: string;
   baseUrl: string;

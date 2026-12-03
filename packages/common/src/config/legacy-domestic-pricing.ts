@@ -21,7 +21,14 @@ const kimi: Readonly<Record<string, TokenPrices>> = {
   'kimi-k2.5': [0.6, 3, 0.1, 0, 0],
 };
 
-/** 仅匹配国内按量入口及旧型号白名单；不根据官网查询失败推断需要兜底。 */
+/** 管理页展示旧型号的美元基准价。 */
+export const legacyPricingModels: Readonly<Record<string, readonly string[]>> = {
+  'api.minimaxi.com': Object.keys(minimax),
+  'api.minimax.cn': Object.keys(minimax),
+  'api.moonshot.cn': Object.keys(kimi),
+  'api.kimi.com': Object.keys(kimi),
+};
+
 export function resolveLegacyDomesticPricing(
   model: string,
   baseUrl: string,
@@ -44,10 +51,11 @@ export function resolveLegacyDomesticPricing(
   )
     return null;
   const id = normalizeModelPricingId(model);
-  const prices = ['api.minimaxi.com', 'api.minimax.cn'].includes(url.hostname)
-    ? minimax[id]
+  const catalog = ['api.minimaxi.com', 'api.minimax.cn'].includes(url.hostname)
+    ? minimax
     : ['api.moonshot.cn', 'api.kimi.com'].includes(url.hostname)
-      ? kimi[id]
+      ? kimi
       : undefined;
+  const prices = catalog && Object.hasOwn(catalog, id) ? catalog[id] : undefined;
   return prices ? { prices, version: `cc-switch-8be8405-usd-reference-${id}` } : null;
 }
