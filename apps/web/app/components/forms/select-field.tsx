@@ -11,6 +11,9 @@ const valuePrefix = 'jobhunter-select:';
 const encode = (value: string): string => `${valuePrefix}${value}`;
 const decode = (value: string): string => value.slice(valuePrefix.length);
 
+/** 父子标签的显示和测量使用相同的分隔方式。 */
+const childLabel = (parent: string, child: string): string => `${parent} / ${child}`;
+
 /** 一级选项可带一层子选项；只有叶子选择会提交表单值。 */
 export interface SelectFieldOption {
   readonly label: string;
@@ -29,7 +32,6 @@ export function SelectField({
   onValueChange,
   disabled = false,
   compact = false,
-  fitOptions = false,
 }: Readonly<{
   name: string;
   label: string;
@@ -39,8 +41,6 @@ export function SelectField({
   onValueChange?: (value: string) => void;
   disabled?: boolean;
   compact?: boolean;
-  /** 按最长选项预留宽度，避免切换选项后截断或导致筛选栏跳动。 */
-  fitOptions?: boolean;
 }>): ReactElement {
   const [uncontrolledValue, setUncontrolledValue] = useState(defaultValue);
   const selectedValue = value ?? uncontrolledValue;
@@ -58,7 +58,7 @@ export function SelectField({
   const selectedChild = selectedParent?.children?.find((child) => child.value === selectedValue);
   const selectedLabel =
     selectedParent && selectedChild
-      ? `${selectedParent.label} / ${selectedChild.label}`
+      ? childLabel(selectedParent.label, selectedChild.label)
       : (options.find((option) => option.value === selectedValue)?.label ?? selectedValue);
   const visibleOptions = branch?.children ?? options;
 
@@ -120,11 +120,7 @@ export function SelectField({
       >
         <SelectPrimitive.Trigger
           ref={trigger}
-          className={[
-            styles.trigger,
-            compact ? styles.compact : undefined,
-            fitOptions ? styles.fitOptions : undefined,
-          ]
+          className={[styles.trigger, compact ? styles.compact : undefined]
             .filter(Boolean)
             .join(' ')}
           aria-label={label}
@@ -134,19 +130,20 @@ export function SelectField({
           <SelectPrimitive.Value placeholder={cascading ? selectedLabel : undefined}>
             {cascading ? selectedLabel : undefined}
           </SelectPrimitive.Value>
-          {fitOptions ? (
-            <span className={styles.optionSizer} aria-hidden="true">
-              {options.map((option) => (
-                <span
-                  key={option.value}
-                  className={option.iconSrc ? styles.optionLabel : undefined}
-                >
-                  {option.iconSrc ? <span aria-hidden="true" style={{ width: 22 }} /> : null}
+          <span className={styles.optionSizer} aria-hidden="true">
+            {options.map((option) => (
+              <span className={styles.optionMeasure} key={option.value}>
+                <span className={option.iconSrc ? styles.optionLabel : undefined}>
+                  {option.iconSrc ? <span className={styles.optionIconSizer} /> : null}
                   {option.label}
                 </span>
-              ))}
-            </span>
-          ) : null}
+                {option.children?.map((child) => (
+                  <span key={child.value}>{childLabel(option.label, child.label)}</span>
+                ))}
+              </span>
+            ))}
+            {cascading ? <span>返回{label}</span> : null}
+          </span>
           <SelectPrimitive.Icon className={styles.icon}>
             <Icon name="chevronDown" />
           </SelectPrimitive.Icon>
@@ -189,7 +186,7 @@ export function SelectField({
                     {'iconSrc' in option && typeof option.iconSrc === 'string' ? (
                       <span className={styles.optionLabel}>
                         <PluginMediaImage src={option.iconSrc} alt="" width={22} height={22} />
-                        {option.label}
+                        <span>{option.label}</span>
                       </span>
                     ) : (
                       option.label

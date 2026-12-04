@@ -298,7 +298,6 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
             name="range"
             label="时间"
             defaultValue={range}
-            fitOptions
             options={[
               { value: 'today', label: '当天' },
               { value: '7d', label: '近7天' },
@@ -328,7 +327,6 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
           类型
           <SelectField
             name="type"
-            fitOptions
             label="类型"
             defaultValue={taskType ?? ''}
             options={[

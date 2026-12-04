@@ -195,7 +195,6 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
           <SelectField
             name="default-job-sort"
             label="默认职位排序"
-            fitOptions
             compact
             value={defaultSort}
             onValueChange={(value) => {

@@ -1,11 +1,11 @@
 .trigger {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   width: max-content;
-  min-width: 5.5rem;
+  min-width: min(100%, 5.5rem);
   max-width: min(100%, 18rem);
   min-height: 2.75rem;
   align-items: center;
-  justify-content: space-between;
   gap: 0.5rem;
   padding: 0 0.6rem;
   border: 1px solid var(--border);
@@ -30,7 +30,7 @@
 }
 
 .compact {
-  min-width: 4rem;
+  min-width: min(100%, 4rem);
   min-height: 2rem;
   height: 2rem;
   gap: 0.2rem;
@@ -39,12 +39,7 @@
 }
 
 /* 不可见的选项共用同一网格单元，以实际字体的最长内容决定触发框宽度。 */
-.fitOptions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.fitOptions > span:first-child,
+.trigger > span:first-child,
 .optionSizer {
   grid-column: 1;
   grid-row: 1;
@@ -52,17 +47,30 @@
 
 .optionSizer {
   display: grid;
+  min-width: 0;
+  overflow: hidden;
+  /* 弹层需要额外的内边距、勾选标记和滚动条空间；窄版触发框的内边距更小。 */
+  padding-inline-end: 0.25rem;
   visibility: hidden;
   pointer-events: none;
 }
 
-.optionSizer > span {
+.compact .optionSizer {
+  padding-inline-end: 1rem;
+}
+
+.optionMeasure {
+  display: grid;
+}
+
+.optionSizer > span,
+.optionMeasure > span {
   grid-column: 1;
   grid-row: 1;
   white-space: nowrap;
 }
 
-.fitOptions .icon {
+.trigger .icon {
   grid-column: 2;
   grid-row: 1;
 }
@@ -220,6 +228,7 @@
 }
 .optionLabel {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   gap: 0.5rem;
   vertical-align: middle;
@@ -227,4 +236,15 @@
 
 .optionLabel img {
   border-radius: 0.35rem;
+}
+
+.optionLabel img,
+.optionIconSizer {
+  flex: 0 0 22px;
+}
+
+.optionLabel > span:not(.optionIconSizer) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

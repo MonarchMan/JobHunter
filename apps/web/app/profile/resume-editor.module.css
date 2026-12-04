@@ -199,7 +199,6 @@
 /* 求职意向保留双列表单宽度，下拉框与相邻字段对齐。 */
 .intentionFields :global([data-authored-select-trigger]) {
   width: 100%;
-  max-width: 100%;
 }
 
 .resume-field-grid > label,

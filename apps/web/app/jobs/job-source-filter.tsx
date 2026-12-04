@@ -31,7 +31,6 @@ export function JobSourceFilter({
       name={field}
       label={field === 'source' ? '来源类型' : '招聘平台'}
       value={value}
-      fitOptions={field === 'provider'}
       onValueChange={change}
       options={
         field === 'source'

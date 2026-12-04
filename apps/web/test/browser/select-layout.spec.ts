@@ -1,5 +1,41 @@
 import { expect, test } from '@playwright/test';
 
+test('公共下拉框按最长选项定宽，超出上限时保留完整名称', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.goto('/jobs?category=internship&status=active');
+  const trigger = page.getByRole('combobox', { name: '状态', exact: true });
+  await expect(trigger).toHaveAttribute('title', '仅在招');
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const width = (await trigger.boundingBox())?.width ?? 0;
+
+  await trigger.click();
+  const longer = page.getByRole('option', { name: '在招和待确认', exact: true });
+  const optionText = longer.locator('span').first();
+  expect(await optionText.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+    true,
+  );
+  await longer.click();
+  await expect(trigger).toHaveAttribute('title', '在招和待确认');
+  expect((await trigger.boundingBox())?.width).toBe(width);
+
+  // 放大测试字段字体，让同一选项超过固定上限，而不修改真实选项或共享夹具。
+  const dimensions = await trigger.evaluate((element) => {
+    element.style.fontSize = '64px';
+    const text = element.querySelector('span:first-child');
+    const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return {
+      width: element.getBoundingClientRect().width,
+      limit: 18 * rootFontSize,
+      clipped: text !== null && text.scrollWidth > text.clientWidth,
+    };
+  });
+  expect(dimensions.width).toBeCloseTo(dimensions.limit, 0);
+  expect(dimensions.clipped).toBe(true);
+  await trigger.click();
+  await expect(longer).toHaveAttribute('title', '在招和待确认');
+  await expect(optionText).toHaveCSS('text-overflow', 'ellipsis');
+});
+
 for (const width of [390, 1280]) {
   test(`dropdown options remain single-line within a ${String(width)}px viewport`, async ({
     page,

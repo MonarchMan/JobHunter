@@ -650,7 +650,6 @@ export function MailboxSettings({
             <SelectField
               name="mailboxType"
               label="邮箱类型"
-              fitOptions
               value={preset}
               options={[
                 { value: 'qq', label: 'QQ 邮箱' },

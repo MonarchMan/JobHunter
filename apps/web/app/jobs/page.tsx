@@ -139,7 +139,6 @@ async function JobsListContent({ searchParams }: JobsPageProperties): Promise<Re
               职位类别
               <SelectField
                 name="subfamily"
-                fitOptions
                 label="职位类别"
                 defaultValue={fieldValue(parameters, 'subfamily')}
                 options={[
