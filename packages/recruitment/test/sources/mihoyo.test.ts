@@ -190,8 +190,8 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
     for (const overrides of [
       { hireType: 1 },
       { id: '999' },
-      { description: '' },
-      { jobRequire: '' },
+      { description: '', jobRequire: ' \n ' },
+      { jobRequire: null },
       { status: 0 },
     ])
       expect(() =>
@@ -203,6 +203,21 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
       ).toThrow();
     expect(() => mihoyoUrl('mihoyo.social', '../x')).toThrow();
     expect(() => mihoyoConfigSchema.parse({ pageSize: 100 })).toThrow();
+  });
+  it('preserves the only published body without adding an empty heading', async () => {
+    const key = 'mihoyo.intern';
+    const job = parseMihoyoJob(fixture.intern, key);
+    const discovered = { externalJobId: job.id, sourceUrl: mihoyoUrl(key, job.id), raw: job };
+    const body = '维护测试环境，并能定位测试失败原因。';
+    for (const fields of [
+      { description: body, jobRequire: ' \n ' },
+      { description: '', jobRequire: body },
+    ]) {
+      const detail = parseMihoyoDetail(envelope({ ...fixture.intern, ...fields }), key, job.id);
+      await expect(
+        createMihoyoAdapter(key).normalize({ discovered, detail }, context(key)),
+      ).resolves.toMatchObject({ job: { description: body } });
+    }
   });
   it('separates legitimate zero, health failure and first-page-only checks', async () => {
     const adapter = createMihoyoAdapter('mihoyo.social');

@@ -226,7 +226,9 @@ describe('first-party source seed and sync', () => {
                   code: 0,
                   success: true,
                   data: request.url.endsWith('/info')
-                    ? job
+                    ? key === 'mihoyo.intern'
+                      ? { ...job, jobRequire: '' }
+                      : job
                     : { total: 1, pageNo: 1, pageSize: 10, list: partial ? [] : [job] },
                 } as never,
                 request.url,
@@ -241,11 +243,15 @@ describe('first-party source seed and sync', () => {
       const sourceId = parseId(source.source.id, 'JobSource');
       await service.run({ sourceId, trigger: 'manual' }, new AbortController().signal);
       expect(handle.client.prepare('SELECT count(*) FROM jobs').pluck().get()).toBe(0);
-      // 2、取得真实详情后才能入库；后续计数差异不会增加缺失计数。
+      // 2、实习详情允许合写为一段；取得真实正文后才能入库，计数差异不增加缺失计数。
       detailFailure = false;
       await expect(
         service.run({ sourceId, trigger: 'manual' }, new AbortController().signal),
-      ).resolves.toMatchObject({ kind: 'completed', status: 'succeeded', stats: { created: 1 } });
+      ).resolves.toMatchObject({
+        kind: 'completed',
+        status: 'succeeded',
+        stats: { created: 1, isolated: 0 },
+      });
       partial = true;
       await expect(
         service.run({ sourceId, trigger: 'manual' }, new AbortController().signal),

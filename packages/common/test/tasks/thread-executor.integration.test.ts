@@ -226,9 +226,25 @@ describe('bounded task thread pool', () => {
     const reserved = required(pool.reserve('test'));
     const work = reserved.execute(task(), context(controller.signal));
     controller.abort();
-    await expect(work).rejects.toThrow('exited');
+    await expect(work).rejects.toMatchObject({
+      category: 'network_temporary',
+      message: 'Task worker exited.',
+      cause: { message: 'Task worker cancellation timed out.' },
+    });
     reserved.release();
     expect(pool.threadCount).toBe(0);
+  });
+  it('keeps an unexpected exit code in the internal cause only', async () => {
+    const pool = createPool(
+      {},
+      `const {parentPort:p}=require('node:worker_threads');p.on('message',m=>{if(m.kind==='execute')process.exit(7)});p.postMessage({kind:'ready'});`,
+    );
+    await pool.initialize();
+    await expect(pool.execute(task(), context())).rejects.toMatchObject({
+      category: 'network_temporary',
+      message: 'Task worker exited.',
+      cause: { message: 'Task worker exit code: 7' },
+    });
   });
   it('fails initialization when a worker never becomes ready', async () => {
     const pool = createPool(

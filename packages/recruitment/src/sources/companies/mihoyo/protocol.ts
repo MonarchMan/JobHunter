@@ -40,8 +40,8 @@ export type MihoyoJob = z.infer<typeof jobSchema>;
 const detailSchema = jobSchema.extend({
   hireType: z.union([z.literal(0), z.literal(1)]),
   status: z.number().int(),
-  description: z.string().trim().min(1),
-  jobRequire: z.string().trim().min(1),
+  description: z.string().trim(),
+  jobRequire: z.string().trim(),
 });
 /** 完整公开职责与要求。 */
 export type MihoyoDetail = z.infer<typeof detailSchema>;
@@ -94,14 +94,16 @@ export function parseMihoyoPage(
     throw new SourceError('parse_changed', 'Mihoyo response page differs.');
   return { total: result.total, records: result.list.map((v) => parseMihoyoJob(v, key)) };
 }
-/** required 详情必须匹配稳定 ID、招聘分区并仍在开放；缺失正文直接失败。 */
+/** required 详情必须匹配稳定 ID、招聘分区并仍在开放，职责与要求可合写。 */
 export function parseMihoyoDetail(value: unknown, key: MihoyoKey, id: string): MihoyoDetail {
-  // 1、解析真实详情；2、确认归属与身份；3、只接受开放岗位。
+  // 1、解析真实详情；2、确认归属与身份；3、只接受有正文的开放岗位。
   const result = parse(detailSchema, data(value));
   parseMihoyoJob(result, key);
   if (result.id !== id || result.hireType !== mihoyoSites[key].hireType)
     throw new SourceError('parse_changed', 'Mihoyo detail identity or hire type differs.');
   if (result.status !== 1) throw new SourceError('not_found', 'Mihoyo job is not open.');
+  if (!result.description && !result.jobRequire)
+    throw new SourceError('parse_changed', 'Mihoyo detail has no official body.');
   return result;
 }
 /** 官网 hash 路由保留岗位级深链，拒绝路径注入。 */

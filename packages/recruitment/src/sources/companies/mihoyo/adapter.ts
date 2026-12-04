@@ -126,7 +126,7 @@ export function createMihoyoAdapter(key: MihoyoKey): JobSourceAdapter<MihoyoConf
       );
     },
     normalize(input, context) {
-      // 1、required 正文缺失必须失败；2、重新校验详情归属；3、按官方字段规范化。
+      // 1、重新校验详情身份与正文；2、保留实际段落，合写时不追加空标题。
       const job = parseMihoyoDetail(
         { code: 0, success: true, data: input.detail },
         key,
@@ -148,7 +148,10 @@ export function createMihoyoAdapter(key: MihoyoKey): JobSourceAdapter<MihoyoConf
           employmentType: job.jobNature,
           experienceText: null,
           educationText: null,
-          description: `工作职责\n${job.description}\n\n任职要求\n${job.jobRequire}`,
+          description:
+            job.description && job.jobRequire
+              ? `工作职责\n${job.description}\n\n任职要求\n${job.jobRequire}`
+              : job.description || job.jobRequire,
           detailUrl: url,
           applyUrl: url,
           publishedAt: null,

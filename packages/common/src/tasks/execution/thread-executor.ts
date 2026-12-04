@@ -20,6 +20,7 @@ interface ThreadSlot {
   lastActive: number;
   heartbeat: number;
   utilization: number;
+  terminationCause?: Error;
   affinities: Set<string>;
   initialized: Promise<void>;
   resolveReady(): void;
@@ -214,10 +215,13 @@ export class ThreadTaskExecutor implements TaskExecutionPort {
     worker.once('error', () => {
       void this.#terminate(slot, new Error('Task worker failed'));
     });
-    worker.once('exit', () => {
+    worker.once('exit', (code) => {
       resolveExit();
       this.#remove(slot);
-      const error = new TaskExecutionError('network_temporary', 'Task worker exited.');
+      // 保留固定的公开摘要，宿主日志另记主动终止原因或实际退出码。
+      const error = new TaskExecutionError('network_temporary', 'Task worker exited.', {
+        cause: slot.terminationCause ?? new Error(`Task worker exit code: ${String(code)}`),
+      });
       rejectReady(error);
       for (const [id, request] of this.#pending)
         if (request.slot === slot) {
@@ -436,6 +440,7 @@ export class ThreadTaskExecutor implements TaskExecutionPort {
   /** 等待真实退出后才拒绝任务，避免旧写入者仍存活时重新执行。 */
   async #terminate(slot: ThreadSlot, error: Error): Promise<void> {
     slot.stopping = true;
+    slot.terminationCause ??= error;
     slot.rejectReady(error);
     await slot.worker.terminate();
     await slot.exited;
