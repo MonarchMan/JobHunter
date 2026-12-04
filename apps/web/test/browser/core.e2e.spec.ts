@@ -166,10 +166,14 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(navigationLogo).toBeVisible();
     await expect(dashboardLogo).toBeVisible();
     await expect(page.getByRole('link', { name: 'JobHunter' })).toBeVisible();
+    await expect(page.locator('link[rel="icon"]').last()).toHaveAttribute(
+      'href',
+      '/assets/brand/jobhunter-mark-96.png',
+    );
     await expect
       .poll(() =>
         navigationLogo.evaluate(
-          (image: HTMLImageElement) => image.complete && image.naturalWidth > 0,
+          (image: HTMLImageElement) => image.complete && image.naturalWidth === 96,
         ),
       )
       .toBe(true);
@@ -272,13 +276,18 @@ test.describe('校招实习管理台核心流程', () => {
     );
 
     for (const label of selectLabels) {
-      const currentTrigger = filterPanel.getByRole('combobox', { name: label, exact: true });
-      const triggerBox = await currentTrigger.boundingBox();
+      const currentTrigger = filterPanel.getByRole('combobox', {
+        name: label,
+        exact: true,
+        includeHidden: true,
+      });
       await currentTrigger.click();
       const currentListbox = page.getByRole('listbox');
       const currentContent = page.locator('[data-authored-select-content]');
       await expect(currentListbox).toBeVisible();
 
+      // 展开可能恢复焦点并滚动页面，在同一视口状态比较弹层与触发框位置。
+      const triggerBox = await currentTrigger.boundingBox();
       const listboxBox = await currentContent.boundingBox();
       expect(triggerBox).not.toBeNull();
       expect(listboxBox).not.toBeNull();
@@ -1371,7 +1380,8 @@ test.describe('校招实习管理台核心流程', () => {
     // 1、类别下拉框保持原值；旧资料的新增意向为空，只在框内显示指定提示。
     await expect(page.locator('[data-authored-select-trigger]')).toHaveCount(8);
     const category = page.getByRole('combobox', { name: '职位类别', exact: true });
-    await expect(category).toHaveText('研发 / 不限');
+    // 只检查可见选中标签，不把用于定宽的隐藏选项文本算进展示内容。
+    await expect(category.locator(':scope > span').first()).toHaveText('研发 / 不限');
     const intendedRoles = page.getByRole('textbox', { name: '意向岗位', exact: true });
     const placeholder = '填写具体职位名称，多个岗位用逗号分隔';
     await expect(intendedRoles).toHaveValue('');

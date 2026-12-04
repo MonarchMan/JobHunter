@@ -35,13 +35,20 @@ const handlerPaths = [
   '/api/csrf',
 ] as const;
 
-/** 仅加载框架处理器，不读取具体图片、任务或令牌。 */
+/** 可选处理器独立预热；单个 OPTIONS 失败不跳过其他处理器及只读页面。 */
 async function warmHandler(origin: string, path: string): Promise<void> {
-  const response = await fetch(`${origin}${path}`, {
-    method: 'OPTIONS',
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (response.status !== 204) throw new Error(`OPTIONS ${path} HTTP ${String(response.status)}`);
+  try {
+    const response = await fetch(`${origin}${path}`, {
+      method: 'OPTIONS',
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (response.status !== 204) {
+      await response.body?.cancel();
+      throw new Error(`HTTP ${String(response.status)}`);
+    }
+  } catch (error) {
+    console.warn(`[Web] OPTIONS ${path} 未预热，继续处理其他入口`, error);
+  }
 }
 
 /** 在本机逐个编译页面并加载常用处理器。任何预热失败都不阻塞开发服务。 */
@@ -50,11 +57,7 @@ export async function warmDevelopmentRoutes(): Promise<void> {
     const { host, port } = resolveWebServerConfig();
     const origin = `http://${host === '::1' ? '[::1]' : host}:${String(port)}`;
     // 多页共用的 Logo 会成批占用同源连接，优先加载这个处理器，不等最后一个菜单编译完。
-    try {
-      await warmHandler(origin, '/plugin-media/_warmup');
-    } catch (error) {
-      console.warn('[Web] 插件图片未预热，继续编译页面', error);
-    }
+    await warmHandler(origin, '/plugin-media/_warmup');
     // 1、串行提交，让前台导航与热更新最多只和一个后台编译竞争。
     for (const routeSpecifier of routeSpecifiers) {
       const response = await fetch(`${origin}/_next/mcp`, {
@@ -85,8 +88,22 @@ export async function warmDevelopmentRoutes(): Promise<void> {
     }
     // 3、仅编译 API 仍会把模块的第一次加载留给用户点击，由框架的 OPTIONS 完成该步骤。
     for (const path of handlerPaths) await warmHandler(origin, path);
+    // 4、只为宿主已初始化的库执行验证过的只读职位入口，不遍历菜单、详情或用户筛选。
+    if (process.env.JOBHUNTER_INITIALIZED_SOURCE_ROOT) {
+      const page = await fetch(`${origin}/jobs`, {
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!page.ok || !page.body) {
+        await page.body?.cancel();
+        throw new Error(`GET /jobs HTTP ${String(page.status)}`);
+      }
+      // 响应头可能只有外壳；消费完整流但不解析、记录或缓存用户的职位数据。
+      await page.body.pipeTo(new WritableStream<Uint8Array>());
+    }
     console.info(`[Web] 开发路由预热完成（${String(routeSpecifiers.length)} 个页面）`);
   } catch (error) {
-    console.warn('[Web] 开发路由预编译中断，后续访问将按需编译', error);
+    console.warn('[Web] 开发路由预热中断，后续访问将按需加载', error);
   }
 }

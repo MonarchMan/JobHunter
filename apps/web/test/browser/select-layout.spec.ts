@@ -1,15 +1,50 @@
 import { expect, test } from '@playwright/test';
 
-test('首次聚焦的下拉框保留选中名称并支持键盘选择', async ({ page }) => {
+for (const key of ['ArrowDown', 'Enter', 'Space']) {
+  test(`首次用 ${key} 打开公共下拉框可直接选择并恢复焦点`, async ({ page }) => {
+    await page.goto('/jobs?status=active');
+    const trigger = page.getByRole('combobox', { name: '状态', exact: true });
+    await expect(trigger.locator(':scope > span').first()).toHaveText('仅在招');
+    await trigger.press(key);
+    await expect(page.getByRole('option', { name: '仅在招' })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(trigger).toHaveAttribute('title', '仅待确认');
+    await expect(trigger).toBeFocused();
+    await expect(page.locator('[data-job-filters] input[name="status"]')).toHaveValue('stale');
+  });
+}
+
+test('公共下拉框首次点击即可打开，关闭重开保留选中项和表单值', async ({ page }) => {
   await page.goto('/jobs?status=active');
   const trigger = page.getByRole('combobox', { name: '状态', exact: true });
-  await expect(trigger.locator(':scope > span').first()).toHaveText('仅在招');
-  await trigger.press('ArrowDown');
-  await expect(page.getByRole('option', { name: '仅在招' })).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('Enter');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(trigger).not.toBeFocused();
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await trigger.click();
+  await page.getByRole('option', { name: '仅待确认', exact: true }).click();
   await expect(trigger).toHaveAttribute('title', '仅待确认');
   await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(page.getByRole('option', { name: '仅待确认', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(page.locator('[data-job-filters] input[name="status"]')).toHaveValue('stale');
+});
+
+test('模态窗口内的公共下拉框首次展开不丢失弹层与焦点', async ({ page }) => {
+  await page.goto('/tasks?tab=usage');
+  await page.getByRole('button', { name: '用量设置', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '用量设置' });
+  const trigger = dialog.getByRole('combobox', { name: '趋势图样式', exact: true });
+  await trigger.click();
+  await expect(dialog.getByRole('listbox')).toBeVisible();
+  await expect(dialog.getByRole('option', { name: '柱形图', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  await expect(trigger).toBeFocused();
+  await expect(page.getByRole('listbox')).toHaveCount(0);
 });
 
 test('公共下拉框按最长选项定宽，超出上限时保留完整名称', async ({ page }) => {
