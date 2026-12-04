@@ -1,0 +1,41 @@
+import { loadQueryRuntime, type WebQueries } from './query-runtime.js';
+import type { WebApplicationContainer } from './container.js';
+import { processSingleton } from './process-singleton.js';
+import { createRetryableSingleton } from './retryable-singleton.js';
+
+/** 进程内只发布一个基础装配；写运行时始终从它扩展，不再打开第二条连接。 */
+interface SharedWebRuntime {
+  readonly queries: WebQueries;
+  complete(): Promise<WebApplicationContainer>;
+}
+
+const localSlot: { load?: () => Promise<SharedWebRuntime> } = {};
+
+/** 生产启动钩子与页面跨 bundle 共享；开发使用模块缓存以保留热替换。 */
+export function getSharedWebRuntime(): Promise<SharedWebRuntime> {
+  const runtime = globalThis as typeof globalThis & { __jobhunterWebRuntime?: typeof localSlot };
+  const slot =
+    process.env.NODE_ENV === 'production' && process.env.TASK_HOST_TOKEN
+      ? (runtime.__jobhunterWebRuntime ??= {})
+      : localSlot;
+  return processSingleton(slot, async () => {
+    const base = await loadQueryRuntime();
+    const complete = createRetryableSingleton(async () => {
+      const { completeWebContainer } = await import('./container.js');
+      return completeWebContainer(base);
+    });
+    try {
+      // 夹具和独立页面需要先初始化来源计划。不要在等待期间再次进入外层单例。
+      if (!base.options.sourcesInitializedByHost) await complete();
+      return { queries: base.services, complete };
+    } catch (error) {
+      base.database.close();
+      throw error;
+    }
+  });
+}
+
+/** 真实宿主只取查询投影；没有宿主代为初始化时，先等独立容器完成渠道选择和对账。 */
+export async function getWebQueries(): Promise<WebQueries> {
+  return (await getSharedWebRuntime()).queries;
+}

@@ -47,8 +47,19 @@ main {
 .eyebrow {
   color: var(--primary);
   font-size: 0.75rem;
-  font-weight: 700;
+  font-weight: var(--font-weight-strong);
   letter-spacing: 0.1em;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+strong,
+b {
+  font-weight: var(--font-weight-strong);
 }
 
 h1 {
@@ -85,7 +96,7 @@ h2 {
   color: var(--text-on-strong);
   cursor: pointer;
   font: inherit;
-  font-weight: 500;
+  font-weight: var(--font-weight-regular);
   letter-spacing: -0.01em;
 }
 
@@ -142,7 +153,7 @@ textarea {
   border-radius: 8px;
   background: transparent;
   color: var(--text-primary);
-  font-weight: 500;
+  font-weight: var(--font-weight-regular);
   letter-spacing: -0.01em;
   white-space: nowrap;
   text-decoration: none;
@@ -174,7 +185,7 @@ textarea {
   border-radius: 8px;
   background: var(--button-primary);
   color: var(--text-on-strong);
-  font-weight: 500;
+  font-weight: var(--font-weight-regular);
   letter-spacing: -0.01em;
   text-decoration: none;
 }
@@ -189,7 +200,7 @@ textarea {
   padding: 0.25rem 0.55rem;
   border-radius: 999px;
   font-size: 0.8rem;
-  font-weight: 750;
+  font-weight: var(--font-weight-strong);
   white-space: nowrap;
 }
 
@@ -273,8 +284,6 @@ textarea {
   border-radius: 8px;
   background: var(--action-soft);
   color: var(--action);
-  font-size: 1.6rem;
-  font-weight: 800;
 }
 
 .sr-only {
@@ -338,7 +347,7 @@ details {
 
 summary {
   cursor: pointer;
-  font-weight: 600;
+  font-weight: var(--font-weight-strong);
 }
 
 .inline-actions {
@@ -348,6 +357,7 @@ summary {
 }
 
 .button-muted {
+  font-weight: var(--font-weight-regular);
   border: 1px solid var(--line);
   background: var(--line-soft);
   color: var(--ink);

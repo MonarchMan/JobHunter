@@ -440,6 +440,11 @@ test.describe('校招实习管理台核心流程', () => {
       .filter({ hasText: '跨刷新通知测试。' });
     await page.reload({ waitUntil: 'commit' });
     await expect(restoredToast).toBeVisible();
+    await expect(restoredToast.locator('svg')).toHaveCount(2);
+    await expect(restoredToast).not.toContainText('✓');
+    await expect(
+      restoredToast.getByRole('button', { name: '关闭通知' }).locator('svg'),
+    ).toBeVisible();
     await expect
       .poll(() => page.evaluate(() => sessionStorage.getItem('jobhunter.toast.after-reload')))
       .toBeNull();

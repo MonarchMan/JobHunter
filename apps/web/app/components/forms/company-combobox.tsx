@@ -145,7 +145,7 @@ export function CompanyCombobox({
                 <span>{company}</span>
                 {value === company ? (
                   <span className={styles.check} aria-hidden="true">
-                    ✓
+                    <Icon name="check" size={16} />
                   </span>
                 ) : null}
               </li>

@@ -29,7 +29,7 @@
   box-shadow: var(--shadow-popover);
   color: var(--surface);
   font-size: 0.78rem;
-  font-weight: 600;
+  font-weight: var(--font-weight-strong);
   line-height: 1.45;
   pointer-events: auto;
   cursor: text;

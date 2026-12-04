@@ -2,6 +2,7 @@ import { ExtractionReviewEntry } from './profile-on-demand.js';
 import { ResumeEditor } from './resume-editor.js';
 import { listPageSize } from '../../src/server/job-query.js';
 import type { Metadata } from 'next';
+import { EmptyStateIcon } from '../components/empty-state-icon.js';
 import type { ReactElement } from 'react';
 import { PageHeader } from '../components/layout/page-header.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
@@ -42,9 +43,7 @@ export default async function ProfilePage({
         {!embedded ? <PageHeader title="个人资料" /> : null}
         <ResumeImport />
         <section className="empty-state page-empty-state" aria-labelledby="profile-empty-title">
-          <span className="empty-state-icon" aria-hidden="true">
-            ◎
-          </span>
+          <EmptyStateIcon name="profile" />
           <h2 id="profile-empty-title">尚无个人资料</h2>
           <p>导入简历后，后台会提取个人资料并生成可匹配的求职意向。</p>
           <div className="inline-actions">
@@ -66,9 +65,7 @@ export default async function ProfilePage({
         {!embedded ? <PageHeader title="个人资料" /> : null}
         {selectedProfile ? <ResumeImport profileId={selectedProfile.id} /> : <ResumeImport />}
         <section className="empty-state page-empty-state" aria-labelledby="profile-pending-title">
-          <span className="empty-state-icon" aria-hidden="true">
-            ◌
-          </span>
+          <EmptyStateIcon name="profile" />
           <h2 id="profile-pending-title">个人资料待提取</h2>
           {selectedProfile ? <p>当前档案：{selectedProfile.name}</p> : null}
           <p>简历已保存，个人资料尚未提取成功。可在任务页查看提取状态或重试失败任务。</p>

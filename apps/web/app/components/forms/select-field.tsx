@@ -22,6 +22,17 @@ export interface SelectFieldOption {
   readonly children?: readonly { readonly label: string; readonly value: string }[];
 }
 
+/** 触发框和菜单项共用展示内容，不依赖 Radix 挂载隐藏的列表来回填选中项。 */
+function optionContent(option: SelectFieldOption): ReactElement | string {
+  if (!option.iconSrc) return option.label;
+  return (
+    <span className={styles.optionLabel}>
+      <PluginMediaImage src={option.iconSrc} alt="" width={22} height={22} />
+      <span>{option.label}</span>
+    </span>
+  );
+}
+
 /** 统一单选与两级选择的外观及 Radix 键盘、弹层语义。 */
 export function SelectField({
   name,
@@ -46,6 +57,7 @@ export function SelectField({
   const selectedValue = value ?? uncontrolledValue;
   const [branch, setBranch] = useState<SelectFieldOption | null>(null);
   const [open, setOpen] = useState(false);
+  const [prepared, setPrepared] = useState(false);
   const [popupFont, setPopupFont] = useState<CSSProperties>({});
   const [portalContainer, setPortalContainer] = useState<HTMLElement | undefined>();
   const changingLevel = useRef(false);
@@ -56,10 +68,11 @@ export function SelectField({
     option.children?.some((child) => child.value === selectedValue),
   );
   const selectedChild = selectedParent?.children?.find((child) => child.value === selectedValue);
+  const selectedOption = options.find((option) => option.value === selectedValue);
   const selectedLabel =
     selectedParent && selectedChild
       ? childLabel(selectedParent.label, selectedChild.label)
-      : (options.find((option) => option.value === selectedValue)?.label ?? selectedValue);
+      : (selectedOption?.label ?? selectedValue);
   const visibleOptions = branch?.children ?? options;
 
   useEffect(() => {
@@ -120,6 +133,9 @@ export function SelectField({
       >
         <SelectPrimitive.Trigger
           ref={trigger}
+          onFocus={() => {
+            setPrepared(true);
+          }}
           className={[styles.trigger, compact ? styles.compact : undefined]
             .filter(Boolean)
             .join(' ')}
@@ -128,7 +144,7 @@ export function SelectField({
           data-authored-select-trigger
         >
           <SelectPrimitive.Value placeholder={cascading ? selectedLabel : undefined}>
-            {cascading ? selectedLabel : undefined}
+            {!cascading && selectedOption ? optionContent(selectedOption) : selectedLabel}
           </SelectPrimitive.Value>
           <span className={styles.optionSizer} aria-hidden="true">
             {options.map((option) => (
@@ -175,23 +191,14 @@ export function SelectField({
                   <SelectPrimitive.ItemText>返回{label}</SelectPrimitive.ItemText>
                 </SelectPrimitive.Item>
               )}
-              {visibleOptions.map((option) => (
+              {(open || prepared ? visibleOptions : []).map((option) => (
                 <SelectPrimitive.Item
                   className={styles.item}
                   key={encode(option.value)}
                   value={encode(option.value)}
                   title={option.label}
                 >
-                  <SelectPrimitive.ItemText>
-                    {'iconSrc' in option && typeof option.iconSrc === 'string' ? (
-                      <span className={styles.optionLabel}>
-                        <PluginMediaImage src={option.iconSrc} alt="" width={22} height={22} />
-                        <span>{option.label}</span>
-                      </span>
-                    ) : (
-                      option.label
-                    )}
-                  </SelectPrimitive.ItemText>
+                  <SelectPrimitive.ItemText>{optionContent(option)}</SelectPrimitive.ItemText>
                   <SelectPrimitive.ItemIndicator className={styles.indicator}>
                     <Icon name="check" />
                   </SelectPrimitive.ItemIndicator>

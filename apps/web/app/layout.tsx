@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import type { ReactElement, ReactNode } from 'react';
+import { Suspense, type ReactElement, type ReactNode } from 'react';
 import { NavigationLink } from './components/layout/navigation-pending.js';
 import { SiteNav } from './components/layout/site-nav.js';
 import './styles.css';
@@ -7,6 +7,7 @@ import styles from './app-shell.module.css';
 import { ToastProvider } from './components/toast-provider.js';
 import { PluginMediaProvider } from './components/plugin-media.js';
 import { getPluginImageUrls, getWebPluginMedia } from '../src/server/plugin-media.js';
+import DefaultLoading from './loading.js';
 
 export const metadata: Metadata = {
   title: {
@@ -17,36 +18,44 @@ export const metadata: Metadata = {
   icons: { icon: '/assets/brand/jobhunter-logo.png' },
 };
 
-export default async function RootLayout({
-  children,
-}: Readonly<{ children: ReactNode }>): Promise<ReactElement> {
+/** 只让页面正文等待插件图片摘要；主导航不依赖媒体或通知上下文。 */
+async function PageMedia({ children }: Readonly<{ children: ReactNode }>): Promise<ReactElement> {
   const media = await getWebPluginMedia();
   const urls = await getPluginImageUrls(media);
   return (
+    <PluginMediaProvider links={{ companyLogos: media.companyLogos, urls }}>
+      {children}
+    </PluginMediaProvider>
+  );
+}
+
+/** 先输出可原生访问的导航，再独立流出正文与它依赖的媒体。 */
+export default function RootLayout({ children }: Readonly<{ children: ReactNode }>): ReactElement {
+  return (
     <html lang="zh-CN">
       <body className={styles.body}>
-        <ToastProvider>
-          <a className="skip-link" href="#main-content">
-            跳到主要内容
-          </a>
-          <header className={styles.header}>
-            <NavigationLink className={styles.brand} href="/" prefetch={false}>
-              <img
-                className={styles.brandMark}
-                src="/assets/brand/jobhunter-logo.png"
-                alt=""
-                width={30}
-                height={30}
-                data-brand-logo="navigation"
-              />
-              <span>JobHunter</span>
-            </NavigationLink>
-            <SiteNav />
-          </header>
-          <PluginMediaProvider links={{ companyLogos: media.companyLogos, urls }}>
-            {children}
-          </PluginMediaProvider>
-        </ToastProvider>
+        <a className="skip-link" href="#main-content">
+          跳到主要内容
+        </a>
+        <header className={styles.header}>
+          <NavigationLink className={styles.brand} href="/" prefetch={false}>
+            <img
+              className={styles.brandMark}
+              src="/assets/brand/jobhunter-logo.png"
+              alt=""
+              width={30}
+              height={30}
+              data-brand-logo="navigation"
+            />
+            <span>JobHunter</span>
+          </NavigationLink>
+          <SiteNav />
+        </header>
+        <Suspense fallback={<DefaultLoading />}>
+          <ToastProvider>
+            <PageMedia>{children}</PageMedia>
+          </ToastProvider>
+        </Suspense>
       </body>
     </html>
   );

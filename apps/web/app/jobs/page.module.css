@@ -10,7 +10,7 @@
 .filterPanel summary {
   color: var(--primary-hover);
   cursor: pointer;
-  font-weight: 800;
+  font-weight: var(--font-weight-strong);
   text-underline-offset: 0.18rem;
 }
 
@@ -59,7 +59,7 @@
   gap: 0.4rem;
   color: var(--text-secondary);
   font-size: 0.85rem;
-  font-weight: 700;
+  font-weight: var(--font-weight-strong);
 }
 
 .filterActions {

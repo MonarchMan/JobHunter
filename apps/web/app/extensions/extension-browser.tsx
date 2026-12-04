@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { useRouter } from 'next/navigation.js';
 import type { ExtensionItem } from '@jobhunter/recruitment/extensions';
-import { extensionStatesSchema } from '@jobhunter/recruitment/contracts/extensions';
+import type { extensionStatesSchema } from '@jobhunter/recruitment/contracts/extensions';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { Icon } from '../components/ui-icon.js';
 import { PluginMediaImage } from '../components/plugin-media.js';
@@ -118,8 +118,8 @@ export function ExtensionBrowser({ initial }: { readonly initial: ExtensionItem[
   const draining = items.some((item) => item.stopping);
 
   /** 1、仅更新状态，保留用户当前阅读的条目与正在操作的焦点。 */
-  function accept(raw: unknown): void {
-    const states = new Map(extensionStatesSchema.parse(raw).map((state) => [state.id, state]));
+  function accept(parsed: ReturnType<typeof extensionStatesSchema.parse>): void {
+    const states = new Map(parsed.map((state) => [state.id, state]));
     setItems((previous) => previous.map((item) => ({ ...item, ...states.get(item.id) })));
   }
   useEffect(() => {
@@ -139,8 +139,10 @@ export function ExtensionBrowser({ initial }: { readonly initial: ExtensionItem[
         });
         if (!response.ok) throw new Error();
         const result = (await response.json()) as { data: unknown };
+        const { extensionStatesSchema } =
+          await import('@jobhunter/recruitment/contracts/extensions');
         if (!cancelled() && revision.current === started && !isSending()) {
-          accept(result.data);
+          accept(extensionStatesSchema.parse(result.data));
           setError('');
         }
       } catch {
@@ -180,7 +182,8 @@ export function ExtensionBrowser({ initial }: { readonly initial: ExtensionItem[
       });
       if (!response.ok) throw new Error();
       const result = (await response.json()) as { data: unknown };
-      accept(result.data);
+      const { extensionStatesSchema } = await import('@jobhunter/recruitment/contracts/extensions');
+      accept(extensionStatesSchema.parse(result.data));
       // 行业和平台开关均改变来源页，返回时不能沿用旧的导航快照。
       router.refresh();
     } catch {

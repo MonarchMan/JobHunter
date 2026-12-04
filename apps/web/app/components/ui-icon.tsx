@@ -28,6 +28,7 @@ export type IconName =
   | 'expand'
   | 'close'
   | 'check'
+  | 'warning'
   | 'plus'
   | 'pause'
   | 'play'
@@ -40,6 +41,7 @@ export type IconName =
   | 'eyeOff';
 
 const paths: Readonly<Record<IconName, ReactElement>> = {
+  warning: <path d="M12 7v6m0 4h.01" />,
   extension: (
     <path d="M4 5h5V4a2 2 0 0 1 4 0v1h5v5h1a2 2 0 0 1 0 4h-1v5h-5v-1a2 2 0 0 0-4 0v1H4v-5h1a2 2 0 0 0 0-4H4z" />
   ),

@@ -10,12 +10,16 @@ import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as health from '@jobhunter/common/persistence/health';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { SqliteModelRequestRepository } from '../src/persistence/model-request-repository.js';
 import { modelBillingSchema } from '../src/contracts/model-usage.js';
 import {
   openSqliteDatabase,
   type SqliteDatabaseHandle,
 } from '@jobhunter/common/persistence/connection';
+
+// 保留真实迁移行为，同时验证普通重连不会调用执行器。
+vi.mock('drizzle-orm/better-sqlite3/migrator', { spy: true });
 
 const dataRoots: Awaited<ReturnType<typeof createTemporaryDataRoot>>[] = [];
 const handles: SqliteDatabaseHandle[] = [];
@@ -376,7 +380,9 @@ it('moves periodic configuration into settings without losing due progress or qu
 
 it('checks new databases and explicit verification but avoids full scans on ordinary reopen', async () => {
   const integrity = vi.spyOn(health, 'assertDatabaseIntegrity');
+  vi.mocked(migrate).mockClear();
   const first = await openTestDatabase();
+  expect(migrate).toHaveBeenCalledTimes(1);
   expect(integrity).toHaveBeenCalledTimes(1);
   first.close();
   const reopened = openSqliteDatabase({ dataRoot: first.dataRoot });
@@ -386,6 +392,7 @@ it('checks new databases and explicit verification but avoids full scans on ordi
   const checked = openSqliteDatabase({ dataRoot: first.dataRoot, checkIntegrity: true });
   handles.push(checked);
   expect(integrity).toHaveBeenCalledTimes(2);
+  expect(migrate).toHaveBeenCalledTimes(1);
 });
 
 it('blocks schema upgrades while a service owns the data root and permits its startup migration', async () => {

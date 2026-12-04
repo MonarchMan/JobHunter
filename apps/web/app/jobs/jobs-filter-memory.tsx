@@ -19,9 +19,10 @@ export function JobsFilterMemory({ enabled }: Readonly<{ enabled: boolean }>): R
       }
       return;
     }
-    const form = document.querySelector<HTMLFormElement>('[data-job-filters]');
-    const save = (): void => {
-      if (!form) return;
+    // 筛选表单在首次展开时才挂载，按提交来源记录而不依赖初始 DOM。
+    const save = (event: SubmitEvent): void => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement) || !form.matches('[data-job-filters]')) return;
       const parameters = new URLSearchParams();
       for (const [key, value] of new FormData(form).entries()) {
         if (typeof value === 'string' && value) parameters.set(key, value);
@@ -34,7 +35,7 @@ export function JobsFilterMemory({ enabled }: Readonly<{ enabled: boolean }>): R
         /* 存储不可用不影响提交。 */
       }
     };
-    form?.addEventListener('submit', save);
+    document.addEventListener('submit', save);
     if (!window.location.search) {
       try {
         const saved = localStorage.getItem(storageKey);
@@ -44,7 +45,9 @@ export function JobsFilterMemory({ enabled }: Readonly<{ enabled: boolean }>): R
         /* 隐私模式下保留默认官网视图。 */
       }
     }
-    return () => form?.removeEventListener('submit', save);
+    return () => {
+      document.removeEventListener('submit', save);
+    };
   }, [enabled, router, parameters]);
 
   return null;

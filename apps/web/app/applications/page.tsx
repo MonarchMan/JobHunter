@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { EmptyStateIcon } from '../components/empty-state-icon.js';
 import type { ReactElement } from 'react';
 import { PageHeader } from '../components/layout/page-header.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
@@ -72,9 +73,7 @@ export async function ApplicationsProgressContent({
           className="empty-state page-empty-state"
           aria-labelledby="applications-empty-title"
         >
-          <span className="empty-state-icon" aria-hidden="true">
-            ◌
-          </span>
+          <EmptyStateIcon name="jobs" />
           <h2 id="applications-empty-title">还没有应聘进展</h2>
           <p>同步招聘邮箱后，申请确认、测评、笔试和面试记录会自动汇总到这里。</p>
           <NavigationLink className="button-primary" href="/settings">

@@ -16,4 +16,14 @@ test('职位公司筛选使用公共箭头并随列表展开和收起', async ({
   await toggle.click();
   await expect(options).toBeHidden();
   await expect(arrow).toHaveCSS('transform', 'none');
+  // 2、选中标记同样使用 SVG，选项名称和键盘关闭行为保持不变。
+  await toggle.click();
+  const option = options.getByRole('option').first();
+  await option.click();
+  await toggle.click();
+  const selected = options.getByRole('option', { selected: true });
+  await expect(selected.locator('svg')).toBeVisible();
+  await expect(selected).not.toContainText('✓');
+  await page.getByPlaceholder('选择或输入公司').press('Escape');
+  await expect(options).toBeHidden();
 });

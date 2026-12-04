@@ -9,6 +9,11 @@
       "types": "./dist/contracts/profile-search.d.ts",
       "import": "./dist/contracts/profile-search.js"
     },
+    "./contracts/presentation": {
+      "development": "./src/contracts/presentation.ts",
+      "types": "./dist/contracts/presentation.d.ts",
+      "import": "./dist/contracts/presentation.js"
+    },
     "./contracts/platform": {
       "development": "./src/contracts/platform.ts",
       "types": "./dist/contracts/platform.d.ts",

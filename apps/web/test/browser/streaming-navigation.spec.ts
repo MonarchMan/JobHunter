@@ -1,5 +1,85 @@
 import { expect, test } from '@playwright/test';
 
+test.describe('导航脚本未执行', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('键盘可通过主导航的原生链接进入职位页', async ({ page }) => {
+    await page.goto('/extensions');
+    const jobs = page
+      .getByRole('navigation', { name: '主导航' })
+      .getByRole('link', { name: '职位' });
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (res) => res.request().isNavigationRequest() && new URL(res.url()).pathname === '/jobs',
+      ),
+      jobs.press('Enter'),
+    ]);
+    expect(response.ok()).toBe(true);
+    await expect(page).toHaveURL(/\/jobs$/);
+  });
+});
+
+test('主导航保留原生地址，修饰键在新标签打开职位而不替换当前页', async ({ page, context }) => {
+  await page.goto('/extensions');
+  const jobs = page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '职位' });
+  await expect(jobs).toHaveAttribute('href', '/jobs');
+  const [tab] = await Promise.all([
+    context.waitForEvent('page'),
+    jobs.click({ modifiers: ['ControlOrMeta'] }),
+  ]);
+  await expect(tab.getByRole('heading', { name: '职位列表' })).toBeVisible();
+  await expect(page).toHaveURL(/\/extensions$/);
+  await tab.close();
+});
+
+test('快速返回扩展目录复用浏览器结果，到期后重新读取', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/jobs');
+  const now = new Date();
+  // 固定浏览器时钟，让开发环境的首次编译不消耗测试中的缓存有效期。
+  await page.clock.setFixedTime(now);
+  const mainNav = page.getByRole('navigation', { name: '主导航' });
+  const extensions = mainNav.getByRole('link', { name: '扩展', exact: true });
+  const jobs = mainNav.getByRole('link', { name: '职位', exact: true });
+  const list = page.getByRole('list', { name: '已安装扩展' });
+  let requests = 0;
+  page.on('request', (request) => {
+    if (request.headers().rsc === '1' && new URL(request.url()).pathname === '/extensions')
+      requests++;
+  });
+  await extensions.click();
+  await expect(list).toBeVisible();
+  const initial = requests;
+  expect(initial).toBeGreaterThan(0);
+  for (const expired of [false, true]) {
+    await jobs.click();
+    await expect(page.getByRole('table', { name: '可投递职位列表' })).toBeVisible();
+    if (expired) await page.clock.setFixedTime(new Date(now.getTime() + 6_000));
+    await extensions.click();
+    await expect(list).toBeVisible();
+    if (expired) expect(requests).toBeGreaterThan(initial);
+    else expect(requests).toBe(initial);
+  }
+});
+
+test('职位列表不等待收起的筛选器，展开后保留未提交条件', async ({ page }) => {
+  await page.goto('/jobs');
+  await expect(page.getByRole('table', { name: '可投递职位列表' })).toBeVisible();
+  const form = page.locator('[data-job-filters]');
+  await expect(form).toHaveCount(0);
+  const summary = page.getByText('筛选职位', { exact: true });
+  await summary.click();
+  const keyword = form.getByRole('textbox', { name: '关键词' });
+  await keyword.fill('大模型');
+  await summary.click();
+  await expect(keyword).toBeHidden();
+  await summary.click();
+  await expect(keyword).toHaveValue('大模型');
+  await form.getByRole('button', { name: '搜索' }).click();
+  await expect(page.getByRole('link', { name: '查看职位详情：大模型应用实习生' })).toBeVisible();
+  await expect(keyword).toHaveValue('大模型');
+});
+
 test('站内链接默认显示等待反馈，未定制的页面使用全局占位', async ({ page }) => {
   const release = Promise.withResolvers<undefined>();
   // 1、分开卡住导航响应和目标数据，分别验证链接反馈与根级占位。

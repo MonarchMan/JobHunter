@@ -1,7 +1,7 @@
 import {
   platformDefinitions,
   platformProviderKeys,
-} from '@jobhunter/recruitment/contracts/platform';
+} from '@jobhunter/recruitment/contracts/presentation';
 
 export const jobStatusLabels = {
   active: '在招',

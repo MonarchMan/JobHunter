@@ -28,7 +28,4 @@ export interface IndustrySourceVisibility {
   readonly blockedChannels: ReadonlySet<string>;
 }
 
-/** 所有页面使用同一逻辑地址；具体文件由宿主按插件扫描顺序选择。 */
-export function pluginMediaUrl(key: string): string {
-  return `/plugin-media/${encodeURIComponent(key)}`;
-}
+export { pluginMediaUrl } from './presentation.js';

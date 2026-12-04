@@ -2,7 +2,7 @@ import {
   extensionMutationSchema,
   extensionStatesSchema,
 } from '@jobhunter/recruitment/contracts/extensions';
-import { getWebContainer, getWebMutationContainer } from '../../../src/server/container.js';
+import { getWebQueries } from '../../../src/server/web-queries.js';
 import { verifyMutationRequest } from '../../../src/server/csrf.js';
 import {
   badRequestResponse,
@@ -14,7 +14,7 @@ import {
 /** 页面仅刷新持久启用状态，不调用插件或访问官网。 */
 export async function GET(request: Request): Promise<Response> {
   try {
-    const { extensions } = (await getWebContainer()).services;
+    const { extensions } = await getWebQueries();
     return dataResponse(extensionStatesSchema.parse(extensions.list()), {
       headers: { 'Cache-Control': 'no-store' },
     });
@@ -29,6 +29,7 @@ export async function PATCH(request: Request): Promise<Response> {
   try {
     const input = extensionMutationSchema.safeParse(await request.json());
     if (!input.success) return badRequestResponse('扩展设置无效。');
+    const { getWebMutationContainer } = await import('../../../src/server/container.js');
     const { extensions } = (await getWebMutationContainer()).services;
     extensions.set(input.data.id, input.data.enabled);
     return dataResponse(extensionStatesSchema.parse(extensions.list()));

@@ -5,7 +5,7 @@
   gap: 0.45rem;
   color: var(--text-secondary);
   font-size: 0.85rem;
-  font-weight: 700;
+  font-weight: var(--font-weight-strong);
 }
 
 .control {
@@ -95,7 +95,7 @@
 
 .days span {
   color: var(--muted-ink);
-  font-weight: 500;
+  font-weight: var(--font-weight-regular);
 }
 
 .days button {
@@ -115,7 +115,7 @@
 /* 起止日期并排时隐藏重复标签，留足完整 ISO 日期及图标的空间。 */
 .compact {
   font-size: 0.85rem;
-  font-weight: 400;
+  font-weight: var(--font-weight-regular);
 }
 
 .compact .control input {

@@ -3,6 +3,7 @@ import {
   type PlatformProviderKey,
 } from '@jobhunter/recruitment/contracts/platform';
 import type { Metadata } from 'next';
+import { EmptyStateIcon } from '../components/empty-state-icon.js';
 import type { ReactElement } from 'react';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { NavigationPanel } from '../components/layout/navigation-panel.js';
@@ -129,9 +130,7 @@ async function OfficialSources({
         ) : null}
         {companies.size === 0 ? (
           <section className="empty-state page-empty-state" aria-labelledby="sources-empty-title">
-            <span className="empty-state-icon" aria-hidden="true">
-              ◌
-            </span>
+            <EmptyStateIcon name="sources" />
             <h2 id="sources-empty-title">还没有招聘来源</h2>
             <p>先用 CLI 初始化或导入招聘来源，回来后就能在这里管理同步和健康检查。</p>
             <NavigationLink className="button-primary" href="/">

@@ -1,10 +1,10 @@
 'use client';
 
-import {
-  platformDefinitions,
-  type PlatformProviderKey,
-  type PlatformCommand,
+import type {
+  PlatformProviderKey,
+  PlatformCommand,
 } from '@jobhunter/recruitment/contracts/platform';
+import { platformDefinitions, pluginMediaUrl } from '@jobhunter/recruitment/contracts/presentation';
 
 import { useEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react';
 import type { WebPlatformSnapshot } from '@jobhunter/recruitment/platform-application/web-platforms';
@@ -13,7 +13,6 @@ import { NavigationLink } from '../components/layout/navigation-pending.js';
 import styles from './boss-browser.module.css';
 import { Icon } from '../components/ui-icon.js';
 import { PlatformSelect } from './platform-select.js';
-import { pluginMediaUrl } from '@jobhunter/recruitment/contracts/extensions';
 import { PluginMediaImage } from '../components/plugin-media.js';
 
 const statusLabels: Record<string, string> = {

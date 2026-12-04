@@ -1,5 +1,17 @@
 import { expect, test } from '@playwright/test';
 
+test('首次聚焦的下拉框保留选中名称并支持键盘选择', async ({ page }) => {
+  await page.goto('/jobs?status=active');
+  const trigger = page.getByRole('combobox', { name: '状态', exact: true });
+  await expect(trigger.locator(':scope > span').first()).toHaveText('仅在招');
+  await trigger.press('ArrowDown');
+  await expect(page.getByRole('option', { name: '仅在招' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(trigger).toHaveAttribute('title', '仅待确认');
+  await expect(trigger).toBeFocused();
+});
+
 test('公共下拉框按最长选项定宽，超出上限时保留完整名称', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 1000 });
   await page.goto('/jobs?category=internship&status=active');

@@ -74,7 +74,7 @@
   border: 1px solid var(--line);
   border-radius: 0.55rem;
   background: var(--surface);
-  font-weight: 700;
+  font-weight: var(--font-weight-strong);
   text-decoration: none;
 }
 

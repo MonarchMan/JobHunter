@@ -1,4 +1,5 @@
 import type { NextConfig } from 'next';
+import { PHASE_DEVELOPMENT_SERVER } from 'next/constants.js';
 
 /** Web 应用的 Next.js 构建与运行配置。 */
 const config: NextConfig = {
@@ -20,4 +21,9 @@ const config: NextConfig = {
   },
 };
 
-export default config;
+/** 只在开发服务端复用 Node 安装的校验库，保留客户端打包、业务热更新与生产构建。 */
+export default function webConfig(phase: string): NextConfig {
+  return phase === PHASE_DEVELOPMENT_SERVER
+    ? { ...config, serverExternalPackages: ['zod'] }
+    : config;
+}

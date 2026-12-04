@@ -106,17 +106,34 @@ it.each(shutdownModes)(
         resolve(code);
       });
     });
-    const address = `http://127.0.0.1:${String(port)}/`;
+    const address = `http://127.0.0.1:${String(port)}/jobs`;
     try {
       // 2、走真实入口和 Next 页面编译，不能由直接创建测试容器替代。
       const deadline = Date.now() + 150_000;
       let ready = false;
       while (Date.now() < deadline) {
         if (child.exitCode !== null) throw new Error(`Web exited: ${output}`);
+        // 2.a、宿主先建好计划；页面读完后含更新时间在内的计划快照必须完全相同。
+        const schedules = queue.listSchedules('source.sync:');
+        if (!schedules.length) {
+          await delay(100);
+          continue;
+        }
+        // 同一批宿主已登记的公司，页面查询不能再次写入其更新时间。
+        const companyCatalogSnapshot = (): { id: string; updated_at: number }[] =>
+          database.client
+            .prepare<[], { id: string; updated_at: number }>(
+              'SELECT id, updated_at FROM companies ORDER BY id',
+            )
+            .all();
+        const catalogBefore = companyCatalogSnapshot();
         try {
           const response = await fetch(address);
           expect(response.status, output).toBe(200);
-          expect(await response.text()).toContain('<h1');
+          expect(await response.text()).toContain('data-job-source-switcher');
+          expect(queue.listSchedules('source.sync:')).toEqual(schedules);
+          expect(catalogBefore.length).toBeGreaterThan(0);
+          expect(companyCatalogSnapshot()).toEqual(catalogBefore);
           ready = true;
           break;
         } catch (error) {

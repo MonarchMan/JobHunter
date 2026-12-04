@@ -115,36 +115,38 @@ export function openSqliteDatabase(options: OpenDatabaseOptions): SqliteDatabase
         .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'")
         .get();
       const applied = hasJournal
-        ? Number(
-            client
-              .prepare('SELECT COALESCE(MAX(created_at), 0) FROM __drizzle_migrations')
-              .pluck()
-              .get(),
-          )
-        : 0;
+        ? client
+            .prepare<[], { latest: number | null }>(
+              'SELECT MAX(created_at) AS latest FROM __drizzle_migrations',
+            )
+            .get()?.latest
+        : null;
+      // 2.b、普通重连已经检查过迁移文件，不再让迁移器重复读取；空库仍需创建迁移日志。
       if (
-        migrations.some((migration) => migration.folderMillis > applied) &&
-        !hasTaskServiceOwnership(resolved.dataRoot)
+        !hasJournal ||
+        migrations.some((migration) => applied == null || migration.folderMillis > applied)
       ) {
-        const release = acquireTaskServiceLock(resolved.dataRoot);
-        if (!release)
-          throw new PersistenceError(
-            'DATABASE_UPGRADE_REQUIRES_STOP',
-            'Database upgrade requires stopping the current Web/CLI host first.',
-          );
-        releaseMigrationLock = release;
+        if (!hasTaskServiceOwnership(resolved.dataRoot)) {
+          const release = acquireTaskServiceLock(resolved.dataRoot);
+          if (!release)
+            throw new PersistenceError(
+              'DATABASE_UPGRADE_REQUIRES_STOP',
+              'Database upgrade requires stopping the current Web/CLI host first.',
+            );
+          releaseMigrationLock = release;
+        }
+        // 数据迁移可重建 JSON 内容哈希及清理文本，不把业务领域依赖引入连接层。
+        client.function('migration_json_hash', (value: string) =>
+          contentHash(JSON.parse(value) as unknown),
+        );
+        client.function(
+          'migration_regexp_replace',
+          (value: string, pattern: string, replacement: string) =>
+            value.replace(new RegExp(pattern, 'gi'), replacement).trim(),
+        );
+        client.pragma('foreign_keys = OFF');
+        migrate(db, { migrationsFolder: resolved.migrationsFolder });
       }
-      // 数据迁移可重建 JSON 内容哈希及清理文本，不把业务领域依赖引入连接层。
-      client.function('migration_json_hash', (value: string) =>
-        contentHash(JSON.parse(value) as unknown),
-      );
-      client.function(
-        'migration_regexp_replace',
-        (value: string, pattern: string, replacement: string) =>
-          value.replace(new RegExp(pattern, 'gi'), replacement).trim(),
-      );
-      client.pragma('foreign_keys = OFF');
-      migrate(db, { migrationsFolder: resolved.migrationsFolder });
     }
     client.pragma('foreign_keys = ON');
     // 3、普通重连不扫描历史数据；新建、实际迁移或显式验证仍完整检查。

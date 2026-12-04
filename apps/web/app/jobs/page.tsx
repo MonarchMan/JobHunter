@@ -1,16 +1,17 @@
 import { SearchButton } from '../components/forms/search-button.js';
+import { EmptyStateIcon } from '../components/empty-state-icon.js';
 import { NavigationForm } from '../components/forms/navigation-form.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { listPageSize } from '../../src/server/job-query.js';
 import { canonicalJobSubfamilies } from '@jobhunter/recruitment/domain';
 import type { Metadata } from 'next';
-import { Suspense, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 import { Pagination } from '../components/lists/pagination.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { NumberField } from '../components/forms/number-field.js';
 import { JobsRefresh } from './jobs-refresh.js';
 import { PageHeader } from '../components/layout/page-header.js';
-import { SectionLoading } from '../components/layout/section-loading.js';
+import { DeferredDetails } from '../components/layout/deferred-details.js';
 import { JobsTable } from './jobs-table.js';
 import { CompanyCombobox } from '../components/forms/company-combobox.js';
 import { browserTestRenderDelay } from '../../src/server/browser-test-render-delay.js';
@@ -25,6 +26,8 @@ import { JobsFilterMemory } from './jobs-filter-memory.js';
 import { JobSourceFilter } from './job-source-filter.js';
 
 export const dynamic = 'force-dynamic';
+// 快速往返复用相同筛选 URL；“刷新职位”仍绕过客户端快照。
+export const unstable_dynamicStaleTime = 5;
 export const metadata: Metadata = { title: '职位' };
 
 interface JobsPageProperties {
@@ -35,44 +38,25 @@ function fieldValue(source: SearchParameterSource, name: string): string {
   return firstSearchParameter(source, name) ?? '';
 }
 
-/** 职位标题不依赖列表查询；列表筛选与结果仍使用同一个服务端快照。 */
-export default function JobsPage({ searchParams }: JobsPageProperties): ReactElement {
-  return (
-    <main id="main-content" tabIndex={-1}>
-      <Suspense fallback={<JobsListLoading />}>
-        <JobsListContent searchParams={searchParams} />
-      </Suspense>
-    </main>
-  );
-}
-
-/** 加载时保留列表标题，不提前展示未知的来源、总数或筛选结果。 */
-function JobsListLoading(): ReactElement {
-  return (
-    <>
-      <PageHeader title="职位列表" />
-      <SectionLoading label="正在加载职位列表" />
-    </>
-  );
-}
-
-/** 读取当前筛选条件对应的列表、来源与画像。 */
-async function JobsListContent({ searchParams }: JobsPageProperties): Promise<ReactElement> {
+/** 标题与慢查询反馈由路由加载页提供；正文只渲染一次完整的职位快照。 */
+export default async function JobsPage({
+  searchParams,
+}: JobsPageProperties): Promise<ReactElement> {
   await browserTestRenderDelay('jobs');
   const parameters = await searchParams;
   const hasFilters =
     ['q', 'company', 'location', 'subfamily', 'status', 'sort', 'minScore', 'profile'].some(
       (name) => Boolean(firstSearchParameter(parameters, name)),
     ) || Boolean(firstSearchParameter(parameters, 'category'));
-  const { getWebContainer } = await import('../../src/server/container.js');
-  const container = await getWebContainer();
-  const jobListPreferences = container.services.settings.get().jobListPreferences;
+  const { getWebQueries } = await import('../../src/server/web-queries.js');
+  const queries = await getWebQueries();
+  const jobListPreferences = queries.settings.get().jobListPreferences;
   const effectiveParameters =
     firstSearchParameter(parameters, 'sort') ||
     firstSearchParameter(parameters, 'source') === 'platform'
       ? parameters
       : { ...parameters, sort: jobListPreferences.defaultSort };
-  const profiles = container.services.webProfiles.list();
+  const profiles = queries.webProfiles.list();
   const defaultProfileId = profiles[0]?.currentVersionId;
   const query = parseWebJobQuery(
     firstSearchParameter(parameters, 'profile') || !defaultProfileId
@@ -80,9 +64,8 @@ async function JobsListContent({ searchParams }: JobsPageProperties): Promise<Re
       : { ...effectiveParameters, profile: defaultProfileId },
   );
   // 1、平台沿用当前页公司；官网只读取名称，不为筛选栏加载来源历史与调度。
-  const companies =
-    query.sourceKind === 'platform' ? [] : container.services.webSources.companyNames();
-  const page = container.services.webJobs.list({
+  const companies = query.sourceKind === 'platform' ? [] : queries.webSources.companyNames();
+  const page = queries.webJobs.list({
     ...query,
     limit: listPageSize(parameters),
     pageSize: listPageSize(parameters),
@@ -99,15 +82,18 @@ async function JobsListContent({ searchParams }: JobsPageProperties): Promise<Re
       ? `/sources?channel=platform${query.providerKey ? `&provider=${query.providerKey}` : ''}`
       : '/sources';
   return (
-    <>
+    <main id="main-content" tabIndex={-1}>
       <JobsFilterMemory enabled={jobListPreferences.rememberFilters} />
       <PageHeader title="职位列表">
         <div data-job-source-switcher>
           <JobSourceFilter field="source" value={query.sourceKind} />
         </div>
       </PageHeader>
-      <details className={styles.filterPanel} open={hasFilters}>
-        <summary>筛选职位{hasFilters ? ' · 已设置条件' : ''}</summary>
+      <DeferredDetails
+        className={styles.filterPanel}
+        open={hasFilters}
+        summary={hasFilters ? '筛选职位 · 已设置条件' : '筛选职位'}
+      >
         <NavigationForm
           key={JSON.stringify(Object.entries(parameters).filter(([name]) => name !== 'page'))}
           className={styles.filters}
@@ -258,7 +244,7 @@ async function JobsListContent({ searchParams }: JobsPageProperties): Promise<Re
             </div>
           </div>
         </NavigationForm>
-      </details>
+      </DeferredDetails>
       <div className={styles.resultToolbar}>
         <p className={styles.resultSummary} aria-live="polite">
           当前类别：
@@ -280,9 +266,7 @@ async function JobsListContent({ searchParams }: JobsPageProperties): Promise<Re
       </div>
       {page.items.length === 0 ? (
         <section className="empty-state page-empty-state" aria-labelledby="jobs-empty-title">
-          <span className="empty-state-icon" aria-hidden="true">
-            ⌕
-          </span>
+          <EmptyStateIcon name="search" />
           <h2 id="jobs-empty-title">没有符合条件的职位</h2>
           <p>
             {query.sourceKind === 'platform'
@@ -316,6 +300,6 @@ async function JobsListContent({ searchParams }: JobsPageProperties): Promise<Re
         label="职位分页"
         createHref={(pageNumber) => `/jobs${pageHref(parameters, 'page', pageNumber)}`}
       />
-    </>
+    </main>
   );
 }

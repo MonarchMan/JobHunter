@@ -55,6 +55,7 @@ try {
         env: {
           ...resolveWebChildEnvironment(process.env, config.development),
           JOBHUNTER_WORKSPACE_ROOT: workspaceRoot,
+          JOBHUNTER_INITIALIZED_SOURCE_ROOT: runtimeConfig.bootstrap.dataRoot.value,
           TASK_HOST_TOKEN: taskHost.token,
         },
       },

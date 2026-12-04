@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import styles from './toast-provider.module.css';
+import { Icon, type IconName } from './ui-icon.js';
 
 export type ToastTone = 'success' | 'warning' | 'error';
 
@@ -32,10 +33,10 @@ const durations: Readonly<Record<ToastTone, number>> = {
   warning: 5_000,
   error: 6_000,
 };
-const symbols: Readonly<Record<ToastTone, string>> = {
-  success: '✓',
-  warning: '!',
-  error: '×',
+const symbols: Readonly<Record<ToastTone, IconName>> = {
+  success: 'check',
+  warning: 'warning',
+  error: 'close',
 };
 
 /** 管理单条通知的自动关闭，并在用户交互期间暂停计时。 */
@@ -91,11 +92,11 @@ function ToastItem({
       }}
     >
       <span className={styles.symbol} aria-hidden="true">
-        {symbols[toast.tone]}
+        <Icon name={symbols[toast.tone]} size={16} />
       </span>
       <span className={styles.message}>{toast.message}</span>
       <button type="button" className={styles.close} aria-label="关闭通知" onClick={requestClose}>
-        ×
+        <Icon name="close" size={16} />
       </button>
     </div>
   );

@@ -11,7 +11,7 @@
   padding: 0.7rem 0;
   color: var(--text-secondary);
   font-size: 0.88rem;
-  font-weight: 650;
+  font-weight: var(--font-weight-strong);
   text-decoration: none;
   transition:
     color var(--motion-fast) var(--ease-standard),
@@ -211,7 +211,7 @@
     padding: 0.7rem 0.8rem;
     border-radius: var(--radius-control);
     color: var(--ink);
-    font-weight: 700;
+    font-weight: var(--font-weight-strong);
     text-decoration: none;
   }
 
