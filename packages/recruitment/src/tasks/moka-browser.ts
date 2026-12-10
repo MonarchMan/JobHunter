@@ -121,9 +121,17 @@ export async function collectMokaJobs(
     });
   } catch (error) {
     if (error instanceof SourceError) throw error;
+    // Chromium 导航和页面内请求以不同文本报告连接故障，均交给任务调度器重试。
+    const networkFailure =
+      error instanceof Error &&
+      (error.name === 'TimeoutError' ||
+        /net::ERR_(?:CONNECTION_\w+|NAME_NOT_RESOLVED|TIMED_OUT|NETWORK_CHANGED|INTERNET_DISCONNECTED|PROXY_CONNECTION_FAILED|TUNNEL_CONNECTION_FAILED)|\b(?:Failed to fetch|Network Error|ECONNRESET|ETIMEDOUT)\b/iu.test(
+          error.message,
+        ));
     throw new SourceError(
-      signal.aborted || page.isClosed() ? 'temporary' : 'parse_changed',
+      signal.aborted || page.isClosed() || networkFailure ? 'temporary' : 'parse_changed',
       'Moka official browser collection failed.',
+      { cause: error },
     );
   } finally {
     signal.removeEventListener('abort', close);

@@ -50,6 +50,21 @@ function harness(): {
   return { page, request, run: () => collectMokaJobs(page as unknown as Page, request) };
 }
 describe('semiconductor Moka anonymous browser lifecycle', () => {
+  it.each([
+    ['goto', 'page.goto: net::ERR_CONNECTION_CLOSED', 'temporary'],
+    ['evaluate', 'Failed to fetch', 'temporary'],
+    ['evaluate', 'Official Moka client changed.', 'parse_changed'],
+  ] as const)('preserves the %s cause for %s', async (method, message, category) => {
+    const h = harness();
+    const cause = new Error(message);
+    h.page[method].mockRejectedValue(cause);
+    await expect(h.run()).rejects.toMatchObject({
+      category,
+      cause,
+      message: 'Moka official browser collection failed.',
+    });
+    expect(h.page.close).toHaveBeenCalledOnce();
+  });
   it('uses one official session for list and required detail, strips internal fields and closes it', async () => {
     const h = harness();
     const result = await h.run();
