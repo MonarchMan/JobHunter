@@ -216,7 +216,10 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
       const detail = parseMihoyoDetail(envelope({ ...fixture.intern, ...fields }), key, job.id);
       await expect(
         createMihoyoAdapter(key).normalize({ discovered, detail }, context(key)),
-      ).resolves.toMatchObject({ job: { description: body } });
+      ).resolves.toMatchObject({
+        job: { description: body },
+        provenance: { description: fields.description ? '$.description' : '$.jobRequire' },
+      });
     }
   });
   it('separates legitimate zero, health failure and first-page-only checks', async () => {

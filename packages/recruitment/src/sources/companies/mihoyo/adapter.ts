@@ -158,7 +158,10 @@ export function createMihoyoAdapter(key: MihoyoKey): JobSourceAdapter<MihoyoConf
         }),
         provenance: {
           title: '$.title',
-          description: '$.description + $.jobRequire',
+          description: [
+            ...(job.description ? ['$.description'] : []),
+            ...(job.jobRequire ? ['$.jobRequire'] : []),
+          ].join(' + '),
           locations: '$.addressDetailList[].addressDetail',
           recruitmentCategory: '$.hireType + $.jobNatureId',
         },

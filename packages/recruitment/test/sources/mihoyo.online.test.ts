@@ -75,7 +75,8 @@ describe.skipIf(!enabled)('Mihoyo independent production smoke (SWT-019)', () =>
         expect(normalized.job.recruitmentCategory).toBe(
           mihoyoSites[key].channel === 'intern' ? 'internship' : mihoyoSites[key].channel,
         );
-        expect(normalized.job.description).toContain('任职要求');
+        if (detail.description) expect(normalized.job.description).toContain(detail.description);
+        if (detail.jobRequire) expect(normalized.job.description).toContain(detail.jobRequire);
         expect(normalized.job.publishedAt).toBeNull();
         console.info(
           JSON.stringify({
