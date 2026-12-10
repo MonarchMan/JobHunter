@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { configureDirectNetwork } from '@jobhunter/common/config/direct-network';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { loadRuntimeAppConfig } from '@jobhunter/common/config/index';
@@ -12,6 +13,7 @@ import {
 import { resolveWebChildEnvironment, resolveWebServerConfig } from './host.js';
 
 // 1、Web 宿主主线程持有调度器与动态线程池，Next 只提供页面入口（ADR-0065）。
+configureDirectNetwork();
 const config = resolveWebServerConfig({
   ...process.env,
   ...(process.argv.includes('--production') ? { NODE_ENV: 'production' } : {}),

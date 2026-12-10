@@ -2,6 +2,8 @@
 
 > 状态：Implemented
 
+- [x] 验证代理环境下的 Node 直连与 Chromium 启动策略。
+
 - [x] **OPS-T001** 定义 BootstrapConfig/AppConfig 环境解析、无项目前缀的环境变量映射、优先级和 SecretString。（OPS-001、OPS-Q02）
 - [x] **OPS-T002** 实现 SafeLogger、Pino sink、字段级 redactor 和日志泄漏测试。（OPS-003、OPS-004、OPS-Q01）
 - [x] **OPS-T003** 实现离线 doctor、required/degraded 结果和版本诊断。（OPS-002、OPS-005、OPS-006、OPS-010）

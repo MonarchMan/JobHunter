@@ -49,6 +49,7 @@ function browserDebug(...values: unknown[]): void {
 async function launchBrowser(options: BrowserSourceOptions): Promise<Browser> {
   const executablePath = resolveBrowserExecutablePath(options);
   return chromium.launch({
+    args: ['--no-proxy-server'],
     headless: options.headless ?? true,
     ...(executablePath ? { executablePath } : {}),
   });
