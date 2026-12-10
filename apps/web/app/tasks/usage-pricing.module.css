@@ -24,26 +24,15 @@
   width: min(100%, 18rem);
   margin-inline-start: auto;
 }
-.tableScroll {
-  max-width: 100%;
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-}
-.catalog table {
-  width: 100%;
+.prices {
   min-width: 46rem;
   table-layout: fixed;
-  border-collapse: collapse;
   font-size: 0.88rem;
   font-variant-numeric: tabular-nums;
 }
-.catalog th,
-.catalog td {
-  padding: 0.65rem 0.75rem;
-  border-bottom: 1px solid var(--line);
+.prices tbody th {
   overflow-wrap: anywhere;
-  text-align: start;
+  font-weight: 500;
 }
 .catalog thead th:first-child {
   width: 28%;
@@ -59,17 +48,6 @@
   align-items: center;
   justify-content: flex-start;
   gap: 0.3rem;
-}
-.catalog thead {
-  background: var(--surface-muted);
-  color: var(--text-secondary);
-}
-.catalog tbody th {
-  font-weight: 500;
-}
-.catalog tr:last-child td,
-.catalog tbody tr:last-child th {
-  border-bottom: 0;
 }
 .catalog td button {
   min-height: 2rem;

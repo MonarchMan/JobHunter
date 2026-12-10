@@ -10,6 +10,7 @@ import { Icon } from '../components/ui-icon.js';
 import { TruncatedText } from '../components/lists/truncated-text.js';
 import { CompanyLogo } from '../components/company-logo.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
+import { DataTable, type TableColumn } from '../components/lists/data-table.js';
 import styles from './jobs-table.module.css';
 import { scoreBand } from './score-band.js';
 
@@ -77,11 +78,13 @@ export function JobsTable({
   profileVersionId,
   sort,
   direction,
+  pagination,
 }: Readonly<{
   jobs: readonly WebJobListItem[];
   profileVersionId: string | undefined;
   sort: WebJobQuery['sort'];
   direction: 'asc' | 'desc';
+  pagination: ReactElement;
 }>): ReactElement {
   const dateSort = sort === 'updated_desc' ? 'updated_desc' : 'published_desc';
   const dateField = dateSort === 'updated_desc' ? 'updatedAt' : 'publishedAt';
@@ -89,7 +92,7 @@ export function JobsTable({
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const search = useSearchParams().toString();
   /** 表头切换保留筛选条件，并从新排序的第一页开始。 */
-  const sortHeading = (field: WebJobQuery['sort'], label: string): ReactElement => {
+  const sortHeading = (field: WebJobQuery['sort'], label: string): TableColumn => {
     const active = field === sort;
     const nextDirection = active && direction === 'desc' ? 'asc' : 'desc';
     const query = new URLSearchParams(search);
@@ -97,30 +100,14 @@ export function JobsTable({
     query.delete('cursor');
     query.set('sort', field);
     query.set('direction', nextDirection);
-    const action = `按${label}${nextDirection === 'asc' ? '升序' : '降序'}排列`;
-    return (
-      <th
-        role="columnheader"
-        scope="col"
-        aria-label={label}
-        aria-sort={active ? (direction === 'asc' ? 'ascending' : 'descending') : undefined}
-      >
-        <span className={styles.sortHeading}>
-          {label}
-          <NavigationLink
-            className={styles.sortControl}
-            href={`/jobs?${query.toString()}`}
-            scroll={false}
-            aria-label={action}
-            title={action}
-            data-direction={active ? direction : undefined}
-          >
-            <Icon name="chevronUp" />
-            <Icon name="chevronDown" />
-          </NavigationLink>
-        </span>
-      </th>
-    );
+    return {
+      label,
+      sort: {
+        href: `/jobs?${query.toString()}`,
+        direction: active ? direction : undefined,
+        nextDirection,
+      },
+    };
   };
   /** 保留当前列表条件和评分画像，返回时不丢失用户的筛选上下文。 */
   const detailHref = (jobId: string): string => {
@@ -162,12 +149,16 @@ export function JobsTable({
           label={`批量评分（${String(selectedIds.length)}）`}
         />
       </div>
-      <div className={styles.tableScroll}>
-        <table role="table">
-          <caption className="sr-only">可投递职位列表</caption>
-          <thead role="rowgroup">
-            <tr role="row">
-              <th role="columnheader" scope="col" className={styles.selectionCell}>
+      <DataTable
+        label="可投递职位列表"
+        scrollClassName={styles.tableScroll}
+        pagination={pagination}
+        columns={[
+          {
+            label: '选择职位',
+            className: styles.selectionCell,
+            content: (
+              <>
                 <span className="sr-only">选择职位</span>
                 <input
                   type="checkbox"
@@ -175,108 +166,95 @@ export function JobsTable({
                   onChange={toggleAll}
                   aria-label="选择当前页全部职位"
                 />
-              </th>
-              <th role="columnheader" scope="col">
-                职位
-              </th>
-              <th role="columnheader" scope="col">
-                公司
-              </th>
-              <th role="columnheader" scope="col">
-                地点
-              </th>
-              {sortHeading('score_desc', '匹配分数')}
-              {sortHeading(dateSort, dateLabel)}
-              <th role="columnheader" scope="col">
-                操作
-              </th>
-            </tr>
-          </thead>
-          <tbody role="rowgroup">
-            {jobs.map((job) => (
-              <tr
-                role="row"
-                key={job.id}
-                className={[styles.linkedRow, job.status === 'stale' ? styles.staleRow : ''].join(
-                  ' ',
-                )}
-                onClick={openLinkedRow}
+              </>
+            ),
+          },
+          '职位',
+          '公司',
+          '地点',
+          sortHeading('score_desc', '匹配分数'),
+          sortHeading(dateSort, dateLabel),
+          '操作',
+        ]}
+      >
+        {jobs.map((job) => (
+          <tr
+            role="row"
+            key={job.id}
+            className={[styles.linkedRow, job.status === 'stale' ? styles.staleRow : ''].join(' ')}
+            onClick={openLinkedRow}
+          >
+            <td role="cell" className={styles.selectionCell} data-row-navigation-ignore>
+              <input
+                type="checkbox"
+                checked={selected.has(job.id)}
+                onChange={() => {
+                  toggle(job.id);
+                }}
+                aria-label={`选择职位：${job.title}`}
+              />
+            </td>
+            <td role="cell" className={styles.titleCell}>
+              <a
+                className={styles.jobLink}
+                href={job.detailUrl}
+                target="_blank"
+                rel="noopener noreferrer"
               >
-                <td role="cell" className={styles.selectionCell} data-row-navigation-ignore>
-                  <input
-                    type="checkbox"
-                    checked={selected.has(job.id)}
-                    onChange={() => {
-                      toggle(job.id);
-                    }}
-                    aria-label={`选择职位：${job.title}`}
-                  />
-                </td>
-                <td role="cell" className={styles.titleCell}>
-                  <a
-                    className={styles.jobLink}
-                    href={job.detailUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                <TruncatedText
+                  value={job.title}
+                  className={['job-title-truncate', styles.cardText].join(' ')}
+                  focusable={false}
+                />
+              </a>
+              <span className={styles.jobMeta}>
+                {job.department || job.jobSubfamily ? (
+                  <span
+                    className={styles.department}
+                    title={job.department ?? job.jobSubfamily ?? undefined}
                   >
-                    <TruncatedText
-                      value={job.title}
-                      className={['job-title-truncate', styles.cardText].join(' ')}
-                      focusable={false}
-                    />
-                  </a>
-                  <span className={styles.jobMeta}>
-                    {job.department || job.jobSubfamily ? (
-                      <span
-                        className={styles.department}
-                        title={job.department ?? job.jobSubfamily ?? undefined}
-                      >
-                        {job.department ?? job.jobSubfamily}
-                      </span>
-                    ) : null}
-                    <JobStatus status={job.status} />
+                    {job.department ?? job.jobSubfamily}
                   </span>
-                </td>
-                <td role="cell" className={styles.companyCell}>
-                  <span className={styles.company}>
-                    <CompanyLogo name={job.companyName} size="small" />
-                    <TruncatedText value={job.companyName} className={styles.cardText ?? ''} />
-                  </span>
-                </td>
-                <td role="cell" className={styles.locationCell}>
-                  <TruncatedText
-                    value={job.locations.join('、') || '地点未注明'}
-                    className={['location-truncate', styles.cardText].join(' ')}
-                  />
-                </td>
-                <td role="cell" className={styles.scoreCell}>
-                  <JobScoreLink score={job.score} href={detailHref(job.id)} jobTitle={job.title} />
-                </td>
-                <td role="cell" className={styles.dateCell}>
-                  <span className={[styles.mobileDateLabel, 'sr-only'].join(' ')}>
-                    {dateLabel}：
-                  </span>
-                  <JobDate value={job[dateField]} />
-                </td>
-                <td role="cell" className={styles.actionsCell}>
-                  <div className={styles.rowActions} data-row-navigation-ignore>
-                    <a
-                      className={['button-secondary', styles.applyLink].filter(Boolean).join(' ')}
-                      href={job.applyUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <Icon name="external" />
-                      官网投递
-                    </a>
-                    <JobScoreAction jobIds={[job.id]} profileVersionId={profileVersionId} />
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                ) : null}
+                <JobStatus status={job.status} />
+              </span>
+            </td>
+            <td role="cell" className={styles.companyCell}>
+              <span className={styles.company}>
+                <CompanyLogo name={job.companyName} size="small" />
+                <TruncatedText value={job.companyName} className={styles.cardText ?? ''} />
+              </span>
+            </td>
+            <td role="cell" className={styles.locationCell}>
+              <TruncatedText
+                value={job.locations.join('、') || '地点未注明'}
+                className={['location-truncate', styles.cardText].join(' ')}
+              />
+            </td>
+            <td role="cell" className={styles.scoreCell}>
+              <JobScoreLink score={job.score} href={detailHref(job.id)} jobTitle={job.title} />
+            </td>
+            <td role="cell" className={styles.dateCell}>
+              <span className={[styles.mobileDateLabel, 'sr-only'].join(' ')}>{dateLabel}：</span>
+              <JobDate value={job[dateField]} />
+            </td>
+            <td role="cell" className={styles.actionsCell}>
+              <div className={styles.rowActions} data-row-navigation-ignore>
+                <a
+                  className={['button-secondary', styles.applyLink].filter(Boolean).join(' ')}
+                  href={job.applyUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Icon name="external" />
+                  官网投递
+                </a>
+                <JobScoreAction jobIds={[job.id]} profileVersionId={profileVersionId} />
+              </div>
+            </td>
+          </tr>
+        ))}
+      </DataTable>
     </>
   );
 }

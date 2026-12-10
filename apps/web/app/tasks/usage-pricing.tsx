@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactElement, type SubmitEvent } from 'react';
 import type { ManagedPrice, PriceSetting } from '@jobhunter/common/config/pricing-settings';
 import { useSearchParams } from 'next/navigation.js';
-import { Pagination } from '../components/lists/pagination.js';
+import { DataTable } from '../components/lists/data-table.js';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { Icon } from '../components/ui-icon.js';
 import styles from './usage-pricing.module.css';
@@ -211,73 +211,63 @@ export function UsagePricing({ pageSize }: { pageSize: number }): ReactElement {
             </button>
           </div>
           {!rows && !error && <p role="status">正在加载定价…</p>}
-          {matches?.length === 0 && <p>没有匹配的定价</p>}
-          {matches && matches.length > 0 && (
-            <div className={styles.tableScroll}>
-              <table aria-label="模型定价">
-                <thead>
-                  <tr>
-                    <th scope="col">模型</th>
-                    <th scope="col">币种</th>
-                    {tableFields.map(([key, label]) => (
-                      <th key={key} scope="col">
-                        {label}
-                      </th>
-                    ))}
-                    <th scope="col">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {matches.slice((page - 1) * pageSize, page * pageSize).map((item) => (
-                    <tr key={JSON.stringify([item.provider, item.model, item.currency])}>
-                      <th scope="row">{item.model}</th>
-                      <td>{item.currency}</td>
-                      {tableFields.map(([key], index) => {
-                        const price = item.rates[key] ?? item.defaults[index];
-                        return <td key={key}>{price == null ? '—' : priceFormat.format(price)}</td>;
-                      })}
-                      <td>
-                        <div className={styles.rowActions}>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            className="button-secondary"
-                            aria-label={`编辑 ${item.model}（${item.provider}，${item.currency}）`}
-                            onClick={() => {
-                              setEdit(item);
-                              setError('');
-                            }}
-                          >
-                            <Icon name="edit" size={16} />
-                          </button>
-                          <button
-                            disabled={busy}
-                            type="button"
-                            className="button-secondary"
-                            aria-label={`删除 ${item.model}（${item.provider}，${item.currency}）`}
-                            onClick={() => void remove(item)}
-                          >
-                            <Icon name="trash" size={16} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {matches && matches.length > 0 && (
-            <Pagination
-              currentPage={page}
-              totalPages={totalPages}
-              total={matches.length}
-              pageSize={pageSize}
-              pageParameter="pricePage"
-              sizeParameter="pricePageSize"
-              label="模型定价分页"
-              createHref={priceHref}
-            />
+          {matches && (
+            <DataTable
+              label="模型定价"
+              columns={['模型', '币种', ...tableFields.map(([, label]) => label), '操作']}
+              tableClassName={styles.prices}
+              empty={matches.length === 0 && '没有匹配的定价'}
+              pagination={
+                matches.length
+                  ? {
+                      currentPage: page,
+                      totalPages,
+                      total: matches.length,
+                      pageSize,
+                      pageParameter: 'pricePage',
+                      sizeParameter: 'pricePageSize',
+                      label: '模型定价分页',
+                      createHref: priceHref,
+                    }
+                  : undefined
+              }
+            >
+              {matches.slice((page - 1) * pageSize, page * pageSize).map((item) => (
+                <tr key={JSON.stringify([item.provider, item.model, item.currency])}>
+                  <th scope="row">{item.model}</th>
+                  <td>{item.currency}</td>
+                  {tableFields.map(([key], index) => {
+                    const price = item.rates[key] ?? item.defaults[index];
+                    return <td key={key}>{price == null ? '—' : priceFormat.format(price)}</td>;
+                  })}
+                  <td>
+                    <div className={styles.rowActions}>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="button-secondary"
+                        aria-label={`编辑 ${item.model}（${item.provider}，${item.currency}）`}
+                        onClick={() => {
+                          setEdit(item);
+                          setError('');
+                        }}
+                      >
+                        <Icon name="edit" size={16} />
+                      </button>
+                      <button
+                        disabled={busy}
+                        type="button"
+                        className="button-secondary"
+                        aria-label={`删除 ${item.model}（${item.provider}，${item.currency}）`}
+                        onClick={() => void remove(item)}
+                      >
+                        <Icon name="trash" size={16} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </DataTable>
           )}
         </section>
       )}

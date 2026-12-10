@@ -18,7 +18,7 @@ import {
   taskTypeLabels,
 } from '../components/status-labels.js';
 import { TruncatedText } from '../components/lists/truncated-text.js';
-import { Pagination } from '../components/lists/pagination.js';
+import { DataTable } from '../components/lists/data-table.js';
 import { getWebContainer } from '../../src/server/container.js';
 import { browserTestRenderDelay } from '../../src/server/browser-test-render-delay.js';
 import {
@@ -348,120 +348,88 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
         data-task-section
       >
         <h2 id="task-heading">后台任务</h2>
-        <div
-          className={[dataTableStyles.scroll, styles.desktopTable].filter(Boolean).join(' ')}
+        <DataTable
           data-task-table
+          label="后台任务列表"
+          columns={['类型', '状态', '重试', '错误', '耗时', '操作']}
+          scrollClassName={styles.desktopTable}
+          tableClassName={styles.taskTable}
+          empty={
+            diagnostics.tasks.length === 0 && (
+              <>
+                <strong>暂无后台任务</strong>
+                <span>来源同步、健康检查或其他操作开始后，任务会显示在这里。</span>
+              </>
+            )
+          }
+          pagination={{
+            total: diagnostics.taskPagination.total,
+            pageSize: diagnostics.taskPagination.pageSize,
+            pageParameter: 'taskPage',
+            sizeParameter: 'taskPageSize',
+            currentPage: diagnostics.taskPagination.current,
+            totalPages: diagnostics.taskPagination.totalPages,
+            label: '后台任务分页',
+            scrollTargetId: 'task-heading',
+            createHref: (page) => `/tasks${pageHref(parameters, 'taskPage', page)}`,
+          }}
         >
-          <table className={styles.taskTable} role="table" aria-label="后台任务列表">
-            <caption className="sr-only">后台任务列表</caption>
-            <thead role="rowgroup">
-              <tr role="row">
-                <th role="columnheader" scope="col">
-                  类型
-                </th>
-                <th role="columnheader" scope="col">
-                  状态
-                </th>
-                <th role="columnheader" scope="col">
-                  重试
-                </th>
-                <th role="columnheader" scope="col">
-                  错误
-                </th>
-                <th role="columnheader" scope="col">
-                  耗时
-                </th>
-                <th role="columnheader" scope="col">
-                  操作
-                </th>
-              </tr>
-            </thead>
-            <tbody role="rowgroup">
-              {diagnostics.tasks.length === 0 ? (
-                <tr role="row">
-                  <td role="cell" className={dataTableStyles.empty} colSpan={6}>
-                    <strong>暂无后台任务</strong>
-                    <span>来源同步、健康检查或其他操作开始后，任务会显示在这里。</span>
-                  </td>
-                </tr>
-              ) : (
-                diagnostics.tasks.map((task) => {
-                  const presentation = taskPresentation(task);
-                  const duration = taskDuration(task.startedAt, task.finishedAt);
-                  const counts = task.jobDetailBatch?.counts;
-                  return (
-                    <DiagnosticRecord key={task.id}>
-                      <td role="cell" className={styles.cardTitle}>
-                        <strong>
-                          <TaskDetailsDialog
-                            id={task.id}
-                            kind={task.kind}
-                            taskType={task.taskType}
-                            revision={diagnosticsRevision}
-                          />
-                        </strong>
-                        {counts ? (
-                          <p className={styles.mobileOnly}>
-                            总数 {counts.total}，成功 {counts.succeeded}，失败 {counts.failed}
-                          </p>
-                        ) : null}
-                      </td>
-                      <td role="cell">
-                        <span className={`status status-${presentation.status}`}>
-                          {presentation.label}
-                        </span>
-                      </td>
-                      <td role="cell" className={styles.desktopOnly}>
-                        {String(task.attemptCount)}
-                      </td>
-                      <td
-                        role="cell"
-                        className={presentation.error ? styles.cardError : styles.desktopOnly}
-                      >
-                        {presentation.error ? <TruncatedText value={presentation.error} /> : '—'}
-                      </td>
-                      <td
-                        role="cell"
-                        className={duration === '—' ? styles.desktopOnly : styles.cardTime}
-                      >
-                        <span className={styles.mobileOnly}>耗时 </span>
-                        <TruncatedText
-                          value={duration}
-                          tooltip={`${time(task.startedAt)} - ${time(task.finishedAt)}`}
-                        />
-                      </td>
-                      <td
-                        role="cell"
-                        className={task.kind === 'task' ? styles.cardActions : styles.desktopOnly}
-                      >
-                        {task.kind === 'task' ? (
-                          <TaskActions
-                            taskId={task.id}
-                            status={task.status}
-                            taskType={task.taskType}
-                          />
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                    </DiagnosticRecord>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-        <Pagination
-          total={diagnostics.taskPagination.total}
-          pageSize={diagnostics.taskPagination.pageSize}
-          pageParameter="taskPage"
-          sizeParameter="taskPageSize"
-          currentPage={diagnostics.taskPagination.current}
-          totalPages={diagnostics.taskPagination.totalPages}
-          label="后台任务分页"
-          scrollTargetId="task-heading"
-          createHref={(page) => `/tasks${pageHref(parameters, 'taskPage', page)}`}
-        />
+          {diagnostics.tasks.map((task) => {
+            const presentation = taskPresentation(task);
+            const duration = taskDuration(task.startedAt, task.finishedAt);
+            const counts = task.jobDetailBatch?.counts;
+            return (
+              <DiagnosticRecord key={task.id}>
+                <td role="cell" className={styles.cardTitle}>
+                  <strong>
+                    <TaskDetailsDialog
+                      id={task.id}
+                      kind={task.kind}
+                      taskType={task.taskType}
+                      revision={diagnosticsRevision}
+                    />
+                  </strong>
+                  {counts ? (
+                    <p className={styles.mobileOnly}>
+                      总数 {counts.total}，成功 {counts.succeeded}，失败 {counts.failed}
+                    </p>
+                  ) : null}
+                </td>
+                <td role="cell">
+                  <span className={`status status-${presentation.status}`}>
+                    {presentation.label}
+                  </span>
+                </td>
+                <td role="cell" className={styles.desktopOnly}>
+                  {String(task.attemptCount)}
+                </td>
+                <td
+                  role="cell"
+                  className={presentation.error ? styles.cardError : styles.desktopOnly}
+                >
+                  {presentation.error ? <TruncatedText value={presentation.error} /> : '—'}
+                </td>
+                <td role="cell" className={duration === '—' ? styles.desktopOnly : styles.cardTime}>
+                  <span className={styles.mobileOnly}>耗时 </span>
+                  <TruncatedText
+                    value={duration}
+                    tooltip={`${time(task.startedAt)} - ${time(task.finishedAt)}`}
+                  />
+                </td>
+                <td
+                  role="cell"
+                  className={task.kind === 'task' ? styles.cardActions : styles.desktopOnly}
+                >
+                  {task.kind === 'task' ? (
+                    <TaskActions taskId={task.id} status={task.status} taskType={task.taskType} />
+                  ) : (
+                    '—'
+                  )}
+                </td>
+              </DiagnosticRecord>
+            );
+          })}
+        </DataTable>
       </section>
 
       <section
@@ -473,85 +441,58 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
           <h2 id="agent-heading">Agent 运行</h2>
           <CurrencySelect value={displayCurrency} hrefs={currencyHrefs} />
         </div>
-        <div
-          className={[dataTableStyles.scroll, styles.desktopTable].filter(Boolean).join(' ')}
+        <DataTable
           data-agent-table
+          label="Agent 运行列表"
+          columns={['Agent', '状态', 'Token', '估算成本', '时间']}
+          scrollClassName={styles.desktopTable}
+          tableClassName={styles.agentTable}
+          empty={
+            diagnostics.agentRuns.length === 0 && (
+              <>
+                <strong>暂无 Agent 运行记录</strong>
+                <span>简历提取、匹配或建议生成后，运行记录会显示在这里。</span>
+              </>
+            )
+          }
+          pagination={{
+            total: diagnostics.agentPagination.total,
+            pageSize: diagnostics.agentPagination.pageSize,
+            pageParameter: 'agentPage',
+            sizeParameter: 'agentPageSize',
+            currentPage: diagnostics.agentPagination.current,
+            totalPages: diagnostics.agentPagination.totalPages,
+            label: 'Agent 运行分页',
+            createHref: (page) => `/tasks${pageHref(parameters, 'agentPage', page)}`,
+          }}
         >
-          <table className={styles.agentTable} role="table" aria-label="Agent 运行列表">
-            <caption className="sr-only">Agent 运行列表</caption>
-            <thead role="rowgroup">
-              <tr role="row">
-                <th role="columnheader" scope="col">
-                  Agent
-                </th>
-                <th role="columnheader" scope="col">
-                  状态
-                </th>
-                <th role="columnheader" scope="col">
-                  Token
-                </th>
-                <th role="columnheader" scope="col">
-                  估算成本
-                </th>
-                <th role="columnheader" scope="col">
-                  时间
-                </th>
-              </tr>
-            </thead>
-            <tbody role="rowgroup">
-              {diagnostics.agentRuns.length === 0 ? (
-                <tr role="row">
-                  <td role="cell" className={dataTableStyles.empty} colSpan={5}>
-                    <strong>暂无 Agent 运行记录</strong>
-                    <span>简历提取、匹配或建议生成后，运行记录会显示在这里。</span>
-                  </td>
-                </tr>
-              ) : (
-                diagnostics.agentRuns.map((run) => (
-                  <DiagnosticRecord key={run.id}>
-                    <td role="cell" className={styles.cardTitle}>
-                      <AgentRunDetailsDialog run={run} />
-                    </td>
-                    <td role="cell">
-                      <span className={`status status-${run.status}`}>
-                        {labelStatus(agentRunStatusLabels, run.status)}
-                      </span>
-                    </td>
-                    <td role="cell" className={styles.desktopOnly}>
-                      {run.inputTokens ?? '—'} / {run.outputTokens ?? '—'}
-                    </td>
-                    <td role="cell" className={styles.desktopOnly}>
-                      {/* 未报告用量的请求不抹去已知费用，实际缺价继续明示。 */}
-                      {run.estimatedCostMicros !== null
-                        ? formatCost(run.estimatedCostMicros, run.costCurrency, displayCurrency)
-                        : (run.hasUnpricedRequests ??
-                            run.pricingVersion?.split(',').includes('unpriced'))
-                          ? '未定价'
-                          : formatCost(
-                              run.knownCostMicros ?? null,
-                              run.costCurrency,
-                              displayCurrency,
-                            )}
-                    </td>
-                    <td role="cell" className={styles.cardTime}>
-                      {time(run.startedAt)}
-                    </td>
-                  </DiagnosticRecord>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-        <Pagination
-          total={diagnostics.agentPagination.total}
-          pageSize={diagnostics.agentPagination.pageSize}
-          pageParameter="agentPage"
-          sizeParameter="agentPageSize"
-          currentPage={diagnostics.agentPagination.current}
-          totalPages={diagnostics.agentPagination.totalPages}
-          label="Agent 运行分页"
-          createHref={(page) => `/tasks${pageHref(parameters, 'agentPage', page)}`}
-        />
+          {diagnostics.agentRuns.map((run) => (
+            <DiagnosticRecord key={run.id}>
+              <td role="cell" className={styles.cardTitle}>
+                <AgentRunDetailsDialog run={run} />
+              </td>
+              <td role="cell">
+                <span className={`status status-${run.status}`}>
+                  {labelStatus(agentRunStatusLabels, run.status)}
+                </span>
+              </td>
+              <td role="cell" className={styles.desktopOnly}>
+                {run.inputTokens ?? '—'} / {run.outputTokens ?? '—'}
+              </td>
+              <td role="cell" className={styles.desktopOnly}>
+                {/* 未报告用量的请求不抹去已知费用，实际缺价继续明示。 */}
+                {run.estimatedCostMicros !== null
+                  ? formatCost(run.estimatedCostMicros, run.costCurrency, displayCurrency)
+                  : (run.hasUnpricedRequests ?? run.pricingVersion?.split(',').includes('unpriced'))
+                    ? '未定价'
+                    : formatCost(run.knownCostMicros ?? null, run.costCurrency, displayCurrency)}
+              </td>
+              <td role="cell" className={styles.cardTime}>
+                {time(run.startedAt)}
+              </td>
+            </DiagnosticRecord>
+          ))}
+        </DataTable>
       </section>
     </>
   );

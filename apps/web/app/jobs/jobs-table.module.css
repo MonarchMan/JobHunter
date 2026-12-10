@@ -12,46 +12,18 @@
   font-weight: 700;
 }
 
-.tableScroll {
-  /* 表格自然撑高，避免嵌套纵向滚动与空滚动条槽干扰页面浏览。 */
-  height: auto;
-  max-height: none;
-  overflow-x: auto;
-  overflow-y: hidden;
-  /* 横向滚动条不应遮挡最后一行内容或制造纵向溢出。 */
-  padding-bottom: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-}
-
 .tableScroll table {
-  width: 100%;
   min-width: 62rem;
-  border-collapse: collapse;
   table-layout: fixed;
-}
-
-.tableScroll th,
-.tableScroll td {
-  padding: 1rem;
-  border-bottom: 1px solid var(--line-soft);
-  text-align: left;
-  vertical-align: top;
 }
 
 .tableScroll tbody td {
   vertical-align: middle;
 }
 
-.tableScroll th {
-  background: var(--table-header-bg);
-  color: var(--table-header-ink);
+.tableScroll thead th {
   font-size: 1rem;
   font-weight: 750;
-  letter-spacing: 0.035em;
-  text-transform: uppercase;
 }
 
 .tableScroll th:nth-child(1) {
@@ -90,14 +62,6 @@
 .tableScroll td:nth-child(7) {
   min-width: 0;
   overflow: visible;
-}
-
-.tableScroll tbody tr {
-  transition: background-color var(--motion-fast) var(--ease-standard);
-}
-
-.tableScroll tbody tr:hover {
-  background: var(--table-row-hover);
 }
 
 .staleRow {
@@ -185,7 +149,8 @@
   cursor: default;
 }
 
-.tableScroll .selectionCell {
+.tableScroll td.selectionCell,
+.tableScroll th.selectionCell {
   width: 3.25rem;
   min-width: 3.25rem;
   padding-right: 0.25rem;
@@ -234,34 +199,6 @@
   font-weight: 750;
 }
 
-.sortHeading {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  white-space: nowrap;
-}
-
-.sortControl {
-  display: inline-grid;
-  justify-items: center;
-  align-content: center;
-  min-width: 1.5rem;
-  min-height: 1.5rem;
-  color: var(--muted-ink);
-  border-radius: var(--radius-control);
-}
-
-.sortControl svg {
-  width: 0.75rem;
-  height: 0.65rem;
-}
-
-.sortControl[data-direction='asc'] svg:first-child,
-.sortControl[data-direction='desc'] svg:last-child {
-  color: var(--primary-hover);
-  stroke-width: 3;
-}
-
 .mobileSelectAll,
 .mobileDateLabel {
   display: none;
@@ -282,7 +219,7 @@
     display: inline;
   }
 
-  .tableScroll {
+  .tableScroll.tableScroll {
     overflow: visible;
     padding: 0;
     border: 0;

@@ -14,6 +14,21 @@ test('job sort headers toggle direction and reset pagination', async ({ page }) 
   await expect(updateHeading).toHaveAttribute('aria-sort', 'ascending');
   await expect(table.locator('tbody tr').first()).toContainText('BOSS 平台工程师 1');
   await table.getByRole('link', { name: '按匹配分数降序排列' }).click();
+  await expect(page).toHaveURL(/provider=boss&pageSize=10&sort=score_desc&direction=desc$/);
+  await expect(page.getByRole('combobox', { name: '排序', exact: true })).toContainText('匹配分数');
+  const firstScorePage = page.url();
+  const titles = await table.locator('tbody tr td:nth-child(2) a').allTextContents();
+  await page
+    .getByRole('navigation', { name: '职位分页' })
+    .getByRole('link', { name: '2', exact: true })
+    .click();
+  await expect(page).toHaveURL(/provider=boss&pageSize=10&sort=score_desc&direction=desc&page=2$/);
+  await expect(table.locator('tbody tr')).toHaveCount(1);
+  expect(titles).not.toContain(await table.locator('tbody tr td:nth-child(2) a').innerText());
+  await page.goBack();
+  await expect(page).toHaveURL(firstScorePage);
+  await expect(page.getByRole('combobox', { name: '排序', exact: true })).toContainText('匹配分数');
+  await expect(table.locator('tbody tr td:nth-child(2) a')).toHaveText(titles);
   await expect(table.getByRole('columnheader', { name: '匹配分数', exact: true })).toHaveAttribute(
     'aria-sort',
     'descending',

@@ -76,6 +76,16 @@ export default async function JobsPage({
     query.sourceKind === 'platform'
       ? `/sources?channel=platform${query.providerKey ? `&provider=${query.providerKey}` : ''}`
       : '/sources';
+  const pagination = (
+    <Pagination
+      total={page.page.total}
+      pageSize={page.page.pageSize}
+      currentPage={page.page.current}
+      totalPages={page.page.totalPages}
+      label="职位分页"
+      createHref={(pageNumber) => `/jobs${pageHref(parameters, 'page', pageNumber)}`}
+    />
+  );
   return (
     <main id="main-content" tabIndex={-1}>
       <JobsFilterMemory enabled={jobListPreferences.rememberFilters} />
@@ -130,41 +140,35 @@ export default async function JobsPage({
         </div>
       </div>
       {page.items.length === 0 ? (
-        <section className="empty-state page-empty-state" aria-labelledby="jobs-empty-title">
-          <EmptyStateIcon name="search" />
-          <h2 id="jobs-empty-title">没有符合条件的职位</h2>
-          <p>
-            {query.sourceKind === 'platform'
-              ? '尝试减少筛选条件，或前往招聘来源获取职位。'
-              : '尝试减少筛选条件，或先同步官网来源。'}
-          </p>
-          <div className="inline-actions">
-            <NavigationLink className="button-secondary" href={clearHref}>
-              清除筛选
-            </NavigationLink>
-            <NavigationLink className="button-primary" href={sourcesHref}>
-              管理招聘来源
-            </NavigationLink>
-          </div>
-        </section>
-      ) : (
         <>
-          <JobsTable
-            jobs={page.items}
-            profileVersionId={query.profileVersionId}
-            sort={query.sort}
-            direction={query.direction ?? 'desc'}
-          />
+          <section className="empty-state page-empty-state" aria-labelledby="jobs-empty-title">
+            <EmptyStateIcon name="search" />
+            <h2 id="jobs-empty-title">没有符合条件的职位</h2>
+            <p>
+              {query.sourceKind === 'platform'
+                ? '尝试减少筛选条件，或前往招聘来源获取职位。'
+                : '尝试减少筛选条件，或先同步官网来源。'}
+            </p>
+            <div className="inline-actions">
+              <NavigationLink className="button-secondary" href={clearHref}>
+                清除筛选
+              </NavigationLink>
+              <NavigationLink className="button-primary" href={sourcesHref}>
+                管理招聘来源
+              </NavigationLink>
+            </div>
+          </section>
+          {pagination}
         </>
+      ) : (
+        <JobsTable
+          pagination={pagination}
+          jobs={page.items}
+          profileVersionId={query.profileVersionId}
+          sort={query.sort}
+          direction={query.direction ?? 'desc'}
+        />
       )}
-      <Pagination
-        total={page.page.total}
-        pageSize={page.page.pageSize}
-        currentPage={page.page.current}
-        totalPages={page.page.totalPages}
-        label="职位分页"
-        createHref={(pageNumber) => `/jobs${pageHref(parameters, 'page', pageNumber)}`}
-      />
     </main>
   );
 }

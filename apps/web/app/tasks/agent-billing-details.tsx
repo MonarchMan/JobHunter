@@ -1,6 +1,7 @@
 import { requestPriceDetail } from './request-price.js';
 import type { WebAgentRunSummary } from '@jobhunter/recruitment/contracts/web';
 import type { ReactElement } from 'react';
+import { DataTable } from '../components/lists/data-table.js';
 import styles from '../components/lists/data-table.module.css';
 import { TruncatedText } from '../components/lists/truncated-text.js';
 
@@ -42,65 +43,55 @@ export function AgentBillingDetails({
   return (
     <section aria-label="请求用量与费用">
       <h3>请求用量与费用</h3>
-      <div className={styles.scroll}>
-        <table className={styles.compact}>
-          <thead>
-            <tr>
-              <th>时间</th>
-              <th>模型</th>
-              <th>输入</th>
-              <th>输出</th>
-              <th>成本</th>
-              <th>错误</th>
+      <DataTable
+        label="请求用量与费用"
+        columns={['时间', '模型', '输入', '输出', '成本', '错误']}
+        tableClassName={styles.compact}
+      >
+        {calls.map((call, index) => {
+          const requestedAt = new Date(call.requestedAt);
+          const transportReasons = {
+            network: '网络连接失败。',
+            timeout: '请求超时。',
+            cancelled: '请求已取消或中断。',
+            invalid_output: '响应格式无效。',
+          };
+          const reason =
+            call.failureReason ??
+            (call.transportError ? transportReasons[call.transportError] : null) ??
+            (call.statusCode && call.statusCode >= 400
+              ? `模型服务返回 HTTP ${String(call.statusCode)}。`
+              : null) ??
+            (index === calls.length - 1 && lastOutputFailure ? lastOutputFailure : null) ??
+            (normallySingleRequest && index < calls.length - 1
+              ? '历史请求未记录该次失败或纠正的具体原因。'
+              : null);
+          return (
+            <tr key={index}>
+              {/* 单元格只展示时分秒，完整日期时间悬停可见。 */}
+              <td>
+                <TruncatedText
+                  value={requestedAt.toLocaleTimeString('zh-CN', {
+                    timeZone: 'Asia/Shanghai',
+                    hour12: false,
+                  })}
+                  tooltip={requestedAt.toLocaleString('zh-CN', {
+                    timeZone: 'Asia/Shanghai',
+                    hour12: false,
+                  })}
+                />
+              </td>
+              <td className={styles.model}>{call.model}</td>
+              <td>{call.inputTokens ?? '—'}</td>
+              <td>{call.outputTokens ?? '—'}</td>
+              <td title={requestPriceDetail(call)}>{money(call)}</td>
+              <td className={styles.requestError}>
+                {reason ? <TruncatedText value={reason} /> : '—'}
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            {calls.map((call, index) => {
-              const requestedAt = new Date(call.requestedAt);
-              const transportReasons = {
-                network: '网络连接失败。',
-                timeout: '请求超时。',
-                cancelled: '请求已取消或中断。',
-                invalid_output: '响应格式无效。',
-              };
-              const reason =
-                call.failureReason ??
-                (call.transportError ? transportReasons[call.transportError] : null) ??
-                (call.statusCode && call.statusCode >= 400
-                  ? `模型服务返回 HTTP ${String(call.statusCode)}。`
-                  : null) ??
-                (index === calls.length - 1 && lastOutputFailure ? lastOutputFailure : null) ??
-                (normallySingleRequest && index < calls.length - 1
-                  ? '历史请求未记录该次失败或纠正的具体原因。'
-                  : null);
-              return (
-                <tr key={index}>
-                  {/* 单元格只展示时分秒，完整日期时间悬停可见。 */}
-                  <td>
-                    <TruncatedText
-                      value={requestedAt.toLocaleTimeString('zh-CN', {
-                        timeZone: 'Asia/Shanghai',
-                        hour12: false,
-                      })}
-                      tooltip={requestedAt.toLocaleString('zh-CN', {
-                        timeZone: 'Asia/Shanghai',
-                        hour12: false,
-                      })}
-                    />
-                  </td>
-                  <td className={styles.model}>{call.model}</td>
-                  <td>{call.inputTokens ?? '—'}</td>
-                  <td>{call.outputTokens ?? '—'}</td>
-                  <td title={requestPriceDetail(call)}>{money(call)}</td>
-                  <td className={styles.requestError}>
-                    {reason ? <TruncatedText value={reason} /> : '—'}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+          );
+        })}
+      </DataTable>
     </section>
   );
 }
