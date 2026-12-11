@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Suspense, type ReactElement, type ReactNode } from 'react';
 import { NavigationLink } from './components/layout/navigation-pending.js';
+import { SidebarToggle } from './components/layout/sidebar-toggle.js';
 import { SiteNav } from './components/layout/site-nav.js';
 import './styles.css';
 import styles from './app-shell.module.css';
@@ -11,6 +12,14 @@ import DefaultLoading from './loading.js';
 
 // 导航与 favicon 使用同一小图，避免切页更新站点图标时解码展示用原图。
 const shellBrandIcon = '/assets/brand/jobhunter-mark-96.png';
+const sidebarPreferenceKey = 'jobhunter.sidebar.collapsed';
+
+// 样式在首屏绘制前读取折叠状态，正文无需等待导航水合后再改变宽度。
+const restoreSidebar = `try {
+  if (localStorage.getItem(${JSON.stringify(sidebarPreferenceKey)}) === 'true') {
+    document.documentElement.setAttribute('data-sidebar-collapsed', '');
+  }
+} catch {}`;
 
 export const metadata: Metadata = {
   title: {
@@ -35,13 +44,16 @@ async function PageMedia({ children }: Readonly<{ children: ReactNode }>): Promi
 /** 先输出可原生访问的导航，再独立流出正文与它依赖的媒体。 */
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>): ReactElement {
   return (
-    <html lang="zh-CN">
+    <html lang="zh-CN" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: restoreSidebar }} />
+      </head>
       <body className={styles.body}>
         <a className="skip-link" href="#main-content">
           跳到主要内容
         </a>
         <header className={styles.header}>
-          <NavigationLink className={styles.brand} href="/" prefetch={false}>
+          <NavigationLink className={styles.brand} href="/" prefetch={false} aria-label="JobHunter">
             <img
               className={styles.brandMark}
               src={shellBrandIcon}
@@ -50,8 +62,9 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
               height={30}
               data-brand-logo="navigation"
             />
-            <span>JobHunter</span>
+            <span className={styles.brandName}>JobHunter</span>
           </NavigationLink>
+          <SidebarToggle preferenceKey={sidebarPreferenceKey} />
           <SiteNav />
         </header>
         <Suspense fallback={<DefaultLoading />}>

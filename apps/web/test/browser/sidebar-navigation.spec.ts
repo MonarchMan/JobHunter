@@ -1,0 +1,114 @@
+import { expect, test } from '@playwright/test';
+
+test('桌面侧栏折叠后扩展正文，保留菜单行高、键盘名称和刷新偏好', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/extensions');
+
+  const sidebar = page.getByRole('banner');
+  const brand = sidebar.getByRole('link', { name: 'JobHunter' });
+  const nav = sidebar.getByRole('navigation', { name: '主导航' });
+  const toggle = sidebar.getByRole('button', { name: /^(展开|收起)侧栏$/ });
+  const jobs = nav.getByRole('link', { name: '职位', exact: true });
+  const jobsLabel = jobs.getByText('职位', { exact: true }).first();
+  const extensions = nav.getByRole('link', { name: '扩展', exact: true });
+  const body = page.locator('body');
+
+  await expect(toggle).toHaveAccessibleName('收起侧栏');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle).toHaveCSS('width', '36px');
+  await expect(brand.getByText('JobHunter')).toBeVisible();
+  await expect(extensions).toHaveAttribute('aria-current', 'page');
+  await expect(extensions).toHaveCSS('background-color', 'rgb(237, 231, 246)');
+  await expect(extensions).toHaveCSS('color', 'rgb(91, 52, 122)');
+  await expect(body).toHaveCSS('padding-left', '208px');
+  const expandedRow = await jobs.boundingBox();
+  const expandedSidebar = await sidebar.boundingBox();
+  const expandedButton = await toggle.boundingBox();
+  if (!expandedRow || !expandedButton || !expandedSidebar) throw new Error('侧栏控件未渲染');
+  expect(
+    expandedSidebar.x + expandedSidebar.width - (expandedButton.x + expandedButton.width),
+  ).toBeCloseTo(7);
+
+  await toggle.press('Space');
+  await expect(toggle).toHaveAccessibleName('展开侧栏');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(sidebar).toHaveCSS('width', '64px');
+  await expect(body).toHaveCSS('padding-left', '96px');
+  await expect(brand.getByText('JobHunter')).toBeHidden();
+  await expect(extensions).toHaveAttribute('aria-current', 'page');
+  await expect(extensions).toHaveCSS('background-color', 'rgb(237, 231, 246)');
+  await expect(extensions.locator('svg')).toHaveCSS('color', 'rgb(91, 52, 122)');
+  await expect(jobsLabel).toHaveCSS('opacity', '0');
+
+  const collapsedRow = await jobs.boundingBox();
+  const collapsedSidebar = await sidebar.boundingBox();
+  const button = await toggle.boundingBox();
+  if (!collapsedRow || !button || !collapsedSidebar) throw new Error('侧栏控件未渲染');
+  expect(collapsedRow.y).toBeCloseTo(expandedRow.y);
+  expect(collapsedRow.height).toBeCloseTo(expandedRow.height);
+  expect(collapsedSidebar.x + collapsedSidebar.width - (button.x + button.width)).toBeCloseTo(7);
+
+  await jobs.hover();
+  await expect(jobsLabel).toHaveCSS('opacity', '1');
+  const tooltip = await jobsLabel.boundingBox();
+  expect(tooltip?.x).toBeGreaterThan(64);
+  await page.mouse.move(500, 20);
+  await expect(jobsLabel).toHaveCSS('opacity', '0');
+  await toggle.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(jobs).toBeFocused();
+  await expect(jobsLabel).toHaveCSS('opacity', '1');
+
+  const documentTimeOrigin = await page.evaluate(() => performance.timeOrigin);
+  await jobs.press('Enter');
+  await expect(page).toHaveURL(/\/jobs$/);
+  await expect(jobs).toHaveAttribute('aria-current', 'page');
+  await expect(toggle).toHaveAccessibleName('展开侧栏');
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTimeOrigin);
+
+  // 拦截 React 入口，确认新标签页在导航尚未水合时也按已保存的宽度绘制。
+  const beforeHydration = await page.context().newPage();
+  await beforeHydration.setViewportSize({ width: 1280, height: 900 });
+  await beforeHydration.route('**/_next/static/**/*.js', (route) => route.abort());
+  await beforeHydration.goto('/extensions');
+  await expect(beforeHydration.getByRole('banner')).toHaveCSS('width', '64px');
+  await beforeHydration.close();
+
+  await page.reload();
+  await expect(sidebar).toHaveCSS('width', '64px');
+  await expect(toggle).toHaveAccessibleName('展开侧栏');
+  await toggle.click();
+  await expect(body).toHaveCSS('padding-left', '208px');
+  await page.reload();
+  await expect(toggle).toHaveAccessibleName('收起侧栏');
+});
+
+test('平板与手机继续使用原有导航，回到桌面后恢复折叠偏好', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.goto('/extensions');
+  const sidebar = page.getByRole('banner');
+  const toggle = sidebar.getByRole('button', { name: /^(展开|收起)侧栏$/ });
+  const nav = sidebar.getByRole('navigation', { name: '主导航' });
+  await toggle.click();
+  await expect(sidebar).toHaveCSS('width', '64px');
+
+  await page.setViewportSize({ width: 768, height: 800 });
+  await expect(toggle).toBeHidden();
+  await expect(sidebar).toHaveCSS('position', 'sticky');
+  await expect(nav.getByRole('link', { name: '职位', exact: true })).toBeVisible();
+  await expect(page.locator('body')).toHaveCSS('padding-left', '0px');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(nav).toHaveCSS('position', 'fixed');
+  await expect(nav.getByRole('link', { name: '扩展', exact: true })).toBeHidden();
+  await nav.getByText('更多', { exact: true }).click();
+  await expect(nav.getByRole('link', { name: '扩展', exact: true })).toBeVisible();
+  await expect(nav.getByRole('link', { name: '扩展', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await expect(toggle).toHaveAccessibleName('展开侧栏');
+  await expect(sidebar).toHaveCSS('width', '64px');
+});

@@ -136,6 +136,11 @@ for (const width of [1280, 320]) {
     await page.goto('/settings#settings-runtime');
     const nav = page.getByRole('navigation', { name: '设置分区' });
     const runtimeLink = nav.getByRole('link', { name: '运行设置' });
+    if (width > 1024) {
+      await expect(nav).toHaveCSS('width', '128px');
+      await expect(runtimeLink).toHaveCSS('font-size', '13px');
+      await expect(page.locator('#settings-content')).toHaveCSS('width', '900px');
+    }
     await expect(runtimeLink).toHaveAttribute('aria-current', 'location');
     const limit = page.getByLabel('每次采集批数');
     await limit.fill('17');

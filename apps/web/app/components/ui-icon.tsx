@@ -18,6 +18,8 @@ export type IconName =
   | 'rules'
   | 'calendar'
   | 'columns'
+  | 'sidebarCollapse'
+  | 'sidebarExpand'
   | 'sliders'
   | 'refresh'
   | 'sparkles'
@@ -137,6 +139,18 @@ const paths: Readonly<Record<IconName, ReactElement>> = {
     <>
       <rect x="3" y="4" width="18" height="16" rx="2" />
       <path d="M9 4v16m6-16v16" />
+    </>
+  ),
+  sidebarCollapse: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M8 4v16m7-11-3 3 3 3m-3-3h6" />
+    </>
+  ),
+  sidebarExpand: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M8 4v16m7-11 3 3-3 3m-3-3h6" />
     </>
   ),
   sliders: (

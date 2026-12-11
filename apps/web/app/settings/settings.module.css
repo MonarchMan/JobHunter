@@ -12,9 +12,9 @@
 
 .layout {
   display: grid;
-  grid-template-columns: 10.5rem minmax(0, 1fr);
+  grid-template-columns: 8rem minmax(0, 1fr);
   align-items: start;
-  gap: clamp(1.25rem, 2.8vw, 2.75rem);
+  gap: 1.25rem;
   --section-offset: 1.25rem;
 }
 
@@ -88,6 +88,23 @@
   color: var(--ink);
   font-size: clamp(1.1rem, 1.6vw, 1.3rem);
   line-height: 1.4;
+}
+
+@media (min-width: 1025px) {
+  .page {
+    width: min(90rem, calc(100% - 1.5rem));
+  }
+
+  .navigation a {
+    gap: 0.5rem;
+    padding-inline: 0.625rem;
+    font-size: 0.8125rem;
+  }
+
+  .navigation svg {
+    width: 1rem;
+    height: 1rem;
+  }
 }
 
 @media (max-width: 1024px) {

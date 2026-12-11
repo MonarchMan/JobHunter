@@ -40,7 +40,7 @@ export function SiteNav(): ReactElement {
   const secondaryActive = secondaryLinks.some((link) => isCurrentPath(pathname, link.href));
 
   return (
-    <nav className={styles.nav} aria-label="主导航">
+    <nav id="main-navigation" className={styles.nav} aria-label="主导航">
       {primaryLinks.map((link) => {
         const current = isCurrentPath(pathname, link.href);
         return (
@@ -74,7 +74,7 @@ export function SiteNav(): ReactElement {
             key={link.href}
           >
             <Icon name={link.icon} />
-            {link.label}
+            <span className={styles.fullLabel}>{link.label}</span>
           </NavigationLink>
         );
       })}

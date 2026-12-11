@@ -72,20 +72,18 @@
 
   .link {
     min-height: 2.9rem;
-    padding: 0.8rem 0.9rem 0.8rem 2rem;
+    padding: 0.8rem 0.9rem 0.8rem var(--sidebar-menu-inset);
     border-radius: var(--radius-control);
   }
 
-  .link:hover {
+  .link:not(.current):hover {
     background: var(--surface-muted);
   }
 
   .current {
     width: calc(100% + 0.75rem);
     margin-left: -0.75rem;
-    padding-left: 2.75rem;
-    background: var(--nav-selected-bg);
-    color: var(--nav-selected-ink);
+    padding-left: calc(var(--sidebar-menu-inset) + 0.75rem);
   }
 
   .current::after {
@@ -95,7 +93,48 @@
     left: 0;
     width: 3px;
     height: auto;
-    background: var(--nav-indicator);
+  }
+
+  :global([data-sidebar-collapsed]) .nav {
+    padding-inline: var(--sidebar-compact-inset);
+  }
+
+  :global([data-sidebar-collapsed]) .link {
+    width: auto;
+    justify-content: center;
+    margin: 0;
+    padding-inline: 0;
+  }
+
+  :global([data-sidebar-collapsed]) .current::after {
+    left: calc(-1 * var(--sidebar-compact-inset));
+  }
+
+  :global([data-sidebar-collapsed]) .fullLabel {
+    position: absolute;
+    z-index: 1;
+    left: calc(100% + var(--sidebar-compact-inset) + 0.5rem);
+    padding: 0.38rem 0.55rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    background: var(--ink);
+    box-shadow: var(--shadow-sm);
+    color: var(--surface);
+    font-size: 0.78rem;
+    opacity: 0;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+
+  :global([data-sidebar-collapsed]) .link:is(:hover, :focus-visible) .fullLabel {
+    opacity: 1;
+  }
+}
+
+@media (min-width: 1025px) and (max-height: 600px) {
+  .link {
+    min-height: 2.4rem;
+    padding-block: 0.45rem;
   }
 }
 
