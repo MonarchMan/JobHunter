@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
-import { configureDirectNetwork } from '@jobhunter/common/config/direct-network';
 import { SqliteExtensionPreferences } from '@jobhunter/recruitment/persistence/extension-preferences';
 import {
   platformCommandSchema,
@@ -246,7 +245,6 @@ async function run(): Promise<void> {
   }
 }
 // 3、错误不输出可能含凭据的底层异常或输入值。
-configureDirectNetwork();
 await run().catch(() => {
   console.error('Platform command failed; check arguments, Worker and database.');
   process.exitCode = 1;

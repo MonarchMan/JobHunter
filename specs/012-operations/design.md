@@ -4,8 +4,6 @@
 
 ## 配置与健康
 
-进程入口清除继承的代理环境，为后续子进程与任务线程建立直连环境。普通 Chromium 启动时禁用系统代理；面经研究浏览器保留显式配置的本地安全网关。
-
 CLI、Web 与宿主共用配置解析器，优先级为临时参数、进程环境、工作区 .env、默认值。doctor 按 Node 下限、路径、数据库、迁移、任务与已配置外部服务分级报告，默认不发起付费调用。[ADR-0057](../../docs/adr/0057-workspace-dotenv-runtime-config.md)、[ADR-0058](../../docs/adr/0058-node-minimum-version.md)
 
 ## 日志与诊断

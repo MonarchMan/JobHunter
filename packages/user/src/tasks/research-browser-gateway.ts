@@ -2552,12 +2552,7 @@ async function researchBrowserUserAgent(
     headless: true,
     timeout: timeoutMs,
     ...(executablePath ? { executablePath } : {}),
-    args: [
-      '--no-proxy-server',
-      '--disable-background-networking',
-      '--disable-component-update',
-      '--no-first-run',
-    ],
+    args: ['--disable-background-networking', '--disable-component-update', '--no-first-run'],
   });
   try {
     const version = browser.version();

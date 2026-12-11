@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { configureDirectNetwork } from '@jobhunter/common/config/direct-network';
 import {
   platformProviderKeys,
   type PlatformProviderKey,
@@ -129,7 +128,6 @@ async function main(): Promise<void> {
 }
 
 // 3、错误来自固定本地检查；不回显上游异常、请求或认证上下文。
-configureDirectNetwork();
 await main().catch((error: unknown) => {
   const allowed = [
     'Invalid observation bounds.',

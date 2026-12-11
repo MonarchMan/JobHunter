@@ -11,7 +11,6 @@ export class PlaywrightResumePdfRenderer implements ResumePdfRenderer {
     // 均未检测到时返回 undefined，由 Playwright 使用自带 Chromium。
     const executablePath = resolveBrowserExecutablePath();
     const browser = await chromium.launch({
-      args: ['--no-proxy-server'],
       headless: true,
       ...(executablePath ? { executablePath } : {}),
     });
