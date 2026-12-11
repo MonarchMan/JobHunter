@@ -21,7 +21,7 @@ import { TruncatedText } from '../components/lists/truncated-text.js';
 import dataTableStyles from '../components/lists/data-table.module.css';
 import styles from './diagnostic-details.module.css';
 import { AgentBillingDetails } from './agent-billing-details.js';
-import { taskPresentation } from './task-presentation.js';
+import { hasSyncRunIssue, taskPresentation } from './task-presentation.js';
 import { taskNetworkAdvice } from './task-error-copy.js';
 
 /** 桌面表格与窄屏卡片共用同一行；名称按钮提供键盘入口和焦点恢复。 */
@@ -156,9 +156,6 @@ export function TaskDetailsDialog({
   const networkAdvice = presentation
     ? taskNetworkAdvice(presentation.errorCategory, presentation.error)
     : null;
-  const showWarning =
-    presentation?.warning === true ||
-    (task?.status === 'succeeded' && Boolean(presentation?.error));
   const counts = task?.jobDetailBatch?.counts;
   const progress = counts
     ? { total: counts.total, processed: counts.succeeded + counts.failed + counts.cancelled }
@@ -294,7 +291,9 @@ export function TaskDetailsDialog({
                             <p>
                               <code>{source.adapterKey}</code>：
                               {source.run
-                                ? syncRunStatusLabels[source.run.status]
+                                ? source.run.status === 'succeeded' && hasSyncRunIssue(source.run)
+                                  ? '警告'
+                                  : syncRunStatusLabels[source.run.status]
                                 : '尚未开始同步运行'}
                             </p>
                           </section>
@@ -410,13 +409,13 @@ export function TaskDetailsDialog({
                     </dl>
                   </section>
                 ) : null}
-                {task.status === 'failed' || showWarning ? (
+                {task.status === 'failed' || presentation.warning ? (
                   <section
-                    className={showWarning ? styles.warningDetail : styles.failureDetail}
+                    className={presentation.warning ? styles.warningDetail : styles.failureDetail}
                     aria-labelledby="task-failure-heading"
                   >
                     <h3 id="task-failure-heading">
-                      {showWarning ? '警告' : '失败'}：{presentation.errorTitle}
+                      {presentation.warning ? '警告' : '失败'}：{presentation.errorTitle}
                     </h3>
                     <p>{presentation.error || '系统未记录具体原因。'}</p>
                     {networkAdvice ? <p>{networkAdvice}</p> : null}

@@ -125,7 +125,7 @@ const taskEntriesCte = (singleBatch: boolean): string => `
            detail.created_at, detail.started_at, detail.finished_at, detail.cancel_requested,
            company.name AS company_name, channel.channel, source.slug AS source_slug,
            detail.total, detail.pending, detail.running, detail.succeeded,
-           detail.failed, detail.cancelled, detail.attempt_count
+           detail.failed, detail.cancelled, detail.attempt_count, 0 AS has_task_diagnostic
     FROM detail_groups detail
     JOIN job_sources source ON source.id = detail.source_id
     JOIN companies company ON company.id = source.company_id
@@ -137,7 +137,8 @@ const taskEntriesCte = (singleBatch: boolean): string => `
            CASE WHEN task.cancel_requested_at IS NULL THEN 0 ELSE 1 END AS cancel_requested,
            NULL AS company_name, NULL AS channel, NULL AS source_slug,
            NULL AS total, NULL AS pending, NULL AS running, NULL AS succeeded,
-           NULL AS failed, NULL AS cancelled, task.attempt_count
+           NULL AS failed, NULL AS cancelled, task.attempt_count,
+           (COALESCE(task.error_category, '') <> '' OR COALESCE(task.error_summary, '') <> '') AS has_task_diagnostic
     FROM tasks task WHERE ${singleBatch ? 'FALSE' : "task.task_type NOT IN ('source.job-detail', 'source.scan')"}
     UNION ALL
     SELECT * FROM batch_entries
@@ -319,7 +320,7 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
       // 与详情使用同一来源范围和最新扫描顺序，旧尝试的失败不影响本次状态。
       if (input.status === 'warning' || input.status === 'succeeded') {
         conditions.push(`
-          ${input.status === 'succeeded' ? 'NOT ' : ''}EXISTS (
+          ${input.status === 'succeeded' ? 'NOT ' : ''}(has_task_diagnostic OR EXISTS (
             SELECT 1 FROM tasks task
             JOIN json_each(COALESCE(json_extract(task.private_state, '$.sourceIds'),
                                     json_array(task.source_id))) source
@@ -334,8 +335,9 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
               AND task.task_type = 'source.sync'
               AND json_extract(task.private_state, '$.trigger') IN ('manual', 'schedule', 'retry')
               AND run.status <> 'running'
-              AND (run.status IN ('partial', 'failed') OR run.coverage <> 'complete')
-          )
+              AND (run.status IN ('partial', 'failed') OR run.coverage <> 'complete'
+                OR COALESCE(run.error_category, '') <> '' OR COALESCE(run.error_summary, '') <> '')
+          ))
         `);
       }
     }

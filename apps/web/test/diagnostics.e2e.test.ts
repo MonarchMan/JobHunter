@@ -471,6 +471,30 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
             id: committedRunId,
             errorSummary: null,
           });
+          // 完整扫描的单项隔离、仅父任务有诊断、无诊断三种结果均应落入互斥的筛选。
+          const expectWarningFilter = (warning: boolean): void => {
+            for (const status of ['warning', 'succeeded'] as const) {
+              const ids = container.services.diagnostics
+                .list({ status })
+                .tasks.map((task) => task.id);
+              expect(ids.includes(taskId)).toBe(status === 'warning' ? warning : !warning);
+            }
+          };
+          handle.client
+            .prepare(
+              "UPDATE tasks SET error_category='isolated_items', error_summary='One or more jobs were isolated.' WHERE id=?",
+            )
+            .run(committedRunId);
+          expectWarningFilter(true);
+          handle.client
+            .prepare('UPDATE tasks SET error_category=NULL, error_summary=NULL WHERE id=?')
+            .run(committedRunId);
+          handle.client
+            .prepare("UPDATE tasks SET error_summary='任务完成时有异常' WHERE id=?")
+            .run(taskId);
+          expectWarningFilter(true);
+          handle.client.prepare('UPDATE tasks SET error_summary=NULL WHERE id=?').run(taskId);
+          expectWarningFilter(false);
           // 本轮真实失败不会被隐藏；详情、列表和警告筛选使用同一选择条件。
           handle.client
             .prepare(

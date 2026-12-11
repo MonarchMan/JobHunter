@@ -79,6 +79,32 @@ it('将正常结束的部分同步显示为警告并保留具体原因', () => {
   ).toMatchObject({ label: '警告', status: 'warning', error: '第二页获取失败' });
 });
 
+it('完整覆盖时仍展示单项隔离警告，正常按意向过滤的扫描显示完成', () => {
+  if (!source.run) throw new Error('Missing fixture run');
+  const run = {
+    ...source.run,
+    status: 'succeeded' as const,
+    coverage: 'complete' as const,
+    errorSummary: null,
+    stats: { ...source.run.stats, skippedOutOfScope: 1 },
+  };
+  const task = { status: 'succeeded' as const, errorSummary: null, sourceSync: { ...source, run } };
+  expect(taskPresentation(task)).toMatchObject({ label: '完成', warning: false });
+  const isolated = {
+    ...run,
+    errorCategory: 'isolated_items',
+    errorSummary: 'One or more jobs were isolated.',
+    stats: { ...run.stats, isolated: 1 },
+  };
+  expect(taskPresentation({ ...task, sourceSync: { ...source, run: isolated } })).toMatchObject({
+    label: '警告',
+    status: 'warning',
+    warning: true,
+    errorTitle: '部分职位已跳过',
+  });
+  expect(taskPresentation({ ...task, errorSummary: '任务完成时有异常' }).warning).toBe(true);
+});
+
 it('运行中的未知覆盖不生成错误或警告，真实摘要仍保留', () => {
   if (!source.run) throw new Error('Missing fixture run');
   const running = {

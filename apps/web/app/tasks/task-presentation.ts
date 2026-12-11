@@ -1,6 +1,24 @@
-import type { WebTask } from '@jobhunter/recruitment/contracts/web';
+import type { WebSourceSyncTaskDetail, WebTask } from '@jobhunter/recruitment/contracts/web';
 import { labelStatus, taskStatusLabels } from '../components/status-labels.js';
 import { taskErrorCopy } from './task-error-copy.js';
+
+type SyncRun = NonNullable<WebSourceSyncTaskDetail['run']>;
+
+/** 只有已结束的扫描才能判定覆盖不完整，运行中的 unknown 是正常初始值。 */
+function incomplete(run: SyncRun): boolean {
+  return (
+    run.status !== 'running' &&
+    (run.status === 'partial' || run.status === 'failed' || run.coverage !== 'complete')
+  );
+}
+
+/** 完整覆盖也可能有单条职位诊断，成功的父任务仍需展示该警告。 */
+export function hasSyncRunIssue(run: SyncRun): boolean {
+  return (
+    incomplete(run) ||
+    (run.status !== 'running' && (Boolean(run.errorCategory) || Boolean(run.errorSummary)))
+  );
+}
 
 /** 保留调度中的状态；完成后结合所有来源结果显示警告，并汇总可展示的错误。 */
 export function taskPresentation(
@@ -30,12 +48,10 @@ export function taskPresentation(
       ? [task.sourceSync]
       : [];
   const runs = sources.flatMap((source) => (source.run ? [source.run] : []));
-  /** 只有已结束的运行才能判定覆盖不完整，执行中 unknown 是正常初始值。 */
-  const incomplete = (run: (typeof runs)[number]): boolean =>
-    run.status !== 'running' &&
-    (run.status === 'partial' || run.status === 'failed' || run.coverage !== 'complete');
-  // 1、任务结束后再汇总来源警告，运行中的未知覆盖不算异常。
-  const warning = task.status === 'succeeded' && runs.some(incomplete);
+  // 1、任务成功结束后才汇总本次任务与各来源已记录的诊断。
+  const warning =
+    task.status === 'succeeded' &&
+    (Boolean(task.errorCategory) || Boolean(task.errorSummary) || runs.some(hasSyncRunIssue));
   // 2、保留真实摘要；仅已结束且不完整的来源生成兜底提示。
   const primarySummary = task.errorSummary
     ?.replace(/^同步已提交；(?=评分 \d+\/\d+ 完成。)/u, '')
@@ -59,9 +75,7 @@ export function taskPresentation(
       return reason && sources.length > 1 ? `${source.sourceSlug}：${reason}` : reason;
     }),
   ].filter((value): value is string => Boolean(value));
-  const issue = runs.find(
-    (run) => Boolean(run.errorSummary) || Boolean(run.errorCategory) || incomplete(run),
-  );
+  const issue = runs.find(hasSyncRunIssue);
   return {
     label: warning
       ? '警告'
