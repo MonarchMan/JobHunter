@@ -51,7 +51,7 @@ export async function collectDidiMoka(
   signal.addEventListener('abort', close, { once: true });
   // 首次调用也保留冷却，避免 required 详情的连续独立会话绕过分页间隔。
   let last = Date.now();
-  /** 单请求有截止时间，外部失败不透传消息或解封后的内部字段。 */
+  /** 单请求有截止时间；对外使用安全摘要，底层异常供日志诊断。 */
   const invoke = async (input: Parameters<typeof invokeDidiMoka>[0]): Promise<unknown> => {
     if (signal.aborted) throw new SourceError('temporary', 'Didi collection was aborted.');
     await delay(
@@ -71,6 +71,7 @@ export async function collectDidiMoka(
       throw new SourceError(
         page.isClosed() ? 'temporary' : 'parse_changed',
         'Didi official client call failed.',
+        { cause: error },
       );
     } finally {
       clearTimeout(timer);
@@ -87,10 +88,11 @@ export async function collectDidiMoka(
       throw new SourceError('access_blocked', 'Didi browser left the official site.');
     await page
       .waitForFunction(didiMokaRuntimeReady, undefined, { timeout: request.timeoutMs })
-      .catch(() => {
+      .catch((error: unknown) => {
         throw new SourceError(
           signal.aborted || page.isClosed() ? 'temporary' : 'parse_changed',
           'Didi official runtime did not become ready.',
+          { cause: error },
         );
       });
     // 2、详情集合只允许单个已知 ID；不得遍历候选人、相似职位或投递接口。
@@ -158,7 +160,7 @@ export async function collectDidiMoka(
     );
   } catch (error) {
     if (error instanceof SourceError) throw error;
-    throw new SourceError('temporary', 'Didi browser collection failed.');
+    throw new SourceError('temporary', 'Didi browser collection failed.', { cause: error });
   } finally {
     signal.removeEventListener('abort', close);
     await page.close().catch(() => undefined);

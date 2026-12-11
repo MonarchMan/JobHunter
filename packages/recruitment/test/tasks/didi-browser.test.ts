@@ -80,15 +80,32 @@ describe('Didi original browser lifecycle (SWT-014)', () => {
     expect(h.page.close).toHaveBeenCalledOnce();
     expect((await harness({ maximumPages: 1 }).run()).pages).toHaveLength(1);
   });
+  it('keeps a retryable navigation error and its original browser cause', async () => {
+    const h = harness();
+    const cause = new Error('page.goto: net::ERR_CONNECTION_CLOSED');
+    h.page.goto.mockRejectedValue(cause);
+    await expect(h.run()).rejects.toMatchObject({
+      category: 'temporary',
+      safeDiagnostic: 'Didi browser collection failed.',
+      cause,
+    });
+    expect(h.page.close).toHaveBeenCalledOnce();
+  });
   it('fails closed on runtime drift, errors, response size, abort and wrong identity', async () => {
     const missing = harness();
-    missing.page.waitForFunction.mockRejectedValue(new Error('timeout'));
-    await expect(missing.run()).rejects.toMatchObject({ category: 'parse_changed' });
+    const timeout = new Error('timeout');
+    missing.page.waitForFunction.mockRejectedValue(timeout);
+    await expect(missing.run()).rejects.toMatchObject({
+      category: 'parse_changed',
+      cause: timeout,
+    });
     expect(missing.page.close).toHaveBeenCalledOnce();
     const failed = harness();
-    failed.page.evaluate.mockRejectedValue(new Error('private upstream data'));
+    const cause = new Error('upstream client failed');
+    failed.page.evaluate.mockRejectedValue(cause);
     await expect(failed.run()).rejects.toMatchObject({
-      message: 'Didi official client call failed.',
+      safeDiagnostic: 'Didi official client call failed.',
+      cause,
     });
     expect(failed.page.close).toHaveBeenCalledOnce();
     const large = harness({ maximumResponseBytes: 1 });
