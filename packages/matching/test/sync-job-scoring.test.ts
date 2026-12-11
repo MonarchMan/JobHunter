@@ -45,7 +45,11 @@ type StageInput = Parameters<typeof createSyncScoringStage>[0];
 
 function makeAutomation(scoreEnabled = true, adviceEnabled = false): StageInput['automation'] {
   return {
-    readMatchingAutomation: () => ({ scoreEnabled, adviceEnabled }),
+    readMatchingAutomation: () => ({
+      rulesEnabled: scoreEnabled,
+      modelEnabled: scoreEnabled,
+      adviceEnabled,
+    }),
   };
 }
 
@@ -71,7 +75,7 @@ function makeSingle(result?: {
     payloadSchema: manualJobScoreTaskPayloadSchema,
     outputSchema: z.object({
       mode: z.enum(['rules', 'llm']),
-      matchResultId: z.string(),
+      matchResultId: z.string().nullable(),
       matchAdviceId: z.string().nullable(),
       modelScoreMissing: z.boolean().nullable(),
       agentRunId: z.string().nullable(),

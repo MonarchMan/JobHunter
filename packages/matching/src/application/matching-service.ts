@@ -62,6 +62,7 @@ export class DeterministicMatchingService {
     readonly jobEnrichmentId: JobEnrichmentId | null;
     readonly modelScore?: number | null;
     readonly modelReasons?: readonly string[];
+    readonly ruleScoring?: false;
   }): { readonly match: MatchResultRecord; readonly created: boolean } {
     // 1、验证职位、画像和增强结果属于同一次输入。
     const profile = this.#profiles.getVersion(input.profileVersionId);
@@ -77,24 +78,31 @@ export class DeterministicMatchingService {
     if (enrichment && enrichment.jobRevisionId !== revision.id)
       throw new MatchingInputError('Job enrichment belongs to a different revision.');
     const ruleset = this.ensureRuleset();
-    const rules = calculateDeterministicMatch({
-      profile: profile.effective,
-      job: revision.normalized,
-      company: this.#matching.getCompanyContext(revision.normalized.companyId),
-      understanding: enrichment?.result ?? null,
-    });
-    // 2、模型缺失时退回规则分；有模型时保持当前 30/70 合成口径。
+    const rules =
+      input.ruleScoring === false
+        ? null
+        : calculateDeterministicMatch({
+            profile: profile.effective,
+            job: revision.normalized,
+            company: this.#matching.getCompanyContext(revision.normalized.companyId),
+            understanding: enrichment?.result ?? null,
+          });
+    // 2、两种评分同时执行时合成总分；单项启用时由该项独占权重。
     const modelScore = input.modelScore ?? null;
-    const composition = composeMatchScore(rules.totalScore, modelScore);
+    const totalScore = rules
+      ? composeMatchScore(rules.totalScore, modelScore).totalScore
+      : modelScore;
+    if (totalScore === null) throw new MatchingInputError('模型评分未完成。');
+    const modelWeight = rules ? scoreWeights.model : 1;
     const components =
       modelScore === null
-        ? rules.components
+        ? (rules?.components ?? [])
         : [
-            ...rules.components,
+            ...(rules?.components ?? []),
             {
               dimension: 'model' as const,
-              score: Math.round(modelScore * scoreWeights.model * 100) / 100,
-              maximumScore: Math.round(scoreWeights.model * 100),
+              score: Math.round(modelScore * modelWeight * 100) / 100,
+              maximumScore: Math.round(modelWeight * 100),
               matchedEvidence: (input.modelReasons ?? []).map((reason) => ({
                 source: 'enrichment' as const,
                 path: '/fitScore',
@@ -122,11 +130,11 @@ export class DeterministicMatchingService {
       jobRevisionId: revision.id,
       jobEnrichmentId: enrichment?.id ?? null,
       rulesetId: ruleset.id,
-      filterStatus: rules.filterStatus,
-      totalScore: composition.totalScore,
+      filterStatus: rules?.filterStatus ?? 'uncertain',
+      totalScore,
       modelScore,
       components,
-      ruleOutcomes: rules.ruleOutcomes,
+      ruleOutcomes: rules?.ruleOutcomes ?? [],
       inputHash: contentHash({
         identity: identity.inputHash,
         rules,

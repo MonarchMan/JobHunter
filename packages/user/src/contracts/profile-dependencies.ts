@@ -1,9 +1,8 @@
 /** 用户资料生命周期的派生数据参与者；实现者只清理自己拥有的数据。 */
 export interface ProfileDerivedDataManager {
   matchResultIds(profileVersionIds: readonly string[]): readonly string[];
-  adviceAgentRunIds(matchResultIds: readonly string[]): readonly string[];
+  adviceAgentRunIds(profileVersionIds: readonly string[]): readonly string[];
   deleteMatchesForVersions(profileVersionIds: readonly string[]): void;
-  deleteMatchResults(matchResultIds: readonly string[]): void;
   hasAgentRunReferences(agentRunId: string): boolean;
 }
 

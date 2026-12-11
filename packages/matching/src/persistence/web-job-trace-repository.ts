@@ -23,7 +23,9 @@ interface MatchRow {
 }
 
 /** 执行数据库结果的解析、转换或持久化辅助逻辑。 */
-function advice(row: MatchRow): WebJobDetail['matches'][number]['advice'] {
+function advice(
+  row: Pick<MatchRow, 'advice_json' | 'advice_task_status'>,
+): WebJobDetail['matches'][number]['advice'] {
   if (row.advice_json) {
     try {
       return {
@@ -82,8 +84,21 @@ export class SqliteWebJobTraceRepository implements WebJobTraceRepository {
       'advice_task_status'
     >[];
     // 3、任务状态由通用任务端口读取；按原语义组合安全展示结果。
+    const standalone = this.#client
+      .prepare(
+        `SELECT result_json AS advice_json FROM ${adviceMetadataSql}
+       WHERE match_result_id IS NULL AND job_revision_id = ?
+       AND profile_version_id IN (SELECT value FROM json_each(?))
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+      )
+      .get(revisions[0]?.id ?? null, JSON.stringify(profileIds)) as
+      Pick<MatchRow, 'advice_json'> | undefined;
+    const standaloneAdvice = standalone
+      ? advice({ ...standalone, advice_task_status: null })
+      : null;
     return {
       revisions: [...revisions],
+      standaloneAdvice: standaloneAdvice?.status === 'available' ? standaloneAdvice.content : null,
       matches: matches.map((row) => ({
         id: row.id,
         profileVersionId: row.profile_version_id,

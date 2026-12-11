@@ -24,7 +24,6 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
       deleteMatchesForVersions: () => undefined,
       matchResultIds: () => [],
       adviceAgentRunIds: () => [],
-      deleteMatchResults: () => undefined,
       hasAgentRunReferences: () => false,
     });
     const profileService = new CandidateProfileService({ repository: profiles, clock, ids });

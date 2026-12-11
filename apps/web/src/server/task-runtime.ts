@@ -61,6 +61,7 @@ export function createProductionTaskApplication(
         const settings = new SystemSettingsService({
           repository: new SqliteSettingsStore(client),
           clock: context.clock,
+          analysisModelAvailable: context.runner !== null,
         });
         const matching = createMatchingTasks(context, {
           jobs: new SqliteMatchingJobReader(client),

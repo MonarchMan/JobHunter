@@ -129,7 +129,7 @@ export class SqliteResumeDeletionRepository implements ResumeDeletionRepository 
         agentRuns.add(id);
       }
     }
-    for (const id of this.derivedData.adviceAgentRunIds(matchResultIds)) agentRuns.add(id);
+    for (const id of this.derivedData.adviceAgentRunIds(profileVersionIds)) agentRuns.add(id);
     const resumeDraftIds =
       profileIds.length === 0
         ? []
@@ -229,7 +229,7 @@ export class SqliteResumeDeletionRepository implements ResumeDeletionRepository 
           );
       }
       // 派生数据由匹配侧参与者在同一连接的事务内清理。
-      this.derivedData.deleteMatchResults(current.matchResultIds);
+      this.derivedData.deleteMatchesForVersions(current.profileVersionIds);
       if (current.profileIds.length > 0) {
         this.#client
           .prepare(

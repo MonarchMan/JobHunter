@@ -49,11 +49,11 @@ describe('job analysis output sections', () => {
         educationText: null,
         recruitmentCategory: 'social' as const,
         profile: buildProfileSnapshot(makeCandidateProfile()),
-        outputs: { understanding: score, match: score, advice },
+        outputs: { understanding: score || advice, match: score, advice },
         instructions: '按开关生成',
       };
       const output = {
-        understanding: score ? facts : null,
+        understanding: score || advice ? facts : null,
         match: score ? { score: 80, reasons: ['方向匹配'] } : null,
         advice: advice ? { highlights: [], gaps: [], preparation: ['准备项目案例'] } : null,
       };
@@ -64,7 +64,7 @@ describe('job analysis output sections', () => {
           input,
         ),
       ).toThrow();
-      if (score)
+      if (score || advice)
         expect(() =>
           parseJobAnalysisOutput(
             {

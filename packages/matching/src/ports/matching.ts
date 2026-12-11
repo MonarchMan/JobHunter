@@ -65,19 +65,23 @@ export interface MatchResultRecord {
   readonly createdAt: UtcInstant;
 }
 
-/** 应用层数据结构或端口契约。 */
-export interface MatchAdviceRecord {
-  /** 建议开始生成时绑定的评分输入，防止评分被覆盖后的旧建议回写。 */
-  readonly matchInputHash?: ContentHash;
+/** 建议绑定同次评分输入，或在独立生成时直接绑定职位内容与画像版本。 */
+export type MatchAdviceRecord = {
   readonly id: MatchAdviceId;
-  readonly matchResultId: MatchResultId;
   /** 删除运行诊断时解除关联，保留建议正文。 */
   readonly agentRunId: string | null;
   readonly schemaVersion: string;
   readonly contentHash: ContentHash;
   readonly result: JobAdvice;
   readonly createdAt: UtcInstant;
-}
+} & (
+  | { readonly matchResultId: MatchResultId; readonly matchInputHash?: ContentHash }
+  | {
+      readonly matchResultId: null;
+      readonly jobRevisionId: JobRevisionId;
+      readonly profileVersionId: ProfileVersionId;
+    }
+);
 
 /** 应用层数据结构或端口契约。 */
 export interface MatchAdviceSelector {

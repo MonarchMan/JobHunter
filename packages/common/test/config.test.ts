@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   loadRuntimeAppConfig,
+  hasConfiguredModel,
   resolveAppConfig,
   resolveBootstrapConfig,
   normalizeModelPricingId,
@@ -409,7 +410,20 @@ describe('workspace dotenv configuration', () => {
     });
     expect(config.model.modelName.value).toBeNull();
     expect(config.model.apiKey.value).toBeNull();
+    expect(hasConfiguredModel(config.model)).toBe(false);
   });
+
+  assertExamples(['invalid endpoint', 'ftp://example.test/model'])(
+    'keeps malformed model endpoint unavailable for settings repair: %s',
+    (baseUrl) => {
+      const bootstrap = resolveBootstrapConfig({ cwd: '/tmp', environment: {} });
+      const { model } = resolveAppConfig({
+        bootstrap,
+        environment: { BASE_URL: baseUrl, MODEL: 'fixture-model', API_KEY: 'fixture-key' },
+      });
+      expect(hasConfiguredModel(model)).toBe(false);
+    },
+  );
 
   it('redacts secrets during implicit string and JSON conversion', () => {
     const secret = new SecretString('sensitive');

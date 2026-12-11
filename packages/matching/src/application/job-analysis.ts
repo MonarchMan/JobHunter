@@ -24,13 +24,18 @@ export interface JobAnalysisResult {
   readonly advice: JobAdvice | null;
   readonly agentRunId: string | null;
 }
+/** 选择统一模型调用的输出，以及模型失败时是否仍有规则评分可用。 */
+interface JobAnalysisInput {
+  readonly jobRevisionId: string;
+  readonly profileVersionId: string;
+  readonly score: boolean;
+  readonly advice: boolean;
+  readonly allowRuleFallback?: boolean;
+}
 /** 统一分析用例端口，模型调用和建议保存均由评分流程装配。 */
 export interface JobAnalysis {
-  analyze(
-    context: TaskHandlerContext,
-    payload: { jobRevisionId: string; profileVersionId: string; score: boolean; advice: boolean },
-  ): Promise<JobAnalysisResult>;
-  storeAdvice(matchResultId: string, analysis: JobAnalysisResult): string | null;
+  analyze(context: TaskHandlerContext, payload: JobAnalysisInput): Promise<JobAnalysisResult>;
+  storeAdvice(matchResultId: string | null, analysis: JobAnalysisResult): string | null;
 }
 /** 评分内部分析用例，不注册独立任务。 */
 export function createJobAnalysis(
@@ -47,7 +52,7 @@ export function createJobAnalysis(
   return {
     async analyze(
       context: TaskHandlerContext,
-      payload: { jobRevisionId: string; profileVersionId: string; score: boolean; advice: boolean },
+      payload: JobAnalysisInput,
     ): Promise<JobAnalysisResult> {
       const empty: JobAnalysisResult = {
         inputIdentity: {
@@ -62,7 +67,7 @@ export function createJobAnalysis(
       };
       if (!payload.score && !payload.advice) return empty;
       if ('unavailable' in input) {
-        if (payload.advice)
+        if (payload.advice || payload.allowRuleFallback !== undefined)
           throw new TaskExecutionError('invalid_config', '职位分析模型尚未配置。');
         return empty;
       }
@@ -82,11 +87,12 @@ export function createJobAnalysis(
         employmentType: job.normalized.employmentType,
         company: input.matching.getCompanyContext(job.normalized.companyId),
         profile: buildProfileSnapshot(profile.effective),
-        outputs: { understanding: payload.score, match: payload.score, advice: payload.advice },
+        outputs: { understanding: true, match: payload.score, advice: payload.advice },
         instructions: [
+          '提取有原文证据的职位事实，存入 understanding。',
           payload.score
-            ? '提取职位事实并综合所有相关维度给出匹配分数及理由。'
-            : '不生成职位事实或模型评分，understanding 和 match 均返回 null。',
+            ? '综合所有相关维度给出匹配分数及理由，存入 match。'
+            : '不生成模型评分，match 返回 null。',
           payload.advice
             ? '生成有依据的亮点、缺口和准备行动，存入 advice。'
             : '不生成求职建议，advice 返回 null。',
@@ -147,20 +153,41 @@ export function createJobAnalysis(
       } catch (error) {
         // 仅评分模式在最后一次失败后允许退回规则；请求了建议时完整保留失败语义。
         context.signal.throwIfAborted();
-        if (
-          error instanceof AgentRuntimeError &&
-          error.category !== 'cancelled' &&
-          !payload.advice &&
-          context.attempt !== undefined &&
-          context.attempt >= 3
-        )
-          return empty;
-        if (error instanceof AgentRuntimeError) throw mapAgentRuntimeError(error, '职位分析');
+        if (error instanceof AgentRuntimeError) {
+          const classified = mapAgentRuntimeError(error, '职位分析');
+          if (
+            error.category !== 'cancelled' &&
+            !payload.advice &&
+            payload.allowRuleFallback !== false &&
+            (payload.allowRuleFallback === undefined ||
+              classified.category === 'validation_failed') &&
+            context.attempt !== undefined &&
+            context.attempt >= 3
+          )
+            return empty;
+          throw classified;
+        }
         throw error;
       }
     },
-    storeAdvice(matchResultId: string, analysis: JobAnalysisResult): string | null {
+    storeAdvice(matchResultId: string | null, analysis: JobAnalysisResult): string | null {
       if (!analysis.advice || !analysis.agentRunId || 'unavailable' in input) return null;
+      const record = {
+        id: parseId(input.ids.generate(), 'MatchAdvice'),
+        agentRunId: parseId(analysis.agentRunId, 'AgentRun'),
+        schemaVersion: jobAnalysisAgentDefinition.outputSchemaVersion,
+        contentHash: contentHash(analysis.advice),
+        result: analysis.advice,
+        createdAt: input.clock.now(),
+      };
+      if (matchResultId === null) {
+        return input.matching.saveAdvice({
+          ...record,
+          matchResultId: null,
+          jobRevisionId: parseId(analysis.inputIdentity.jobRevisionId, 'JobRevision'),
+          profileVersionId: parseId(analysis.inputIdentity.profileVersionId, 'ProfileVersion'),
+        }).id;
+      }
       const match = input.matching.getMatch(parseId(matchResultId, 'MatchResult'));
       if (!match) throw new TaskExecutionError('validation_failed', '评分结果不存在。');
       // 其他画像可覆盖同一职位的当前评分，禁止将迟到建议绑定到新输入。
@@ -170,14 +197,9 @@ export function createJobAnalysis(
       )
         throw new TaskExecutionError('cancelled', '评分输入已变化，请重新分析职位。');
       return input.matching.saveAdvice({
-        id: parseId(input.ids.generate(), 'MatchAdvice'),
+        ...record,
         matchResultId: match.id,
         matchInputHash: match.inputHash,
-        agentRunId: parseId(analysis.agentRunId, 'AgentRun'),
-        schemaVersion: jobAnalysisAgentDefinition.outputSchemaVersion,
-        contentHash: contentHash(analysis.advice),
-        result: analysis.advice,
-        createdAt: input.clock.now(),
       }).id;
     },
   };

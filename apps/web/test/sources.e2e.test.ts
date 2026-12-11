@@ -370,10 +370,10 @@ describe('Web source management', () => {
       });
       try {
         expect(container.services.settings.get()).toEqual({
-          jobUnderstanding: { enabled: false },
+          analysisModelAvailable: false,
           sourceSync: { channel: 'intern' },
           sourceAutomation: { enabled: true, frequency: 'daily', time: '03:00' },
-          matchingAutomation: { scoreEnabled: true, adviceEnabled: false },
+          matchingAutomation: { rulesEnabled: true, modelEnabled: false, adviceEnabled: false },
           jobListPreferences: { defaultSort: 'published_desc', rememberFilters: false },
         });
         container.services.sources.enqueueSync({
@@ -387,23 +387,29 @@ describe('Web source management', () => {
           timezone: 'Asia/Shanghai',
           enabled: true,
         });
-        expect(
-          container.services.settings.update({
-            jobUnderstandingEnabled: true,
-            sourceSyncChannel: 'campus',
-            sourceAutomationEnabled: false,
-            sourceAutomationFrequency: 'weekly',
-            sourceAutomationTime: '09:30',
-            automaticScoringEnabled: false,
-            automaticAdviceEnabled: false,
-            defaultJobSort: 'published_desc',
-            rememberJobFilters: true,
-          }),
-        ).toEqual({
-          jobUnderstanding: { enabled: true },
+        const update = {
+          sourceSyncChannel: 'campus',
+          sourceAutomationEnabled: false,
+          sourceAutomationFrequency: 'weekly',
+          sourceAutomationTime: '09:30',
+          automaticRuleScoringEnabled: false,
+          automaticModelScoringEnabled: false,
+          automaticAdviceEnabled: false,
+          defaultJobSort: 'published_desc',
+          rememberJobFilters: true,
+        } as const;
+        expect(() =>
+          container.services.settings.update({ ...update, automaticModelScoringEnabled: true }),
+        ).toThrow('请先配置职位分析模型。');
+        expect(() =>
+          container.services.settings.update({ ...update, automaticAdviceEnabled: true }),
+        ).toThrow('请先配置职位分析模型。');
+        expect(container.services.settings.get().sourceSync.channel).toBe('intern');
+        expect(container.services.settings.update(update)).toEqual({
+          analysisModelAvailable: false,
           sourceSync: { channel: 'campus' },
           sourceAutomation: { enabled: false, frequency: 'weekly', time: '09:30' },
-          matchingAutomation: { scoreEnabled: false, adviceEnabled: false },
+          matchingAutomation: { rulesEnabled: false, modelEnabled: false, adviceEnabled: false },
           jobListPreferences: { defaultSort: 'published_desc', rememberFilters: true },
         });
         container.services.sourceSchedules.reconcile();
@@ -767,12 +773,12 @@ it('persists individual schedules across reconciliation and restart, then replac
       ).toBe('15 8 * * 1,3');
       const current = container.services.settings.get();
       const mutation = {
-        jobUnderstandingEnabled: current.jobUnderstanding.enabled,
         sourceSyncChannel: current.sourceSync.channel,
         sourceAutomationEnabled: current.sourceAutomation.enabled,
         sourceAutomationFrequency: current.sourceAutomation.frequency,
         sourceAutomationTime: current.sourceAutomation.time,
-        automaticScoringEnabled: current.matchingAutomation.scoreEnabled,
+        automaticRuleScoringEnabled: current.matchingAutomation.rulesEnabled,
+        automaticModelScoringEnabled: current.matchingAutomation.modelEnabled,
         automaticAdviceEnabled: current.matchingAutomation.adviceEnabled,
         defaultJobSort: current.jobListPreferences.defaultSort,
         rememberJobFilters: !current.jobListPreferences.rememberFilters,

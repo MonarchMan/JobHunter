@@ -21,6 +21,7 @@ export const matchRevisionTaskPayloadSchema = z
     profileVersionId: z.string().trim().min(1),
     modelScore: z.number().min(0).max(100).nullable().optional(),
     modelReasons: z.array(z.string().trim().min(1).max(300)).max(5).optional(),
+    ruleScoring: z.literal(false).optional(),
   })
   .strict();
 
@@ -47,6 +48,7 @@ export function createMatchRevisionTaskHandler(
         profileVersionId: parseId(payload.profileVersionId, 'ProfileVersion'),
         modelScore: payload.modelScore ?? null,
         ...(payload.modelReasons ? { modelReasons: payload.modelReasons } : {}),
+        ...(payload.ruleScoring === false ? { ruleScoring: false } : {}),
         signal: context.signal,
       });
     },

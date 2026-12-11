@@ -5,6 +5,7 @@ import type { JobQueryReader } from '@jobhunter/recruitment/contracts/job-query'
 export interface WebJobTrace {
   readonly revisions: WebJobDetail['revisions'];
   readonly matches: WebJobDetail['matches'];
+  readonly standaloneAdvice: WebJobDetail['standaloneAdvice'];
 }
 
 /** 应用层数据结构或端口契约。 */

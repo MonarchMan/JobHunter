@@ -66,19 +66,33 @@ function PreferenceToggle({
 
 /** 编辑本地工作流偏好，一次提交渠道、自动化和职位列表的当前选择。 */
 export function SettingsForm({ settings }: SettingsFormProperties): ReactElement {
-  const [enabled, setEnabled] = useState(settings.jobUnderstanding.enabled);
   const [sourceSyncChannel, setSourceSyncChannel] = useState(settings.sourceSync.channel);
   const [syncEnabled, setSyncEnabled] = useState(settings.sourceAutomation.enabled);
   const [syncFrequency, setSyncFrequency] = useState(settings.sourceAutomation.frequency);
   const [syncTime, setSyncTime] = useState(settings.sourceAutomation.time);
-  const [scoreEnabled, setScoreEnabled] = useState(settings.matchingAutomation.scoreEnabled);
-  const [adviceEnabled, setAdviceEnabled] = useState(settings.matchingAutomation.adviceEnabled);
+  const [rulesEnabled, setRulesEnabled] = useState(settings.matchingAutomation.rulesEnabled);
+  const [modelSelected, setModelSelected] = useState(settings.matchingAutomation.modelEnabled);
+  const [adviceSelected, setAdviceSelected] = useState(settings.matchingAutomation.adviceEnabled);
+  const [showModelSettingsLink, setShowModelSettingsLink] = useState(false);
+  const modelEnabled = settings.analysisModelAvailable && modelSelected;
+  const adviceEnabled = settings.analysisModelAvailable && adviceSelected;
+  const scoreEnabled = rulesEnabled || modelEnabled;
   const [defaultSort, setDefaultSort] = useState(settings.jobListPreferences.defaultSort);
   const [rememberFilters, setRememberFilters] = useState(
     settings.jobListPreferences.rememberFilters,
   );
   const { showToast } = useToast();
   const [busy, setBusy] = useState(false);
+
+  /** 阻止在缺少有效模型时开启输出，并提供配置入口。 */
+  const changeModelOutput = (checked: boolean, update: (value: boolean) => void): void => {
+    if (checked && !settings.analysisModelAvailable) {
+      showToast('请先配置职位分析模型。', 'error');
+      setShowModelSettingsLink(true);
+      return;
+    }
+    update(checked);
+  };
 
   const submit = async (event: SyntheticEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -88,12 +102,12 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
         method: 'PATCH',
         headers: await mutationHeaders(),
         body: JSON.stringify({
-          jobUnderstandingEnabled: enabled,
           sourceSyncChannel,
           sourceAutomationEnabled: syncEnabled,
           sourceAutomationFrequency: syncFrequency,
           sourceAutomationTime: syncTime,
-          automaticScoringEnabled: scoreEnabled,
+          automaticRuleScoringEnabled: rulesEnabled,
+          automaticModelScoringEnabled: modelEnabled,
           automaticAdviceEnabled: adviceEnabled,
           defaultJobSort: defaultSort,
           rememberJobFilters: rememberFilters,
@@ -177,17 +191,34 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
       <PreferenceGroup title="自动匹配">
         <PreferenceToggle
           title="同步后自动评分"
-          description="结合规则评分和模型分析，为新职位打分。"
           checked={scoreEnabled}
-          onChange={setScoreEnabled}
+          onChange={(checked) => {
+            setRulesEnabled(checked);
+            setModelSelected(checked && settings.analysisModelAvailable);
+          }}
         />
+        {scoreEnabled && (
+          <div className={styles.scoringOptions}>
+            <PreferenceToggle title="规则评分" checked={rulesEnabled} onChange={setRulesEnabled} />
+            <PreferenceToggle
+              title="模型评分"
+              checked={modelEnabled}
+              onChange={(checked) => {
+                changeModelOutput(checked, setModelSelected);
+              }}
+            />
+          </div>
+        )}
         <PreferenceToggle
           title="自动生成求职建议"
-          description="在职位分析中生成建议，需先配置 AI 模型。"
           checked={adviceEnabled}
-          onChange={setAdviceEnabled}
+          onChange={(checked) => {
+            changeModelOutput(checked, setAdviceSelected);
+          }}
         />
-        <PreferenceToggle title="自动执行职位理解" checked={enabled} onChange={setEnabled} />
+        {showModelSettingsLink && !settings.analysisModelAvailable && (
+          <a href="#settings-model">配置职位分析模型</a>
+        )}
       </PreferenceGroup>
       <PreferenceGroup title="默认职位视图">
         <label className={styles.selectRow}>

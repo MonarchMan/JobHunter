@@ -8,6 +8,7 @@ import {
 } from '../domain/index.js';
 import { webPaginationSchema } from '@jobhunter/common/web-contracts';
 import { isChannelLink, type ChannelLink } from '../sources/catalog/channel-link.js';
+import { matchingAutomationSettingSchema } from '../ports/settings.js';
 
 const channelLinkSchema = z.custom<ChannelLink>(isChannelLink).transform((link) => ({
   ...link,
@@ -133,11 +134,7 @@ export type WebSourceMutation = z.infer<typeof webSourceMutationSchema>;
 /** 系统设置展示 Schema。 */
 export const webSettingsSchema = z
   .object({
-    jobUnderstanding: z
-      .object({
-        enabled: z.boolean(),
-      })
-      .strict(),
+    analysisModelAvailable: z.boolean(),
     sourceSync: z
       .object({
         channel: z.enum(['intern', 'campus', 'social']),
@@ -150,9 +147,7 @@ export const webSettingsSchema = z
         time: z.string(),
       })
       .strict(),
-    matchingAutomation: z
-      .object({ scoreEnabled: z.boolean(), adviceEnabled: z.boolean() })
-      .strict(),
+    matchingAutomation: matchingAutomationSettingSchema,
     jobListPreferences: z
       .object({
         defaultSort: z.enum(['updated_desc', 'published_desc', 'score_desc']),
@@ -168,12 +163,12 @@ export type WebSettings = z.infer<typeof webSettingsSchema>;
 /** 系统设置修改请求 Schema。 */
 export const webSettingsMutationSchema = z
   .object({
-    jobUnderstandingEnabled: z.boolean(),
     sourceSyncChannel: z.enum(['intern', 'campus', 'social']),
     sourceAutomationEnabled: z.boolean(),
     sourceAutomationFrequency: z.enum(['daily', 'weekly']),
     sourceAutomationTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-    automaticScoringEnabled: z.boolean(),
+    automaticRuleScoringEnabled: z.boolean(),
+    automaticModelScoringEnabled: z.boolean(),
     automaticAdviceEnabled: z.boolean(),
     defaultJobSort: z.enum(['updated_desc', 'published_desc', 'score_desc']),
     rememberJobFilters: z.boolean(),

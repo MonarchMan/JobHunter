@@ -185,17 +185,18 @@ function environmentConcurrency(
   }
 }
 
-/** 根据标准化 Base URL 自动选择模型协议，避免用户重复声明 Provider。 */
+/** 检查已解析模型配置是否可构造客户端，不发送网络请求。 */
+export function hasConfiguredModel(model: AppConfig['model']): boolean {
+  const protocol = URL.parse(model.baseUrl.value)?.protocol;
+  return Boolean(
+    model.modelName.value && model.apiKey.value && (protocol === 'http:' || protocol === 'https:'),
+  );
+}
+
+/** 根据服务地址选择模型协议；地址无效时仍允许进入设置修正。 */
 function inferModelProvider(baseUrl: string): ModelProvider {
-  let parsed: URL;
-  try {
-    parsed = new URL(baseUrl);
-  } catch (error) {
-    throw new TypeError('model base URL must be a valid absolute URL.', { cause: error });
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new TypeError('model base URL must use HTTP or HTTPS.');
-  }
+  const parsed = URL.parse(baseUrl);
+  if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) return 'openai-compatible';
 
   // 1. 官方域名和带 anthropic 独立主机标签的网关使用 Anthropic Messages 协议。
   const hostLabels = parsed.hostname.toLowerCase().split('.');

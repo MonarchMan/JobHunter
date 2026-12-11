@@ -1,4 +1,4 @@
-import type { AppConfig } from '../../config/index.js';
+import { hasConfiguredModel, type AppConfig } from '../../config/index.js';
 import { isMainThread, workerData, type MessagePort } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import {
@@ -45,7 +45,9 @@ export function createConfiguredTaskHost(
       pollIntervalMs: config.worker.pollIntervalMs.value,
       maxConcurrentNetworkTasks: config.worker.maxConcurrentNetworkTasks.value,
       taskTypeConcurrency: config.worker.taskTypeConcurrency.value,
-      ...(config.model.modelName.value && config.model.apiKey.value
+      ...(config.model.modelName.value &&
+      config.model.apiKey.value &&
+      hasConfiguredModel(config.model)
         ? {
             model: {
               provider: config.model.provider.value,

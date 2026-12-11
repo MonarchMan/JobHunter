@@ -64,10 +64,12 @@ export interface ModelPricingInput {
 
 /** 按模型和入口选择报价原币种，目录预览和两种协议的请求使用同一默认值。 */
 export function preferredModelCurrency(model: string | null, baseUrl: string): 'CNY' | 'USD' {
+  const url = URL.parse(baseUrl);
+  if (!url || !['http:', 'https:'].includes(url.protocol)) return 'USD';
   if (isDomesticModelApi(baseUrl, model)) {
     return model && resolveLegacyDomesticPricing(model, baseUrl) ? 'USD' : 'CNY';
   }
-  return model && domesticReferenceHost(model, new URL(baseUrl)) ? 'CNY' : 'USD';
+  return model && domesticReferenceHost(model, url) ? 'CNY' : 'USD';
 }
 
 /** 1、选取目录报价；2、按请求时间解析官方时段；3、逐项应用配置覆盖。 */

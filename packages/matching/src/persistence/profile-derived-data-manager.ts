@@ -23,33 +23,29 @@ export class SqliteProfileDerivedDataManager implements ProfileDerivedDataManage
 
   /** 返回关联建议运行身份，不暴露建议正文。 */
   public adviceAgentRunIds(ids: readonly string[]): readonly string[] {
-    return z
-      .array(z.string())
-      .parse(
-        this.client
-          .prepare(
-            `SELECT DISTINCT agent_run_id FROM ${adviceMetadataSql} WHERE match_result_id IN (SELECT value FROM json_each(?)) ORDER BY agent_run_id`,
-          )
-          .pluck()
-          .all(JSON.stringify(ids)),
-      );
+    return z.array(z.string()).parse(
+      this.client
+        .prepare(
+          `WITH versions AS (SELECT value FROM json_each(?))
+             SELECT DISTINCT agent_run_id FROM ${adviceMetadataSql}
+             WHERE agent_run_id IS NOT NULL AND (
+               profile_version_id IN versions OR match_result_id IN (
+                 SELECT id FROM ${matchMetadataSql} WHERE profile_version_id IN versions
+               )
+             ) ORDER BY agent_run_id`,
+        )
+        .pluck()
+        .all(JSON.stringify(ids)),
+    );
   }
 
   /** 在调用方已开启的同连接事务中清理过期版本派生结果。 */
   public deleteMatchesForVersions(ids: readonly string[]): void {
-    // 1、由匹配所有者删除派生结果；建议沿用现有外键级联语义。
+    // 1、按画像版本清理派生结果，包括没有关联评分的独立建议。
     this.client
       .prepare(
-        `DELETE FROM job_metadata WHERE name='match_result' AND json_extract(value,'$.profile_version_id') IN (SELECT value FROM json_each(?))`,
-      )
-      .run(JSON.stringify(ids));
-  }
-
-  /** 清理已经确认的匹配身份，不扩大删除范围。 */
-  public deleteMatchResults(ids: readonly string[]): void {
-    this.client
-      .prepare(
-        `DELETE FROM job_metadata WHERE name='match_result' AND id IN (SELECT value FROM json_each(?))`,
+        `DELETE FROM job_metadata WHERE name IN ('match_result','match_advice')
+         AND json_extract(value,'$.profile_version_id') IN (SELECT value FROM json_each(?))`,
       )
       .run(JSON.stringify(ids));
   }

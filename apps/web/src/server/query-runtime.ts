@@ -1,5 +1,9 @@
 import path from 'node:path';
-import { loadRuntimeAppConfig, type AppConfig } from '@jobhunter/common/config/index';
+import {
+  hasConfiguredModel,
+  loadRuntimeAppConfig,
+  type AppConfig,
+} from '@jobhunter/common/config/index';
 import { SystemIdGenerator, utcInstant, type Clock } from '@jobhunter/common/domain';
 import {
   openSqliteDatabase,
@@ -66,6 +70,7 @@ export function createWebQueryRuntime(
     const settings = new SystemSettingsService({
       repository: new SqliteSettingsStore(client),
       clock,
+      analysisModelAvailable: hasConfiguredModel(config.model),
     });
     const webSources = new SqliteWebSourceRepository(
       client,

@@ -30,6 +30,7 @@ export class MatchingBatchService {
     readonly profileVersionId: ProfileVersionId;
     readonly modelScore?: number | null;
     readonly modelReasons?: readonly string[];
+    readonly ruleScoring?: false;
     readonly signal: AbortSignal;
   }): Promise<MatchBatchResult> {
     if (input.signal.aborted) {
@@ -41,6 +42,7 @@ export class MatchingBatchService {
       jobEnrichmentId: input.jobEnrichmentId,
       ...(input.modelScore !== undefined ? { modelScore: input.modelScore } : {}),
       ...(input.modelReasons ? { modelReasons: input.modelReasons } : {}),
+      ...(input.ruleScoring === false ? { ruleScoring: false } : {}),
     });
     this.#onMatch?.(result.match);
     return Promise.resolve({

@@ -9,12 +9,14 @@ export const manualJobScoreTaskPayloadSchema = z
     profileVersionId: z.string().trim().min(1),
     mode: z.enum(['rules', 'llm']),
     requireModelScore: z.boolean().optional(),
+    ruleScoring: z.boolean().optional(),
+    advice: z.boolean().optional(),
   })
   .strict();
 const outputSchema = z
   .object({
     mode: z.enum(['rules', 'llm']),
-    matchResultId: z.string(),
+    matchResultId: z.string().nullable(),
     matchAdviceId: z.string().nullable(),
     modelScoreMissing: z.boolean().nullable(),
     agentRunId: z.string().trim().min(1).nullable(),
@@ -36,30 +38,41 @@ export function createManualJobScoreTaskHandler(input: {
       'match-score:' + payload.jobRevisionId + ':' + payload.profileVersionId,
     async execute(context, payload) {
       // 1、冻结输出开关，一次取得本次所需的全部模型内容。
+      const scoreWithModel = payload.mode === 'llm';
+      const scoreWithRules = payload.ruleScoring ?? true;
       const analysis = await input.analysis.analyze(context, {
         jobRevisionId: payload.jobRevisionId,
         profileVersionId: payload.profileVersionId,
-        score: payload.mode === 'llm',
-        advice: input.adviceEnabled(),
+        score: scoreWithModel,
+        advice: payload.advice ?? input.adviceEnabled(),
+        ...(payload.ruleScoring === undefined ? {} : { allowRuleFallback: scoreWithRules }),
       });
-      if (payload.requireModelScore && payload.mode === 'llm' && analysis.fitScore === null)
+      if (
+        scoreWithModel &&
+        (payload.requireModelScore || !scoreWithRules) &&
+        analysis.fitScore === null
+      )
         throw new TaskExecutionError(
           'permanent',
           '模型评分未完成，请检查模型配置或运行错误后重试。',
         );
       // 2、规则只汇总确定性结果，建议不依赖最终分数。
-      const matched = await input.matching.execute(context, {
-        jobRevisionId: payload.jobRevisionId,
-        profileVersionId: payload.profileVersionId,
-        jobEnrichmentId: analysis.jobEnrichmentId,
-        modelScore: analysis.fitScore,
-        modelReasons: [...analysis.fitReasons],
-      });
+      const matched =
+        !scoreWithRules && !scoreWithModel
+          ? null
+          : await input.matching.execute(context, {
+              jobRevisionId: payload.jobRevisionId,
+              profileVersionId: payload.profileVersionId,
+              jobEnrichmentId: analysis.jobEnrichmentId,
+              modelScore: analysis.fitScore,
+              modelReasons: [...analysis.fitReasons],
+              ...(scoreWithRules ? {} : { ruleScoring: false }),
+            });
       // 3、各类元数据保留独立语义，共享同一模型运行身份。
       return {
         mode: payload.mode,
-        matchResultId: matched.matchResultId,
-        matchAdviceId: input.analysis.storeAdvice(matched.matchResultId, analysis),
+        matchResultId: matched?.matchResultId ?? null,
+        matchAdviceId: input.analysis.storeAdvice(matched?.matchResultId ?? null, analysis),
         modelScoreMissing: payload.mode === 'llm' ? analysis.fitScore === null : null,
         agentRunId: analysis.agentRunId,
       };

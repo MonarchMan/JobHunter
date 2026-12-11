@@ -34,16 +34,18 @@ async function changeSettings<T>(method: 'PATCH' | 'POST', payload: unknown): Pr
 
 /** 用可访问的字段集区分每项独立提交的运行配置。 */
 function Group({
+  id,
   title,
   disabled,
   children,
 }: {
+  id?: string;
   title: string;
   disabled: boolean;
   children: ReactNode;
 }): ReactElement {
   return (
-    <fieldset className={styles.runtimeGroup} disabled={disabled}>
+    <fieldset id={id} className={styles.runtimeGroup} disabled={disabled}>
       <legend>{title}</legend>
       {children}
     </fieldset>
@@ -197,7 +199,7 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
             </div>
           </form>
         </Group>
-        <Group title="AI 模型" disabled={busy}>
+        <Group id="settings-model" title="AI 模型" disabled={busy}>
           <form
             className={styles.modelFields}
             onSubmit={(e) => {

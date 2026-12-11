@@ -33,6 +33,10 @@
   min-width: 0;
 }
 
+.scoringOptions {
+  padding-inline-start: 1rem;
+}
+
 .channelOptions {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -1,6 +1,7 @@
 import { JobNotFoundError } from '@jobhunter/recruitment/jobs/job-query-service';
 import { MatchAnalysis } from './match-analysis.js';
 import type { Metadata } from 'next';
+import type { WebJobDetail } from '@jobhunter/matching/contracts/web';
 import { notFound } from 'next/navigation.js';
 import { Suspense, type ReactElement } from 'react';
 import { JobStatus } from '../job-status.js';
@@ -27,6 +28,47 @@ const adviceStatusLabels = {
   pending: '生成中',
   failed: '生成失败',
 } as const;
+
+/** 求职建议可随评分显示，也可在仅生成建议时独立显示。 */
+function JobAdviceBlock({
+  advice,
+}: {
+  readonly advice: WebJobDetail['matches'][number]['advice'];
+}): ReactElement {
+  return (
+    <section className={styles.adviceBlock}>
+      <h3>Agent 建议</h3>
+      {advice.status === 'available' ? (
+        <div className={styles.adviceList}>
+          {advice.content.highlights.length > 0 && (
+            <div>
+              <h4>亮点</h4>
+              <p>{advice.content.highlights[0]?.text}</p>
+            </div>
+          )}
+          {advice.content.gaps.length > 0 && (
+            <div>
+              <h4>缺口</h4>
+              <p>{advice.content.gaps[0]?.text}</p>
+            </div>
+          )}
+          {advice.content.preparation.length > 0 && (
+            <div>
+              <h4>准备建议</h4>
+              <ul>
+                {advice.content.preparation.map((item, index) => (
+                  <li key={index}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      ) : (
+        <p className="muted">{adviceStatusLabels[advice.status]}</p>
+      )}
+    </section>
+  );
+}
 
 /** 保留返回入口，实际职位名称和正文等到合法详情返回后再显示。 */
 export default async function JobDetailPage({
@@ -141,7 +183,12 @@ async function JobDetailContent({
         <div className="section-heading">
           <h2 id="matching-title">匹配与建议</h2>
         </div>
-        {job.matches.length === 0 ? (
+        {job.standaloneAdvice && (
+          <article className={styles.matchCard}>
+            <JobAdviceBlock advice={{ status: 'available', content: job.standaloneAdvice }} />
+          </article>
+        )}
+        {job.matches.length === 0 && !job.standaloneAdvice ? (
           <div className="empty-state">
             <h3>尚无匹配结果</h3>
             <p>请先为当前个人资料执行匹配。</p>
@@ -156,7 +203,10 @@ async function JobDetailContent({
                       {match.components.some((item) => item.dimension === 'qualification') &&
                       !match.components.some((item) => item.dimension === 'model')
                         ? '条件评分'
-                        : '综合评分'}
+                        : match.components.length === 1 &&
+                            match.components[0]?.dimension === 'model'
+                          ? '模型评分'
+                          : '综合评分'}
                     </span>
                     <strong>{match.totalScore.toFixed(1)} 分</strong>
                   </div>
@@ -170,37 +220,7 @@ async function JobDetailContent({
                 </div>
               </header>
               <MatchAnalysis match={match} />
-              <section className={styles.adviceBlock}>
-                <h3>Agent 建议</h3>
-                {match.advice.status === 'available' ? (
-                  <div className={styles.adviceList}>
-                    {match.advice.content.highlights.length > 0 && (
-                      <div>
-                        <h4>亮点</h4>
-                        <p>{match.advice.content.highlights[0]?.text}</p>
-                      </div>
-                    )}
-                    {match.advice.content.gaps.length > 0 && (
-                      <div>
-                        <h4>缺口</h4>
-                        <p>{match.advice.content.gaps[0]?.text}</p>
-                      </div>
-                    )}
-                    {match.advice.content.preparation.length > 0 && (
-                      <div>
-                        <h4>准备建议</h4>
-                        <ul>
-                          {match.advice.content.preparation.map((item, index) => (
-                            <li key={index}>{item}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <p className="muted">{adviceStatusLabels[match.advice.status]}</p>
-                )}
-              </section>
+              {!job.standaloneAdvice && <JobAdviceBlock advice={match.advice} />}
             </article>
           ))
         )}

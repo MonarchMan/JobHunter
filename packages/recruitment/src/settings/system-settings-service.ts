@@ -7,20 +7,16 @@ import {
   type SourceScheduleOverride,
 } from './source-schedule.js';
 import {
-  JOB_UNDERSTANDING_SETTING_KEY,
   JOB_LIST_PREFERENCES_SETTING_KEY,
   MATCHING_AUTOMATION_SETTING_KEY,
   SOURCE_AUTOMATION_SETTING_KEY,
   SOURCE_SCHEDULE_OVERRIDES_KEY,
   SOURCE_SYNC_CHANNEL_SETTING_KEY,
+  matchingAutomationSettingSchema,
   type ApplicationSettingsRepository,
   type SourceSyncChannel,
 } from '../ports/settings.js';
 
-/** 职位理解功能开关 Schema。 */
-export const jobUnderstandingSettingSchema = z.object({ enabled: z.boolean() }).strict();
-
-export type JobUnderstandingSetting = z.infer<typeof jobUnderstandingSettingSchema>;
 /** 当前来源同步渠道 Schema。 */
 export const sourceSyncSettingSchema = z
   .object({ channel: z.enum(['intern', 'campus', 'social']) })
@@ -33,9 +29,6 @@ export const sourceAutomationSettingSchema = z
     time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   })
   .strict();
-export const matchingAutomationSettingSchema = z
-  .object({ scoreEnabled: z.boolean(), adviceEnabled: z.boolean() })
-  .strict();
 export const jobListPreferencesSettingSchema = z
   .object({
     defaultSort: z.enum(['updated_desc', 'published_desc', 'score_desc']),
@@ -45,7 +38,7 @@ export const jobListPreferencesSettingSchema = z
 
 /** 应用层数据结构或端口契约。 */
 export interface SystemSettings {
-  readonly jobUnderstanding: JobUnderstandingSetting;
+  readonly analysisModelAvailable: boolean;
   readonly sourceSync: SourceSyncSetting;
   readonly sourceAutomation: z.infer<typeof sourceAutomationSettingSchema>;
   readonly matchingAutomation: z.infer<typeof matchingAutomationSettingSchema>;
@@ -54,55 +47,68 @@ export interface SystemSettings {
 
 /** 应用层数据结构或端口契约。 */
 export interface SystemSettingsMutation {
-  readonly jobUnderstandingEnabled: boolean;
   readonly sourceSyncChannel: SourceSyncChannel;
   readonly sourceAutomationEnabled: boolean;
   readonly sourceAutomationFrequency: 'daily' | 'weekly';
   readonly sourceAutomationTime: string;
-  readonly automaticScoringEnabled: boolean;
+  readonly automaticRuleScoringEnabled: boolean;
+  readonly automaticModelScoringEnabled: boolean;
   readonly automaticAdviceEnabled: boolean;
   readonly defaultJobSort: 'updated_desc' | 'published_desc' | 'score_desc';
   readonly rememberJobFilters: boolean;
 }
 
-const defaultJobUnderstandingSetting: JobUnderstandingSetting = { enabled: false };
 const defaultSourceSyncSetting: SourceSyncSetting = { channel: 'intern' };
 const defaultSourceAutomationSetting = {
   enabled: true,
   frequency: 'daily',
   time: '03:00',
 } as const;
-const defaultMatchingAutomationSetting = { scoreEnabled: true, adviceEnabled: false } as const;
+const defaultMatchingAutomationSetting = {
+  rulesEnabled: true,
+  modelEnabled: true,
+  adviceEnabled: false,
+} as const;
 const defaultJobListPreferencesSetting = {
   defaultSort: 'published_desc',
   rememberFilters: false,
 } as const;
 
-/** 管理职位理解开关和来源同步渠道。 */
+/** 尝试启用依赖模型的自动输出时返回可操作的配置错误。 */
+export class AnalysisModelRequiredError extends Error {
+  public constructor() {
+    super('请先配置职位分析模型。');
+    this.name = 'AnalysisModelRequiredError';
+  }
+}
+
+/** 管理工作流偏好，并根据宿主模型配置计算有效输出。 */
 export class SystemSettingsService {
   readonly #repository: ApplicationSettingsRepository;
   readonly #clock: Clock;
+  readonly #analysisModelAvailable: boolean;
 
   public constructor(input: {
     readonly repository: ApplicationSettingsRepository;
     readonly clock: Clock;
+    readonly analysisModelAvailable?: boolean;
   }) {
     this.#repository = input.repository;
     this.#clock = input.clock;
+    this.#analysisModelAvailable = input.analysisModelAvailable ?? false;
   }
 
   /** 读取并解析当前系统设置。 */
   public get(): SystemSettings {
-    const stored = this.#repository.get(JOB_UNDERSTANDING_SETTING_KEY);
     const storedSourceSync = this.#repository.get(SOURCE_SYNC_CHANNEL_SETTING_KEY);
     const storedSourceAutomation = this.#repository.get(SOURCE_AUTOMATION_SETTING_KEY);
     const storedMatchingAutomation = this.#repository.get(MATCHING_AUTOMATION_SETTING_KEY);
     const storedJobListPreferences = this.#repository.get(JOB_LIST_PREFERENCES_SETTING_KEY);
+    const matchingAutomation = matchingAutomationSettingSchema.parse(
+      storedMatchingAutomation ?? defaultMatchingAutomationSetting,
+    );
     return {
-      jobUnderstanding:
-        stored === null
-          ? defaultJobUnderstandingSetting
-          : jobUnderstandingSettingSchema.parse(stored),
+      analysisModelAvailable: this.#analysisModelAvailable,
       sourceSync:
         storedSourceSync === null
           ? defaultSourceSyncSetting
@@ -111,20 +117,16 @@ export class SystemSettingsService {
         storedSourceAutomation === null
           ? defaultSourceAutomationSetting
           : sourceAutomationSettingSchema.parse(storedSourceAutomation),
-      matchingAutomation:
-        storedMatchingAutomation === null
-          ? defaultMatchingAutomationSetting
-          : matchingAutomationSettingSchema.parse(storedMatchingAutomation),
+      matchingAutomation: {
+        rulesEnabled: matchingAutomation.rulesEnabled,
+        modelEnabled: this.#analysisModelAvailable && matchingAutomation.modelEnabled,
+        adviceEnabled: this.#analysisModelAvailable && matchingAutomation.adviceEnabled,
+      },
       jobListPreferences:
         storedJobListPreferences === null
           ? defaultJobListPreferencesSetting
           : jobListPreferencesSettingSchema.parse(storedJobListPreferences),
     };
-  }
-
-  /** 执行应用组件对外暴露的操作。 */
-  public isJobUnderstandingEnabled(): boolean {
-    return this.get().jobUnderstanding.enabled;
   }
 
   /** 读取持久覆盖项，缺失记录表示全部沿用全局。 */
@@ -150,6 +152,13 @@ export class SystemSettingsService {
 
   /** 校验并写入设置变更。 */
   public update(mutation: SystemSettingsMutation): SystemSettings {
+    const matching = matchingAutomationSettingSchema.parse({
+      rulesEnabled: mutation.automaticRuleScoringEnabled,
+      modelEnabled: mutation.automaticModelScoringEnabled,
+      adviceEnabled: mutation.automaticAdviceEnabled,
+    });
+    if ((matching.modelEnabled || matching.adviceEnabled) && !this.#analysisModelAvailable)
+      throw new AnalysisModelRequiredError();
     const previous = this.get().sourceAutomation;
     const next = sourceAutomationSettingSchema.parse({
       enabled: mutation.sourceAutomationEnabled,
@@ -165,10 +174,6 @@ export class SystemSettingsService {
       this.#repository.set(SOURCE_SCHEDULE_OVERRIDES_KEY, {}, this.#clock.now());
     }
     // 1、读取现值；2、应用变更；3、写入设置；4、返回规范化结果。
-    const value = jobUnderstandingSettingSchema.parse({
-      enabled: mutation.jobUnderstandingEnabled,
-    });
-    this.#repository.set(JOB_UNDERSTANDING_SETTING_KEY, value, this.#clock.now());
     this.#repository.setSourceSyncChannel(mutation.sourceSyncChannel, this.#clock.now());
     this.#repository.set(
       SOURCE_AUTOMATION_SETTING_KEY,
@@ -179,14 +184,7 @@ export class SystemSettingsService {
       }),
       this.#clock.now(),
     );
-    this.#repository.set(
-      MATCHING_AUTOMATION_SETTING_KEY,
-      matchingAutomationSettingSchema.parse({
-        scoreEnabled: mutation.automaticScoringEnabled,
-        adviceEnabled: mutation.automaticAdviceEnabled,
-      }),
-      this.#clock.now(),
-    );
+    this.#repository.set(MATCHING_AUTOMATION_SETTING_KEY, matching, this.#clock.now());
     this.#repository.set(
       JOB_LIST_PREFERENCES_SETTING_KEY,
       jobListPreferencesSettingSchema.parse({

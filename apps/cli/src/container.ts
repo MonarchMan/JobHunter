@@ -36,7 +36,7 @@ import {
   OfflineDoctorService,
   type DoctorReport,
 } from '@jobhunter/common/operations/doctor-service';
-import type { AppConfig } from '@jobhunter/common/config/index';
+import { hasConfiguredModel, type AppConfig } from '@jobhunter/common/config/index';
 import {
   HandlerRegistry,
   ScheduleService,
@@ -218,6 +218,7 @@ export function createLocalCliContainer(
     const systemSettings = new SystemSettingsService({
       repository: new SqliteSettingsStore(database.client),
       clock: { now: () => utcInstant(Date.now()) },
+      analysisModelAvailable: hasConfiguredModel(config.model),
     });
     systemSettings.applySourceSyncChannelSelection();
     const queue = new SqliteTaskRepository(database.client);
@@ -309,7 +310,7 @@ export function createLocalCliContainer(
       new SqliteAgentRunStore(database.client),
     );
     const modelMetadata =
-      config.model.modelName.value && config.model.apiKey.value
+      config.model.modelName.value && config.model.apiKey.value && hasConfiguredModel(config.model)
         ? createConfiguredModelClient({
             pricingDataRoot: config.bootstrap.dataRoot.value,
             provider: config.model.provider.value,
@@ -456,9 +457,7 @@ export function createLocalCliContainer(
             nodeRuntimeCheck(),
             dataRootCheck(config.bootstrap.dataRoot.value),
             sqliteFileDoctorCheck(config.bootstrap.dataRoot.value),
-            modelConfigurationCheck(
-              config.model.modelName.value !== null && config.model.apiKey.value !== null,
-            ),
+            modelConfigurationCheck(hasConfiguredModel(config.model)),
           ],
           versions,
         }).run(),

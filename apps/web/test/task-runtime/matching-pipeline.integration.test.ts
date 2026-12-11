@@ -3,6 +3,7 @@ import { SqliteProfileDerivedDataManager } from '@jobhunter/matching/persistence
 import { SqliteMatchingJobReader } from '@jobhunter/recruitment/persistence/matching-job-reader';
 import { SqliteProfileIdentityReader } from '@jobhunter/user/persistence/profile-identity-reader';
 import { AgentRunner, type ModelRequest } from '@jobhunter/common/agent';
+import { SqliteJobHistoryReader } from '@jobhunter/recruitment/persistence/job-history-reader';
 import {
   CurrentMatchQueryService,
   DeterministicMatchingService,
@@ -11,6 +12,7 @@ import {
   createMatchRevisionTaskHandler,
   createBatchJobScoreTaskHandler,
   createManualJobScoreTaskHandler,
+  createSyncScoringStage,
   MatchWorkflowService,
 } from '@jobhunter/matching/application';
 import type { TaskHandlerContext, TaskLogger } from '@jobhunter/common/tasks';
@@ -37,6 +39,7 @@ import {
 import { SqliteAgentRunStore } from '@jobhunter/common/persistence/agent-runs';
 import { SqliteCandidateProfileRepository } from '@jobhunter/user/persistence';
 import { SqliteMatchingRepository } from '@jobhunter/matching/persistence';
+import { SqliteWebJobTraceRepository } from '@jobhunter/matching/persistence/web-job-trace-repository';
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 class AdvancingClock implements Clock {
@@ -291,6 +294,97 @@ SELECT id,profile_id,version_no,resume_file_id,agent_run_id,content_hash,is_curr
 }
 
 describe('matching persistence pipeline', () => {
+  assertExamples(
+    [
+      { rulesEnabled: true, modelEnabled: false, adviceEnabled: false },
+      { rulesEnabled: false, modelEnabled: true, adviceEnabled: false },
+      { rulesEnabled: false, modelEnabled: false, adviceEnabled: true },
+      { rulesEnabled: true, modelEnabled: true, adviceEnabled: true },
+    ],
+    resetExampleFixture,
+  )('honors the automatic output selection %j', async (automation) => {
+    const fixture = await setup();
+    const { rulesEnabled, modelEnabled, adviceEnabled } = automation;
+    const instructions = { understanding: true, match: modelEnabled, advice: adviceEnabled };
+    const advice = { highlights: [], gaps: [], preparation: ['核对岗位要求'] };
+    const model = new FakeModelClient([
+      (request) => {
+        expect(request.input).toMatchObject({ outputs: instructions });
+        const { fitScore, reasons, ...facts } = understandingOutput(request) as Record<
+          string,
+          unknown
+        >;
+        return {
+          kind: 'output',
+          output: {
+            understanding: facts,
+            match: modelEnabled ? { score: fitScore, reasons } : null,
+            advice: adviceEnabled ? advice : null,
+          },
+          usage: { inputTokens: 20, outputTokens: 10, estimatedCostMicros: 5 },
+        };
+      },
+    ]);
+    const runner = new AgentRunner({
+      store: new SqliteAgentRunStore(fixture.handle.client),
+      model,
+      createId: () => fixture.ids.generate(),
+      now: () => fixture.clock.now(),
+    });
+    const analysis = createJobAnalysis({ ...fixture, runner });
+    const batches = new MatchingBatchService({
+      calculator: new DeterministicMatchingService(fixture),
+    });
+    const stage = createSyncScoringStage({
+      ...fixture,
+      singleScoring: createManualJobScoreTaskHandler({
+        analysis,
+        matching: createMatchRevisionTaskHandler(batches),
+        adviceEnabled: () => !adviceEnabled,
+      }),
+      automation: { readMatchingAutomation: () => automation },
+    });
+    const reportError = vi.fn<TaskLogger['error']>();
+    const result = await stage.run({
+      context: { ...fixture.context, logger: { ...fixture.context.logger, error: reportError } },
+      jobIds: [jobId],
+      previous: null,
+      checkpoint: () => undefined,
+    });
+    expect(reportError.mock.calls).toEqual([]);
+    expect(result).toMatchObject({
+      kind: 'completed',
+      progress: { items: [{ status: 'succeeded' }] },
+    });
+    expect(model.requests).toHaveLength(Number(modelEnabled || adviceEnabled));
+    const traceRepository = new SqliteWebJobTraceRepository(
+      fixture.handle.client,
+      new SqliteJobHistoryReader(fixture.handle.client),
+      fixture.profiles,
+      { latest: () => null },
+    );
+    const trace = traceRepository.get(jobId);
+    expect(trace.matches).toHaveLength(Number(rulesEnabled || modelEnabled));
+    if (modelEnabled && !rulesEnabled) {
+      expect(trace.matches[0]).toMatchObject({
+        totalScore: 90,
+        components: [{ dimension: 'model', maximumScore: 100, score: 90 }],
+        ruleOutcomes: [],
+      });
+    }
+    if (adviceEnabled) {
+      expect(trace.matches[0]?.advice ?? trace.standaloneAdvice).toEqual(
+        trace.matches.length ? { status: 'available', content: advice } : advice,
+      );
+    }
+    if (!rulesEnabled && !modelEnabled) {
+      const derivedData = new SqliteProfileDerivedDataManager(fixture.handle.client);
+      expect(derivedData.adviceAgentRunIds([profileVersionId])).toHaveLength(1);
+      derivedData.deleteMatchesForVersions([profileVersionId]);
+      expect(traceRepository.get(jobId).standaloneAdvice).toBeNull();
+    }
+  });
+
   assertExamples(['enrichment', 'match', 'advice'] as const, resetExampleFixture)(
     'locks before reading while saving %s and releases the lock after commit',
     async (kind) => {
@@ -591,7 +685,13 @@ describe('matching persistence pipeline', () => {
       {
         kind: 'output',
         output: {
-          understanding: null,
+          understanding: {
+            requiredSkills: [],
+            preferredSkills: [],
+            minimumYearsExperience: null,
+            seniority: null,
+            domains: [],
+          },
           match: null,
           advice: { highlights: [], gaps: [], preparation: ['核对岗位要求'] },
         },
@@ -611,14 +711,14 @@ describe('matching persistence pipeline', () => {
       score: false,
       advice: true,
     });
+    expect(result.jobEnrichmentId).not.toBeNull();
     expect(result).toMatchObject({
-      jobEnrichmentId: null,
       fitScore: null,
       advice: { preparation: ['核对岗位要求'] },
     });
     expect(model.requests).toHaveLength(2);
     expect(model.requests[0]?.input).toMatchObject({
-      outputs: { understanding: false, match: false, advice: true },
+      outputs: { understanding: true, match: false, advice: true },
     });
     expect(fixture.handle.client.prepare('SELECT count(*) FROM agent_runs').pluck().get()).toBe(1);
     expect(fixture.handle.client.prepare('SELECT status FROM agent_runs').pluck().get()).toBe(

@@ -5,6 +5,10 @@ import { z } from 'zod';
 import { platformRetentionStateSchema } from '../platform/application/platform-retention.js';
 import { PersistenceError } from '@jobhunter/common/persistence/errors';
 import { sourceScheduleOverridesSchema } from '../settings/source-schedule.js';
+import {
+  MATCHING_AUTOMATION_SETTING_KEY,
+  matchingAutomationSettingSchema,
+} from '../ports/settings.js';
 
 /** 数据库查询结果对应的行结构。 */
 export interface SettingDefinition<TValue> {
@@ -72,11 +76,6 @@ export const defaultSettingsRegistry = new SettingsRegistry([
       .strict(),
   },
   {
-    key: 'matching.jobUnderstanding',
-    schemaVersion: '1',
-    schema: z.object({ enabled: z.boolean() }).strict(),
-  },
-  {
     key: 'sources.activeChannel',
     schemaVersion: '1',
     schema: z.object({ channel: z.enum(['intern', 'campus', 'social']) }).strict(),
@@ -93,9 +92,9 @@ export const defaultSettingsRegistry = new SettingsRegistry([
       .strict(),
   },
   {
-    key: 'matching.automation',
+    key: MATCHING_AUTOMATION_SETTING_KEY,
     schemaVersion: '1',
-    schema: z.object({ scoreEnabled: z.boolean(), adviceEnabled: z.boolean() }).strict(),
+    schema: matchingAutomationSettingSchema,
   },
   {
     key: 'ui.jobListPreferences',

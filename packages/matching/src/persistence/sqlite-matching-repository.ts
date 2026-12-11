@@ -57,7 +57,9 @@ interface MatchRow {
 /** 数据库查询结果对应的行结构。 */
 interface AdviceRow {
   readonly id: string;
-  readonly match_result_id: string;
+  readonly match_result_id: string | null;
+  readonly job_revision_id: string | null;
+  readonly profile_version_id: string | null;
   readonly agent_run_id: string | null;
   readonly schema_version: string;
   readonly content_hash: string;
@@ -139,13 +141,19 @@ const matchColumns = `id, profile_version_id, job_revision_id, job_enrichment_id
                       filter_status, total_score, model_score,
                       components_json, risks_json, input_hash, created_at`;
 const adviceColumns =
-  'id, match_result_id, agent_run_id, schema_version, content_hash, result_json, created_at';
+  'id, match_result_id, job_revision_id, profile_version_id, agent_run_id, schema_version, content_hash, result_json, created_at';
 
 /** 执行数据库结果的解析、转换或持久化辅助逻辑。 */
 function advice(row: AdviceRow): MatchAdviceRecord {
   return {
     id: parseId(row.id, 'MatchAdvice'),
-    matchResultId: parseId(row.match_result_id, 'MatchResult'),
+    ...(row.match_result_id
+      ? { matchResultId: parseId(row.match_result_id, 'MatchResult') }
+      : {
+          matchResultId: null,
+          jobRevisionId: parseId(row.job_revision_id ?? '', 'JobRevision'),
+          profileVersionId: parseId(row.profile_version_id ?? '', 'ProfileVersion'),
+        }),
     agentRunId: row.agent_run_id,
     schemaVersion: row.schema_version,
     contentHash: parseContentHash(row.content_hash),
@@ -273,6 +281,7 @@ export class SqliteMatchingRepository implements MatchingRepository {
                 : {
                     score: record.modelScore,
                     reasons: model?.matchedEvidence.map((e) => e.summary) ?? [],
+                    ...(model?.maximumScore === 100 ? { model_only: true } : {}),
                   },
           },
           record.createdAt,
@@ -297,22 +306,23 @@ export class SqliteMatchingRepository implements MatchingRepository {
     // 先取得写锁再校验和覆盖，避免其他连接提交导致 WAL 读取快照无法升级。
     return this.#client
       .transaction(() => {
-        const match = this.getMatch(record.matchResultId);
-        if (
-          !match ||
-          record.matchInputHash !== match.inputHash ||
-          !this.isCurrentProfile(match.profileVersionId)
-        )
+        const match = record.matchResultId === null ? null : this.getMatch(record.matchResultId);
+        const identity = record.matchResultId === null ? record : match;
+        if (record.matchResultId !== null && (!match || record.matchInputHash !== match.inputHash))
           throw new Error('Scoring changed before advice completed.');
-        const job = this.jobs.getRevision(match.jobRevisionId);
+        if (!identity || !this.isCurrentProfile(identity.profileVersionId))
+          throw new Error('Profile changed before advice completed.');
+        const job = this.jobs.getRevision(identity.jobRevisionId);
         if (!job) throw new Error('Job content changed before advice completed.');
         const id = this.saveMetadata(
           record.id,
           job.jobId,
           'match_advice',
           {
-            match_result_id: match.id,
-            match_input_hash: match.inputHash,
+            match_result_id: match?.id ?? null,
+            match_input_hash: match?.inputHash ?? null,
+            content_id: identity.jobRevisionId,
+            profile_version_id: identity.profileVersionId,
             agent_run_id: record.agentRunId,
             schema: record.schemaVersion,
             content_hash: record.contentHash,
@@ -343,7 +353,7 @@ export class SqliteMatchingRepository implements MatchingRepository {
     // 1、建议候选仅来自匹配表；Agent 运行身份由通用只读端口校验。
     const rows = this.#client
       .prepare(
-        `SELECT id, match_result_id, agent_run_id, schema_version, content_hash, result_json, created_at FROM ${adviceMetadataSql} WHERE match_result_id=? ORDER BY created_at DESC, id DESC`,
+        `SELECT ${adviceColumns} FROM ${adviceMetadataSql} WHERE match_result_id=? ORDER BY created_at DESC, id DESC`,
       )
       .all(matchResultId) as AdviceRow[];
     for (const row of rows) {

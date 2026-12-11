@@ -138,6 +138,7 @@ export const webJobDetailSchema = webJobListItemSchema
     closedAt: z.iso.datetime().nullable(),
     revisions: z.array(webJobRevisionSchema),
     matches: z.array(webJobMatchSchema),
+    standaloneAdvice: jobAdviceSchema.nullable(),
   })
   .strict();
 

@@ -26,36 +26,38 @@ export function MatchAnalysis({ match }: { readonly match: Match }): ReactElemen
     .map((r) => ruleLabel(r.ruleId));
   return (
     <div className={styles.scoreGrid}>
-      <section className={styles.scoreCard} aria-label="规则评分">
-        <div className={styles.scoreHeading}>
-          <h3>规则评分</h3>
-          <strong className={styles.scoreValue}>
-            {rules.reduce((sum, item) => sum + item.score, 0).toFixed(1)} <small>/ 100</small>
-          </strong>
-        </div>
-        <dl className={styles.scoreRows}>
-          {rules.map((item) => (
-            <div key={item.dimension}>
-              <dt>{names[item.dimension] ?? item.dimension}</dt>
-              <dd>
-                {item.score.toFixed(1)} / {item.maximumScore.toFixed(1)}
-              </dd>
+      {(rules.length > 0 || model?.maximumScore !== 100) && (
+        <section className={styles.scoreCard} aria-label="规则评分">
+          <div className={styles.scoreHeading}>
+            <h3>规则评分</h3>
+            <strong className={styles.scoreValue}>
+              {rules.reduce((sum, item) => sum + item.score, 0).toFixed(1)} <small>/ 100</small>
+            </strong>
+          </div>
+          <dl className={styles.scoreRows}>
+            {rules.map((item) => (
+              <div key={item.dimension}>
+                <dt>{names[item.dimension] ?? item.dimension}</dt>
+                <dd>
+                  {item.score.toFixed(1)} / {item.maximumScore.toFixed(1)}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {gaps.length > 0 && (
+            <div className={styles.gaps}>
+              <h4>不符合的条件</h4>
+              <p>{gaps.join('、')}</p>
             </div>
-          ))}
-        </dl>
-        {gaps.length > 0 && (
-          <div className={styles.gaps}>
-            <h4>不符合的条件</h4>
-            <p>{gaps.join('、')}</p>
-          </div>
-        )}
-        {unknown.length > 0 && (
-          <div className={styles.gaps}>
-            <h4>待确认的条件</h4>
-            <p>{unknown.join('、')}</p>
-          </div>
-        )}
-      </section>
+          )}
+          {unknown.length > 0 && (
+            <div className={styles.gaps}>
+              <h4>待确认的条件</h4>
+              <p>{unknown.join('、')}</p>
+            </div>
+          )}
+        </section>
+      )}
       <section className={styles.scoreCard} aria-label="模型评分">
         <div className={styles.scoreHeading}>
           <h3>模型评分</h3>

@@ -1,5 +1,6 @@
 import { webSettingsMutationSchema, webSettingsSchema } from '@jobhunter/recruitment/contracts/web';
 import { ZodError } from 'zod';
+import { AnalysisModelRequiredError } from '@jobhunter/recruitment/settings';
 import { getWebContainer, getWebMutationContainer } from '../../../src/server/container.js';
 import {
   badRequestResponse,
@@ -36,6 +37,7 @@ export async function PATCH(request: Request): Promise<Response> {
     container.services.sourceSchedules.reconcile();
     return dataResponse(webSettingsSchema.parse(settings));
   } catch (error) {
+    if (error instanceof AnalysisModelRequiredError) return badRequestResponse(error.message);
     if (error instanceof ZodError || error instanceof TypeError) {
       return badRequestResponse('系统设置无效。');
     }

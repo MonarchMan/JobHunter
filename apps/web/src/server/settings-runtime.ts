@@ -1,5 +1,9 @@
 import { existsSync } from 'node:fs';
-import { loadRuntimeAppConfig, type RuntimeAppConfigInput } from '@jobhunter/common/config/index';
+import {
+  hasConfiguredModel,
+  loadRuntimeAppConfig,
+  type RuntimeAppConfigInput,
+} from '@jobhunter/common/config/index';
 import type { PlatformRetentionSummary } from '@jobhunter/recruitment/platform-application/platform-activity';
 import {
   readEditableSettings,
@@ -59,6 +63,7 @@ export async function testSavedModel(signal: AbortSignal): Promise<void> {
   const { model } = await loadRuntimeAppConfig(runtimeSettingsInput());
   if (!model.modelName.value || !model.apiKey.value)
     throw new SettingsEditError('请先保存模型名称和密钥。');
+  if (!hasConfiguredModel(model)) throw new SettingsEditError('请检查模型服务地址。');
   const Client =
     model.provider.value === 'anthropic' ? AnthropicModelClient : OpenAiCompatibleModelClient;
   const client = new Client({

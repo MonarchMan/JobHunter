@@ -15,6 +15,7 @@ import {
   DeterministicMatchingService,
   MatchingBatchService,
 } from '@jobhunter/matching/application';
+import type { SyncScoringSettingsReader } from '../application/sync-job-scoring.js';
 import { SqliteAgentRunStore } from '@jobhunter/common/persistence/agent-runs';
 import { SqliteMatchingRepository } from '@jobhunter/matching/persistence';
 
@@ -35,9 +36,7 @@ export function createMatchingTasks(
     /** 求职建议开关；评分任务据此决定是否运行建议阶段。 */
     readonly adviceEnabled: () => boolean;
     /** 自动评分设置读取端口，由入口用系统设置服务实现。 */
-    readonly automation: {
-      readMatchingAutomation(): { readonly scoreEnabled: boolean; readonly adviceEnabled: boolean };
-    };
+    readonly automation: SyncScoringSettingsReader;
   },
 ): MatchingTaskCapability {
   // 1、只装配匹配仓储，招聘和资料的读取实现由入口提供。

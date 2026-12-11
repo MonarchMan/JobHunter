@@ -6,7 +6,8 @@ import { webSettingsMutationSchema, webSettingsSchema } from '@jobhunter/recruit
 async function storedScoring(response: { json(): Promise<unknown> }): Promise<boolean> {
   // 1. 复用生产边界 Schema，确保测试读取的是布尔配置而非字符串或缺失字段。
   const body = (await response.json()) as { data: unknown };
-  return webSettingsSchema.parse(body.data).matchingAutomation.scoreEnabled;
+  const { rulesEnabled, modelEnabled } = webSettingsSchema.parse(body.data).matchingAutomation;
+  return rulesEnabled || modelEnabled;
 }
 
 for (const width of [1600, 1280, 390]) {
@@ -66,13 +67,9 @@ for (const width of [1600, 1280, 390]) {
     }
     const scoring = page.getByRole('checkbox', { name: /^同步后自动评分/ });
     const advice = page.getByRole('checkbox', { name: /^自动生成求职建议/ });
-    const adviceBox = await advice.boundingBox();
-    const helpBox = await advice.locator('..').locator('small').boundingBox();
-    const titleBox = await advice.locator('..').locator('strong').boundingBox();
-    if (!adviceBox || !helpBox || !titleBox) throw new Error('开关或说明未显示');
-    expect(helpBox.x).toBeCloseTo(titleBox.x, 0);
-    expect(helpBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
-    expect(helpBox.x + helpBox.width).toBeLessThan(adviceBox.x);
+    const rules = page.getByRole('checkbox', { name: '规则评分', exact: true });
+    const model = page.getByRole('checkbox', { name: '模型评分', exact: true });
+    await expect(page.getByRole('checkbox', { name: '自动执行职位理解' })).toHaveCount(0);
     const save = page.getByRole('button', { name: '保存设置', exact: true });
     for (const enabled of [false, true]) {
       const before = await page.request.get('/api/settings');
@@ -82,6 +79,13 @@ for (const width of [1600, 1280, 390]) {
         await scoring.press('Space');
       } else await scoring.setChecked(enabled);
       await expect(scoring).toBeChecked({ checked: enabled });
+      if (enabled) {
+        await expect(rules).toBeChecked();
+        await expect(model).toBeChecked();
+      } else {
+        await expect(rules).toBeHidden();
+        await expect(model).toBeHidden();
+      }
       // 建议开关独立于评分开关，任何评分状态下都可切换。
       await expect(advice).toBeEnabled();
       const unsaved = await page.request.get('/api/settings');
@@ -92,9 +96,10 @@ for (const width of [1600, 1280, 390]) {
       );
       await save.click();
       const response = await responsePromise;
-      expect(
-        webSettingsMutationSchema.parse(response.request().postDataJSON()).automaticScoringEnabled,
-      ).toBe(enabled);
+      expect(webSettingsMutationSchema.parse(response.request().postDataJSON())).toMatchObject({
+        automaticRuleScoringEnabled: enabled,
+        automaticModelScoringEnabled: enabled,
+      });
       expect(response.ok()).toBe(true);
       expect(await storedScoring(response)).toBe(enabled);
       // 2. 重新读取持久设置，排除仅本地状态更新造成的假成功。
@@ -111,12 +116,17 @@ for (const width of [1600, 1280, 390]) {
         json: { error: { message: '测试：暂时无法保存设置。' } },
       });
     });
-    await scoring.uncheck();
+    await rules.uncheck();
+    await expect(scoring).toBeChecked();
+    // 最后一项关闭时两个子选项收起，通过总开关确认结果。
+    await model.click();
+    await advice.check();
     await save.click();
     await expect(page.getByRole('region', { name: '通知', exact: true })).toContainText(
       '测试：暂时无法保存设置。',
     );
     await expect(scoring).not.toBeChecked();
+    await expect(advice).toBeChecked();
     await expect(save).toBeEnabled();
     await page.unroute('**/api/settings');
     await page.reload();

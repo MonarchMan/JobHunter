@@ -32,6 +32,7 @@ export const matchMetadataValueSchema = z
       .object({
         score: z.number().min(0).max(100),
         reasons: z.array(z.string().trim().min(1).max(300)).max(5),
+        model_only: z.literal(true).optional(),
       })
       .strict()
       .nullable(),

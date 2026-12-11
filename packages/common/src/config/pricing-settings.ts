@@ -120,9 +120,11 @@ export class ModelPriceSettings {
       for (const model of models) add(host, model, 'CNY');
     for (const [host, models] of Object.entries(legacyPricingModels))
       for (const model of models) add(host, model, 'USD');
-    const active = new URL(config.baseUrl.value);
+    const parsed = URL.parse(config.baseUrl.value);
+    const active = parsed && ['http:', 'https:'].includes(parsed.protocol) ? parsed : null;
     for (const model of gatewayPricingModels) {
       if (
+        active &&
         !isDomesticModelApi(active.href) &&
         !['api.openai.com', 'api.anthropic.com'].includes(active.host)
       )
@@ -136,7 +138,8 @@ export class ModelPriceSettings {
       if (model.startsWith('claude-')) add('api.anthropic.com', model, 'USD');
       if (/^(gpt-|o\d|codex-)/u.test(model)) add('api.openai.com', model, 'USD');
     }
-    if (config.modelName.value) add(active.host, config.modelName.value, config.costCurrency.value);
+    if (active?.host && config.modelName.value)
+      add(active.host, config.modelName.value, config.costCurrency.value);
     let files: string[] = [];
     try {
       files = readdirSync(this.directory);
@@ -159,12 +162,12 @@ export class ModelPriceSettings {
     return [...rows.values()]
       .map((entry) => {
         const configured =
-          entry.provider === active.host &&
+          entry.provider === active?.host &&
           entry.model === config.modelName.value &&
           entry.currency === config.costCurrency.value;
         const quote = resolveModelPricing({
           model: entry.model,
-          baseUrl: entry.provider === active.host ? active.href : 'https://' + entry.provider,
+          baseUrl: entry.provider === active?.host ? active.href : 'https://' + entry.provider,
           currency: entry.currency,
           requestedAt: Date.now(),
           inputTokens: 1000,

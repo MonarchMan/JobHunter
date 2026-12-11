@@ -82,6 +82,9 @@
   margin: 1.25rem 0;
   align-items: start;
 }
+.scoreGrid > :only-child {
+  grid-column: 1 / -1;
+}
 .scoreCard {
   min-width: 0;
   padding: 1.25rem;

@@ -6,8 +6,10 @@ const components = `json((SELECT json_group_array(json_object(
  'maximumScore',json_extract(c.value,'$.max_score'),'matchedEvidence',json('[]'),
  'missingEvidence',json('[]'),'uncertainties',json('[]')))
  FROM json_each(m.value,'$.components') c))`;
+const modelWeight = `(CASE WHEN json_extract(m.value,'$.model.model_only')=1
+ THEN 1 ELSE ${String(scoreWeights.model)} END)`;
 const modelComponent = `json_object('dimension','model',
- 'score',json_extract(m.value,'$.model.score')*${String(scoreWeights.model)},'maximumScore',${String(scoreWeights.model * 100)},
+ 'score',json_extract(m.value,'$.model.score')*${modelWeight},'maximumScore',${modelWeight}*100,
  'modelScore',json_extract(m.value,'$.model.score'),
  'matchedEvidence',json((SELECT json_group_array(json_object('source','enrichment','path','/fitScore','summary',reason.value)) FROM json_each(m.value,'$.model.reasons') reason)),
  'missingEvidence',json('[]'),'uncertainties',json('[]'))`;
@@ -42,6 +44,8 @@ export const enrichmentMetadataSql = `(SELECT id,job_id,
 /** 当前建议投影。 */
 export const adviceMetadataSql = `(SELECT id,job_id,
  json_extract(value,'$.match_result_id') AS match_result_id,
+ json_extract(value,'$.content_id') AS job_revision_id,
+ json_extract(value,'$.profile_version_id') AS profile_version_id,
  json_extract(value,'$.agent_run_id') AS agent_run_id,
  json_extract(value,'$.schema') AS schema_version,
  json_extract(value,'$.content_hash') AS content_hash,
