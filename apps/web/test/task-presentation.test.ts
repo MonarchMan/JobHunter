@@ -1,6 +1,14 @@
 import { expect, it } from 'vitest';
 import type { WebSourceSyncTaskDetail } from '@jobhunter/recruitment/contracts/web';
 import { taskPresentation } from '../app/tasks/task-presentation.js';
+import { taskNetworkAdvice } from '../app/tasks/task-error-copy.js';
+
+it('识别历史连接错误码，配置失败不显示检查网络的建议', () => {
+  const advice = '请检查网络连接或代理设置，然后重试。';
+  expect(taskNetworkAdvice(null, 'ECONNRESET')).toBe(advice);
+  expect(taskNetworkAdvice(null, 'UND_ERR_CONNECT_TIMEOUT')).toBe(advice);
+  expect(taskNetworkAdvice('invalid_config', '模型配置无效。')).toBeNull();
+});
 
 it('优先展示平台的具体诊断，并为历史任务提供可读标题', () => {
   const task = {

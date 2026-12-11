@@ -1234,6 +1234,38 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(toolTable).toBeVisible();
   });
 
+  test('仅在任务详情中为连接故障显示检查网络或代理的建议', async ({ page }) => {
+    const note = '请检查网络连接或代理设置，然后重试。';
+    const errorSummary = '连接已中断。';
+    await page.route(/\/api\/tasks\/[^/?]+$/, async (route) => {
+      const response = await route.fetch();
+      const { data } = (await response.json()) as { data: Record<string, unknown> };
+      await route.fulfill({
+        response,
+        json: {
+          data: {
+            ...data,
+            status: 'failed',
+            diagnostic: null,
+            sourceSync: null,
+            errorCategory: 'network_temporary',
+            errorSummary,
+          },
+        },
+      });
+    });
+    await page.goto('/tasks?range=all');
+    const table = page.getByRole('table', { name: '后台任务列表' });
+    const title = table.getByRole('button', { name: '来源同步' }).first();
+    const detail = page.getByRole('dialog', { name: '任务详情' });
+    await title.click();
+    await expect(detail.getByText(errorSummary, { exact: true })).toBeVisible();
+    await expect(detail.getByText(note, { exact: true })).toBeVisible();
+    await detail.getByRole('button', { name: '关闭', exact: true }).click();
+    await expect(detail).toBeHidden();
+    await expect(table.getByText(note, { exact: true })).toHaveCount(0);
+  });
+
   test('reuses diagnostic rows and their actions at mobile width', async ({ page }) => {
     await page.goto('/tasks?range=all');
     await page.getByRole('button', { name: '暂停自动刷新' }).click();

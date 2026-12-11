@@ -22,6 +22,7 @@ import dataTableStyles from '../components/lists/data-table.module.css';
 import styles from './diagnostic-details.module.css';
 import { AgentBillingDetails } from './agent-billing-details.js';
 import { taskPresentation } from './task-presentation.js';
+import { taskNetworkAdvice } from './task-error-copy.js';
 
 /** 桌面表格与窄屏卡片共用同一行；名称按钮提供键盘入口和焦点恢复。 */
 export function DiagnosticRecord({ children }: Readonly<{ children: ReactNode }>): ReactElement {
@@ -152,6 +153,9 @@ export function TaskDetailsDialog({
   }, [id, kind, open, revision]);
 
   const presentation = task ? taskPresentation(task) : null;
+  const networkAdvice = presentation
+    ? taskNetworkAdvice(presentation.errorCategory, presentation.error)
+    : null;
   const showWarning =
     presentation?.warning === true ||
     (task?.status === 'succeeded' && Boolean(presentation?.error));
@@ -415,6 +419,7 @@ export function TaskDetailsDialog({
                       {showWarning ? '警告' : '失败'}：{presentation.errorTitle}
                     </h3>
                     <p>{presentation.error || '系统未记录具体原因。'}</p>
+                    {networkAdvice ? <p>{networkAdvice}</p> : null}
                   </section>
                 ) : null}
                 {task.kind === 'task' ? (

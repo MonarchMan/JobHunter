@@ -78,3 +78,13 @@ export function taskErrorCopy(
     message: mapped?.[1] ?? summary ?? '',
   };
 }
+
+const connectionFailureCode =
+  /\b(?:ECONNRESET|ECONNABORTED|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|ERR_CONNECTION_(?:CLOSED|RESET|TIMED_OUT))\b/u;
+
+/** 任务详情优先根据分类提供建议，也识别历史诊断中的连接错误码。 */
+export function taskNetworkAdvice(category: string | null, summary: string): string | null {
+  return category === 'network_temporary' || connectionFailureCode.test(summary)
+    ? '请检查网络连接或代理设置，然后重试。'
+    : null;
+}
