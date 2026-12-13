@@ -197,7 +197,7 @@ export class JobSyncService {
     readonly signal: AbortSignal;
     readonly stats: MutableSyncRunStats;
     /** 收集本运行新增/修订的职位 ID，供提交后自动评分回调使用。 */
-    readonly scorableJobIds: string[];
+    readonly onCommittedJob: (id: string) => void;
   }): Promise<void> {
     const observedAt = this.#clock.now();
     const discovered = discoveredJobSchema.parse(input.eventJob);
@@ -209,13 +209,13 @@ export class JobSyncService {
       ),
     };
     // 1、业务过滤和缺正文只阻止内容写入。官网仍发布该 ID，已有职位必须登记已见。
-    const observeWithoutContent = (): void => {
+    const observeWithoutContent = (explicitNotFound = false): void => {
       this.#recordObservationWithoutContent({
         sourceId: input.source.id,
         runId: input.runId,
         job,
         observedAt,
-        explicitNotFound: false,
+        explicitNotFound,
         policyVersion: input.source.syncPolicyVersion,
         stats: input.stats,
       });
@@ -246,12 +246,14 @@ export class JobSyncService {
     let detail: unknown = cachedDetail?.detail ?? null;
 
     let normalized: NormalizedSourceJob;
+    let fetchingDetail = false;
     try {
-      // 1、无列表正文的来源先在事务外取得必需详情；失败复用条目隔离，绝不写占位正文。
+      // 1、必需详情在事务外获取。传输故障中断本轮，单条内容错误在下方隔离。
       if (input.adapter.metadata.capabilities.detail === 'required') {
         if (!input.adapter.fetchDetail)
           throw new SourceError('invalid_config', 'Required-detail adapter lacks fetchDetail.');
-        if (!requiredDetailIsCurrent)
+        if (!requiredDetailIsCurrent) {
+          fetchingDetail = true;
           detail = await input.adapter.fetchDetail(job, {
             sourceId: input.source.id,
             companyId: input.source.companyId,
@@ -261,12 +263,16 @@ export class JobSyncService {
             timeoutMs: input.source.syncPolicy.requestTimeoutMs,
             ...sourceTransport(input.source.adapterKey, this.#http, this.#page),
           });
+          input.signal.throwIfAborted();
+          fetchingDetail = false;
+        }
       }
       // 2、正文与身份验证通过后才允许后续归一化、过滤及短事务写入。
       const normalizedSourceJob = await input.adapter.normalize(
         { discovered: job, detail },
         { sourceId: input.source.id, companyId: input.source.companyId, config: input.config },
       );
+      input.signal.throwIfAborted();
       const taxonomy = canonicalizeJobTaxonomy(normalizedSourceJob.job);
       normalized = {
         ...normalizedSourceJob,
@@ -286,6 +292,14 @@ export class JobSyncService {
     } catch (error) {
       // 2.a、取消属于运行中断，不伪装成解析失败或污染条目隔离统计。
       if (input.signal.aborted) throw error;
+      if (isSourceError(error) && !['parse_changed', 'not_found'].includes(error.category))
+        throw error;
+      // 2.b、只有核对过身份的详情能证明关闭，接口不存在仍作为单条失败处理。
+      if (fetchingDetail && isSourceError(error) && error.closedJobId === job.externalJobId) {
+        observeWithoutContent(true);
+        input.stats.unchanged++;
+        return;
+      }
       input.stats.isolated += 1;
       this.#uow.run(({ sync }) => {
         sync.recordItemFailure({
@@ -293,15 +307,16 @@ export class JobSyncService {
           runId: input.runId,
           sourceId: input.source.id,
           externalJobId: job.externalJobId,
-          stage:
-            isSourceError(error) && error.safeDiagnostic.includes('identity')
+          stage: fetchingDetail
+            ? 'detail'
+            : isSourceError(error) && error.safeDiagnostic.includes('identity')
               ? 'identity'
               : 'normalize',
           errorCategory: isSourceError(error) ? error.category : 'internal',
           errorSummary: isSourceError(error)
             ? error.safeDiagnostic
-            : error instanceof Error
-              ? error.message.slice(0, 240)
+            : fetchingDetail
+              ? 'Detail validation failed.'
               : 'Adapter normalization failed.',
           sourceUrl: job.sourceUrl,
           occurredAt: observedAt,
@@ -348,6 +363,7 @@ export class JobSyncService {
       return;
     }
 
+    let changedJobId: string | undefined;
     this.#uow.run(({ jobs, tasks }) => {
       const current = jobs.findCurrent({
         sourceId: input.source.id,
@@ -381,7 +397,7 @@ export class JobSyncService {
         });
         if (decision.type === 'create') input.stats.created += 1;
         else input.stats.revised += 1;
-        input.scorableJobIds.push(jobId);
+        changedJobId = jobId;
       }
 
       if (current) {
@@ -428,6 +444,8 @@ export class JobSyncService {
         if (enqueued.kind === 'enqueued') input.stats.followupEnqueued += 1;
       }
     });
+    // 事务内后续入队也可能失败，提交成功后才纳入评分。
+    if (changedJobId !== undefined) input.onCommittedJob(changedJobId);
   }
 
   /** 处理应用类内部的辅助逻辑。 */
@@ -473,7 +491,11 @@ export class JobSyncService {
   /** 执行一次来源同步并提交完整/部分覆盖结果。 */
   public async run(
     // 1、创建同步运行；2、分页读取来源；3、规范化并写入职位；4、完成统计并安排派生任务。
-    command: { readonly sourceId: JobSourceId; readonly trigger: SyncTrigger },
+    command: {
+      readonly sourceId: JobSourceId;
+      readonly trigger: SyncTrigger;
+      readonly onCommittedJob?: (id: string) => void;
+    },
     signal: AbortSignal,
   ): Promise<JobSyncResult> {
     if (this.#jobIntakePolicy && !this.#jobIntakePolicy.isReady()) {
@@ -534,7 +556,10 @@ export class JobSyncService {
           eventJob: event.job,
           signal,
           stats,
-          scorableJobIds,
+          onCommittedJob: (id) => {
+            scorableJobIds.push(id);
+            command.onCommittedJob?.(id);
+          },
         });
         // 1、首条及每隔五秒保存已处理进度，避免逐条快速写放大与运行中零统计。
         const now = this.#clock.now();

@@ -277,6 +277,74 @@ describe('source.sync handler', () => {
     ).rejects.toMatchObject({ category: 'network_temporary' });
   });
 
+  it('首个来源中途限流后，恢复已入库的千条以上职位，只对并集评分一次', async () => {
+    const sourceId = '018f0000-0000-7000-8000-000000000002';
+    const jobIds = Array.from({ length: 1001 }, (_, i) => 'job-' + String(i));
+    const failureCause = new SourceError('rate_limited', 'Please wait', { retryAfterAt: 12345 });
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce(
+        completedSyncResult({
+          runId: 'partial',
+          status: 'partial',
+          coverage: 'partial',
+          errorCategory: 'rate_limited',
+          failureCause,
+          scorableJobIds: jobIds,
+        }),
+      )
+      .mockResolvedValueOnce(
+        completedSyncResult({
+          runId: 'final',
+          status: 'succeeded',
+          coverage: 'complete',
+          scorableJobIds: ['job-0', 'new'],
+        }),
+      );
+    const expected = [...jobIds, 'new'];
+    const scoringStage = {
+      run: vi.fn(() =>
+        Promise.resolve({
+          kind: 'completed' as const,
+          progress: {
+            items: expected.map((jobId) => ({
+              jobId,
+              status: 'succeeded' as const,
+              result: null,
+              error: null,
+            })),
+            degraded: 0,
+          },
+        }),
+      ),
+    };
+    const handler = createSourceSyncTaskHandler({ run }, { scoringStage });
+    let saved: unknown;
+    const context = {
+      signal: new AbortController().signal,
+      clock: { now: () => utcInstant(1) },
+      logger: silentLogger,
+      services: {},
+      checkpoint: (value: unknown) => {
+        saved = value;
+      },
+    };
+    const payload = handler.payloadSchema.parse({ sourceId, trigger: 'manual' });
+    await expect(handler.execute(context, payload)).rejects.toMatchObject({
+      category: 'rate_limited',
+      retryAfterAt: 12345,
+    });
+    expect(scoringStage.run).not.toHaveBeenCalled();
+    expect(saved).toEqual({ runs: [], accJobIds: jobIds });
+    const retry = handler.payloadSchema.parse(handler.retryPayload?.(payload, saved));
+    const result = handler.outputSchema.parse(await handler.execute(context, retry));
+    expect(result.scoring?.items).toHaveLength(expected.length);
+    expect(scoringStage.run).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ jobIds: expected }),
+    );
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
   it('executes scoring stage after discovery and carries its progress in output', async () => {
     const runId = parseId('018f0000-0000-7000-8000-000000000003', 'SyncRun');
     const run = vi.fn(() =>

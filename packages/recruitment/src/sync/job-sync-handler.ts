@@ -37,7 +37,7 @@ const scoringItemSchema = z
 /** 评分阶段进度，与 SyncScoringProgress 同构。 */
 const scoringProgressSchema = z
   .object({
-    items: z.array(scoringItemSchema).max(1000),
+    items: z.array(scoringItemSchema),
     degraded: z.number().int().nonnegative(),
   })
   .strict();
@@ -45,8 +45,9 @@ const scoringProgressSchema = z
 /** 恢复快照：已完成的发现运行、跨尝试累计的可评分职位和评分进度；仅由 retryPayload 写入。 */
 const syncResumeSchema = z
   .object({
-    runs: z.array(sourceSyncRunOutputSchema).min(1).max(10),
-    accJobIds: z.array(z.string().trim().min(1)).max(1000),
+    // 第一条来源尚未完成时，已提交的职位也需要恢复。
+    runs: z.array(sourceSyncRunOutputSchema).max(10),
+    accJobIds: z.array(z.string().trim().min(1)),
     scoring: scoringProgressSchema.optional(),
   })
   .strict();
@@ -98,13 +99,7 @@ export const sourceSyncTaskOutputSchema = z.union([
 ]);
 
 /** 任务检查点形状：比最终输出多携带 accJobIds，供恢复时确定评分范围。 */
-const checkpointResultSchema = z
-  .object({
-    runs: z.array(sourceSyncRunOutputSchema).min(1).max(10),
-    accJobIds: z.array(z.string().trim().min(1)).max(1000),
-    scoring: scoringProgressSchema.optional(),
-  })
-  .strict();
+const checkpointResultSchema = syncResumeSchema;
 
 /** 扫描的来源取消归入调度的取消状态，其余错误共用来源分类。 */
 function taskErrorCategory(sourceCategory: string | null): TaskErrorCategory {
@@ -127,11 +122,18 @@ async function runDiscoveryStage(
   service: Pick<JobSyncService, 'run'>,
   input: { readonly sourceId: string; readonly trigger: 'manual' | 'schedule' | 'retry' },
   signal: AbortSignal,
-): Promise<{ readonly run: RunOutput; readonly scorableJobIds: readonly string[] }> {
+  remember: (ids: readonly string[]) => void,
+): Promise<RunOutput> {
   let result: Awaited<ReturnType<JobSyncService['run']>>;
   try {
     result = await service.run(
-      { sourceId: parseId(input.sourceId, 'JobSource'), trigger: input.trigger },
+      {
+        sourceId: parseId(input.sourceId, 'JobSource'),
+        trigger: input.trigger,
+        onCommittedJob: (id) => {
+          remember([id]);
+        },
+      },
       signal,
     );
   } catch (error) {
@@ -144,11 +146,10 @@ async function runDiscoveryStage(
     throw error;
   }
   if (result.kind === 'conflict') {
-    return {
-      run: { sourceId: input.sourceId, runId: result.runId, status: 'conflict', coverage: null },
-      scorableJobIds: [],
-    };
+    return { sourceId: input.sourceId, runId: result.runId, status: 'conflict', coverage: null };
   }
+  // 分类或抛错前合并本轮已提交的变更，重试时这些职位通常已是 unchanged。
+  remember(result.scorableJobIds);
   if (
     result.status === 'failed' ||
     (result.status === 'partial' &&
@@ -159,20 +160,22 @@ async function runDiscoveryStage(
     throw new TaskExecutionError(
       taskErrorCategory(result.errorCategory),
       result.errorSummary ?? 'Source synchronization failed.',
-      { cause: result.failureCause },
+      {
+        cause: result.failureCause,
+        ...(result.failureCause instanceof SourceError && result.failureCause.retryAfterAt !== null
+          ? { retryAfterAt: utcInstant(result.failureCause.retryAfterAt) }
+          : {}),
+      },
     );
   }
   if (result.status === 'cancelled') {
     throw new TaskExecutionError('cancelled', 'Source synchronization was cancelled.');
   }
   return {
-    run: {
-      sourceId: input.sourceId,
-      runId: result.runId,
-      status: result.status,
-      coverage: result.coverage,
-    },
-    scorableJobIds: result.scorableJobIds,
+    sourceId: input.sourceId,
+    runId: result.runId,
+    status: result.status,
+    coverage: result.coverage,
   };
 }
 
@@ -227,7 +230,16 @@ export function createSourceSyncTaskHandler(
       // 1、发现阶段：恢复快照中的来源直接跳过；多来源每完成一个来源落一次检查点。
       const runs: RunOutput[] = [...(resume?.runs ?? [])];
       const discovered = new Set(runs.map((run) => run.sourceId));
-      let accJobIds: string[] = [...(resume?.accJobIds ?? [])];
+      const pending = new Set(resume?.accJobIds);
+      // 已完成来源与已写入的职位分别恢复，快照不得随下一个来源继续变化。
+      const checkpointDiscovery = (): void => {
+        context.checkpoint?.({ runs: [...runs], accJobIds: [...pending] });
+      };
+      const remember = (ids: readonly string[]): void => {
+        const size = pending.size;
+        for (const id of ids) pending.add(id);
+        if (pending.size !== size && options.scoringStage) checkpointDiscovery();
+      };
       const failures: { error: unknown }[] = [];
       for (const sourceId of requestedIds) {
         if (discovered.has(sourceId)) continue;
@@ -237,22 +249,20 @@ export function createSourceSyncTaskHandler(
             service,
             { sourceId, trigger: payload.trigger },
             context.signal,
+            remember,
           );
-          runs.push(stage.run);
-          accJobIds.push(...stage.scorableJobIds);
+          runs.push(stage);
         } catch (error) {
           if (error instanceof TaskExecutionError && error.category === 'cancelled') throw error;
           if (!multi) throw error;
           failures.push({ error });
         }
-        if (multi) {
-          context.checkpoint?.({ runs, accJobIds: [...new Set(accJobIds)] });
-        }
+        if (multi) checkpointDiscovery();
       }
       // 2、聚合运行全部结束后再失败，使同一任务重试时不会漏掉后续来源。
       const first = failures[0];
       if (first) throw first.error;
-      accJobIds = [...new Set(accJobIds)];
+      const accJobIds = [...pending];
 
       // 3、评分阶段：发现完成先落检查点，评分中途崩溃恢复不再重跑发现。
       let scoring: ScoringProgress | null = resume?.scoring ?? null;

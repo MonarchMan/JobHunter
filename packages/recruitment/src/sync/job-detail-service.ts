@@ -60,6 +60,7 @@ export class JobDetailService {
 
   /** 执行详情抓取并在成功后写入来源观测。 */
   public async run(command: JobDetailCommand, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
     const source = this.#uow.run(({ sync }) => sync.getSource(command.sourceId));
     if (!source?.enabled) throw new SourceError('invalid_config', 'Source is not enabled.');
     const registered = this.#registry.resolve(source.adapterKey, source.config);
@@ -87,6 +88,7 @@ export class JobDetailService {
     const isCurrent = (sync: SyncRepository): boolean =>
       sync.isCurrentDetailInput(source.id, discovered.externalJobId, command.listContentHash);
     if (!this.#uow.run(({ sync }) => isCurrent(sync))) return;
+    let writing = false;
     try {
       const detail = await registered.adapter.fetchDetail(discovered, {
         sourceId: source.id,
@@ -97,10 +99,12 @@ export class JobDetailService {
         timeoutMs: source.syncPolicy.requestTimeoutMs,
         ...sourceTransport(source.adapterKey, this.#http, this.#page),
       });
+      signal.throwIfAborted();
       const normalizedSourceJob = await registered.adapter.normalize(
         { discovered, detail },
         { sourceId: source.id, companyId: source.companyId, config: registered.config },
       );
+      signal.throwIfAborted();
       const taxonomy = canonicalizeJobTaxonomy(normalizedSourceJob.job);
       const normalized = {
         ...normalizedSourceJob.job,
@@ -121,6 +125,7 @@ export class JobDetailService {
       // 列表同步已记录发现；补抓到的官网占位不能覆盖既有职位正文。
       if (normalizedSourceJob.missingOfficialBody) return;
       const occurredAt = this.#clock.now();
+      writing = true;
       this.#uow.run(({ jobs, sync }) => {
         // 2、网络等待期间可能又有一轮发现。缓存与正文必须通过同一事务内的检查。
         if (!isCurrent(sync)) return;
@@ -148,6 +153,8 @@ export class JobDetailService {
         });
       });
     } catch (error) {
+      // 取消与存储异常不属于官网详情失败，交给任务运行时处理原始异常。
+      if (signal.aborted || writing) throw error;
       const occurredAt = this.#clock.now();
       // 3、迟到的失败也不能覆盖新输入的诊断或触发旧任务重试。
       const recorded = this.#uow.run(({ sync }) => {
@@ -160,20 +167,14 @@ export class JobDetailService {
           errorCategory: isSourceError(error) ? error.category : 'internal',
           errorSummary: isSourceError(error)
             ? error.safeDiagnostic
-            : error instanceof Error
-              ? error.message.slice(0, 240)
-              : 'Deferred detail enrichment failed.',
+            : 'Deferred detail enrichment failed.',
           occurredAt,
         });
         return true;
       });
       if (!recorded) return;
       if (isSourceError(error)) throw error;
-      const diagnostic =
-        error instanceof Error && error.message.trim()
-          ? `Deferred detail enrichment failed: ${error.message.slice(0, 200)}`
-          : 'Deferred detail enrichment failed.';
-      throw new SourceError('parse_changed', diagnostic, {
+      throw new SourceError('parse_changed', 'Deferred detail enrichment failed.', {
         cause: error,
       });
     }

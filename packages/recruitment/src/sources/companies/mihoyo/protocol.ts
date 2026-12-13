@@ -101,7 +101,8 @@ export function parseMihoyoDetail(value: unknown, key: MihoyoKey, id: string): M
   parseMihoyoJob(result, key);
   if (result.id !== id || result.hireType !== mihoyoSites[key].hireType)
     throw new SourceError('parse_changed', 'Mihoyo detail identity or hire type differs.');
-  if (result.status !== 1) throw new SourceError('not_found', 'Mihoyo job is not open.');
+  if (result.status !== 1)
+    throw new SourceError('not_found', 'Mihoyo job is not open.', { closedJobId: id });
   if (!result.description && !result.jobRequire)
     throw new SourceError('parse_changed', 'Mihoyo detail has no official body.');
   return result;

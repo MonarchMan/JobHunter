@@ -23,13 +23,19 @@ export class SourceError extends Error {
   public readonly category: SourceErrorCategory;
   public readonly safeDiagnostic: string;
   public readonly retryAfterAt: number | null;
+  /** 仅在官网明确返回同一职位已关闭时提供，接口级 404 不携带此证据。 */
+  public readonly closedJobId: string | null;
   public override readonly cause: unknown;
 
   /** 执行来源组件对外暴露的操作。 */
   public constructor(
     category: SourceErrorCategory,
     diagnostic: string,
-    options: { readonly retryAfterAt?: number; readonly cause?: unknown } = {},
+    options: {
+      readonly retryAfterAt?: number;
+      readonly cause?: unknown;
+      readonly closedJobId?: string;
+    } = {},
   ) {
     const safeDiagnostic = redactDiagnostic(diagnostic) || 'Source operation failed.';
     super(safeDiagnostic);
@@ -37,6 +43,7 @@ export class SourceError extends Error {
     this.category = category;
     this.safeDiagnostic = safeDiagnostic;
     this.retryAfterAt = options.retryAfterAt ?? null;
+    this.closedJobId = category === 'not_found' ? (options.closedJobId ?? null) : null;
     this.cause = options.cause;
   }
 }

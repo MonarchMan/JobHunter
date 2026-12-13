@@ -324,7 +324,7 @@ export class SqliteSyncRepository implements SyncRepository {
     readonly runId: SyncRunId;
     readonly sourceId: JobSourceId;
     readonly externalJobId: string;
-    readonly stage: 'normalize' | 'identity';
+    readonly stage: 'normalize' | 'identity' | 'detail';
     readonly errorCategory: string;
     readonly errorSummary: string;
     readonly sourceUrl: string;

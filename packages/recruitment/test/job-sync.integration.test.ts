@@ -82,6 +82,7 @@ interface AdapterScenario {
   cursor: string;
   throwAfter: number | null;
   detailFailure: boolean;
+  detailError?: (id: string) => SourceError | undefined;
   detailFetches: number;
 }
 
@@ -150,6 +151,8 @@ function fixtureAdapter(
       ? {
           fetchDetail(job) {
             scenario.detailFetches += 1;
+            const error = scenario.detailError?.(job.externalJobId);
+            if (error) return Promise.reject(error);
             if (scenario.detailFailure) {
               return Promise.reject(new SourceError('temporary', 'Fixture detail failed.'));
             }
@@ -925,6 +928,61 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     expect(fixture.scenario.detailFetches).toBe(10);
   });
 
+  it('必需详情限流立即停止，只有已提交职位进入待评分集合', async () => {
+    const fixture = await setup({ requiredDetails: true });
+    const error = new SourceError('rate_limited', 'Wait', { retryAfterAt: 5000 });
+    fixture.scenario.detailError = (id) => (id === 'job-2' ? error : undefined);
+    const changed: string[] = [];
+    const result = await fixture.service.run(
+      {
+        sourceId,
+        trigger: 'manual',
+        onCommittedJob: (id) => {
+          changed.push(id);
+        },
+      },
+      new AbortController().signal,
+    );
+    expect(result).toMatchObject({
+      status: 'partial',
+      coverage: 'partial',
+      errorCategory: 'rate_limited',
+      failureCause: error,
+      stats: { created: 1, isolated: 0 },
+    });
+    expect(fixture.scenario.detailFetches).toBe(2);
+    expect(changed).toHaveLength(1);
+    expect(result).toMatchObject({ scorableJobIds: changed });
+    expect(count(fixture.handle, 'jobs')).toBe(1);
+    delete fixture.scenario.detailError;
+    expect(await run(fixture)).toMatchObject({
+      status: 'succeeded',
+      stats: { unchanged: 1, created: 2 },
+    });
+  });
+
+  it('接口缺失和其他职位的关闭证据不得关闭当前职位', async () => {
+    const fixture = await setup({ requiredDetails: true });
+    await run(fixture);
+    fixture.clock.advance(7 * 3600000);
+    fixture.scenario.detailError = (id) =>
+      new SourceError('not_found', 'Unavailable', id === 'job-1' ? {} : { closedJobId: 'job-3' });
+    expect(await run(fixture)).toMatchObject({ stats: { closed: 1, isolated: 2, unchanged: 1 } });
+    expect(
+      fixture.handle.client
+        .prepare('SELECT status FROM jobs ORDER BY external_job_id')
+        .pluck()
+        .all(),
+    ).toEqual(['active', 'active', 'closed']);
+    const failures = fixture.handle.client
+      .prepare(
+        "SELECT json_extract(payload_json,'$.stage') FROM events WHERE event_type='sync.item.failed'",
+      )
+      .pluck()
+      .all();
+    expect(failures).toEqual(['detail', 'detail']);
+  });
+
   it('does not cache invalid required details or record cancellation as an isolated item', async () => {
     const fixture = await setup({ requiredDetails: true });
     const first = fixture.scenario.jobs[0];
@@ -1074,6 +1132,14 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
         .get(),
     ).toBe(2_000);
 
+    const abort = new AbortController();
+    fixture.scenario.detailError = () => {
+      abort.abort();
+      return new SourceError('temporary', 'Cancelled');
+    };
+    await expect(details.run(command(1), abort.signal)).rejects.toThrow();
+    expect(count(fixture.handle, 'source_job_details')).toBe(1);
+    delete fixture.scenario.detailError;
     fixture.scenario.detailFailure = true;
     await expect(details.run(command(1), new AbortController().signal)).rejects.toMatchObject({
       category: 'temporary',

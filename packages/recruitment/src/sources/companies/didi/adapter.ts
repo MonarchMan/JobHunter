@@ -236,8 +236,11 @@ export function createDidiAdapter(key: DidiKey): JobSourceAdapter<DidiConfig, Di
             )
               throw new SourceError('parse_changed', 'Didi detail collection is incomplete.');
             const detail = parseDidiJob(result.pages[0].records[0], key);
-            if (detail.status !== 'open') throw new SourceError('not_found', 'Didi job is paused.');
-            if (detail.id !== listed.id || !detail.description)
+            if (detail.id !== listed.id)
+              throw new SourceError('parse_changed', 'Didi detail identity differs.');
+            if (detail.status !== 'open')
+              throw new SourceError('not_found', 'Didi job is paused.', { closedJobId: listed.id });
+            if (!detail.description)
               throw new SourceError('parse_changed', 'Didi detail identity or body changed.');
             return detail;
           },
