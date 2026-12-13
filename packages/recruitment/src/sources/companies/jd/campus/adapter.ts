@@ -3,6 +3,7 @@ import { utcInstant } from '@jobhunter/common/domain';
 import { normalizeJobTaxonomy } from '../../../shared/normalization/job-taxonomy.js';
 import {
   SourceError,
+  discoverNumberedPages,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
   type JobSourceAdapter,
@@ -140,17 +141,8 @@ function createJdChannelAdapter(
     configSchema: jdCampusConfigSchema,
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
-      let expectedCount = 0;
-      let totalChanged = false;
-      let discoveredCount = 0;
-      let coverage: 'complete' | 'partial' = 'complete';
-      const seen = new Set<string>();
-      let pageIndex = 0;
-
-      for (;;) {
-        if (context.signal.aborted) {
-          throw new SourceError('temporary', 'JD campus discovery was aborted.');
-        }
+      yield* discoverNumberedPages(context.signal, context.config.pageSize, async (page) => {
+        const pageIndex = page - 1;
         const response = await context.http.request({
           sourceKey: options.key,
           requestId: context.requestId,
@@ -167,48 +159,15 @@ function createJdChannelAdapter(
           () => jdCampusListResponseSchema.parse(response.body),
           'JD campus list response no longer matches the verified schema.',
         );
-        if (pageIndex === 0) expectedCount = parsed.body.totalNumber;
-        totalChanged ||= expectedCount !== parsed.body.totalNumber;
-        if (parsed.body.items.length > context.config.pageSize) coverage = 'partial';
-
-        for (const raw of parsed.body.items) {
-          const externalJobId = String(raw.publishId);
-          if (seen.has(externalJobId)) {
-            coverage = 'partial';
-            continue;
-          }
-          seen.add(externalJobId);
-          discoveredCount += 1;
-          yield {
-            type: 'job',
-            job: { externalJobId, sourceUrl: canonicalJobUrl(raw.publishId), raw },
-          };
-        }
-        yield { type: 'page', page: pageIndex + 1, discoveredCount };
-
-        if (parsed.body.items.length < context.config.pageSize) break;
-        if (coverage === 'partial' || pageIndex + 1 >= 1_000) {
-          coverage = 'partial';
-          break;
-        }
-        pageIndex += 1;
-      }
-
-      yield {
-        type: 'complete',
-        coverage,
-        cursor: null,
-        pages: pageIndex + 1,
-        discoveredCount,
-        diagnostics: {
-          reason: coverage === 'complete' ? null : 'invalid_page_boundary',
-          retryable: false,
-          expectedCount,
-          totalChanged,
-          absenceReliable:
-            coverage === 'complete' && !totalChanged && discoveredCount === expectedCount,
-        },
-      };
+        return {
+          total: parsed.body.totalNumber,
+          jobs: parsed.body.items.map((raw) => ({
+            externalJobId: String(raw.publishId),
+            sourceUrl: canonicalJobUrl(raw.publishId),
+            raw,
+          })),
+        };
+      });
     },
     /** 执行来源适配器的该项操作。 */
     normalize(input, context) {

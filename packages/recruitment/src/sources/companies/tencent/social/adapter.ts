@@ -4,6 +4,7 @@ import { normalizeJobTaxonomy } from '../../../shared/normalization/job-taxonomy
 import { normalizeRecruitmentCategory } from '../../../shared/normalization/recruitment-category.js';
 import {
   SourceError,
+  discoverNumberedPages,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
   type JobSourceAdapter,
@@ -126,19 +127,7 @@ export function createTencentAdapter(): JobSourceAdapter<TencentConfig, TencentD
     configSchema: tencentConfigSchema,
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
-      let page = 1;
-      let discoveredCount = 0;
-      let expectedCount: number | null = null;
-      const seen = new Set<string>();
-      let coverage: 'complete' | 'partial' = 'complete';
-      let unidentified = false;
-      let duplicateIds = 0;
-      let totalChanged = false;
-
-      for (;;) {
-        if (context.signal.aborted) {
-          throw new SourceError('temporary', 'Tencent discovery was aborted.');
-        }
+      yield* discoverNumberedPages(context.signal, context.config.pageSize, async (page) => {
         const response = await context.http.request({
           sourceKey: 'tencent.social',
           requestId: context.requestId,
@@ -153,66 +142,14 @@ export function createTencentAdapter(): JobSourceAdapter<TencentConfig, TencentD
           () => discoverySchema.parse(response.body),
           'Tencent list response no longer matches the verified schema.',
         );
-        expectedCount ??= parsed.Data.Count;
-        totalChanged ||= expectedCount !== parsed.Data.Count;
-
-        for (const raw of parsed.Data.Posts) {
-          if (!raw) {
-            unidentified = true;
-            coverage = 'partial';
-            continue;
-          }
-          if (seen.has(raw.PostId)) {
-            duplicateIds += 1;
-            continue;
-          }
-          seen.add(raw.PostId);
-          discoveredCount += 1;
-          yield {
-            type: 'job',
-            job: {
-              externalJobId: raw.PostId,
-              sourceUrl: canonicalDetailUrl(raw.PostId),
-              raw,
-            },
-          };
-        }
-        yield { type: 'page', page, discoveredCount };
-
-        if (parsed.Data.Posts.length < context.config.pageSize) break;
-        if (page >= 1_000) {
-          coverage = 'partial';
-          break;
-        }
-        page += 1;
-      }
-
-      yield {
-        type: 'complete',
-        coverage,
-        cursor: null,
-        pages: page,
-        discoveredCount,
-        diagnostics: {
-          reason: unidentified
-            ? 'missing_job_identity'
-            : coverage === 'complete'
-              ? null
-              : 'maximum_pages_reached',
-          retryable: false,
-          absenceReliable:
-            coverage === 'complete' &&
-            duplicateIds === 0 &&
-            !totalChanged &&
-            discoveredCount === expectedCount,
-          expectedCount,
-          discoveredCount,
-          expectedPages: Math.ceil(expectedCount / context.config.pageSize),
-          fetchedPages: page,
-          duplicateIds,
-          totalChanged,
-        },
-      };
+        return {
+          total: parsed.Data.Count,
+          jobs: parsed.Data.Posts.map(
+            (raw) =>
+              raw && { externalJobId: raw.PostId, sourceUrl: canonicalDetailUrl(raw.PostId), raw },
+          ),
+        };
+      });
     },
     async fetchDetail(job, context): Promise<TencentDetail> {
       const response = await context.http.request({

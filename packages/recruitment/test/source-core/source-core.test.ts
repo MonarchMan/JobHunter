@@ -122,6 +122,11 @@ function fixtureAdapter(): JobSourceAdapter<FixtureConfig, never> {
       yield {
         type: 'complete',
         coverage: context.config.partial ? 'partial' : 'complete',
+        diagnostics: {
+          reason: context.config.partial ? 'maximum_pages_reached' : null,
+          retryable: false,
+          absenceReliable: !context.config.partial,
+        },
         cursor: null,
         pages: 2,
         discoveredCount: 2,

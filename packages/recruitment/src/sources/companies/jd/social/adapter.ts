@@ -4,6 +4,7 @@ import { normalizeJobTaxonomy } from '../../../shared/normalization/job-taxonomy
 import { normalizeRecruitmentCategory } from '../../../shared/normalization/recruitment-category.js';
 import {
   SourceError,
+  discoverNumberedPages,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
   type JobSourceAdapter,
@@ -145,15 +146,7 @@ export function createJdAdapter(): JobSourceAdapter<JdConfig, never> {
         () => parseCount(countResponse.body),
         'JD count response no longer matches the verified schema.',
       );
-      const seen = new Set<string>();
-      let discoveredCount = 0;
-      let coverage: 'complete' | 'partial' = 'complete';
-      let page = 1;
-
-      for (;;) {
-        if (context.signal.aborted) {
-          throw new SourceError('temporary', 'JD discovery was aborted.');
-        }
+      yield* discoverNumberedPages(context.signal, context.config.pageSize, async (page) => {
         const response = await context.http.request<string>({
           sourceKey: 'jd.social',
           requestId: context.requestId,
@@ -170,44 +163,15 @@ export function createJdAdapter(): JobSourceAdapter<JdConfig, never> {
           () => parseList(response.body),
           'JD list response no longer matches the verified schema.',
         );
-        if (parsed.length > context.config.pageSize) {
-          coverage = 'partial';
-        }
-        for (const raw of parsed) {
-          const externalJobId = String(raw.requirementId);
-          if (seen.has(externalJobId)) {
-            coverage = 'partial';
-            continue;
-          }
-          seen.add(externalJobId);
-          discoveredCount += 1;
-          yield {
-            type: 'job',
-            job: { externalJobId, sourceUrl: canonicalJobUrl(), raw },
-          };
-        }
-        yield { type: 'page', page, discoveredCount };
-        if (parsed.length < context.config.pageSize) break;
-        if (coverage === 'partial' || page >= 1_000) {
-          coverage = 'partial';
-          break;
-        }
-        page += 1;
-      }
-
-      yield {
-        type: 'complete',
-        coverage,
-        cursor: null,
-        pages: page,
-        discoveredCount,
-        diagnostics: {
-          reason: coverage === 'complete' ? null : 'invalid_page_boundary',
-          retryable: false,
-          expectedCount,
-          absenceReliable: coverage === 'complete' && discoveredCount === expectedCount,
-        },
-      };
+        return {
+          total: expectedCount,
+          jobs: parsed.map((raw) => ({
+            externalJobId: String(raw.requirementId),
+            sourceUrl: canonicalJobUrl(),
+            raw,
+          })),
+        };
+      });
     },
     /** 执行来源适配器的该项操作。 */
     normalize(input, context) {

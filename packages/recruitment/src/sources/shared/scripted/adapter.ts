@@ -4,6 +4,7 @@ import { normalizeJobTaxonomy } from '../normalization/job-taxonomy.js';
 import { normalizeRecruitmentCategory } from '../normalization/recruitment-category.js';
 import {
   SourceError,
+  PageBoundary,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
   type DiscoveredJob,
@@ -322,7 +323,7 @@ export function createScriptedAdapter(
         let discoveredCount = 0;
         let expectedCount: number | null = null;
         let totalChanged = false;
-        let duplicate = false;
+        let duplicateIds = 0;
         let unidentified = false;
         let coverage: 'complete' | 'partial' | 'unknown' = collection.coverage;
         for (const collectedPage of collection.pages) {
@@ -339,8 +340,7 @@ export function createScriptedAdapter(
               continue;
             }
             if (seen.has(id)) {
-              duplicate = true;
-              coverage = 'partial';
+              duplicateIds++;
               continue;
             }
             seen.add(id);
@@ -387,10 +387,21 @@ export function createScriptedAdapter(
             ...collection.diagnostics,
             reason:
               collection.diagnostics?.reason ??
-              (unidentified ? 'missing_job_identity' : duplicate ? 'duplicate_ids' : null),
+              (unidentified
+                ? 'missing_job_identity'
+                : coverage === 'complete'
+                  ? null
+                  : 'incomplete_collection'),
+            expectedCount,
+            discoveredCount,
+            fetchedPages: collection.pages.length,
+            duplicateIds: Math.max(duplicateIds, collection.diagnostics?.duplicateIds ?? 0),
             totalChanged: totalChanged || (collection.diagnostics?.totalChanged ?? false),
             absenceReliable:
               collection.diagnostics?.absenceReliable !== false &&
+              !duplicateIds &&
+              !collection.diagnostics?.duplicateIds &&
+              !collection.diagnostics?.totalChanged &&
               coverage === 'complete' &&
               !totalChanged &&
               discoveredCount === expectedCount,
@@ -404,6 +415,7 @@ export function createScriptedAdapter(
       let total = 0;
       let discoveredCount = 0;
       const readCountedPage = definition.readCountedHttpPage;
+      const boundary = new PageBoundary();
       if (!readCountedPage || !definition.identity)
         throw new SourceError('invalid_config', 'HTTP list protocol is missing.');
       const pageCounts: { page: number; total: number; returned: number; duplicateIds: number }[] =
@@ -458,8 +470,10 @@ export function createScriptedAdapter(
         }
         returnedCount += parsed.items.length;
         const previousDuplicates = duplicateIds;
+        const pageIds: (string | null)[] = [];
         for (const raw of parsed.items) {
           const id = definition.identity(raw);
+          pageIds.push(id);
           if (!id || !raw || typeof raw !== 'object' || Array.isArray(raw)) {
             paginationIssue = 'missing_job_identity';
             continue;
@@ -493,7 +507,12 @@ export function createScriptedAdapter(
           returned: parsed.items.length,
           duplicateIds: duplicateIds - previousDuplicates,
         });
-        if (parsed.terminal) break;
+        const step = boundary.advance(pageIds, parsed.pageSize, !parsed.terminal);
+        if (step === 'terminal') break;
+        if (step !== 'next') {
+          paginationIssue = step;
+          break;
+        }
         if (page >= 1_000) {
           paginationIssue = 'maximum_pages_reached';
           break;

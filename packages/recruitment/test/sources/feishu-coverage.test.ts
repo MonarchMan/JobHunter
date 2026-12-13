@@ -181,7 +181,7 @@ describe('Feishu logical channel coverage (AUTO-011)', () => {
       }));
       const { complete } = await discover('campus', data);
       expect(complete.diagnostics?.absenceReliable).toBe(false);
-      if (mode === 'duplicate-empty') expect(complete.coverage).toBe('partial');
+      expect(complete.coverage).toBe('complete');
       if (mode === 'changed-total') expect(complete.diagnostics?.totalChanged).toBe(true);
     },
   );

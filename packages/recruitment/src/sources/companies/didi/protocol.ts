@@ -329,7 +329,10 @@ export function validateDidiCollection(
     pages.push({ ...page, records });
   }
   // 2、由采集器确认终页；这里只核验实际边界和身份。
-  const reason = invalid ? 'invalid_page_boundary' : (value.diagnostics?.reason ?? null);
+  const reason = invalid
+    ? 'invalid_page_boundary'
+    : (value.diagnostics?.reason ??
+      (value.coverage === 'complete' ? null : 'incomplete_collection'));
   return {
     ...value,
     pages,

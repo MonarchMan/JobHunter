@@ -111,7 +111,12 @@ describe('Ctrip production protocol (SWT-018)', () => {
   assertExamples([
     ['complete', 21, (p: number) => envelope(rows((p - 1) * 10, p === 3 ? 1 : 10), 21), null],
     ['complete', 21, (p: number) => envelope(rows((p - 1) * 10, p === 3 ? 0 : 10), 21), null],
-    ['complete', 21, (p: number) => envelope(rows(0, p === 3 ? 1 : 10), 21), null],
+    [
+      'partial',
+      21,
+      (p: number) => envelope(rows(0, p === 3 ? 1 : 10), 21),
+      'pagination_not_advanced',
+    ],
     [
       'complete',
       21,

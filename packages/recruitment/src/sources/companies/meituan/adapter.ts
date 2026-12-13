@@ -4,6 +4,7 @@ import { normalizeJobTaxonomy } from '../../shared/normalization/job-taxonomy.js
 import { normalizeRecruitmentCategory } from '../../shared/normalization/recruitment-category.js';
 import {
   SourceError,
+  discoverNumberedPages,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
   type JobSourceAdapter,
@@ -203,19 +204,7 @@ function createMeituanChannelAdapter(options: {
         };
         return;
       }
-      let page = 1;
-      let discoveredCount = 0;
-      let expectedCount: number | null = null;
-      let expectedPages: number | null = null;
-      const seen = new Set<string>();
-      let reason: 'invalid_page_boundary' | 'maximum_pages_reached' | null = null;
-      let duplicateIds = 0;
-      let totalChanged = false;
-
-      for (;;) {
-        if (context.signal.aborted) {
-          throw new SourceError('temporary', 'Meituan discovery was aborted.');
-        }
+      yield* discoverNumberedPages(context.signal, context.config.pageSize, async (page) => {
         const response = await context.http.request({
           sourceKey: options.key,
           requestId: context.requestId,
@@ -233,72 +222,19 @@ function createMeituanChannelAdapter(options: {
           'Meituan list response no longer matches the verified schema.',
         );
         const pageInfo = parsed.data.page;
-        expectedCount ??= pageInfo.totalCount;
-        expectedPages ??= pageInfo.totalPage;
-        totalChanged ||=
-          expectedCount !== pageInfo.totalCount || expectedPages !== pageInfo.totalPage;
-        if (
-          pageInfo.pageNo !== page ||
-          pageInfo.pageSize !== context.config.pageSize ||
-          parsed.data.list.length > pageInfo.pageSize
-        ) {
-          reason = 'invalid_page_boundary';
-          break;
-        }
-
-        for (const raw of parsed.data.list) {
-          if (!raw) {
-            unidentified = true;
-            continue;
-          }
-          if (seen.has(raw.jobUnionId)) {
-            duplicateIds += 1;
-            continue;
-          }
-          seen.add(raw.jobUnionId);
-          discoveredCount += 1;
-          yield {
-            type: 'job',
-            job: {
-              externalJobId: raw.jobUnionId,
-              sourceUrl: canonicalJobUrl('/web/position/detail', raw.jobUnionId),
-              raw,
-            },
-          };
-        }
-        yield { type: 'page', page, discoveredCount };
-
-        if (parsed.data.list.length < pageInfo.pageSize) break;
-        if (page >= 1_000) {
-          reason = 'maximum_pages_reached';
-          break;
-        }
-        page += 1;
-      }
-
-      yield {
-        type: 'complete',
-        coverage: reason || unidentified ? 'partial' : 'complete',
-        cursor: null,
-        pages: page,
-        discoveredCount,
-        diagnostics: {
-          reason: reason ?? (unidentified ? 'missing_job_identity' : null),
-          retryable: false,
-          absenceReliable:
-            !unidentified &&
-            reason === null &&
-            duplicateIds === 0 &&
-            !totalChanged &&
-            discoveredCount === expectedCount,
-          expectedCount,
-          discoveredCount,
-          expectedPages,
-          fetchedPages: page,
-          duplicateIds,
-          totalChanged,
-        },
-      };
+        return {
+          total: pageInfo.totalCount,
+          validBoundary: pageInfo.pageNo === page && pageInfo.pageSize === context.config.pageSize,
+          jobs: parsed.data.list.map(
+            (raw) =>
+              raw && {
+                externalJobId: raw.jobUnionId,
+                sourceUrl: canonicalJobUrl('/web/position/detail', raw.jobUnionId),
+                raw,
+              },
+          ),
+        };
+      });
     },
     ...(options.category !== 'internship'
       ? {

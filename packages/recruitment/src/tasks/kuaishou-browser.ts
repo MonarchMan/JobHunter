@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   SourceError,
+  PageBoundary,
   type SourcePageCollection,
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
@@ -115,9 +116,14 @@ export async function collectKuaishouPages(
     const numbers = sampled
       ? [...new Set([1, ...(limit >= 3 ? [Math.ceil(count / 2)] : []), count])]
       : Array.from({ length: limit }, (_, index) => index + 1);
-    for (const number of numbers.slice(1)) {
-      if (!sampled && (pages.at(-1)?.records.length ?? 0) < size) break;
-      await read(number);
+    const boundary = new PageBoundary();
+    let stalled = false;
+    for (const number of numbers) {
+      if (number !== 1) await read(number);
+      if (sampled) continue;
+      const step = boundary.advance(pages.at(-1)?.records.map((row) => String(row.id)) ?? [], size);
+      stalled = step === 'pagination_not_advanced';
+      if (step !== 'next') break;
     }
     const complete = !sampled && (pages.at(-1)?.records.length ?? 0) < size;
     return validateKuaishouCollection(
@@ -125,7 +131,13 @@ export async function collectKuaishouPages(
         pages,
         coverage: complete ? 'complete' : 'partial',
         diagnostics: {
-          reason: complete ? null : sampled ? 'sampled_pages' : 'maximum_pages_reached',
+          reason: stalled
+            ? 'pagination_not_advanced'
+            : complete
+              ? null
+              : sampled
+                ? 'sampled_pages'
+                : 'maximum_pages_reached',
           retryable: false,
         },
       },

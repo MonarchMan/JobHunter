@@ -112,7 +112,8 @@ function validatedCollection(
   // 3、校验实际页序和职位身份；参考总数只影响下架判定。
   const reason = invalidBoundary
     ? 'invalid_page_boundary'
-    : (collection.diagnostics?.reason ?? null);
+    : (collection.diagnostics?.reason ??
+      (collection.coverage === 'complete' ? null : 'incomplete_collection'));
   return {
     ...collection,
     pages,

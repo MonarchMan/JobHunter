@@ -240,7 +240,8 @@ export function validateKuaishouCollection(
   // 2、异常优先于采样原因；已标 partial 的集合永远不会被升级为 complete。
   const reason = invalidBoundary
     ? 'invalid_page_boundary'
-    : (collection.diagnostics?.reason ?? null);
+    : (collection.diagnostics?.reason ??
+      (collection.coverage === 'complete' ? null : 'incomplete_collection'));
   return {
     ...collection,
     pages,

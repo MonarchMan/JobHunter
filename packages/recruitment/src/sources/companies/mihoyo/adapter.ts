@@ -1,6 +1,7 @@
 import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
 import {
   SourceError,
+  PageBoundary,
   type JobSourceAdapter,
   type SourceRequestContext,
 } from '@jobhunter/recruitment/source-contracts';
@@ -59,6 +60,8 @@ export function createMihoyoAdapter(key: MihoyoKey): JobSourceAdapter<MihoyoConf
       let duplicateIds = 0;
       let totalChanged = false;
       let invalid = false;
+      const boundary = new PageBoundary();
+      let stalled = false;
       let terminal = false;
       let fetchedPages = 0;
       // 2、逐页串行检查真实边界；异常记录不能通过去重掩盖完整性缺口。
@@ -81,19 +84,24 @@ export function createMihoyoAdapter(key: MihoyoKey): JobSourceAdapter<MihoyoConf
           };
         }
         yield { type: 'page', page, discoveredCount: ids.size };
-        if (!sampled && value.records.length < 10) {
-          terminal = true;
-          break;
-        }
-        if (!sampled && invalid) break;
+        if (sampled) continue;
+        const step = boundary.advance(
+          value.records.map((row) => row.id),
+          10,
+        );
+        terminal = step === 'terminal';
+        stalled = step === 'pagination_not_advanced';
+        if (step !== 'next') break;
       }
-      const reason = invalid
-        ? 'invalid_page_boundary'
-        : sampled
-          ? 'sampled_pages'
-          : !terminal
-            ? 'maximum_pages_reached'
-            : null;
+      const reason = stalled
+        ? 'pagination_not_advanced'
+        : invalid
+          ? 'invalid_page_boundary'
+          : sampled
+            ? 'sampled_pages'
+            : !terminal
+              ? 'maximum_pages_reached'
+              : null;
       yield {
         type: 'complete',
         coverage: reason ? 'partial' : 'complete',

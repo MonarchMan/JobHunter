@@ -76,6 +76,7 @@ export function createQihoo360SocialAdapter(): JobSourceAdapter<Qihoo360Config, 
       const seen = new Set<string>();
       let coverage = collection.coverage;
       let unidentified = false;
+      let duplicateIds = 0;
       for (const page of collection.pages) {
         for (const value of page.records) {
           const result = identitySchema.safeParse(value);
@@ -86,7 +87,7 @@ export function createQihoo360SocialAdapter(): JobSourceAdapter<Qihoo360Config, 
           }
           const job = result.data;
           if (seen.has(job.id)) {
-            coverage = 'partial';
+            duplicateIds++;
             continue;
           }
           seen.add(job.id);
@@ -108,18 +109,24 @@ export function createQihoo360SocialAdapter(): JobSourceAdapter<Qihoo360Config, 
         cursor: null,
         pages: collection.pages.length,
         discoveredCount,
-        ...(unidentified
-          ? {
-              diagnostics: {
-                retryable: false,
-                ...collection.diagnostics,
-                reason: collection.diagnostics?.reason ?? 'missing_job_identity',
-                absenceReliable: false,
-              },
-            }
-          : collection.diagnostics
-            ? { diagnostics: collection.diagnostics }
-            : {}),
+        diagnostics: {
+          retryable: false,
+          ...collection.diagnostics,
+          duplicateIds: Math.max(duplicateIds, collection.diagnostics?.duplicateIds ?? 0),
+          discoveredCount,
+          fetchedPages: collection.pages.length,
+          reason:
+            collection.diagnostics?.reason ??
+            (unidentified
+              ? 'missing_job_identity'
+              : coverage === 'complete'
+                ? null
+                : 'incomplete_collection'),
+          absenceReliable:
+            coverage === 'complete' &&
+            !duplicateIds &&
+            collection.diagnostics?.absenceReliable === true,
+        },
       };
     },
     async fetchDetail(job, context) {

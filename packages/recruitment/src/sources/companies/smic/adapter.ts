@@ -142,7 +142,7 @@ export function createSmicAdapter(
         }
         page = result.nextPage;
       }
-      const reason = !terminal ? 'maximum_pages_reached' : duplicates ? 'duplicate_ids' : null;
+      const reason = !terminal ? 'maximum_pages_reached' : null;
       yield {
         type: 'complete',
         coverage: reason ? 'partial' : 'complete',

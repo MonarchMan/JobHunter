@@ -107,16 +107,16 @@ async function runContract<TConfig, TDetail>(
   factory: () => JobSourceAdapter<TConfig, TDetail>,
   discoverContext: DiscoverContext<TConfig>,
   text: string,
+  expectedExternalJobIds: readonly string[],
 ): Promise<void> {
   const adapter = factory();
   const jobs = await discoveredJobs(adapter, discoverContext);
-  const discovery = await collectDiscovery(adapter.discover(discoverContext));
   const first = jobs[0];
   if (!first) throw new Error('Contract fixture must contain one job.');
   const cases = defineSourceContractSuite(factory, {
     context: discoverContext,
-    expectedExternalJobIds: discovery.ids,
-    expectedCoverage: discovery.completion.coverage,
+    expectedExternalJobIds,
+    expectedCoverage: 'complete',
     normalizationCases: [{ discovered: first, detail: null }],
     fixtureText: text,
   });
@@ -128,15 +128,17 @@ describe('new official source adapters', () => {
     const xiaomi = await fixture('xiaomi/intern/page-1.json');
     await runContract(
       createXiaomiInternAdapter,
-      context(xiaomiInternConfigSchema.parse({ pageSize: 2 }), xiaomi),
+      context(xiaomiInternConfigSchema.parse({ pageSize: 3 }), xiaomi),
       await fixtureText('xiaomi/intern/page-1.json'),
+      ['7559917443185379634', '7559917443185379635'],
     );
 
     const vivo = await fixture('vivo/social/page-1.json');
     await runContract(
       createVivoSocialAdapter,
-      context(vivoSocialConfigSchema.parse({ pageSize: 2 }), vivo),
+      context(vivoSocialConfigSchema.parse({ pageSize: 3 }), vivo),
       await fixtureText('vivo/social/page-1.json'),
+      ['M2087541405486350338', 'M2077966807372054530'],
     );
 
     const vivoCampus = await fixture('vivo/campus/page-1.json');
@@ -144,25 +146,29 @@ describe('new official source adapters', () => {
       createVivoInternAdapter,
       context(vivoCampusConfigSchema.parse({ pageSize: 2 }), vivoCampus),
       await fixtureText('vivo/campus/page-1.json'),
+      ['33572111-23f9-49bf-a0df-70f0e841ee51'],
     );
 
     const oppo = await fixture('oppo/intern/page-1.json');
     await runContract(
       createOppoInternAdapter,
-      context(oppoInternConfigSchema.parse({ pageSize: 2 }), oppo),
+      context(oppoInternConfigSchema.parse({ pageSize: 3 }), oppo),
       await fixtureText('oppo/intern/page-1.json'),
+      ['1599', '1680'],
     );
 
     const netease = await fixture('netease/mixed/page-1.json');
     await runContract(
       createNeteaseSocialAdapter,
-      context(neteaseConfigSchema.parse({ pageSize: 2 }), netease),
+      context(neteaseConfigSchema.parse({ pageSize: 3 }), netease),
       await fixtureText('netease/mixed/page-1.json'),
+      ['60001'],
     );
     await runContract(
       createNeteaseInternAdapter,
-      context(neteaseConfigSchema.parse({ pageSize: 2 }), netease),
+      context(neteaseConfigSchema.parse({ pageSize: 3 }), netease),
       await fixtureText('netease/mixed/page-1.json'),
+      ['53708'],
     );
 
     const collection = (await fixture('qihoo360/social/collection.json')) as SourcePageCollection;
@@ -178,6 +184,7 @@ describe('new official source adapters', () => {
       createQihoo360SocialAdapter,
       qihooContext,
       await fixtureText('qihoo360/social/collection.json'),
+      ['6a0d033efd5a462f18dd7632', '6a0d033efd5a462f18dd7633'],
     );
   });
 

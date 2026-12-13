@@ -92,7 +92,7 @@ describe('JD campus source adapter', () => {
     expect(normalized.job.description).toContain('岗位职责');
   });
 
-  it('reports partial coverage when publishId repeats', async () => {
+  it('重复 publishId 去重并禁用下架', async () => {
     const duplicateFixture = {
       ...fixture,
       body: {
@@ -107,7 +107,11 @@ describe('JD campus source adapter', () => {
       },
     };
     const discovery = await collectDiscovery(adapter.discover(context(duplicateHttp)));
-    expect(discovery.completion).toMatchObject({ coverage: 'partial', discoveredCount: 1 });
+    expect(discovery.completion).toMatchObject({
+      coverage: 'complete',
+      discoveredCount: 1,
+      diagnostics: { duplicateIds: 1, absenceReliable: false },
+    });
   });
 
   it('classifies access-blocked responses without masking them', async () => {

@@ -177,10 +177,10 @@ describe('semiconductor official source contracts (SEM-001..006)', () => {
       );
       const result = await discover('smic.social', ctx);
       expect(result.complete).toMatchObject({
-        coverage: 'partial',
+        coverage: sampled ? 'partial' : 'complete',
         diagnostics: {
           absenceReliable: false,
-          reason: sampled ? 'maximum_pages_reached' : 'duplicate_ids',
+          reason: sampled ? 'maximum_pages_reached' : null,
         },
       });
     }

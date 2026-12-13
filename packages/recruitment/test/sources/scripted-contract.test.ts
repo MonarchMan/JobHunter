@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { parseId } from '@jobhunter/common/domain';
 import {
-  collectDiscovery,
   defineSourceContractSuite,
   type DiscoverContext,
   type JobSourceAdapter,
@@ -52,6 +51,7 @@ function context(http: SourceHttpClient, page?: SourcePageClient): DiscoverConte
 async function runBrowserContract(
   factory: () => JobSourceAdapter<ScriptedConfig, never>,
   fixturePath: string,
+  expectedExternalJobIds: readonly string[],
 ): Promise<void> {
   const loaded = await fixture(fixturePath);
   const collection = loaded.value as SourcePageCollection;
@@ -60,14 +60,13 @@ async function runBrowserContract(
     collect: () => Promise.resolve(collection),
   };
   const contractContext = context(noHttp, page);
-  const discovery = await collectDiscovery(factory().discover(contractContext));
   const firstRecord = collection.pages[0]?.records[0];
-  const firstId = discovery.ids[0];
+  const firstId = expectedExternalJobIds[0];
   if (!firstRecord || !firstId) throw new Error('Contract fixture must contain one job.');
   const cases = defineSourceContractSuite(factory, {
     context: contractContext,
-    expectedExternalJobIds: discovery.ids,
-    expectedCoverage: discovery.completion.coverage,
+    expectedExternalJobIds,
+    expectedCoverage: 'complete',
     normalizationCases: [
       {
         discovered: {
@@ -88,16 +87,19 @@ async function runBrowserContract(
 
 describe('scripted adapters common source contract', () => {
   it('covers Alibaba campus', () =>
-    runBrowserContract(createAlibabaAdapter, 'alibaba/collection.json'));
+    runBrowserContract(createAlibabaAdapter, 'alibaba/collection.json', ['ali-fixture-1']));
 
   it('covers ByteDance jobs', () =>
-    runBrowserContract(createByteDanceAdapter, 'bytedance/collection.json'));
+    runBrowserContract(createByteDanceAdapter, 'bytedance/collection.json', [
+      'byte-fixture-1',
+      'byte-fixture-2',
+    ]));
 
-  it('covers Dewu partial duplicate handling', () =>
-    runBrowserContract(createDewuAdapter, 'dewu/duplicate-collection.json'));
+  it('covers Dewu duplicate handling', () =>
+    runBrowserContract(createDewuAdapter, 'dewu/duplicate-collection.json', ['2001']));
 
   it('covers Huawei campus', () =>
-    runBrowserContract(createHuaweiAdapter, 'huawei/collection.json'));
+    runBrowserContract(createHuaweiAdapter, 'huawei/collection.json', ['hw-fixture-1']));
 
   it('covers Xiaohongshu campus JSON', async () => {
     const loaded = await fixture('xiaohongshu/page-1.json');

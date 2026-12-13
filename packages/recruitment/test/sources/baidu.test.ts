@@ -180,11 +180,15 @@ describe('Baidu campus source adapter', () => {
     expect(normalized.job.detailUrl).toContain('/jobs/detail/INTERN/');
   });
 
-  it('reports partial coverage when a stable ID repeats', async () => {
+  it('连续相同满页判定停滞，仍读取其他分区', async () => {
     const discovery = await collectDiscovery(
       adapter.discover(context(fixtureHttp({ duplicateIntern: true }))),
     );
-    expect(discovery.completion).toMatchObject({ coverage: 'partial', discoveredCount: 2 });
+    expect(discovery.completion).toMatchObject({
+      coverage: 'partial',
+      discoveredCount: 2,
+      diagnostics: { reason: 'pagination_not_advanced', duplicateIds: 1, absenceReliable: false },
+    });
   });
 
   it('preserves access-blocked failures and health diagnostics', async () => {

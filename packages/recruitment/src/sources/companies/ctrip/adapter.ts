@@ -2,6 +2,7 @@ import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
 import { utcInstant } from '@jobhunter/common/domain';
 import {
   SourceError,
+  PageBoundary,
   type JobSourceAdapter,
   type SourceRequestContext,
 } from '@jobhunter/recruitment/source-contracts';
@@ -56,6 +57,8 @@ export function createCtripAdapter(key: CtripKey): JobSourceAdapter<CtripConfig,
       let duplicateIds = 0;
       let totalChanged = false;
       let invalid = false;
+      const boundary = new PageBoundary();
+      let stalled = false;
       let terminal = false;
       let fetchedPages = 0;
       // 2、逐页串行检查真实边界；异常记录不能通过去重掩盖完整性缺口。
@@ -78,19 +81,24 @@ export function createCtripAdapter(key: CtripKey): JobSourceAdapter<CtripConfig,
           };
         }
         yield { type: 'page', page, discoveredCount: ids.size };
-        if (!sampled && value.records.length < 10) {
-          terminal = true;
-          break;
-        }
-        if (!sampled && invalid) break;
+        if (sampled) continue;
+        const step = boundary.advance(
+          value.records.map((row) => row.fromId),
+          10,
+        );
+        terminal = step === 'terminal';
+        stalled = step === 'pagination_not_advanced';
+        if (step !== 'next') break;
       }
-      const reason = invalid
-        ? 'invalid_page_boundary'
-        : sampled
-          ? 'sampled_pages'
-          : !terminal
-            ? 'maximum_pages_reached'
-            : null;
+      const reason = stalled
+        ? 'pagination_not_advanced'
+        : invalid
+          ? 'invalid_page_boundary'
+          : sampled
+            ? 'sampled_pages'
+            : !terminal
+              ? 'maximum_pages_reached'
+              : null;
       yield {
         type: 'complete',
         coverage: reason ? 'partial' : 'complete',

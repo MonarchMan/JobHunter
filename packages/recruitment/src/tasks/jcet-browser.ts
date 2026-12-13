@@ -83,17 +83,7 @@ export async function collectJcetSap(
       }
       previous = fingerprint;
     }
-    const reason = stalled
-      ? 'pagination_not_advanced'
-      : !terminal
-        ? 'maximum_pages_reached'
-        : changed
-          ? 'total_changed'
-          : duplicates
-            ? 'duplicate_ids'
-            : seen.size !== total
-              ? 'total_mismatch'
-              : null;
+    const reason = stalled ? 'pagination_not_advanced' : !terminal ? 'maximum_pages_reached' : null;
     return {
       pages,
       coverage: reason ? 'partial' : 'complete',
@@ -104,7 +94,7 @@ export async function collectJcetSap(
         discoveredCount: seen.size,
         duplicateIds: duplicates,
         totalChanged: changed,
-        absenceReliable: !reason,
+        absenceReliable: !reason && !changed && !duplicates && seen.size === total,
       },
     };
   } catch (error) {

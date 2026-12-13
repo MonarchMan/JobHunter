@@ -2,6 +2,7 @@ import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
 import { utcInstant } from '@jobhunter/common/domain';
 import {
   SourceError,
+  PageBoundary,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
   type DiscoveredJob,
@@ -203,7 +204,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
         const collection = await context.page.collect(browserRequest(context));
         const seen = new Set<string>();
         let discoveredCount = 0;
-        let duplicates = false;
+        let duplicates = 0;
         let unidentified = false;
         for (const page of collection.pages) {
           for (const value of page.records) {
@@ -214,7 +215,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
             }
             const { job } = event;
             if (seen.has(job.externalJobId)) {
-              duplicates = true;
+              duplicates++;
               continue;
             }
             seen.add(job.externalJobId);
@@ -234,6 +235,9 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
                 diagnostics: {
                   retryable: false,
                   ...collection.diagnostics,
+                  duplicateIds: Math.max(duplicates, collection.diagnostics?.duplicateIds ?? 0),
+                  discoveredCount,
+                  fetchedPages: collection.pages.length,
                   reason:
                     collection.diagnostics?.reason ??
                     (unidentified ? 'missing_job_identity' : null),
@@ -257,7 +261,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
       let skippedRecords = 0;
       let discoveredCount = 0;
       let fetchedPages = 0;
-      let previousFullPage = '';
+      const boundary = new PageBoundary();
 
       for (let page = 1; page <= 1_000; page += 1) {
         if (context.signal.aborted)
@@ -278,10 +282,11 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
             'Source returned more jobs than the requested page size.',
           );
         }
-        const rawIds: string[] = [];
+        const rawIds: (string | null)[] = [];
         for (const value of parsed.records) {
           const event = readJob(value, false);
           if (!event) {
+            rawIds.push(null);
             reason = 'missing_job_identity';
             continue;
           }
@@ -302,17 +307,12 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
         }
         yield { type: 'page', page, discoveredCount };
         // 短页确认列表边界；连续两个相同的满页表明列表没有推进。
-        if (
-          parsed.hasNext === false ||
-          (parsed.hasNext === undefined && parsed.records.length < pageSize)
-        )
-          break;
-        const fullPage = JSON.stringify(rawIds.sort());
-        if (fullPage === previousFullPage) {
-          reason = 'pagination_not_advanced';
+        const step = boundary.advance(rawIds, pageSize, parsed.hasNext);
+        if (step === 'terminal') break;
+        if (step !== 'next') {
+          reason = step;
           break;
         }
-        previousFullPage = fullPage;
         if (page === 1_000) reason = 'maximum_pages_reached';
       }
 

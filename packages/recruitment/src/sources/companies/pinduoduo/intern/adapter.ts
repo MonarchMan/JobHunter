@@ -3,6 +3,7 @@ import { utcInstant } from '@jobhunter/common/domain';
 import { normalizeJobTaxonomy } from '../../../shared/normalization/job-taxonomy.js';
 import {
   SourceError,
+  discoverNumberedPages,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
   type JobSourceAdapter,
@@ -115,18 +116,7 @@ function createPinduoduoChannelAdapter(
     configSchema: pinduoduoConfigSchema,
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
-      const firstPage = 1;
-      let page = firstPage;
-      let expectedCount = 0;
-      let totalChanged = false;
-      let discoveredCount = 0;
-      let coverage: 'complete' | 'partial' = 'complete';
-      const seen = new Set<string>();
-
-      for (;;) {
-        if (context.signal.aborted) {
-          throw new SourceError('temporary', 'Pinduoduo discovery was aborted.');
-        }
+      yield* discoverNumberedPages(context.signal, context.config.pageSize, async (page) => {
         const response = await context.http.request({
           sourceKey: options.key,
           requestId: context.requestId,
@@ -143,47 +133,15 @@ function createPinduoduoChannelAdapter(
           () => pinduoduoListResponseSchema.parse(response.body),
           'Pinduoduo intern list response no longer matches the verified schema.',
         );
-        if (page === firstPage) expectedCount = parsed.result.total;
-        totalChanged ||= expectedCount !== parsed.result.total;
-        if (parsed.result.list.length > context.config.pageSize) coverage = 'partial';
-
-        for (const raw of parsed.result.list) {
-          if (seen.has(raw.id)) {
-            coverage = 'partial';
-            continue;
-          }
-          seen.add(raw.id);
-          discoveredCount += 1;
-          yield {
-            type: 'job',
-            job: { externalJobId: raw.id, sourceUrl: jobUrl(entryUrl, raw.id), raw },
-          };
-        }
-        yield { type: 'page', page, discoveredCount };
-
-        if (parsed.result.list.length < context.config.pageSize) break;
-        if (coverage === 'partial' || page >= 1_000) {
-          coverage = 'partial';
-          break;
-        }
-        page += 1;
-      }
-
-      yield {
-        type: 'complete',
-        coverage,
-        cursor: null,
-        pages: page,
-        discoveredCount,
-        diagnostics: {
-          reason: coverage === 'complete' ? null : 'invalid_page_boundary',
-          retryable: false,
-          expectedCount,
-          totalChanged,
-          absenceReliable:
-            coverage === 'complete' && !totalChanged && discoveredCount === expectedCount,
-        },
-      };
+        return {
+          total: parsed.result.total,
+          jobs: parsed.result.list.map((raw) => ({
+            externalJobId: raw.id,
+            sourceUrl: jobUrl(entryUrl, raw.id),
+            raw,
+          })),
+        };
+      });
     },
     /** 执行来源适配器的该项操作。 */
     normalize(input, context) {

@@ -147,7 +147,11 @@ describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
           key,
           30,
         ).diagnostics,
-      ).toMatchObject({ reason: null, duplicateIds: 1, absenceReliable: false });
+      ).toMatchObject({
+        reason: coverage === 'complete' ? null : 'incomplete_collection',
+        duplicateIds: 1,
+        absenceReliable: false,
+      });
     },
   );
   assertExamples([

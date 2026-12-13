@@ -2,6 +2,7 @@ import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
 import { ZodError } from 'zod';
 import {
   SourceError,
+  discoverNumberedPages,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
   type JobSourceAdapter,
@@ -102,15 +103,7 @@ function createTencentCampusVariant(
     configSchema: tencentCampusConfigSchema,
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
-      let page = 1;
-      let count: number | null = null;
-      let discoveredCount = 0;
-      const seen = new Set<string>();
-      let coverage: 'complete' | 'partial' = 'complete';
-      let unidentified = false;
-      let duplicateIds = 0;
-      let totalChanged = false;
-      for (;;) {
+      yield* discoverNumberedPages(context.signal, context.config.pageSize, async (page) => {
         const response = await context.http.request({
           sourceKey: variant.key,
           requestId: context.requestId,
@@ -129,59 +122,13 @@ function createTencentCampusVariant(
             cause: pageResult.error,
           });
         const parsed = pageResult.data;
-        count ??= parsed.data.count;
-        totalChanged ||= count !== parsed.data.count;
-        for (const raw of parsed.data.positionList) {
-          if (!raw) {
-            unidentified = true;
-            coverage = 'partial';
-            continue;
-          }
-          if (seen.has(raw.postId)) {
-            duplicateIds += 1;
-            continue;
-          }
-          seen.add(raw.postId);
-          discoveredCount += 1;
-          yield {
-            type: 'job',
-            job: { externalJobId: raw.postId, sourceUrl: jobUrl(raw.postId), raw },
-          };
-        }
-        yield { type: 'page', page, discoveredCount };
-        if (parsed.data.positionList.length < context.config.pageSize) break;
-        if (page >= 1_000) {
-          coverage = 'partial';
-          break;
-        }
-        page += 1;
-      }
-      yield {
-        type: 'complete',
-        coverage,
-        cursor: null,
-        pages: page,
-        discoveredCount,
-        diagnostics: {
-          reason: unidentified
-            ? 'missing_job_identity'
-            : coverage === 'complete'
-              ? null
-              : 'maximum_pages_reached',
-          retryable: false,
-          absenceReliable:
-            coverage === 'complete' &&
-            duplicateIds === 0 &&
-            !totalChanged &&
-            discoveredCount === count,
-          expectedCount: count,
-          discoveredCount,
-          expectedPages: Math.ceil(count / context.config.pageSize),
-          fetchedPages: page,
-          duplicateIds,
-          totalChanged,
-        },
-      };
+        return {
+          total: parsed.data.count,
+          jobs: parsed.data.positionList.map(
+            (raw) => raw && { externalJobId: raw.postId, sourceUrl: jobUrl(raw.postId), raw },
+          ),
+        };
+      });
     },
     async fetchDetail(job, context) {
       const url = new URL(detailEndpoint);

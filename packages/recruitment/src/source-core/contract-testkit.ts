@@ -37,12 +37,22 @@ export async function collectDiscovery(events: AsyncIterable<DiscoveryEvent>): P
   const ids: string[] = [];
   const completions: Extract<DiscoveryEvent, { type: 'complete' }>[] = [];
   for await (const event of events) {
+    invariant(!completions.length, 'Discovery emitted an event after completion.');
     if (event.type === 'job') ids.push(event.job.externalJobId);
     if (event.type === 'complete') completions.push(event);
   }
   invariant(completions.length === 1, 'Discovery must emit exactly one completion event.');
   const completion = completions[0];
   if (!completion) throw new Error('Discovery completion event disappeared.');
+  invariant(ids.length === new Set(ids).size, 'Discovery emitted duplicate IDs.');
+  invariant(completion.discoveredCount === ids.length, 'Discovery count differs from emitted IDs.');
+  if (completion.coverage !== 'complete') {
+    invariant(Boolean(completion.diagnostics?.reason), 'Incomplete discovery lacks a reason.');
+    invariant(
+      completion.diagnostics?.absenceReliable !== true,
+      'Incomplete discovery allows closure.',
+    );
+  }
   return { ids, completion };
 }
 
@@ -96,7 +106,8 @@ export function defineSourceContractSuite<TConfig, TDetail>(
           'Discovery is unstable.',
         );
         invariant(
-          first.completion.coverage === fixture.expectedCoverage,
+          first.completion.coverage === fixture.expectedCoverage &&
+            second.completion.coverage === fixture.expectedCoverage,
           'Discovery coverage differs from the fixture expectation.',
         );
       },
@@ -115,6 +126,12 @@ export function defineSourceContractSuite<TConfig, TDetail>(
           const second = await adapter.normalize(normalizationCase, context);
           invariant(JSON.stringify(first) === JSON.stringify(second), 'Normalization is unstable.');
           const job = parseNormalizedJob(first.job);
+          invariant(
+            job.externalJobId === normalizationCase.discovered.externalJobId &&
+              job.companyId === context.companyId &&
+              job.sourceId === context.sourceId,
+            'Normalization changed job identity.',
+          );
           canonicalizeOfficialUrl(job.detailUrl, adapter.metadata.officialHosts);
           canonicalizeOfficialUrl(job.applyUrl, adapter.metadata.officialHosts);
         }

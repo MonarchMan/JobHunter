@@ -47,10 +47,9 @@ describe.skipIf(!online)('JD controlled online smoke', () => {
         if (event.type === 'job') jobs.push(event);
         if (event.type === 'complete') completion = event;
       }
-      // The current anonymous endpoint repeats four requirement IDs across its
-      // 18 pages. The adapter deduplicates them and reports partial coverage;
-      // this keeps a moving, inconsistent list from closing existing jobs.
-      expect(completion?.coverage).toBe('partial');
+      expect(completion?.coverage).toBe('complete');
+      if (completion?.diagnostics?.duplicateIds)
+        expect(completion.diagnostics.absenceReliable).toBe(false);
       expect(jobs.length).toBeGreaterThan(0);
       expect(new Set(jobs.map((event) => event.job.externalJobId)).size).toBe(jobs.length);
       const first = jobs[0];

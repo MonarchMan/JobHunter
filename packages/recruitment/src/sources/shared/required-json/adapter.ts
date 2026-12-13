@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
 import {
   SourceError,
+  PageBoundary,
   canonicalizeOfficialUrl,
   type JobSourceAdapter,
   type SourceRequestContext,
@@ -107,7 +108,7 @@ export function createRequiredJsonAdapter(
       let changed = false;
       let terminal = false;
       let fetched = 0;
-      let previous = '';
+      const boundary = new PageBoundary();
       let stalled = false;
       let capacity: number | null = null;
       // 1、保留全部列表计数；2、类型筛选后才发布摘要；3、短页确认结束，重复满页停止。
@@ -116,7 +117,7 @@ export function createRequiredJsonAdapter(
         const result = await p.readPage(context, page, capacity ?? p.pageSize);
         fetched++;
         // 以官网回显容量为准；同轮容量改变会改变页偏移，不能继续声称分页完整。
-        const pageSize = result.pageSize ?? p.pageSize;
+        const pageSize: number = result.pageSize ?? capacity ?? p.pageSize;
         capacity ??= pageSize;
         if (
           !Number.isSafeInteger(pageSize) ||
@@ -126,7 +127,7 @@ export function createRequiredJsonAdapter(
         )
           throw new SourceError('parse_changed', 'Official page capacity differs.');
         // 官网声明总数只用于诊断与缺失推断，不用于计算发现数或决定何时停止翻页。
-        total ??= result.total;
+        if (page === 1) total = result.total;
         changed ||= total !== result.total;
         for (const row of result.records) {
           if (seen.has(row.id)) {
@@ -146,19 +147,19 @@ export function createRequiredJsonAdapter(
           };
         }
         yield { type: 'page', page, discoveredCount: count };
-        if (
-          result.hasNext === false ||
-          (result.hasNext === undefined && result.records.length < pageSize)
-        ) {
+        const step = boundary.advance(
+          result.records.map((r) => r.id),
+          pageSize,
+          result.hasNext,
+        );
+        if (step === 'terminal') {
           terminal = true;
           break;
         }
-        const fingerprint = JSON.stringify(result.records.map((r) => r.id).sort());
-        if (previous === fingerprint) {
+        if (step !== 'next') {
           stalled = true;
           break;
         }
-        previous = fingerprint;
       }
       const reason = stalled
         ? 'pagination_not_advanced'
@@ -175,6 +176,8 @@ export function createRequiredJsonAdapter(
           reason,
           retryable: false,
           expectedCount: total,
+          fetchedPages: fetched,
+          discoveredCount: count,
           duplicateIds: duplicates,
           totalChanged: changed,
           absenceReliable: terminal && !stalled && !duplicates && !changed && seen.size === total,

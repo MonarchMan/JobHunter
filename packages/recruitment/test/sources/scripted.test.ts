@@ -234,7 +234,7 @@ describe('script-reference source adapters', () => {
     });
   });
 
-  it('marks browser discovery partial when the rendered pages repeat a stable ID', async () => {
+  it('浏览器列表重复 ID 保持完整覆盖并禁用下架', async () => {
     const collection = await collectionFixture('dewu', 'duplicate-collection.json');
     const page: SourcePageClient = {
       snapshot: () => Promise.reject(new Error('snapshot is not used by browser transport')),
@@ -253,7 +253,8 @@ describe('script-reference source adapters', () => {
     }
     expect(events.at(-1)).toMatchObject({
       type: 'complete',
-      coverage: 'partial',
+      coverage: 'complete',
+      diagnostics: { duplicateIds: 1, absenceReliable: false },
       discoveredCount: 1,
     });
   });

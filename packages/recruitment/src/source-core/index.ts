@@ -8,6 +8,7 @@ export * from './registry.js';
 export * from './strategy.js';
 export * from './url-policy.js';
 export * from './rate-limit-gate.js';
+export * from './pagination.js';
 
 /** Public package identifier used by composition smoke tests. */
 /** 来源模块使用的稳定配置或常量。 */

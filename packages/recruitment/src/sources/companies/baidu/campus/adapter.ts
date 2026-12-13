@@ -4,6 +4,7 @@ import { normalizeJobTaxonomy } from '../../../shared/normalization/job-taxonomy
 import { normalizeRecruitmentCategory } from '../../../shared/normalization/recruitment-category.js';
 import {
   SourceError,
+  PageBoundary,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
   type JobSourceAdapter,
@@ -168,12 +169,14 @@ function createBaiduVariant(variant: BaiduAdapterVariant): JobSourceAdapter<Baid
       const seen = new Set<string>();
       let discoveredCount = 0;
       let emittedPages = 0;
-      let coverage: 'complete' | 'partial' = 'complete';
+      let reason: string | null = null;
+      let duplicateIds = 0;
       let absenceReliable = true;
       let unidentified = false;
 
       for (const recruitType of variant.recruitTypes ?? context.config.recruitTypes) {
         const seenForType = new Set<string>();
+        const boundary = new PageBoundary();
         let expectedCount: number | null = null;
         let totalChanged = false;
 
@@ -204,7 +207,8 @@ function createBaiduVariant(variant: BaiduAdapterVariant): JobSourceAdapter<Baid
             parsed.data.pageSize !== context.config.pageSize ||
             parsed.data.list.length > context.config.pageSize
           ) {
-            coverage = 'partial';
+            reason = 'invalid_page_boundary';
+            emittedPages++;
             break;
           }
 
@@ -214,7 +218,7 @@ function createBaiduVariant(variant: BaiduAdapterVariant): JobSourceAdapter<Baid
               continue;
             }
             if (seenForType.has(raw.postId) || seen.has(raw.postId)) {
-              coverage = 'partial';
+              duplicateIds++;
               continue;
             }
             seenForType.add(raw.postId);
@@ -239,9 +243,13 @@ function createBaiduVariant(variant: BaiduAdapterVariant): JobSourceAdapter<Baid
           emittedPages += 1;
           yield { type: 'page', page: emittedPages, discoveredCount };
 
-          if (parsed.data.list.length < context.config.pageSize) break;
-          if (coverage === 'partial' || page === 1_000) {
-            coverage = 'partial';
+          const step = boundary.advance(
+            parsed.data.list.map((row) => row?.postId ?? null),
+            context.config.pageSize,
+          );
+          if (step === 'terminal') break;
+          if (step !== 'next' || page === 1_000) {
+            reason = step === 'next' ? 'maximum_pages_reached' : step;
             break;
           }
         }
@@ -251,18 +259,17 @@ function createBaiduVariant(variant: BaiduAdapterVariant): JobSourceAdapter<Baid
 
       yield {
         type: 'complete',
-        coverage: unidentified ? 'partial' : coverage,
+        coverage: unidentified || reason ? 'partial' : 'complete',
         cursor: null,
         pages: emittedPages,
         discoveredCount,
         diagnostics: {
-          reason: unidentified
-            ? 'missing_job_identity'
-            : coverage === 'complete'
-              ? null
-              : 'invalid_page_boundary',
+          reason: reason ?? (unidentified ? 'missing_job_identity' : null),
+          duplicateIds,
+          discoveredCount,
+          fetchedPages: emittedPages,
           retryable: false,
-          absenceReliable: !unidentified && coverage === 'complete' && absenceReliable,
+          absenceReliable: !unidentified && !reason && !duplicateIds && absenceReliable,
         },
       };
     },
