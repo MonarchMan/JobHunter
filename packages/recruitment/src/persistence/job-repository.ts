@@ -10,6 +10,7 @@ import {
   parseContentHash,
   parseId,
   utcInstant,
+  type ContentHash,
   type JobId,
   type SyncRunId,
   type UtcInstant,
@@ -181,7 +182,16 @@ export class SqliteJobRepository implements JobRepository {
     });
   }
 
-  /** 执行数据库组件对外暴露的操作。 */
+  /** 内容未修订时独立更新来源输入，避免影响正文时间、内容身份与评分。 */
+  public setSourcePayloadHash(jobId: JobId, hash: ContentHash | null): void {
+    this.#client
+      .prepare(
+        'UPDATE jobs SET source_payload_hash = ? WHERE id = ? AND source_payload_hash IS NOT ?',
+      )
+      .run(hash, jobId, hash);
+  }
+
+  /** 详情只更新当前内容及其引用，列表输入由官网同步维护。 */
   public persistDetailRevision(input: Parameters<JobRepository['persistDetailRevision']>[0]): void {
     const normalized = input.decision.normalized;
     this.#client
@@ -212,10 +222,8 @@ export class SqliteJobRepository implements JobRepository {
         input.decision.jobId,
       );
     this.#client
-      .prepare(
-        'UPDATE jobs SET content_id = ?, source_payload_hash = ?, source_url = ? WHERE id = ?',
-      )
-      .run(input.revisionId, input.sourcePayloadHash, input.sourceUrl, input.decision.jobId);
+      .prepare('UPDATE jobs SET content_id = ?, source_url = ? WHERE id = ?')
+      .run(input.revisionId, input.sourceUrl, input.decision.jobId);
   }
 
   /** 执行数据库组件对外暴露的操作。 */

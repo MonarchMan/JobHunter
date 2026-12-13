@@ -17,6 +17,11 @@ function fixture(
     pageCount?: number;
     maximumPages?: number;
     secondTotal?: number;
+    businessFailure?: number;
+    empty?: boolean;
+    noStatus?: boolean;
+    invalidTotal?: boolean;
+    missingId?: boolean;
     overlap?: 'same-page' | 'earlier-page';
   } = {},
 ): { calls: number[]; run: () => Promise<SourcePageCollection> } {
@@ -27,7 +32,8 @@ function fixture(
     : 'https://hr.xiaomi.com/website/api/agent/searchJobPage?pageNum=1&pageSize=2&type=3';
   /** 按页码生成包含跨页重复的响应。 */
   function response(number: number): {
-    data: { total: number; list: { id: string; jobPostId: string; jobId: string }[] };
+    code?: number;
+    data: { total: number | null; list: { id: string; jobPostId: string; jobId: string }[] };
   } {
     let ids = number === 1 ? ['a', 'b'] : ['b', 'd'];
     if (options.overlap) {
@@ -45,12 +51,21 @@ function fixture(
     } else if (options.many || options.pageCount) ids = ['a', `page-${String(number)}`];
     else if (options.sharedJob) ids = number === 1 ? ['a', 'b'] : ['c', 'd'];
     if (!options.overlap && number > (options.pageCount ?? (options.many ? 5 : 2))) ids = [];
+    const failed = options.businessFailure === number;
+    if (options.empty || failed) ids = [];
     return {
+      ...(options.noStatus ? {} : { code: failed ? 500 : options.netease ? 200 : 0 }),
       data: {
-        total: number === 2 ? (options.secondTotal ?? total) : total,
+        total: options.invalidTotal
+          ? null
+          : options.empty || failed
+            ? 0
+            : number === 2
+              ? (options.secondTotal ?? total)
+              : total,
         list: ids.map((id) => ({
           id,
-          jobPostId: id,
+          jobPostId: options.missingId && id === 'b' ? '' : id,
           jobId: options.sharedJob ? 'shared-job' : `job-${id}`,
         })),
       },
@@ -107,6 +122,36 @@ function fixture(
 }
 
 describe('Xiaomi publication identity and duplicate diagnostics', () => {
+  it('缺失发布 ID 不借用 jobId，继续读取同页和下一页并禁用本轮下架', async () => {
+    const h = fixture({ missingId: true, sharedJob: true });
+    const result = await h.run();
+    expect(h.calls).toEqual([2, 3]);
+    expect(result.pages.flatMap((page) => page.records.map((row) => row.id))).toEqual([
+      'a',
+      'c',
+      'd',
+    ]);
+    expect(result).toMatchObject({
+      coverage: 'partial',
+      diagnostics: { reason: 'missing_job_identity', absenceReliable: false },
+    });
+  });
+  it('首屏和后续分页均拒绝伪装成空列表的业务失败', async () => {
+    for (const businessFailure of [1, 2])
+      await expect(fixture({ businessFailure }).run()).rejects.toMatchObject({
+        category: 'parse_changed',
+      });
+    await expect(fixture({ empty: true, noStatus: true }).run()).rejects.toMatchObject({
+      category: 'parse_changed',
+    });
+    await expect(fixture({ empty: true, invalidTotal: true }).run()).rejects.toMatchObject({
+      category: 'parse_changed',
+    });
+    expect(await fixture({ empty: true }).run()).toMatchObject({
+      coverage: 'complete',
+      diagnostics: { discoveredCount: 0, absenceReliable: true },
+    });
+  });
   it('keeps distinct publications sharing a jobId without false duplicate warnings', async () => {
     const h = fixture({ sharedJob: true });
     const result = await h.run();

@@ -45,3 +45,8 @@ export const neteaseListSchema = z
       .loose(),
   })
   .loose();
+
+/** 发现阶段仅校验页结构，避免单条职位损坏导致整页丢失。 */
+export const neteasePageSchema = neteaseListSchema.extend({
+  data: neteaseListSchema.shape.data.extend({ list: z.array(z.unknown()) }),
+});

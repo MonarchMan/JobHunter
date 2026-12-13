@@ -149,7 +149,7 @@ export interface DiscoveryDiagnostics {
     readonly discoveredCount: number;
     readonly coverage: DiscoveryCoverage;
   }[];
-  /** 为 false 时，本轮未见记录不足以证明旧职位下架；不影响已发现记录的同步成功。 */
+  /** 仅显式为 true 时才有充分证据处理未见职位，不影响已发现记录的同步成功。 */
   readonly absenceReliable?: boolean;
   readonly reason: string | null;
   readonly retryable: boolean;
@@ -178,7 +178,12 @@ export interface DiscoveryDiagnostics {
 
 /** 来源适配器使用的类型约束。 */
 export type DiscoveryEvent =
-  | { readonly type: 'job'; readonly job: DiscoveredJob }
+  | {
+      readonly type: 'job';
+      readonly job: DiscoveredJob;
+      /** 发现时已核实的渠道，用于在正文校验之前分流。 */
+      readonly category?: 'internship' | 'campus' | 'social' | null;
+    }
   | {
       readonly type: 'page';
       readonly page: number;

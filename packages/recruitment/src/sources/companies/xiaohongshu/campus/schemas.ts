@@ -15,8 +15,8 @@ export const xiaohongshuCampusJobSchema = z
 /** 来源适配器使用的类型约束。 */
 export type XiaohongshuCampusJob = z.infer<typeof xiaohongshuCampusJobSchema>;
 
-/** 来源输入或输出的运行时校验 Schema。 */
-export const xiaohongshuListResponseSchema = z
+/** 先确认业务成功与分页，单条内容交给 normalize 校验。 */
+export const xiaohongshuPageSchema = z
   .object({
     success: z.literal(true),
     data: z
@@ -25,8 +25,13 @@ export const xiaohongshuListResponseSchema = z
         totalPage: z.number().int().nonnegative(),
         pageNum: z.number().int().positive(),
         pageSize: z.number().int().positive(),
-        list: z.array(xiaohongshuCampusJobSchema),
+        list: z.array(z.unknown()),
       })
       .loose(),
   })
   .loose();
+
+/** 线上协议抽查额外校验每条职位正文。 */
+export const xiaohongshuListResponseSchema = xiaohongshuPageSchema.extend({
+  data: xiaohongshuPageSchema.shape.data.extend({ list: z.array(xiaohongshuCampusJobSchema) }),
+});

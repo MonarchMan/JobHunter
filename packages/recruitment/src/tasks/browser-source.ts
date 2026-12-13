@@ -82,7 +82,7 @@ function postData(response: Awaited<ReturnType<Page['waitForResponse']>>): Recor
 
 /** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
 interface BrowserListPage {
-  readonly items: Record<string, unknown>[];
+  readonly items: unknown[];
   readonly total: number;
   readonly limit: number;
   readonly offset: number | null;
@@ -248,7 +248,42 @@ async function browserListResponse(
   };
 }
 
-/** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
+/** HTTP 200 仍可能是业务失败。空集合必须有明确成功信号，不能单凭数组判定全站无职位。 */
+function checkListStatus(
+  shape: SourcePageCollectionRequest['responseShape'],
+  body: unknown,
+  empty: boolean,
+): void {
+  // B 站独立协议已经校验业务状态和渠道。
+  if (shape.startsWith('bilibili-')) return;
+  if (!isRecord(body)) throw new SourceError('parse_changed', 'Missing official list response.');
+  const signals: boolean[] = [];
+  if ('success' in body) signals.push(body.success === true);
+  if ('code' in body) {
+    const code = String(body.code);
+    if (shape === 'netease-jobs') signals.push(code === '200');
+    else if (shape === 'xiaomi-jobs' || shape === 'ats-job-posts' || shape === 'qihoo360-jobs')
+      signals.push(code === '0');
+    else signals.push(['0', '200', '000000'].includes(code));
+  }
+  if ('status' in body) {
+    signals.push(
+      shape === 'meituan-jobs'
+        ? body.status === 1
+        : ['0', '200', 'ok', 'success'].includes(String(body.status).toLowerCase()),
+    );
+  }
+  if (signals.includes(false) || (empty && !signals.length))
+    throw new SourceError('parse_changed', 'Official list response did not confirm success.');
+}
+
+/** 官网总数允许十进制字符串，不能把 null、布尔值或空白强制转换为零。 */
+function listTotal(value: unknown): number {
+  if (typeof value === 'number') return value;
+  return typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
+}
+
+/** 首次捕获与翻页使用同一协议校验。 */
 function readListResponse(
   response: BrowserListResponse,
   request: SourcePageCollectionRequest,
@@ -355,42 +390,42 @@ function readListResponse(
         throw new SourceError('parse_changed', 'Browser list response has no data object.');
       }
       items = body.data.job_post_list;
-      total = Number(body.data.count);
+      total = listTotal(body.data.count);
       break;
     case 'alibaba-campus':
       if (!isRecord(body) || !isRecord(body.content)) {
         throw new SourceError('parse_changed', 'Alibaba list response has no content object.');
       }
       items = body.content.datas;
-      total = Number(body.content.totalCount);
+      total = listTotal(body.content.totalCount);
       break;
     case 'meituan-jobs':
       if (!isRecord(body) || !isRecord(body.data) || !isRecord(body.data.page)) {
         throw new SourceError('parse_changed', 'Meituan list response has no data/page object.');
       }
       items = body.data.list;
-      total = Number(body.data.page.totalCount);
+      total = listTotal(body.data.page.totalCount);
       break;
     case 'qihoo360-jobs':
       if (!isRecord(body)) {
         throw new SourceError('parse_changed', '360 list response has no response object.');
       }
       items = body.data;
-      total = Number(body.count);
+      total = listTotal(body.count);
       break;
     case 'xiaomi-jobs':
       if (!isRecord(body) || !isRecord(body.data)) {
         throw new SourceError('parse_changed', 'Xiaomi list response has no data object.');
       }
       items = body.data.list;
-      total = Number(body.data.total);
+      total = listTotal(body.data.total);
       break;
     case 'netease-jobs':
       if (!isRecord(body) || !isRecord(body.data)) {
         throw new SourceError('parse_changed', 'NetEase list response has no data object.');
       }
       items = body.data.list;
-      total = Number(body.data.total);
+      total = listTotal(body.data.total);
       break;
     case 'bilibili-campus':
     case 'bilibili-intern':
@@ -412,20 +447,16 @@ function readListResponse(
         throw new SourceError('parse_changed', 'Huawei list response has no pageVO object.');
       }
       items = body.data.result;
-      total = Number(body.data.pageVO.totalRows);
+      total = listTotal(body.data.pageVO.totalRows);
       break;
   }
-  if (
-    !Array.isArray(items) ||
-    !items.every(isRecord) ||
-    !Number.isSafeInteger(total) ||
-    total < 0
-  ) {
+  if (!Array.isArray(items) || !Number.isSafeInteger(total) || total < 0) {
     throw new SourceError(
       'parse_changed',
       'Browser list response no longer matches the verified schema.',
     );
   }
+  checkListStatus(request.responseShape, body, items.length === 0);
   return { items, total, limit, offset };
 }
 
@@ -522,7 +553,7 @@ async function requestJsonPage(
   );
 }
 
-/** 在匿名会话中收集 JSON 分页，支持的来源仅有限重读重复页一次并重新核验完整性。 */
+/** 在匿名会话中按实际页长采集 JSON 分页，分别记录覆盖和未见判断依据。 */
 export async function collectJsonPages(
   page: Page,
   request: SourcePageCollectionRequest,
@@ -548,6 +579,7 @@ export async function collectJsonPages(
   let coverage: SourcePageCollection['coverage'] = 'complete';
   let totalChanged = false;
   let paginationChanged = false;
+  let unidentified = false;
   let duplicateIds = 0;
   const seenIds = new Set<string>();
   const idPages = new Map<string, number[]>();
@@ -578,40 +610,51 @@ export async function collectJsonPages(
       coverage = 'partial';
       paginationChanged = true;
     }
-    pages.push({
-      page: pageNumber,
-      url: page.url(),
-      records: current.items.map((raw) => {
-        // 2、小米发布职位的身份是 jobPostId，同一 jobId 可以对应不同发布记录。
-        const rawId =
-          request.responseShape === 'xiaomi-jobs'
-            ? raw.jobPostId
+    // 保留原始页长判断分页边界，缺失身份的行只限制覆盖，不截断同页其他职位。
+    const records: Record<string, unknown>[] = [];
+    for (const value of current.items) {
+      const raw = isRecord(value) ? value : {};
+      // 2、小米发布职位的身份是 jobPostId，同一 jobId 可以对应不同发布记录。
+      const rawId =
+        request.responseShape === 'xiaomi-jobs'
+          ? raw.jobPostId
+          : request.responseShape === 'meituan-jobs'
+            ? raw.jobUnionId
             : (raw.id ??
               raw.jobId ??
               raw.jobPostId ??
               raw.positionId ??
               raw.publishId ??
               raw.jobUnionId);
-        const id = typeof rawId === 'string' || typeof rawId === 'number' ? String(rawId) : '';
-        if (!id) throw new SourceError('parse_changed', 'Browser list record has no stable ID.');
-        if (seenIds.has(id)) {
-          duplicateIds += 1;
-        }
-        seenIds.add(id);
-        pageIds.push(id);
-        idPages.set(id, [...(idPages.get(id) ?? []), pageNumber]);
-        const explicitUrl = [raw.detailUrl, raw.sourceUrl, raw.url, raw.positionUrl].find(
-          (value): value is string => typeof value === 'string' && value.startsWith('https://'),
-        );
-        const detailUrl =
-          explicitUrl ??
-          (request.responseShape === 'ats-job-posts' ? detailUrlFor(request.url, id) : null);
-        return {
-          ...raw,
-          id,
-          ...(detailUrl ? { detailUrl } : {}),
-        };
-      }),
+      const id =
+        typeof rawId === 'string' || Number.isSafeInteger(rawId) ? String(rawId).trim() : '';
+      if (!id) {
+        unidentified = true;
+        coverage = 'partial';
+        continue;
+      }
+      if (seenIds.has(id)) {
+        duplicateIds += 1;
+      }
+      seenIds.add(id);
+      pageIds.push(id);
+      idPages.set(id, [...(idPages.get(id) ?? []), pageNumber]);
+      const explicitUrl = [raw.detailUrl, raw.sourceUrl, raw.url, raw.positionUrl].find(
+        (value): value is string => typeof value === 'string' && value.startsWith('https://'),
+      );
+      const detailUrl =
+        explicitUrl ??
+        (request.responseShape === 'ats-job-posts' ? detailUrlFor(request.url, id) : null);
+      records.push({
+        ...raw,
+        id,
+        ...(detailUrl ? { detailUrl } : {}),
+      });
+    }
+    pages.push({
+      page: pageNumber,
+      url: page.url(),
+      records,
       total: current.total,
       capturedAt: Date.now(),
     });
@@ -645,9 +688,15 @@ export async function collectJsonPages(
             ? 'sampled_pages'
             : paginationChanged
               ? 'invalid_page_boundary'
-              : null,
+              : unidentified
+                ? 'missing_job_identity'
+                : null,
       retryable: false,
-      absenceReliable: duplicateIds === 0 && !totalChanged && seenIds.size === first.total,
+      absenceReliable:
+        coverage === 'complete' &&
+        duplicateIds === 0 &&
+        !totalChanged &&
+        seenIds.size === first.total,
       expectedCount: first.total,
       discoveredCount: seenIds.size,
       expectedPages,

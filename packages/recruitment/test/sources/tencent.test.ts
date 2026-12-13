@@ -171,6 +171,32 @@ describe('Tencent source adapter contract', () => {
     });
   });
 
+  it('列表只校验身份，已知职位正文异常留给逐条规范化处理', async () => {
+    const secondPage = {
+      Code: 200,
+      Data: { Count: 3, Posts: [{ PostId: '123', Responsibility: null }] },
+    };
+    const ctx = context(fixtureHttp({ secondPage }));
+    const jobs = [];
+    for await (const event of adapter.discover(ctx)) if (event.type === 'job') jobs.push(event.job);
+    expect(jobs).toHaveLength(3);
+    const bad = jobs.at(-1);
+    if (!bad) throw new Error('Missing Tencent fixture job.');
+    expect(bad.externalJobId).toBe('123');
+    await expect(adapter.normalize({ discovered: bad, detail: null }, ctx)).rejects.toMatchObject({
+      category: 'parse_changed',
+    });
+    const missingId = { Code: 200, Data: { Count: 3, Posts: [null] } };
+    const result = await collectDiscovery(
+      adapter.discover(context(fixtureHttp({ secondPage: missingId }))),
+    );
+    expect(result.completion).toMatchObject({
+      coverage: 'partial',
+      discoveredCount: 2,
+      diagnostics: { reason: 'missing_job_identity', absenceReliable: false },
+    });
+  });
+
   it('counts duplicate posts once even when the unique count matches the reference total', async () => {
     const raw = firstRaw();
     if (!raw) throw new Error('Missing Tencent fixture.');

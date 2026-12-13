@@ -17,6 +17,7 @@ import {
   type SourcePageClient,
 } from '@jobhunter/recruitment/source-contracts';
 import type { UnitOfWork } from '../ports/unit-of-work.js';
+import type { SyncRepository } from './model.js';
 
 /** 应用层数据结构或端口契约。 */
 export interface JobDetailCommand {
@@ -79,6 +80,12 @@ export class JobDetailService {
         registered.metadata.officialHosts,
       ),
     };
+    // 1、排队期间列表可能已更新，旧输入无需发起请求。
+    if (contentHash(discovered.raw) !== command.listContentHash)
+      throw new SourceError('invalid_config', 'Detail task list hash differs from its input.');
+    const isCurrent = (sync: SyncRepository): boolean =>
+      sync.isCurrentDetailInput(source.id, discovered.externalJobId, command.listContentHash);
+    if (!this.#uow.run(({ sync }) => isCurrent(sync))) return;
     try {
       const detail = await registered.adapter.fetchDetail(discovered, {
         sourceId: source.id,
@@ -115,6 +122,8 @@ export class JobDetailService {
       if (normalizedSourceJob.missingOfficialBody) return;
       const occurredAt = this.#clock.now();
       this.#uow.run(({ jobs, sync }) => {
+        // 2、网络等待期间可能又有一轮发现。缓存与正文必须通过同一事务内的检查。
+        if (!isCurrent(sync)) return;
         sync.recordJobDetailSuccess({
           sourceId: source.id,
           externalJobId: discovered.externalJobId,
@@ -123,7 +132,6 @@ export class JobDetailService {
           detail,
           fetchedAt: occurredAt,
         });
-        const sourcePayloadHash = contentHash({ discovered: discovered.raw, detail });
         const current = jobs.findCurrent({
           sourceId: source.id,
           externalJobId: discovered.externalJobId,
@@ -134,7 +142,6 @@ export class JobDetailService {
         jobs.persistDetailRevision({
           decision,
           revisionId: this.#ids.generate(),
-          sourcePayloadHash,
           sourceUrl: discovered.sourceUrl,
           normalizerVersion: this.#normalizerVersion,
           occurredAt,
@@ -142,7 +149,9 @@ export class JobDetailService {
       });
     } catch (error) {
       const occurredAt = this.#clock.now();
-      this.#uow.run(({ sync }) => {
+      // 3、迟到的失败也不能覆盖新输入的诊断或触发旧任务重试。
+      const recorded = this.#uow.run(({ sync }) => {
+        if (!isCurrent(sync)) return false;
         sync.recordJobDetailFailure({
           sourceId: source.id,
           externalJobId: discovered.externalJobId,
@@ -156,7 +165,9 @@ export class JobDetailService {
               : 'Deferred detail enrichment failed.',
           occurredAt,
         });
+        return true;
       });
+      if (!recorded) return;
       if (isSourceError(error)) throw error;
       const diagnostic =
         error instanceof Error && error.message.trim()

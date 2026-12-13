@@ -3,6 +3,7 @@ import {
   type DiscoveryEvent,
   type JobSourceAdapter,
 } from '@jobhunter/recruitment/source-contracts';
+import { ZodError } from 'zod';
 
 /** 来源适配器使用的类型约束。 */
 export type CanonicalSourceChannel = 'intern' | 'campus' | 'social';
@@ -39,20 +40,32 @@ export function createInlineChannelViewAdapter<TConfig>(
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
       let discoveredCount = 0;
+      let unclassified = false;
       for await (const event of base.discover(context)) {
         if (event.type === 'job') {
-          const actualCategory =
-            event.job.skip?.recruitmentCategory ??
-            (
-              await base.normalize(
+          // 已知渠道时不提前校验正文。无法归属的记录只能限制覆盖，不能推断为其他渠道。
+          let actualCategory = event.job.skip?.recruitmentCategory ?? event.category;
+          if (actualCategory === undefined) {
+            try {
+              const normalized = await base.normalize(
                 { discovered: event.job, detail: null },
-                {
-                  sourceId: context.sourceId,
-                  companyId: context.companyId,
-                  config: context.config,
-                },
+                context,
+              );
+              actualCategory = normalized.job.recruitmentCategory;
+            } catch (error) {
+              if (
+                context.signal.aborted ||
+                !(
+                  error instanceof ZodError ||
+                  (error instanceof SourceError && error.category === 'parse_changed')
+                )
               )
-            ).job.recruitmentCategory;
+                throw error;
+              unclassified = true;
+              continue;
+            }
+          }
+          if (!actualCategory) unclassified = true;
           if (actualCategory !== expectedCategory) continue;
           discoveredCount += 1;
           yield event;
@@ -65,10 +78,14 @@ export function createInlineChannelViewAdapter<TConfig>(
         yield {
           ...event,
           discoveredCount,
-          ...(event.diagnostics
+          coverage: unclassified ? 'partial' : event.coverage,
+          ...(event.diagnostics || unclassified
             ? {
                 diagnostics: {
+                  retryable: false,
                   ...event.diagnostics,
+                  reason: event.diagnostics?.reason ?? (unclassified ? 'unclassified_job' : null),
+                  ...(unclassified ? { absenceReliable: false } : {}),
                   expectedCount: null,
                   discoveredCount,
                 },

@@ -70,6 +70,20 @@ async function discover(
 }
 
 describe('Feishu logical channel coverage (AUTO-011)', () => {
+  it('正文损坏时按官方招聘类型分流，不受标题中的其他渠道关键词影响', async () => {
+    const data = collection();
+    data.pages = data.pages.map((page) => ({
+      ...page,
+      records: page.records.map((row) => ({ ...row, title: '社招', description: 123 })),
+    }));
+    for (const channel of ['intern', 'campus'] as const) {
+      const result = await discover(channel, data);
+      expect(result.jobs).toHaveLength(1);
+      expect(result.jobs[0]?.job.skip).toBeUndefined();
+      expect(result.complete.coverage).toBe('complete');
+    }
+    expect((await discover('social', data)).jobs).toEqual([]);
+  });
   it('tracks missing bodies without downgrading either channel or rewriting totals', async () => {
     const data = collection();
     const original = structuredClone(data);

@@ -18,6 +18,18 @@ import {
   type TencentCampusDetail,
 } from './schemas.js';
 
+/** 列表协议仍需成功，单条正文缺陷留给 normalize 逐条处理。 */
+const discoverySchema = tencentCampusListResponseSchema.extend({
+  data: tencentCampusListResponseSchema.shape.data.extend({
+    positionList: tencentCampusListJobSchema
+      .pick({ postId: true })
+      .loose()
+      .nullable()
+      .catch(null)
+      .array(),
+  }),
+});
+
 const hosts = ['join.qq.com'] as const;
 const entryUrl = 'https://join.qq.com/post.html';
 const listEndpoint = 'https://join.qq.com/api/v1/position/searchPosition';
@@ -95,6 +107,7 @@ function createTencentCampusVariant(
       let discoveredCount = 0;
       const seen = new Set<string>();
       let coverage: 'complete' | 'partial' = 'complete';
+      let unidentified = false;
       let duplicateIds = 0;
       let totalChanged = false;
       for (;;) {
@@ -110,10 +123,20 @@ function createTencentCampusVariant(
           responseType: 'json',
           timeoutMs: context.timeoutMs,
         });
-        const parsed = tencentCampusListResponseSchema.parse(response.body);
+        const pageResult = discoverySchema.safeParse(response.body);
+        if (!pageResult.success)
+          throw new SourceError('parse_changed', 'Tencent campus list response changed.', {
+            cause: pageResult.error,
+          });
+        const parsed = pageResult.data;
         count ??= parsed.data.count;
         totalChanged ||= count !== parsed.data.count;
         for (const raw of parsed.data.positionList) {
+          if (!raw) {
+            unidentified = true;
+            coverage = 'partial';
+            continue;
+          }
           if (seen.has(raw.postId)) {
             duplicateIds += 1;
             continue;
@@ -140,7 +163,11 @@ function createTencentCampusVariant(
         pages: page,
         discoveredCount,
         diagnostics: {
-          reason: coverage === 'complete' ? null : 'maximum_pages_reached',
+          reason: unidentified
+            ? 'missing_job_identity'
+            : coverage === 'complete'
+              ? null
+              : 'maximum_pages_reached',
           retryable: false,
           absenceReliable:
             coverage === 'complete' &&

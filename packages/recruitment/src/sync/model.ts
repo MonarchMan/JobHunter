@@ -14,6 +14,16 @@ export type SyncTrigger = 'manual' | 'schedule' | 'retry';
 export type SyncRunStatus = 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
 export type SyncCoverage = 'complete' | 'partial' | 'unknown';
 
+/** 相同列表输入只需一个活动补全任务，新输入可独立入队。 */
+export function detailConcurrencyKey(input: {
+  readonly sourceId: string;
+  readonly discovered: { readonly externalJobId: string };
+  readonly listContentHash: string;
+  readonly adapterVersion: string;
+}): string {
+  return `source-detail:${input.sourceId}:${input.discovered.externalJobId}:${input.listContentHash}:${input.adapterVersion}`;
+}
+
 /** 应用层使用的类型约束。 */
 export interface SourceSyncPolicy {
   readonly staleAfterMisses: number;
@@ -106,6 +116,8 @@ export interface SyncRepository {
   startRun(input: StartSyncRunInput): StartSyncRunResult;
   /** 仅为仍在运行的记录保存已处理统计，不改变覆盖度或来源健康。 */
   recordProgress(runId: SyncRunId, stats: SyncRunStats): void;
+  /** 延后详情只接受当前活跃且未缺失的职位所对应的列表输入。 */
+  isCurrentDetailInput(sourceId: JobSourceId, externalJobId: string, hash: ContentHash): boolean;
   getCachedJobDetail(
     sourceId: JobSourceId,
     externalJobId: string,

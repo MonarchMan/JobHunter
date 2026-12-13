@@ -16,7 +16,9 @@ import {
   createDewuAdapter,
   createDewuInternAdapter,
   createHuaweiAdapter,
+  createInlineChannelViewAdapter,
   createXiaohongshuAdapter,
+  createXiaohongshuSocialAdapter,
   scriptedConfigSchema,
   type ScriptedConfig,
 } from '../../src/sources/index.js';
@@ -337,7 +339,7 @@ describe('script-reference source adapters', () => {
     await expect(iterator.next()).rejects.toMatchObject({ category: 'access_blocked' });
   });
 
-  it('rejects provider records that do not match the source-specific schema', async () => {
+  it('渠道视图保留已知身份的异常行并继续发现同页正常记录', async () => {
     const page: SourcePageClient = {
       snapshot: () => Promise.reject(new Error('snapshot is not used by browser transport')),
       collect: () =>
@@ -347,23 +349,74 @@ describe('script-reference source adapters', () => {
             {
               page: 1,
               url: 'https://campus-talent.alibaba.com/campus/position?batchId=100000560002',
-              total: 1,
+              total: 2,
               capturedAt: 1,
-              records: [{ id: 'ali-invalid', positionName: '缺少岗位描述' }],
+              records: [
+                { id: 'ali-invalid', positionName: '缺少岗位描述' },
+                { id: 'ali-valid', positionName: '校招工程师', workContent: '研发' },
+              ],
             },
           ],
         }),
     };
-    const discovery = createAlibabaAdapter().discover(
-      context(
-        { request: () => Promise.reject(new Error('HTTP is not used by browser transport.')) },
-        scriptedConfigSchema.parse({}),
-        page,
-      ),
+    const adapter = createInlineChannelViewAdapter({
+      key: 'alibaba.campus',
+      channel: 'campus',
+      base: createAlibabaAdapter,
+    });
+    const ctx = context(
+      { request: () => Promise.reject(new Error('Unexpected HTTP')) },
+      scriptedConfigSchema.parse({}),
+      page,
     );
-    await expect(discovery[Symbol.asyncIterator]().next()).rejects.toMatchObject({
+    const jobs = [];
+    for await (const event of adapter.discover(ctx)) if (event.type === 'job') jobs.push(event.job);
+    expect(jobs.map((job) => job.externalJobId)).toEqual(['ali-invalid', 'ali-valid']);
+    const [bad, good] = jobs;
+    if (!bad || !good) throw new Error('Missing fixture rows.');
+    await expect(adapter.normalize({ discovered: bad, detail: null }, ctx)).rejects.toMatchObject({
       category: 'parse_changed',
     });
+    await expect(adapter.normalize({ discovered: good, detail: null }, ctx)).resolves.toMatchObject(
+      { job: { title: '校招工程师' } },
+    );
+  });
+
+  it('校招和社招仅接受明确成功的职位数组，错误响应和无关空数组不能用于下架', async () => {
+    const data = { list: [], pageNum: 1, total: 0, totalPage: 0, pageSize: 10 };
+    const request = (body: unknown): DiscoverContext<ScriptedConfig> =>
+      context(
+        {
+          request: <T>(): Promise<SourceHttpResponse<T>> =>
+            Promise.resolve({
+              status: 200,
+              headers: new Headers(),
+              body: body as T,
+              url: 'https://job.xiaohongshu.com',
+            }),
+        },
+        scriptedConfigSchema.parse({}),
+      );
+    for (const adapter of [createXiaohongshuAdapter(), createXiaohongshuSocialAdapter()]) {
+      for (const body of [
+        { success: false, data },
+        { success: false, code: 500, data: { errors: [] } },
+        { success: true, data: { errors: [] } },
+        { data },
+      ]) {
+        await expect(
+          adapter.discover(request(body))[Symbol.asyncIterator]().next(),
+        ).rejects.toMatchObject({ category: 'parse_changed' });
+      }
+      const events = [];
+      for await (const event of adapter.discover(request({ success: true, data })))
+        events.push(event);
+      expect(events.at(-1)).toMatchObject({
+        coverage: 'complete',
+        discoveredCount: 0,
+        diagnostics: { absenceReliable: true },
+      });
+    }
   });
 
   assertExamples([

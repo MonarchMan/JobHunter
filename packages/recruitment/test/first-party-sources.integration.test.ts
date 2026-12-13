@@ -644,7 +644,10 @@ describe('first-party source seed and sync', () => {
       if (key === 'didi.intern') {
         // 3、排除计数随覆盖证据持久化，不影响 partial 的缺失保护。
         const evidence = handle.client
-          .prepare(`SELECT coverage_evidence_json FROM ${scanTaskProjection} WHERE status = ?`)
+          .prepare(
+            `SELECT coverage_evidence_json FROM ${scanTaskProjection}
+             WHERE status = ? AND coverage = 'partial' ORDER BY rowid DESC LIMIT 1`,
+          )
           .pluck()
           .get('partial') as string;
         expect(JSON.parse(evidence)).toMatchObject({

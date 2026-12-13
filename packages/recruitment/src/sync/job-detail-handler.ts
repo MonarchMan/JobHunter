@@ -3,6 +3,7 @@ import { isSourceError } from '@jobhunter/recruitment/source-contracts';
 import { z } from 'zod';
 import { TaskExecutionError, type TaskHandler } from '@jobhunter/common/tasks';
 import type { JobDetailService } from './job-detail-service.js';
+import { detailConcurrencyKey } from './model.js';
 import { sourceTaskErrors } from './source-task-error.js';
 
 /** 职位详情补抓任务输入。 */
@@ -36,8 +37,7 @@ export function createSourceJobDetailTaskHandler(
     },
     defaultMaxAttempts: 3,
     leaseDurationMs: 2 * 60_000,
-    concurrencyKey: (payload) =>
-      `source-detail:${payload.sourceId}:${payload.discovered.externalJobId}`,
+    concurrencyKey: detailConcurrencyKey,
     /** 执行应用适配器的该项操作。 */
     async execute(context, payload) {
       try {

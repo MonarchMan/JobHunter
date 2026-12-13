@@ -9,6 +9,7 @@ import {
 } from './schemas.js';
 
 const hosts = ['hr.xiaomi.com', 'xiaomi.jobs.f.mioffice.cn'] as const;
+const identitySchema = xiaomiInternJobSchema.pick({ jobPostId: true, url: true });
 /** 来源适配器使用的数据结构或契约。 */
 interface XiaomiChannelOptions {
   readonly key: 'xiaomi.intern' | 'xiaomi.campus' | 'xiaomi.social';
@@ -62,6 +63,15 @@ function createXiaomiChannelAdapter(
     parsePage: (body) => {
       const parsed = xiaomiInternListSchema.parse(body).data;
       return { records: parsed.list, total: parsed.total };
+    },
+    identifyRecord(value) {
+      const row = identitySchema.safeParse(value);
+      if (!row.success) return null;
+      return {
+        externalJobId: row.data.jobPostId,
+        sourceUrl: row.data.url,
+        category: options.recruitmentCategory,
+      };
     },
     parseRecord: (value) => xiaomiInternJobSchema.parse(value),
     fields: (job: XiaomiInternJob) => ({

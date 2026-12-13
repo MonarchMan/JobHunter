@@ -6,7 +6,13 @@ import {
 import { JobSyncService, type JobSyncResult } from '@jobhunter/recruitment/sync/job-sync-service';
 import { sourceJobDetailTaskPayloadSchema } from '@jobhunter/recruitment/sync/job-detail-handler';
 import type { SyncTrigger } from '@jobhunter/recruitment/sync-model';
-import { parseContentHash, parseId, utcInstant, type UtcInstant } from '@jobhunter/common/domain';
+import {
+  contentHash,
+  parseContentHash,
+  parseId,
+  utcInstant,
+  type UtcInstant,
+} from '@jobhunter/common/domain';
 import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
 import {
   AdapterRegistry,
@@ -14,7 +20,9 @@ import {
   type DiscoveryEvent,
   type JobSourceAdapter,
   type SourceHttpClient,
+  type SourceHttpResponse,
 } from '@jobhunter/recruitment/source-contracts';
+import { createBeisenManufacturingAdapter } from '../src/sources/shared/beisen/adapter.js';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { z } from 'zod';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -67,6 +75,7 @@ interface FixtureJob {
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 interface AdapterScenario {
+  reportedCount?: number;
   absenceReliable?: boolean;
   jobs: FixtureJob[];
   coverage: 'complete' | 'partial';
@@ -125,7 +134,7 @@ function fixtureAdapter(
         coverage: scenario.coverage,
         cursor: scenario.cursor,
         pages: 1,
-        discoveredCount: count,
+        discoveredCount: scenario.reportedCount ?? count,
         ...(scenario.absenceReliable === undefined
           ? {}
           : {
@@ -224,6 +233,7 @@ async function setup(
     readonly rejectAllJobs?: boolean;
     readonly deferredDetails?: boolean;
     readonly requiredDetails?: boolean;
+    readonly unseenBatchSize?: number;
   } = {},
 ): Promise<SyncFixture> {
   const root = await createTemporaryDataRoot('jobhunter-sync-');
@@ -266,6 +276,7 @@ async function setup(
   const clock = new TestClock();
   const ids = new SequentialIds();
   const scenario: AdapterScenario = {
+    absenceReliable: true,
     jobs: [
       { id: 'job-1', title: 'Agent Engineer', description: 'Build agents.' },
       { id: 'job-2', title: 'LLM Engineer', description: 'Build LLM applications.' },
@@ -286,17 +297,18 @@ async function setup(
     http: unusedHttp,
     clock,
     ids,
-    ...(options.rejectAllJobs
+    ...(options.rejectAllJobs !== undefined
       ? {
           jobIntakePolicy: {
             allowedJobFamilies: () => [],
             isReady: () => true,
-            accepts: () => false,
+            accepts: () => !options.rejectAllJobs,
           },
         }
       : {}),
     options: {
       normalizerVersion: 'normalize-v1',
+      unseenBatchSize: options.unseenBatchSize ?? 100,
     },
   });
   return { root, handle, clock, ids, scenario, service, uow };
@@ -334,6 +346,327 @@ function count(handle: SqliteDatabaseHandle, table: string): number {
 }
 
 describe('JobSyncService', () => {
+  it('北森同页坏条目只隔离自身，身份缺失或业务失败均不得下架旧职位', async () => {
+    const f = await setup();
+    const registry = new AdapterRegistry();
+    const host = 'careers.example.com';
+    registry.register(
+      createBeisenManufacturingAdapter(
+        { slug: 'fixture', name: 'Fixture' },
+        host,
+        'social',
+        'fixture.sync',
+      ),
+    );
+    const row = {
+      Id: '00000000-0000-4000-8000-000000000001',
+      CategoryId: '1',
+      LocNames: ['北京市'],
+      Duty: '研发',
+      JobAdName: '合成工程师',
+    };
+    const peer = { ...row, Id: '00000000-0000-4000-8000-000000000002' };
+    let rows = [row];
+    let code = 200;
+    const service = new JobSyncService({
+      uow: f.uow,
+      registry,
+      clock: f.clock,
+      ids: f.ids,
+      http: {
+        request: <T>(): Promise<SourceHttpResponse<T>> =>
+          Promise.resolve({
+            body: { Code: code, Data: rows, Count: rows.length } as T,
+            status: 200,
+            headers: new Headers(),
+            url: `https://${host}`,
+          }),
+      },
+      options: { normalizerVersion: 'normalize-v1' },
+    });
+    const fixture = { ...f, service };
+    expect(await run(fixture)).toMatchObject({ stats: { created: 1 } });
+    rows = [{ ...row, JobAdName: '', Duty: '坏数据' }, peer];
+    expect(await run(fixture)).toMatchObject({
+      status: 'succeeded',
+      stats: { created: 1, isolated: 1, revised: 0, staled: 0 },
+    });
+    rows = [{ ...row, Id: '' }, peer];
+    expect(await run(fixture)).toMatchObject({
+      status: 'partial',
+      stats: { unchanged: 1, staled: 0 },
+    });
+    rows = [];
+    code = 500;
+    expect(await run(fixture)).toMatchObject({ status: 'failed', errorCategory: 'parse_changed' });
+    expect(
+      f.handle.client
+        .prepare(
+          'SELECT title, description, last_seen_at, missing_count FROM jobs WHERE external_job_id = ?',
+        )
+        .get(row.Id),
+    ).toEqual({
+      title: row.JobAdName,
+      description: '岗位职责\n研发',
+      last_seen_at: 2000,
+      missing_count: 0,
+    });
+  });
+
+  it('地点变为未知或境外、意向改变时只登记观察，恢复旧职位并保留原正文', async () => {
+    const policy = { rejectAllJobs: false };
+    const fixture = await setup(policy);
+    await run(fixture);
+    const original = fixture.scenario.jobs;
+    fixture.scenario.jobs = [];
+    await run(fixture);
+    await run(fixture);
+    policy.rejectAllJobs = true;
+    fixture.scenario.jobs = original.map((job, index) => ({
+      ...job,
+      title: '不应覆盖原职位',
+      locations: [['未知市'], ['东京'], ['北京']][index] ?? [],
+    }));
+    for (const restored of [3, 0]) {
+      expect(await run(fixture)).toMatchObject({
+        status: 'succeeded',
+        stats: {
+          skippedNonDomestic: 1,
+          skippedUnknownRegion: 1,
+          skippedOutOfScope: 1,
+          restored,
+          revised: 0,
+          staled: 0,
+          closed: 0,
+        },
+        scorableJobIds: [],
+      });
+    }
+    const rows = fixture.handle.client
+      .prepare(
+        'SELECT status, missing_count, last_seen_at, title FROM jobs ORDER BY external_job_id',
+      )
+      .all();
+    expect(rows).toEqual(
+      original.map(({ title }) => ({
+        title,
+        status: 'active',
+        missing_count: 0,
+        last_seen_at: 5_000,
+      })),
+    );
+    expect(count(fixture.handle, 'job_observations')).toBe(9);
+  });
+
+  it('缺少可靠性证据或全部行隔离均不触发未见处理', async () => {
+    const fixture = await setup();
+    await run(fixture);
+    fixture.scenario.jobs = [];
+    delete fixture.scenario.absenceReliable;
+    expect(await run(fixture)).toMatchObject({ stats: { staled: 0 } });
+    fixture.scenario.absenceReliable = true;
+    for (const size of [1, 6]) {
+      fixture.scenario.jobs = Array.from({ length: size }, (_, i) => ({
+        id: `malformed-${String(i)}`,
+        title: '异常',
+        description: '',
+        failNormalize: true,
+      }));
+      expect(await run(fixture)).toMatchObject({
+        status: 'partial',
+        stats: { isolated: size, staled: 0, closed: 0 },
+      });
+    }
+    expect(fixture.handle.client.prepare('SELECT sum(missing_count) FROM jobs').pluck().get()).toBe(
+      0,
+    );
+  });
+
+  it('未见处理的第二批出错时回滚第一批及其计数，下一轮从零开始', async () => {
+    const fixture = await setup({ unseenBatchSize: 1 });
+    await run(fixture);
+    fixture.scenario.jobs = [];
+    const db = fixture.handle.client;
+    db.exec(`CREATE TEMP TRIGGER fail_second BEFORE UPDATE OF missing_count ON jobs
+      WHEN OLD.external_job_id = 'job-2' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END`);
+    expect(await run(fixture)).toMatchObject({
+      status: 'partial',
+      coverage: 'partial',
+      stats: { staled: 0, closed: 0 },
+    });
+    expect(db.prepare('SELECT sum(missing_count) FROM jobs').pluck().get()).toBe(0);
+    db.exec('DROP TRIGGER fail_second');
+    expect(await run(fixture)).toMatchObject({ stats: { staled: 3, closed: 0 } });
+  });
+
+  it('完成事件和实际产出不一致，或提交终态失败时，旧职位缺失次数不变', async () => {
+    const fixture = await setup();
+    await run(fixture);
+    fixture.scenario.jobs = [];
+    fixture.scenario.reportedCount = 1;
+    expect(await run(fixture)).toMatchObject({
+      status: 'failed',
+      errorCategory: 'parse_changed',
+      stats: { staled: 0 },
+    });
+    delete fixture.scenario.reportedCount;
+    const db = fixture.handle.client;
+    db.exec(`CREATE TEMP TRIGGER fail_finish BEFORE UPDATE OF public_state ON tasks
+      WHEN OLD.task_type = 'source.scan' AND json_extract(NEW.public_state,'$.status') = 'succeeded'
+      BEGIN SELECT RAISE(ABORT, 'fixture finalization failure'); END`);
+    expect(await run(fixture)).toMatchObject({
+      status: 'partial',
+      stats: { staled: 0, closed: 0 },
+    });
+    expect(db.prepare('SELECT sum(missing_count) FROM jobs').pluck().get()).toBe(0);
+  });
+
+  it('官网列表原文变化只刷新来源哈希，过滤后清空，重新观察时恢复', async () => {
+    for (const options of [{}, { requiredDetails: true }, { deferredDetails: true }]) {
+      const f = await setup(options);
+      const raw = f.scenario.jobs[0];
+      if (!raw) throw new Error('Missing fixture job.');
+      f.scenario.jobs = [raw];
+      await run(f);
+      const db = f.handle.client;
+      const read = db.prepare(
+        'SELECT source_payload_hash, content_id, content_hash, updated_at FROM jobs WHERE external_job_id = ?',
+      );
+      const initial = read.get(raw.id) as { source_payload_hash: string };
+      expect(initial.source_payload_hash).toBe(contentHash(raw));
+
+      // 1、旧组合哈希在下一次观察时被替换，即使列表和标准化内容都没变。
+      db.prepare('UPDATE jobs SET source_payload_hash = ? WHERE external_job_id = ?').run(
+        contentHash({ discovered: raw, detail: null }),
+        raw.id,
+      );
+      expect(await run(f)).toMatchObject({ stats: { unchanged: 1 }, scorableJobIds: [] });
+      expect(read.get(raw.id)).toEqual(initial);
+
+      // 2、只改变原始字段，不应修订正文、改变更新时间或重新评分。
+      const next = { ...raw, token: 'changed' };
+      f.scenario.jobs = [next];
+      expect(await run(f)).toMatchObject({ stats: { unchanged: 1 }, scorableJobIds: [] });
+      const refreshed = { ...initial, source_payload_hash: contentHash(next) };
+      expect(read.get(raw.id)).toEqual(refreshed);
+
+      // 3、只登记观察时撤销补全资格，重新通过过滤后恢复同一输入。
+      f.scenario.jobs = [{ ...next, locations: ['东京'] }];
+      expect(await run(f)).toMatchObject({ stats: { skippedNonDomestic: 1 } });
+      expect(read.get(raw.id)).toEqual({ ...initial, source_payload_hash: null });
+      f.scenario.jobs = [next];
+      expect(await run(f)).toMatchObject({ stats: { unchanged: 1 } });
+      expect(read.get(raw.id)).toEqual(refreshed);
+    }
+  });
+
+  it('已过滤、已隔离和本轮已缺失的职位不再接受旧详情', async () => {
+    const f = await setup({ deferredDetails: true });
+    await run(f);
+    const commands = f.handle.client
+      .prepare("SELECT private_state FROM tasks WHERE task_type = 'source.job-detail'")
+      .pluck()
+      .all() as string[];
+    expect(commands).toHaveLength(3);
+    f.scenario.jobs = f.scenario.jobs
+      .slice(0, 2)
+      .map((job, index) =>
+        index === 0 ? { ...job, locations: ['东京'] } : { ...job, failNormalize: true },
+      );
+    expect(await run(f)).toMatchObject({
+      stats: { skippedNonDomestic: 1, isolated: 1, staled: 1 },
+    });
+    expect(
+      f.handle.client
+        .prepare('SELECT source_payload_hash FROM jobs WHERE missing_count = 0')
+        .pluck()
+        .all(),
+    ).toEqual([null, null]);
+    const registry = new AdapterRegistry();
+    registry.register(fixtureAdapter(f.scenario, true));
+    const service = new JobDetailService({
+      registry,
+      http: unusedHttp,
+      uow: f.uow,
+      clock: f.clock,
+      ids: f.ids,
+      normalizerVersion: 'normalize-v1',
+    });
+    for (const row of commands)
+      await service.run(JSON.parse(row) as JobDetailCommand, new AbortController().signal);
+    expect(f.scenario.detailFetches).toBe(0);
+    expect(count(f.handle, 'source_job_details')).toBe(0);
+  });
+
+  it('新列表可独立补全，迟到的成功、失败和排队旧输入均不能改写新内容', async () => {
+    const f = await setup({ deferredDetails: true });
+    const db = f.handle.client;
+    const adapter = fixtureAdapter(f.scenario, true);
+    const registry = new AdapterRegistry();
+    registry.register(adapter);
+    const service = new JobDetailService({
+      uow: f.uow,
+      registry,
+      http: unusedHttp,
+      clock: f.clock,
+      ids: f.ids,
+      normalizerVersion: 'normalize-v1',
+    });
+    const commands = (): JobDetailCommand[] =>
+      (
+        db
+          .prepare(
+            `SELECT private_state FROM tasks WHERE task_type = 'source.job-detail'
+        ORDER BY created_at, id`,
+          )
+          .pluck()
+          .all() as string[]
+      ).map((row) => JSON.parse(row) as JobDetailCommand);
+    const signal = new AbortController().signal;
+    await run(f);
+    expect(await run(f)).toMatchObject({ stats: { followupEnqueued: 0 } });
+    const [old, failing, queued] = commands();
+    if (!old || !failing || !queued || !adapter.fetchDetail) throw new Error('Missing old inputs.');
+    const pending = Promise.withResolvers<{ description: string }>();
+    const failure = Promise.withResolvers<{ description: string }>();
+    const fetch = vi
+      .spyOn(adapter, 'fetchDetail')
+      .mockReturnValueOnce(pending.promise)
+      .mockReturnValueOnce(failure.promise);
+    const first = service.run(old, signal);
+    const second = service.run(failing, signal);
+    // 包含一条仅列表原文变化、标准化内容不变的记录。
+    f.scenario.jobs = f.scenario.jobs.map((job, index) =>
+      index === 2 ? { ...job, token: 'changed' } : { ...job, title: '新职位' },
+    );
+    expect(await run(f)).toMatchObject({ stats: { revised: 2, followupEnqueued: 3 } });
+    const latest = commands()[3];
+    if (!latest) throw new Error('Missing new input.');
+    await service.run(latest, signal);
+    pending.resolve({ description: '过期详情' });
+    failure.reject(new SourceError('temporary', '迟到的错误'));
+    await Promise.all([first, second, service.run(queued, signal)]);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(
+      db
+        .prepare(
+          "SELECT title,description,source_payload_hash FROM jobs WHERE external_job_id='job-1'",
+        )
+        .get(),
+    ).toEqual({
+      title: '新职位',
+      description: 'Detailed job-1.',
+      source_payload_hash: contentHash(latest.discovered.raw),
+    });
+    expect(db.prepare('SELECT list_content_hash, status FROM source_job_details').all()).toEqual([
+      { list_content_hash: latest.listContentHash, status: 'succeeded' },
+    ]);
+    f.scenario.jobs = f.scenario.jobs.map((job) => ({ ...job, title: '再次变更' }));
+    await run(f);
+    expect(
+      db.prepare("SELECT description FROM jobs WHERE external_job_id='job-1'").pluck().get(),
+    ).toBe('Build agents.');
+  });
   it('stores domestic cities without province prefixes while filtering unknown and foreign locations (AUTO-008)', async () => {
     const fixture = await setup();
     fixture.scenario.jobs = ['嘉兴', '佛山', '柳州', '未知市', '东京'].map((location, index) => ({
@@ -829,7 +1162,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     await run(fixture);
     const db = fixture.handle.client;
     const readJob = db.prepare(
-      'SELECT description, last_seen_at, missing_count FROM jobs WHERE external_job_id = ?',
+      'SELECT description, last_seen_at, missing_count, source_payload_hash FROM jobs WHERE external_job_id = ?',
     );
     const old = readJob.get('job-1') as { description: string };
     fixture.clock.advance();
@@ -848,6 +1181,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       description: old.description,
       last_seen_at: observedAt,
       missing_count: 0,
+      source_payload_hash: null,
     });
     expect(readJob.get('job-2')).toMatchObject({ missing_count: 1 });
     expect(readJob.get('job-new')).toBeUndefined();
@@ -1077,7 +1411,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
         `SELECT source_payload_hash, source_url FROM jobs WHERE external_job_id = 'job-large'`,
       )
       .get() as { readonly source_payload_hash: string; readonly source_url: string };
-    expect(row.source_payload_hash).toMatch(/^[a-f0-9]{64}$/);
+    expect(row.source_payload_hash).toBe(contentHash(fixture.scenario.jobs[0]));
     expect(row.source_url).toContain('/job-large');
     expect(count(fixture.handle, 'entities')).toBe(0);
   });

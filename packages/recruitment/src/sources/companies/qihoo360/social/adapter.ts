@@ -20,6 +20,7 @@ import {
 
 const hosts = ['hr.360.cn'] as const;
 const entryUrl = 'https://hr.360.cn/hr/list';
+const identitySchema = qihoo360JobSchema.pick({ id: true }).loose();
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
 function browserRequest(context: {
@@ -74,9 +75,16 @@ export function createQihoo360SocialAdapter(): JobSourceAdapter<Qihoo360Config, 
       let discoveredCount = 0;
       const seen = new Set<string>();
       let coverage = collection.coverage;
+      let unidentified = false;
       for (const page of collection.pages) {
         for (const value of page.records) {
-          const job = qihoo360JobSchema.parse(value);
+          const result = identitySchema.safeParse(value);
+          if (!result.success) {
+            unidentified = true;
+            coverage = 'partial';
+            continue;
+          }
+          const job = result.data;
           if (seen.has(job.id)) {
             coverage = 'partial';
             continue;
@@ -100,7 +108,18 @@ export function createQihoo360SocialAdapter(): JobSourceAdapter<Qihoo360Config, 
         cursor: null,
         pages: collection.pages.length,
         discoveredCount,
-        ...(collection.diagnostics ? { diagnostics: collection.diagnostics } : {}),
+        ...(unidentified
+          ? {
+              diagnostics: {
+                retryable: false,
+                ...collection.diagnostics,
+                reason: collection.diagnostics?.reason ?? 'missing_job_identity',
+                absenceReliable: false,
+              },
+            }
+          : collection.diagnostics
+            ? { diagnostics: collection.diagnostics }
+            : {}),
       };
     },
     async fetchDetail(job, context) {

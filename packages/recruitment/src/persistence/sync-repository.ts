@@ -205,7 +205,21 @@ export class SqliteSyncRepository implements SyncRepository {
     }
   }
 
-  /** 执行数据库组件对外暴露的操作。 */
+  /** 写回之前在相同事务内确认仍是当前列表内容。 */
+  public isCurrentDetailInput(
+    sourceId: JobSourceId,
+    externalJobId: string,
+    hash: ContentHash,
+  ): boolean {
+    return !!this.#client
+      .prepare(
+        `SELECT 1 FROM jobs WHERE source_id = ? AND external_job_id = ?
+           AND source_payload_hash = ? AND missing_count = 0 AND status = 'active'`,
+      )
+      .get(sourceId, externalJobId, hash);
+  }
+
+  /** 缓存必须同时命中职位、列表输入和适配器版本。 */
   public getCachedJobDetail(
     sourceId: JobSourceId,
     externalJobId: string,
@@ -217,9 +231,9 @@ export class SqliteSyncRepository implements SyncRepository {
         `SELECT detail_json, list_content_hash, adapter_version, fetched_at
          FROM source_job_details
          WHERE source_id = ? AND external_job_id = ? AND status = 'succeeded'
-           AND adapter_version = ?`,
+           AND adapter_version = ? AND list_content_hash = ?`,
       )
-      .get(sourceId, externalJobId, adapterVersion) as
+      .get(sourceId, externalJobId, adapterVersion, listContentHash) as
       | {
           readonly detail_json: string;
           readonly list_content_hash: string;
@@ -227,7 +241,6 @@ export class SqliteSyncRepository implements SyncRepository {
           readonly fetched_at: number;
         }
       | undefined;
-    void listContentHash;
     if (!row) return null;
     return {
       detail: JSON.parse(row.detail_json) as unknown,

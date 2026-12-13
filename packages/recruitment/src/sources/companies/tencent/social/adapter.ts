@@ -20,6 +20,13 @@ import {
   type TencentDetail,
 } from './schemas.js';
 
+/** 每条保留原始字段，身份缺失记为空位，分页仍使用原始长度。 */
+const discoverySchema = tencentListResponseSchema.extend({
+  Data: tencentListResponseSchema.shape.Data.extend({
+    Posts: tencentListJobSchema.pick({ PostId: true }).loose().nullable().catch(null).array(),
+  }),
+});
+
 const hosts = ['careers.tencent.com'] as const;
 const entryUrl = 'https://careers.tencent.com/search.html';
 const listEndpoint = 'https://careers.tencent.com/tencentcareer/api/post/Query';
@@ -124,6 +131,7 @@ export function createTencentAdapter(): JobSourceAdapter<TencentConfig, TencentD
       let expectedCount: number | null = null;
       const seen = new Set<string>();
       let coverage: 'complete' | 'partial' = 'complete';
+      let unidentified = false;
       let duplicateIds = 0;
       let totalChanged = false;
 
@@ -142,13 +150,18 @@ export function createTencentAdapter(): JobSourceAdapter<TencentConfig, TencentD
           headers: { referer: entryUrl },
         });
         const parsed = parseSource(
-          () => tencentListResponseSchema.parse(response.body),
+          () => discoverySchema.parse(response.body),
           'Tencent list response no longer matches the verified schema.',
         );
         expectedCount ??= parsed.Data.Count;
         totalChanged ||= expectedCount !== parsed.Data.Count;
 
         for (const raw of parsed.Data.Posts) {
+          if (!raw) {
+            unidentified = true;
+            coverage = 'partial';
+            continue;
+          }
           if (seen.has(raw.PostId)) {
             duplicateIds += 1;
             continue;
@@ -181,7 +194,11 @@ export function createTencentAdapter(): JobSourceAdapter<TencentConfig, TencentD
         pages: page,
         discoveredCount,
         diagnostics: {
-          reason: coverage === 'complete' ? null : 'maximum_pages_reached',
+          reason: unidentified
+            ? 'missing_job_identity'
+            : coverage === 'complete'
+              ? null
+              : 'maximum_pages_reached',
           retryable: false,
           absenceReliable:
             coverage === 'complete' &&

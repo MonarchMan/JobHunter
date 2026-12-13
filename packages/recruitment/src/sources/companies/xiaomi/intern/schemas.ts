@@ -35,7 +35,7 @@ export const xiaomiInternListSchema = z
     code: z.literal(0),
     data: z
       .object({
-        list: z.array(xiaomiInternJobSchema),
+        list: z.array(z.unknown()),
         pageSize: z.number().int().positive(),
         pageNum: z.number().int().positive(),
         pageTotal: z.number().int().nonnegative(),

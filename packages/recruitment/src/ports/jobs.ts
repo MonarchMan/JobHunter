@@ -55,10 +55,12 @@ export interface CurrentJobRecord {
 export interface JobRepository {
   findCurrent(identity: SourceJobIdentity): CurrentJobRecord | null;
   persistMutation(input: PersistJobMutation): void;
+  /** 仅刷新列表观察的来源输入哈希，空值撤销详情补全资格。 */
+  setSourcePayloadHash(jobId: JobId, hash: ContentHash | null): void;
+  /** 详情修订只能更新职位内容，必须保留列表同步写入的来源哈希。 */
   persistDetailRevision(input: {
     readonly decision: Extract<JobMergeDecision, { readonly type: 'revise' }>;
     readonly revisionId: string;
-    readonly sourcePayloadHash: ContentHash;
     readonly sourceUrl: string;
     readonly normalizerVersion: string;
     readonly occurredAt: UtcInstant;

@@ -12,7 +12,7 @@ import {
   type SourcePageCollectionRequest,
   type SourcePageCollectionResponseShape,
 } from '@jobhunter/recruitment/source-contracts';
-import type { z } from 'zod';
+import { ZodError, type z } from 'zod';
 import { normalizeJobTaxonomy } from '../normalization/job-taxonomy.js';
 
 /** 来源适配器使用的数据结构或契约。 */
@@ -56,7 +56,13 @@ export interface InlinePagedJsonDefinition<TConfig, TRecord> {
     readonly signal: AbortSignal;
     readonly timeoutMs: number;
   }) => SourceHttpRequest;
-  readonly parsePage: (body: unknown, page: number) => ParsedInlinePage<TRecord>;
+  readonly parsePage: (body: unknown, page: number) => ParsedInlinePage<unknown>;
+  /** 正文异常时仅从原始行核对身份与官方地址，无法归属的行限制覆盖。 */
+  readonly identifyRecord?: (value: unknown) =>
+    | (Pick<DiscoveredJob, 'externalJobId' | 'sourceUrl'> & {
+        readonly category?: 'internship' | 'campus' | 'social';
+      })
+    | null;
   readonly parseRecord: (value: unknown) => TRecord;
   readonly fields: (record: TRecord) => InlineJobFields;
   /** 具有独立官方分类和严格业务状态校验的入口可以正常返回零职位。 */
@@ -97,6 +103,43 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
         : {}),
     };
   };
+  /** 已确认身份的内容错误由同步服务在 normalize 时隔离，不能丢掉同页其他职位。 */
+  const readJob = (
+    value: unknown,
+    browser: boolean,
+  ): Extract<DiscoveryEvent, { type: 'job' }> | null | { skippedId: string } => {
+    try {
+      const record = definition.parseRecord(value);
+      const fields = definition.fields(record);
+      if (!browser && definition.skipRecord?.(record)) return { skippedId: fields.externalJobId };
+      return {
+        type: 'job',
+        job: discoveredJob(fields, record),
+        category:
+          fields.recruitmentCategory ?? fallbackCategory(definition.metadata.recruitmentType),
+      };
+    } catch (error) {
+      if (
+        !definition.identifyRecord ||
+        !(
+          error instanceof ZodError ||
+          (error instanceof SourceError && error.category === 'parse_changed')
+        )
+      )
+        throw error;
+      const identity = definition.identifyRecord(value);
+      if (!identity) return null;
+      return {
+        type: 'job',
+        category: identity.category ?? fallbackCategory(definition.metadata.recruitmentType),
+        job: {
+          externalJobId: identity.externalJobId,
+          sourceUrl: canonicalizeOfficialUrl(identity.sourceUrl, officialHosts),
+          raw: value,
+        },
+      };
+    }
+  };
   const browserRequest = (context: {
     readonly requestId: string;
     readonly signal: AbortSignal;
@@ -129,7 +172,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
   const requestPage = async (
     context: Parameters<JobSourceAdapter<TConfig, never>['discover']>[0],
     page: number,
-  ): Promise<ParsedInlinePage<TRecord>> => {
+  ): Promise<ParsedInlinePage<unknown>> => {
     const response = await context.http.request(
       definition.request({
         config: context.config,
@@ -161,32 +204,39 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
         const seen = new Set<string>();
         let discoveredCount = 0;
         let duplicates = false;
+        let unidentified = false;
         for (const page of collection.pages) {
           for (const value of page.records) {
-            const record = definition.parseRecord(value);
-            const fields = definition.fields(record);
-            if (seen.has(fields.externalJobId)) {
+            const event = readJob(value, true);
+            if (!event || 'skippedId' in event) {
+              unidentified = true;
+              continue;
+            }
+            const { job } = event;
+            if (seen.has(job.externalJobId)) {
               duplicates = true;
               continue;
             }
-            seen.add(fields.externalJobId);
+            seen.add(job.externalJobId);
             discoveredCount += 1;
-            yield { type: 'job', job: discoveredJob(fields, record) };
+            yield event;
           }
           yield { type: 'page', page: page.page, discoveredCount };
         }
         yield {
           type: 'complete',
-          coverage: collection.coverage,
+          coverage: unidentified ? 'partial' : collection.coverage,
           cursor: null,
           pages: collection.pages.length,
           discoveredCount,
-          ...(duplicates
+          ...(duplicates || unidentified
             ? {
                 diagnostics: {
-                  reason: null,
                   retryable: false,
                   ...collection.diagnostics,
+                  reason:
+                    collection.diagnostics?.reason ??
+                    (unidentified ? 'missing_job_identity' : null),
                   absenceReliable: false,
                 },
               }
@@ -230,20 +280,25 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
         }
         const rawIds: string[] = [];
         for (const value of parsed.records) {
-          const record = definition.parseRecord(value);
-          const fields = definition.fields(record);
-          rawIds.push(fields.externalJobId);
-          if (definition.skipRecord?.(record)) {
+          const event = readJob(value, false);
+          if (!event) {
+            reason = 'missing_job_identity';
+            continue;
+          }
+          if ('skippedId' in event) {
+            rawIds.push(event.skippedId);
             skippedRecords += 1;
             continue;
           }
-          if (seen.has(fields.externalJobId)) {
+          const { job } = event;
+          rawIds.push(job.externalJobId);
+          if (seen.has(job.externalJobId)) {
             duplicateIds += 1;
             continue;
           }
-          seen.add(fields.externalJobId);
+          seen.add(job.externalJobId);
           discoveredCount += 1;
-          yield { type: 'job', job: discoveredJob(fields, record) };
+          yield event;
         }
         yield { type: 'page', page, discoveredCount };
         // 短页确认列表边界；连续两个相同的满页表明列表没有推进。

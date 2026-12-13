@@ -24,6 +24,12 @@ const entryUrl = 'https://zhaopin.meituan.com/web/social';
 const listEndpoint = 'https://zhaopin.meituan.com/api/official/job/getJobList';
 const detailEndpoint = 'https://zhaopin.meituan.com/api/official/job/getJobDetail';
 
+/** 两种传输均以官方发布 ID 为准，缺失身份的行保留分页占位。 */
+const identitySchema = meituanJobSchema.pick({ jobUnionId: true }).loose().nullable().catch(null);
+const discoverySchema = meituanListResponseSchema.extend({
+  data: meituanListResponseSchema.shape.data.extend({ list: identitySchema.array() }),
+});
+
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
 function parseSource<T>(parse: () => T, diagnostic: string): T {
   try {
@@ -130,6 +136,7 @@ function createMeituanChannelAdapter(options: {
     configSchema: meituanConfigSchema,
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
+      let unidentified = false;
       if (options.category === 'internship') {
         if (!context.page?.collect) {
           throw new SourceError(
@@ -155,7 +162,11 @@ function createMeituanChannelAdapter(options: {
         let duplicates = 0;
         for (const collectedPage of collection.pages) {
           for (const value of collectedPage.records) {
-            const raw = meituanJobSchema.parse(value);
+            const raw = identitySchema.parse(value);
+            if (!raw) {
+              unidentified = true;
+              continue;
+            }
             if (seen.has(raw.jobUnionId)) {
               duplicates += 1;
               continue;
@@ -175,15 +186,17 @@ function createMeituanChannelAdapter(options: {
         }
         yield {
           type: 'complete',
-          coverage: collection.coverage,
+          coverage: unidentified ? 'partial' : collection.coverage,
           cursor: null,
           pages: collection.pages.length,
           discoveredCount,
           diagnostics: {
             ...collection.diagnostics,
-            reason: collection.diagnostics?.reason ?? null,
+            reason:
+              collection.diagnostics?.reason ?? (unidentified ? 'missing_job_identity' : null),
             retryable: collection.diagnostics?.retryable ?? false,
-            absenceReliable: duplicates === 0 && collection.diagnostics?.absenceReliable !== false,
+            absenceReliable:
+              !unidentified && duplicates === 0 && collection.diagnostics?.absenceReliable === true,
             discoveredCount,
             duplicateIds: collection.diagnostics?.duplicateIds ?? duplicates,
           },
@@ -216,7 +229,7 @@ function createMeituanChannelAdapter(options: {
           timeoutMs: context.timeoutMs,
         });
         const parsed = parseSource(
-          () => meituanListResponseSchema.parse(response.body),
+          () => discoverySchema.parse(response.body),
           'Meituan list response no longer matches the verified schema.',
         );
         const pageInfo = parsed.data.page;
@@ -234,6 +247,10 @@ function createMeituanChannelAdapter(options: {
         }
 
         for (const raw of parsed.data.list) {
+          if (!raw) {
+            unidentified = true;
+            continue;
+          }
           if (seen.has(raw.jobUnionId)) {
             duplicateIds += 1;
             continue;
@@ -261,14 +278,15 @@ function createMeituanChannelAdapter(options: {
 
       yield {
         type: 'complete',
-        coverage: reason ? 'partial' : 'complete',
+        coverage: reason || unidentified ? 'partial' : 'complete',
         cursor: null,
         pages: page,
         discoveredCount,
         diagnostics: {
-          reason,
+          reason: reason ?? (unidentified ? 'missing_job_identity' : null),
           retryable: false,
           absenceReliable:
+            !unidentified &&
             reason === null &&
             duplicateIds === 0 &&
             !totalChanged &&

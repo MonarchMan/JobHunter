@@ -13,6 +13,7 @@ import { ZodError } from 'zod';
 import {
   baiduConfigSchema,
   baiduDiscoveredJobSchema,
+  baiduJobSchema,
   baiduListResponseSchema,
   type BaiduConfig,
   type BaiduDiscoveredJob,
@@ -23,6 +24,12 @@ import {
 const hosts = ['talent.baidu.com'] as const;
 const entryUrl = 'https://talent.baidu.com/jobs/list?recruitType=INTERN';
 const listEndpoint = 'https://talent.baidu.com/httservice/getPostListNew';
+/** 发现阶段只要求发布 ID，正文完整性由逐条 normalize 校验。 */
+const discoverySchema = baiduListResponseSchema.extend({
+  data: baiduListResponseSchema.shape.data.extend({
+    list: baiduJobSchema.pick({ postId: true }).loose().nullable().catch(null).array(),
+  }),
+});
 
 /** 来源适配器使用的数据结构或契约。 */
 interface BaiduAdapterVariant {
@@ -163,6 +170,7 @@ function createBaiduVariant(variant: BaiduAdapterVariant): JobSourceAdapter<Baid
       let emittedPages = 0;
       let coverage: 'complete' | 'partial' = 'complete';
       let absenceReliable = true;
+      let unidentified = false;
 
       for (const recruitType of variant.recruitTypes ?? context.config.recruitTypes) {
         const seenForType = new Set<string>();
@@ -185,7 +193,10 @@ function createBaiduVariant(variant: BaiduAdapterVariant): JobSourceAdapter<Baid
             responseType: 'json',
             timeoutMs: context.timeoutMs,
           });
-          const parsed = parseList(response.body);
+          const parsed = parseSource(
+            () => discoverySchema.parse(response.body),
+            'Baidu campus list response no longer matches the verified schema.',
+          );
           expectedCount ??= parsed.data.total;
           totalChanged ||= parsed.data.total !== expectedCount;
           if (
@@ -198,6 +209,10 @@ function createBaiduVariant(variant: BaiduAdapterVariant): JobSourceAdapter<Baid
           }
 
           for (const raw of parsed.data.list) {
+            if (!raw) {
+              unidentified = true;
+              continue;
+            }
             if (seenForType.has(raw.postId) || seen.has(raw.postId)) {
               coverage = 'partial';
               continue;
@@ -208,6 +223,12 @@ function createBaiduVariant(variant: BaiduAdapterVariant): JobSourceAdapter<Baid
             const discoveredRaw = { ...raw, recruitType };
             yield {
               type: 'job',
+              category:
+                recruitType === 'INTERN'
+                  ? 'internship'
+                  : recruitType === 'GRADUATE'
+                    ? 'campus'
+                    : 'social',
               job: {
                 externalJobId: raw.postId,
                 sourceUrl: jobUrl(recruitType, raw.postId),
@@ -230,14 +251,18 @@ function createBaiduVariant(variant: BaiduAdapterVariant): JobSourceAdapter<Baid
 
       yield {
         type: 'complete',
-        coverage,
+        coverage: unidentified ? 'partial' : coverage,
         cursor: null,
         pages: emittedPages,
         discoveredCount,
         diagnostics: {
-          reason: coverage === 'complete' ? null : 'invalid_page_boundary',
+          reason: unidentified
+            ? 'missing_job_identity'
+            : coverage === 'complete'
+              ? null
+              : 'invalid_page_boundary',
           retryable: false,
-          absenceReliable: coverage === 'complete' && absenceReliable,
+          absenceReliable: !unidentified && coverage === 'complete' && absenceReliable,
         },
       };
     },

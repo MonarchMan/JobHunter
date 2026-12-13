@@ -251,18 +251,33 @@ describe('smart manufacturing public source contracts (MFG-001..007)', () => {
           channel === 'intern' ? 'internship' : channel,
         );
       }
-      // 2、上游忽略类别过滤或丢失正文时必须失败，不能把全职或标题当作替代依据。
-      for (const row of [
-        { ...f.beisen, CategoryId: categoryId === '1' ? '2' : '1' },
-        { ...f.beisen, CategoryId: categoryId, Duty: null, Require: null },
-      ]) {
-        await expect(
-          discover(
-            key,
-            context(key, () => ({ Code: 200, Count: 1, Data: [row] })),
-          ),
-        ).rejects.toThrow();
-      }
+      // 2、上游忽略类别过滤时仍须拒绝。
+      const wrong = { ...f.beisen, CategoryId: categoryId === '1' ? '2' : '1' };
+      await expect(
+        discover(
+          key,
+          context(key, () => ({ Code: 200, Count: 1, Data: [wrong] })),
+        ),
+      ).rejects.toThrow(/category/);
+      // 3、单条正文损坏只在归一化时失败，后续合法记录继续可用。
+      const broken = { ...f.beisen, CategoryId: categoryId, Duty: null, Require: null };
+      const valid = {
+        ...f.beisen,
+        CategoryId: categoryId,
+        Id: '00000000-0000-4000-8000-000000000002',
+      };
+      const mixed = context(key, () => ({ Code: 200, Count: 2, Data: [broken, valid] }));
+      const { jobs } = await discover(key, mixed);
+      expect(jobs.map((job) => job.externalJobId)).toEqual([broken.Id, valid.Id]);
+      const [bad, good] = jobs;
+      if (!bad || !good) throw new Error('Missing fixture rows.');
+      const adapter = runtime.registry.resolve(key, {}).adapter;
+      await expect(async () =>
+        adapter.normalize({ discovered: bad, detail: null }, mixed),
+      ).rejects.toThrow(/body/);
+      await expect(
+        adapter.normalize({ discovered: good, detail: null }, mixed),
+      ).resolves.toMatchObject({ job: { externalJobId: valid.Id } });
     }
   });
 

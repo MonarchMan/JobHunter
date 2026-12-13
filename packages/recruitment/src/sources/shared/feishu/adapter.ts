@@ -26,9 +26,11 @@ const recordSchema = z.object({
   publish_time: z.number().int().nonnegative().nullish(),
 });
 
+const identitySchema = recordSchema.pick({ id: true, detailUrl: true, recruit_type: true });
+
 /** 招聘类型只依赖官方字段或已验证门户回退；无法归类时不能假定为非目标岗位。 */
 function recruitmentCategory(
-  row: z.infer<typeof recordSchema>,
+  row: z.infer<typeof identitySchema>,
   fallback?: 'internship' | 'campus' | 'social',
 ): 'internship' | 'campus' | 'social' {
   const type = row.recruit_type;
@@ -71,6 +73,10 @@ export function createFeishuChannelAdapter(input: {
         minimumRequestIntervalMs: 1000,
         pageSize: 100,
         operationTimeoutMs: 300_000,
+        identifyCategory(record) {
+          const row = identitySchema.safeParse(record);
+          return row.success ? recruitmentCategory(row.data, input.portalCategory) : null;
+        },
         skipRecord(record) {
           // 原始分页包含空正文记录；只跳过内容处理，避免把已见 ID 当成缺失。
           if (

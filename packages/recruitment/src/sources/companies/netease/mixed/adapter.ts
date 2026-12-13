@@ -3,16 +3,19 @@ import { createInlinePagedJsonAdapter } from '../../../shared/paged-json/index.j
 import {
   neteaseConfigSchema,
   neteaseJobSchema,
-  neteaseListSchema,
+  neteasePageSchema,
   type NeteaseConfig,
   type NeteaseJob,
 } from './schemas.js';
 
 const hosts = ['hr.163.com'] as const;
 const entryUrl = 'https://hr.163.com/job-list.html';
+const identitySchema = neteaseJobSchema.pick({ id: true, name: true, workType: true });
+const detailUrl = (id: NeteaseJob['id']): string =>
+  `https://hr.163.com/job-detail.html?id=${String(id)}&lang=zh`;
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
-function category(job: NeteaseJob): 'internship' | 'social' {
+function category(job: Pick<NeteaseJob, 'workType' | 'name'>): 'internship' | 'social' {
   return job.workType === '1' || /实习|intern/i.test(job.name) ? 'internship' : 'social';
 }
 
@@ -56,8 +59,17 @@ export function createNeteaseAdapter(): JobSourceAdapter<NeteaseConfig, never> {
       }),
     }),
     parsePage: (body) => {
-      const parsed = neteaseListSchema.parse(body).data;
+      const parsed = neteasePageSchema.parse(body).data;
       return { records: parsed.list, total: parsed.total };
+    },
+    identifyRecord(value) {
+      const row = identitySchema.safeParse(value);
+      if (!row.success) return null;
+      return {
+        externalJobId: String(row.data.id),
+        sourceUrl: detailUrl(row.data.id),
+        category: category(row.data),
+      };
     },
     parseRecord: (value) => neteaseJobSchema.parse(value),
     fields: (job: NeteaseJob) => ({
@@ -71,7 +83,7 @@ export function createNeteaseAdapter(): JobSourceAdapter<NeteaseConfig, never> {
       experienceText: job.reqWorkYearsName ?? null,
       educationText: job.reqEducationName ?? null,
       description: `职位描述\n${job.description}\n\n职位要求\n${job.requirement}`,
-      detailUrl: `https://hr.163.com/job-detail.html?id=${String(job.id)}&lang=zh`,
+      detailUrl: detailUrl(job.id),
       publishedAtMs: job.updateTime ?? null,
       provenance: {
         title: '$.name',

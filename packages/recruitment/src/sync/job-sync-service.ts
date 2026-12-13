@@ -26,7 +26,8 @@ import {
   type NormalizedSourceJob,
   type SourcePageClient,
 } from '@jobhunter/recruitment/source-contracts';
-import type { UnitOfWork } from '../ports/unit-of-work.js';
+import type { RepositorySet, UnitOfWork } from '../ports/unit-of-work.js';
+import { detailConcurrencyKey } from './model.js';
 import type { SyncCoverage, SyncRunStats, SyncSourceRecord, SyncTrigger } from './model.js';
 import type { JobIntakePolicy } from '../contracts/job-intake.js';
 import { classifyJobRegion } from './region-policy.js';
@@ -161,6 +162,7 @@ export class JobSyncService {
         externalJobId: input.job.externalJobId,
       });
       if (!current) return;
+      jobs.setSourcePayloadHash(current.jobId, null);
       jobs.recordObservation({
         jobId: current.jobId,
         syncRunId: input.runId,
@@ -205,8 +207,8 @@ export class JobSyncService {
         input.adapter.metadata.officialHosts,
       ),
     };
-    // 列表和独立详情均可确认官网缺正文；保留观察，避免将既有职位误判为下架。
-    const recordMissingOfficialBody = (): void => {
+    // 1、业务过滤和缺正文只阻止内容写入。官网仍发布该 ID，已有职位必须登记已见。
+    const observeWithoutContent = (): void => {
       this.#recordObservationWithoutContent({
         sourceId: input.source.id,
         runId: input.runId,
@@ -216,12 +218,13 @@ export class JobSyncService {
         policyVersion: input.source.syncPolicyVersion,
         stats: input.stats,
       });
-      input.stats.skippedMissingOfficialBody += 1;
     };
     if (job.skip?.reason === 'missing_official_body') {
-      recordMissingOfficialBody();
+      observeWithoutContent();
+      input.stats.skippedMissingOfficialBody += 1;
       return;
     }
+    // 官网来源哈希只标识列表输入，详情补全不会改变它。
     const listContentHash = contentHash(job.raw);
     const cachedDetail =
       input.adapter.metadata.capabilities.detail !== 'inline'
@@ -304,20 +307,13 @@ export class JobSyncService {
           occurredAt: observedAt,
         });
       });
-      this.#recordObservationWithoutContent({
-        sourceId: input.source.id,
-        runId: input.runId,
-        job,
-        observedAt,
-        explicitNotFound: false,
-        policyVersion: input.source.syncPolicyVersion,
-        stats: input.stats,
-      });
+      observeWithoutContent();
       return;
     }
 
     if (normalized.missingOfficialBody) {
-      recordMissingOfficialBody();
+      observeWithoutContent();
+      input.stats.skippedMissingOfficialBody += 1;
       return;
     }
     // 3、只缓存经归一化及身份校验的必需详情；复用时不延长原有效期。
@@ -334,18 +330,20 @@ export class JobSyncService {
       });
     }
 
-    const sourcePayloadHash = contentHash({ discovered: job.raw, detail });
     const region = classifyJobRegion(normalized.job.locations);
     if (region === 'non_domestic') {
+      observeWithoutContent();
       input.stats.skippedNonDomestic += 1;
       return;
     }
     if (region === 'unknown') {
+      observeWithoutContent();
       input.stats.skippedUnknownRegion += 1;
       return;
     }
 
     if (this.#jobIntakePolicy && !this.#jobIntakePolicy.accepts(normalized.job)) {
+      observeWithoutContent();
       input.stats.skippedOutOfScope += 1;
       return;
     }
@@ -358,6 +356,8 @@ export class JobSyncService {
       const decision = decideJobMerge(current, normalized.job);
       if (decision.type === 'unchanged') {
         if (!current) throw new Error('An unchanged merge requires a current job revision.');
+        // 列表变化可能不影响标准化正文，仍须在观察事务内使旧详情任务失效。
+        jobs.setSourcePayloadHash(current.jobId, listContentHash);
         jobs.recordObservation({
           jobId: decision.jobId,
           syncRunId: input.runId,
@@ -373,7 +373,7 @@ export class JobSyncService {
           jobId,
           revisionId: this.#ids.generate(),
           statusEventId: this.#ids.generate(),
-          sourcePayloadHash,
+          sourcePayloadHash: listContentHash,
           sourceUrl: job.sourceUrl,
           normalizerVersion: this.#normalizerVersion,
           syncRunId: input.runId,
@@ -396,32 +396,32 @@ export class JobSyncService {
           occurredAt: observedAt,
           evidence: {
             policyVersion: input.source.syncPolicyVersion,
-            sourcePayloadHash,
+            sourcePayloadHash: listContentHash,
             sourceUrl: job.sourceUrl,
           },
         });
         if (transition.event) input.stats.restored += 1;
       }
 
-      if (
-        input.adapter.metadata.capabilities.detail === 'deferred' &&
-        !detailCacheIsCurrent &&
-        !job.externalJobId.startsWith('-')
-      ) {
+      // 4、按当前列表输入安排详情补全，命中同一输入的缓存时无需再次请求。
+      if (input.adapter.metadata.capabilities.detail === 'deferred') {
+        if (detailCacheIsCurrent || job.externalJobId.startsWith('-')) return;
         const taskId = parseId(this.#ids.generate(), 'Task');
+        const payload = {
+          sourceId: input.source.id,
+          runId: input.runId,
+          listContentHash,
+          adapterVersion: input.adapter.metadata.version,
+          discovered: job,
+        };
+        const concurrencyKey = detailConcurrencyKey(payload);
         const enqueued = tasks.enqueue({
           id: taskId,
           taskType: 'source.job-detail',
-          payload: {
-            sourceId: input.source.id,
-            runId: input.runId,
-            listContentHash,
-            adapterVersion: input.adapter.metadata.version,
-            discovered: job,
-          },
+          payload,
           priority: 0,
-          idempotencyKey: `source.job-detail:${input.source.id}:${job.externalJobId}:${listContentHash}:${input.adapter.metadata.version}`,
-          concurrencyKey: `source-detail:${input.source.id}:${job.externalJobId}`,
+          idempotencyKey: `source.job-detail:${input.runId}:${concurrencyKey}`,
+          concurrencyKey,
           availableAt: observedAt,
           createdAt: observedAt,
         });
@@ -435,39 +435,38 @@ export class JobSyncService {
     return this.#uow.run(({ sync }) => sync.getSource(sourceId));
   }
 
-  /** 处理应用类内部的辅助逻辑。 */
+  /** 分批读取以限制内存，所有批次共用运行收尾事务，禁止中途提交缺失。 */
   #processUnseen(input: {
     readonly source: SyncSourceRecord;
     readonly runId: SyncRunId;
     readonly stats: MutableSyncRunStats;
+    readonly repositories: RepositorySet;
   }): void {
+    const { jobs, sync } = input.repositories;
     for (;;) {
-      const processed = this.#uow.run(({ jobs, sync }) => {
-        const unseen = sync.findUnseenJobs(input.source.id, input.runId, this.#unseenBatchSize);
-        for (const current of unseen) {
-          const transition = decideMissingTransition(
-            current.lifecycle,
-            'complete',
-            input.source.syncPolicy,
-            this.#clock.now(),
-          );
-          jobs.persistStatus({
-            jobId: current.jobId,
-            lifecycle: transition.next,
-            syncRunId: input.runId,
-            eventId: transition.event ? this.#ids.generate() : null,
-            fromStatus: current.lifecycle.status,
-            reason: transition.event?.reason ?? null,
-            occurredAt: this.#clock.now(),
-            evidence: { policyVersion: input.source.syncPolicyVersion, coverage: 'complete' },
-          });
-          sync.markMissingProcessed(input.runId, current.jobId);
-          if (transition.event?.reason === 'missing_threshold_stale') input.stats.staled += 1;
-          if (transition.event?.reason === 'missing_threshold_closed') input.stats.closed += 1;
-        }
-        return unseen.length;
-      });
-      if (processed === 0) return;
+      const unseen = sync.findUnseenJobs(input.source.id, input.runId, this.#unseenBatchSize);
+      if (unseen.length === 0) return;
+      for (const current of unseen) {
+        const transition = decideMissingTransition(
+          current.lifecycle,
+          'complete',
+          input.source.syncPolicy,
+          this.#clock.now(),
+        );
+        jobs.persistStatus({
+          jobId: current.jobId,
+          lifecycle: transition.next,
+          syncRunId: input.runId,
+          eventId: transition.event ? this.#ids.generate() : null,
+          fromStatus: current.lifecycle.status,
+          reason: transition.event?.reason ?? null,
+          occurredAt: this.#clock.now(),
+          evidence: { policyVersion: input.source.syncPolicyVersion, coverage: 'complete' },
+        });
+        sync.markMissingProcessed(input.runId, current.jobId);
+        if (transition.event?.reason === 'missing_threshold_stale') input.stats.staled += 1;
+        if (transition.event?.reason === 'missing_threshold_closed') input.stats.closed += 1;
+      }
     }
   }
 
@@ -557,23 +556,10 @@ export class JobSyncService {
       completion?.coverage ?? (stats.discovered > 0 ? 'partial' : 'unknown');
     const cancelled = signal.aborted;
     if (runError || cancelled) coverage = stats.discovered > 0 ? 'partial' : 'unknown';
-    // 已去重的官网结果可以成功保存，但有重复或数量差异时不能用“未见”判定旧职位下架。
-    if (
-      !runError &&
-      !cancelled &&
-      completion?.coverage === 'complete' &&
-      completion.diagnostics?.absenceReliable !== false
-    ) {
-      try {
-        this.#processUnseen({ source, runId, stats });
-      } catch (error) {
-        runError = error;
-        coverage = 'partial';
-      }
-    }
-
     const severeIsolationThreshold = Math.max(5, Math.ceil(stats.discovered * 0.05));
-    const severeIsolation = stats.isolated > severeIsolationThreshold;
+    const severeIsolation =
+      stats.isolated > severeIsolationThreshold ||
+      (stats.isolated > 0 && stats.isolated === stats.discovered);
     let status: 'succeeded' | 'partial' | 'failed' | 'cancelled';
     if (cancelled) status = 'cancelled';
     else if (runError && stats.discovered === 0) status = 'failed';
@@ -583,13 +569,58 @@ export class JobSyncService {
     if (!runError && !cancelled) {
       try {
         assertStats(stats);
+        if (completion?.discoveredCount !== stats.discovered)
+          throw new SourceError('parse_changed', 'Discovery count does not match emitted jobs.');
       } catch (error) {
         runError = error;
         status = 'failed';
         coverage = 'partial';
       }
     }
-    // 以实际完成的扫描更新连续失败计数，主动取消不影响来源健康。
+    // 4、只有统计和覆盖证据同时有效才允许推断缺失。回滚后使用原始统计记录部分完成。
+    const finish = (repositories: RepositorySet, finalStats: MutableSyncRunStats): JobSyncResult =>
+      this.#finish({
+        repositories,
+        source,
+        runId,
+        stats: finalStats,
+        completion,
+        coverage,
+        status,
+        runError,
+        scorableJobIds,
+      });
+    if (status === 'succeeded' && completion?.diagnostics?.absenceReliable === true) {
+      try {
+        return this.#uow.run((repositories) => {
+          const finalStats = { ...stats };
+          this.#processUnseen({ source, runId, stats: finalStats, repositories });
+          signal.throwIfAborted();
+          return finish(repositories, finalStats);
+        });
+      } catch (error) {
+        runError = error;
+        coverage = 'partial';
+        status = signal.aborted ? 'cancelled' : 'partial';
+      }
+    }
+    return this.#uow.run((repositories) => finish(repositories, stats));
+  }
+
+  /** 更新运行终态和来源连续失败计数，与缺失变更一起提交。 */
+  #finish(input: {
+    readonly repositories: RepositorySet;
+    readonly source: SyncSourceRecord;
+    readonly runId: SyncRunId;
+    readonly status: 'succeeded' | 'partial' | 'failed' | 'cancelled';
+    readonly stats: MutableSyncRunStats;
+    readonly completion: Extract<DiscoveryEvent, { type: 'complete' }> | null;
+    readonly coverage: SyncCoverage;
+    readonly runError: unknown;
+    readonly scorableJobIds: readonly string[];
+  }): JobSyncResult {
+    const { source, runId, stats, completion, coverage, status, runError, scorableJobIds } = input;
+    const cancelled = status === 'cancelled';
     let failures = source.consecutiveFailures;
     let health = source.healthStatus;
     if (status === 'succeeded') {
@@ -625,31 +656,37 @@ export class JobSyncService {
             ? 'One or more jobs were isolated.'
             : null;
     const finalStats = immutableStats(stats);
-    this.#uow.run(({ sync }) => {
-      const finished = sync.finishRun({
-        runId,
-        sourceId: source.id,
-        status,
-        coverage,
-        cursorOut: status === 'succeeded' && completion ? completion.cursor : null,
-        stats: finalStats,
-        errorCategory,
-        errorSummary,
-        finishedAt: this.#clock.now(),
-        sourceHealth: health,
-        consecutiveFailures: failures,
-        coverageEvidence: completionDiagnostics ?? {
-          expectedCount: null,
-          discoveredCount: stats.discovered,
-          fetchedPages: completion?.pages ?? 0,
-          reason: runError ? 'pipeline_error' : null,
-          retryable:
-            isSourceError(runError) && ['temporary', 'rate_limited'].includes(runError.category),
-        },
-      });
-      if (!finished) throw new Error('Sync run could not be finalized.');
-      sync.cleanupSeen(runId);
+    const { sync } = input.repositories;
+    const finished = sync.finishRun({
+      runId,
+      sourceId: source.id,
+      status,
+      coverage,
+      cursorOut: status === 'succeeded' && completion ? completion.cursor : null,
+      stats: finalStats,
+      errorCategory,
+      errorSummary,
+      finishedAt: this.#clock.now(),
+      sourceHealth: health,
+      consecutiveFailures: failures,
+      coverageEvidence: completionDiagnostics
+        ? {
+            ...completionDiagnostics,
+            absenceReliable:
+              status === 'succeeded' && completionDiagnostics.absenceReliable === true,
+          }
+        : {
+            absenceReliable: false,
+            expectedCount: null,
+            discoveredCount: stats.discovered,
+            fetchedPages: completion?.pages ?? 0,
+            reason: runError ? 'pipeline_error' : null,
+            retryable:
+              isSourceError(runError) && ['temporary', 'rate_limited'].includes(runError.category),
+          },
     });
+    if (!finished) throw new Error('Sync run could not be finalized.');
+    sync.cleanupSeen(runId);
     // 运行已提交；新增/修订职位交由同步任务的评分阶段（阶段 B）在事务外消费。
     return {
       kind: 'completed',

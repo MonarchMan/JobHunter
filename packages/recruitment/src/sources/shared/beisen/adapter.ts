@@ -25,6 +25,7 @@ const jobSchema = z.object({
   Degree: optionalText,
   ChangeDate: z.string().nullish(),
 });
+const identitySchema = jobSchema.pick({ Id: true, CategoryId: true });
 
 /** 北森列表提供完整正文与官方分类；独立来源 key 同时用于注册和限流，避免同渠道多入口冲突。 */
 export function createBeisenManufacturingAdapter(
@@ -39,6 +40,8 @@ export function createBeisenManufacturingAdapter(
   const categories = portal?.categories ?? [categoryId];
   const route = portal?.route ?? (channel === 'campus' ? 'campus' : 'social');
   const entryUrl = `https://${host}${portal?.entryPath ?? `/${route}/jobs`}`;
+  const detailUrl = (row: z.infer<typeof identitySchema>): string =>
+    `https://${host}/${portal?.detailRouteByCategory?.[row.CategoryId] ?? route}/detail?jobAdId=${row.Id}`;
   return createInlinePagedJsonAdapter({
     metadata: {
       key: sourceKey,
@@ -86,13 +89,18 @@ export function createBeisenManufacturingAdapter(
         z.object({
           Code: z.literal(200),
           Count: z.number().int().nonnegative(),
-          Data: z.array(jobSchema),
+          Data: z.array(z.unknown()),
         }),
         body,
       );
-      if (data.Data.some((row) => !categories.includes(row.CategoryId)))
-        throw new SourceError('parse_changed', 'Beisen recruitment category differs.');
       return { records: data.Data, total: data.Count };
+    },
+    identifyRecord(value) {
+      const identity = identitySchema.safeParse(value);
+      if (!identity.success) return null;
+      if (!categories.includes(identity.data.CategoryId))
+        throw new SourceError('parse_changed', 'Beisen recruitment category differs.');
+      return { externalJobId: identity.data.Id, sourceUrl: detailUrl(identity.data) };
     },
     parseRecord: (value) => parsePublic(jobSchema, value),
     fields(row) {
@@ -119,7 +127,7 @@ export function createBeisenManufacturingAdapter(
         // 北森可能用空串表示未披露，领域可选文本使用 null。
         employmentType: row.Kind,
         educationText: row.Degree,
-        detailUrl: `https://${host}/${portal?.detailRouteByCategory?.[row.CategoryId] ?? route}/detail?jobAdId=${row.Id}`,
+        detailUrl: detailUrl(row),
         department: row.Org,
         // 0001-01-01 是北森未设置时间时返回的哨兵值。
         publishedAtMs: Number.isFinite(published) && published >= 0 ? published : null,

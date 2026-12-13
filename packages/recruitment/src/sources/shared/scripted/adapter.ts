@@ -36,17 +36,21 @@ export interface ScriptedAdapterDefinition {
     /** 由正常浏览器会话重放时使用的列表容量与整轮预算。 */
     readonly pageSize?: number;
     readonly operationTimeoutMs?: number;
+    /** 正文解析失败时仅通过官方分类字段核对渠道，不能用标题猜测。 */
+    readonly identifyCategory?: (record: RecordValue) => 'internship' | 'campus' | 'social' | null;
     /** 解析后的记录可声明只观察身份，不进入正文处理。 */
     readonly skipRecord?: (record: RecordValue) => DiscoveredJob['skip'];
   };
   readonly requiresRuntimeToken?: 'signature' | 'xiaohongshu';
   readonly recordSchema: { parse(value: unknown): RecordValue };
-  /** 官网总数只用于诊断；校验实际分页，读至空页后按职位 ID 去重。 */
+  /** HTTP 来源必须声明业务成功条件、职位路径与稳定身份，不能猜测响应数组。 */
+  readonly identity?: (value: unknown) => string | null;
   readonly readCountedHttpPage?: (body: unknown) => {
-    readonly items: RecordValue[];
+    readonly items: unknown[];
     readonly total: number;
     readonly page: number;
     readonly pageSize: number;
+    readonly terminal: boolean;
   };
   readonly jobUrl?: (record: RecordValue, externalJobId: string) => string;
   readonly request: (context: {
@@ -56,11 +60,6 @@ export interface ScriptedAdapterDefinition {
     readonly signal: AbortSignal;
     readonly timeoutMs: number;
   }) => SourceHttpRequest;
-}
-
-/** 执行来源数据的解析、转换、请求或分页逻辑。 */
-function isRecord(value: unknown): value is RecordValue {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
@@ -97,63 +96,6 @@ function recruitmentCategoryFor(
     firstText(record, ['title', 'name', 'positionName', 'positionNameOpen', 'jobName']),
   );
   return titleCategory ?? normalizeRecruitmentCategory(fallback);
-}
-
-/** 执行来源数据的解析、转换、请求或分页逻辑。 */
-function findArray(value: unknown, depth = 0): RecordValue[] | null {
-  if (depth > 4) return null;
-  if (Array.isArray(value) && value.every(isRecord)) return value;
-  if (!isRecord(value)) return null;
-  for (const key of [
-    'list',
-    'items',
-    'records',
-    'posts',
-    'positions',
-    'job_post_list',
-    'data',
-    'result',
-    'body',
-  ]) {
-    const found = findArray(value[key], depth + 1);
-    if (found) return found;
-  }
-  for (const nested of Object.values(value)) {
-    const found = findArray(nested, depth + 1);
-    if (found) return found;
-  }
-  return null;
-}
-
-/** 执行来源数据的解析、转换、请求或分页逻辑。 */
-function findNumber(value: unknown, keys: readonly string[], depth = 0): number | null {
-  if (depth > 4 || !isRecord(value)) return null;
-  for (const key of keys) {
-    const candidate = Number(value[key]);
-    if (Number.isSafeInteger(candidate) && candidate >= 0) return candidate;
-  }
-  for (const key of ['data', 'result', 'body']) {
-    const nested = findNumber(value[key], keys, depth + 1);
-    if (nested !== null) return nested;
-  }
-  return null;
-}
-
-/** 执行来源数据的解析、转换、请求或分页逻辑。 */
-function parsePage(body: unknown): { readonly items: RecordValue[]; readonly total: number } {
-  const items = findArray(body);
-  if (!items)
-    throw new SourceError('parse_changed', 'Scripted source returned no recognizable job list.');
-  const total =
-    findNumber(body, [
-      'total',
-      'totalCount',
-      'totalNumber',
-      'count',
-      'totalNum',
-      'job_post_list_count',
-    ]) ?? items.length;
-  return { items, total };
 }
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
@@ -302,7 +244,7 @@ function browserRequest(
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
 function requestFailure(error: unknown, message: string): SourceError {
   if (error instanceof SourceError) return error;
-  return new SourceError('parse_changed', error instanceof ZodError ? message : message, {
+  return new SourceError('parse_changed', message, {
     cause: error,
   });
 }
@@ -381,6 +323,7 @@ export function createScriptedAdapter(
         let expectedCount: number | null = null;
         let totalChanged = false;
         let duplicate = false;
+        let unidentified = false;
         let coverage: 'complete' | 'partial' | 'unknown' = collection.coverage;
         for (const collectedPage of collection.pages) {
           if (collectedPage.total !== null) {
@@ -388,13 +331,13 @@ export function createScriptedAdapter(
             totalChanged ||= expectedCount !== collectedPage.total;
           }
           for (const value of collectedPage.records) {
-            const raw = parseRecord(value);
-            const id = externalId(raw);
-            if (!id)
-              throw new SourceError(
-                'parse_changed',
-                `${definition.company.name} browser record has no stable ID.`,
-              );
+            // 列表身份与内容分开校验。保留已知 ID 的损坏行，由同步器逐条隔离。
+            const id = text(value.id);
+            if (!id) {
+              unidentified = true;
+              coverage = 'partial';
+              continue;
+            }
             if (seen.has(id)) {
               duplicate = true;
               coverage = 'partial';
@@ -403,14 +346,31 @@ export function createScriptedAdapter(
             seen.add(id);
             discoveredCount += 1;
             const sourceUrl = canonicalizeOfficialUrl(
-              firstText(raw, ['detailUrl', 'sourceUrl', 'url']) ??
-                definition.jobUrl?.(raw, id) ??
+              firstText(value, ['detailUrl', 'sourceUrl', 'url']) ??
+                definition.jobUrl?.(value, id) ??
                 entryUrl,
               definition.hosts,
             );
-            const skip = definition.browser?.skipRecord?.(raw);
+            let raw: RecordValue;
+            let skip: DiscoveredJob['skip'];
+            let category: 'internship' | 'campus' | 'social' | null;
+            try {
+              raw = parseRecord(value);
+              skip = definition.browser?.skipRecord?.(raw);
+              category =
+                definition.fixedRecruitmentCategory ??
+                recruitmentCategoryFor(raw, definition.recruitmentType);
+            } catch (error) {
+              if (!(error instanceof SourceError && error.cause instanceof ZodError)) throw error;
+              raw = value;
+              category = definition.browser?.identifyCategory
+                ? definition.browser.identifyCategory(value)
+                : (definition.fixedRecruitmentCategory ??
+                  recruitmentCategoryFor(value, definition.recruitmentType));
+            }
             yield {
               type: 'job',
+              category,
               job: { externalJobId: id, sourceUrl, raw, ...(skip ? { skip } : {}) },
             };
           }
@@ -425,7 +385,9 @@ export function createScriptedAdapter(
           diagnostics: {
             retryable: false,
             ...collection.diagnostics,
-            reason: collection.diagnostics?.reason ?? (duplicate ? 'duplicate_ids' : null),
+            reason:
+              collection.diagnostics?.reason ??
+              (unidentified ? 'missing_job_identity' : duplicate ? 'duplicate_ids' : null),
             totalChanged: totalChanged || (collection.diagnostics?.totalChanged ?? false),
             absenceReliable:
               collection.diagnostics?.absenceReliable !== false &&
@@ -441,8 +403,9 @@ export function createScriptedAdapter(
       let page = 1;
       let total = 0;
       let discoveredCount = 0;
-      let coverage: 'complete' | 'partial' = 'complete';
       const readCountedPage = definition.readCountedHttpPage;
+      if (!readCountedPage || !definition.identity)
+        throw new SourceError('invalid_config', 'HTTP list protocol is missing.');
       const pageCounts: { page: number; total: number; returned: number; duplicateIds: number }[] =
         [];
       const firstPages = new Map<string, number>();
@@ -465,9 +428,9 @@ export function createScriptedAdapter(
           }),
           responseType: 'json',
         });
-        let countedPage: ReturnType<NonNullable<typeof readCountedPage>> | undefined;
+        let parsed: ReturnType<typeof readCountedPage>;
         try {
-          countedPage = readCountedPage?.(response.body);
+          parsed = readCountedPage(response.body);
         } catch (error) {
           throw new SourceError(
             'parse_changed',
@@ -477,124 +440,91 @@ export function createScriptedAdapter(
             },
           );
         }
-        const parsed = countedPage ?? parsePage(response.body);
         if (page === 1) total = parsed.total;
-        if (countedPage) {
-          const pageSize = context.config.pageSize;
-          totalChanged ||= parsed.total !== total;
-          if (
-            countedPage.page !== page ||
-            countedPage.pageSize !== pageSize ||
-            parsed.items.length > pageSize
-          ) {
-            paginationIssue = 'pagination_page_mismatch';
-            pageCounts.push({
-              page: countedPage.page,
-              total: parsed.total,
-              returned: parsed.items.length,
-              duplicateIds: 0,
-            });
-            break;
-          }
-          returnedCount += parsed.items.length;
-        } else {
-          totalChanged ||= parsed.total !== total;
-          if (parsed.items.length > context.config.pageSize) coverage = 'partial';
+        totalChanged ||= parsed.total !== total;
+        if (
+          parsed.page !== page ||
+          parsed.pageSize !== context.config.pageSize ||
+          parsed.items.length > parsed.pageSize
+        ) {
+          paginationIssue = 'pagination_page_mismatch';
+          pageCounts.push({
+            page: parsed.page,
+            total: parsed.total,
+            returned: parsed.items.length,
+            duplicateIds: 0,
+          });
+          break;
         }
+        returnedCount += parsed.items.length;
         const previousDuplicates = duplicateIds;
-        for (const value of parsed.items) {
-          const raw = parseRecord(value);
-          const id = externalId(raw);
-          if (!id)
-            throw new SourceError(
-              'parse_changed',
-              `${definition.company.name} returned a job without a stable ID.`,
-            );
+        for (const raw of parsed.items) {
+          const id = definition.identity(raw);
+          if (!id || !raw || typeof raw !== 'object' || Array.isArray(raw)) {
+            paginationIssue = 'missing_job_identity';
+            continue;
+          }
           if (seen.has(id)) {
-            if (countedPage) {
-              duplicateIds += 1;
-              const pages = duplicateSamples.get(id);
-              if (pages) pages.add(page);
-              else if (duplicateSamples.size < 20)
-                duplicateSamples.set(id, new Set([firstPages.get(id) ?? page, page]));
-            } else coverage = 'partial';
+            duplicateIds += 1;
+            const pages = duplicateSamples.get(id);
+            if (pages) pages.add(page);
+            else if (duplicateSamples.size < 20)
+              duplicateSamples.set(id, new Set([firstPages.get(id) ?? page, page]));
             continue;
           }
           seen.add(id);
-          if (countedPage) firstPages.set(id, page);
+          firstPages.set(id, page);
           discoveredCount += 1;
+          const record = raw as RecordValue;
           const sourceUrl = canonicalizeOfficialUrl(
-            definition.jobUrl?.(raw, id) ?? entryUrl,
+            definition.jobUrl?.(record, id) ?? entryUrl,
             definition.hosts,
           );
-          yield { type: 'job', job: { externalJobId: id, sourceUrl, raw } };
+          yield {
+            type: 'job',
+            category: recruitmentCategoryFor(record, definition.recruitmentType),
+            job: { externalJobId: id, sourceUrl, raw },
+          };
         }
         yield { type: 'page', page, discoveredCount };
-        if (countedPage) {
-          pageCounts.push({
-            page,
-            total: parsed.total,
-            returned: parsed.items.length,
-            duplicateIds: duplicateIds - previousDuplicates,
-          });
-          // 短页也可能仍有后续数据，只有实际空页才能结束计数。
-          if (parsed.items.length === 0) break;
-          if (page >= 1_000) {
-            paginationIssue = 'maximum_pages_reached';
-            break;
-          }
-          page += 1;
-          continue;
-        }
-        if (parsed.items.length < context.config.pageSize) break;
-        if (coverage === 'partial' || page >= 1_000) {
-          coverage = 'partial';
+        pageCounts.push({
+          page,
+          total: parsed.total,
+          returned: parsed.items.length,
+          duplicateIds: duplicateIds - previousDuplicates,
+        });
+        if (parsed.terminal) break;
+        if (page >= 1_000) {
+          paginationIssue = 'maximum_pages_reached';
           break;
         }
         page += 1;
       }
-      if (readCountedPage) {
-        yield {
-          type: 'complete',
-          coverage: paginationIssue === null ? 'complete' : 'partial',
-          cursor: null,
-          pages: page,
-          discoveredCount,
-          diagnostics: {
-            reason: paginationIssue,
-            retryable: false,
-            expectedCount: total,
-            expectedPages: Math.max(1, Math.ceil(total / context.config.pageSize)),
-            fetchedPages: pageCounts.length,
-            discoveredCount,
-            totalChanged,
-            duplicateIds,
-            absenceReliable:
-              paginationIssue === null &&
-              !totalChanged &&
-              returnedCount === total &&
-              duplicateIds === 0,
-            pageCounts,
-            duplicateJobSamples: [...duplicateSamples].map(([id, pages]) => ({
-              id,
-              pages: [...pages],
-            })),
-          },
-        };
-        return;
-      }
       yield {
         type: 'complete',
-        coverage,
+        coverage: paginationIssue === null ? 'complete' : 'partial',
         cursor: null,
         pages: page,
         discoveredCount,
         diagnostics: {
-          reason: coverage === 'complete' ? null : 'invalid_page_boundary',
+          reason: paginationIssue,
           retryable: false,
           expectedCount: total,
+          expectedPages: Math.max(1, Math.ceil(total / context.config.pageSize)),
+          fetchedPages: pageCounts.length,
+          discoveredCount,
           totalChanged,
-          absenceReliable: coverage === 'complete' && !totalChanged && discoveredCount === total,
+          duplicateIds,
+          absenceReliable:
+            paginationIssue === null &&
+            !totalChanged &&
+            returnedCount === total &&
+            duplicateIds === 0,
+          pageCounts,
+          duplicateJobSamples: [...duplicateSamples].map(([id, pages]) => ({
+            id,
+            pages: [...pages],
+          })),
         },
       };
     },
@@ -602,7 +532,7 @@ export function createScriptedAdapter(
     normalize(input, context) {
       return Promise.resolve().then(() => {
         const raw = parseRecord(input.discovered.raw);
-        const id = externalId(raw);
+        const id = definition.identity ? definition.identity(raw) : externalId(raw);
         const jobTitle = title(raw);
         const jobDescription = description(raw);
         if (!id || !jobTitle || !jobDescription) {
@@ -696,7 +626,9 @@ export function createScriptedAdapter(
           }),
           responseType: 'json',
         });
-        const parsed = parsePage(response.body);
+        if (!definition.readCountedHttpPage)
+          throw new SourceError('invalid_config', 'HTTP list protocol is missing.');
+        const parsed = definition.readCountedHttpPage(response.body);
         const ok = parsed.items.length > 0;
         return {
           status: ok ? 'healthy' : 'degraded',
