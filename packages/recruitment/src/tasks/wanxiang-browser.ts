@@ -100,6 +100,7 @@ export async function collectWanxiangJobs(
     );
     const read = async (input: Parameters<typeof read51JobProject>[0]): Promise<unknown> => {
       await delay(1000, undefined, { signal });
+      await request.beforeRequest?.(signal);
       const timer = setTimeout(close, request.timeoutMs);
       try {
         const result = await page.evaluate(read51JobProject, input);
@@ -120,6 +121,7 @@ export async function collectWanxiangJobs(
       const expected = Number(listing.totalnum);
       const records = [];
       for (const summary of listing.joblist) {
+        if (request.probe && records.length) break;
         if (seen.has(summary.jobid)) {
           duplicates++;
           continue;
@@ -154,7 +156,7 @@ export async function collectWanxiangJobs(
         total: expected,
         capturedAt: Date.now(),
       });
-      if (listing.joblist.length < 500) {
+      if (listing.joblist.length < 500 || request.probe) {
         return {
           pages,
           coverage: 'complete',

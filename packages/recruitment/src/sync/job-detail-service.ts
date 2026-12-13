@@ -11,6 +11,7 @@ import {
   canonicalizeOfficialUrl,
   isSourceError,
   SourceError,
+  sourceTransport,
   type AdapterRegistry,
   type DiscoveredJob,
   type SourceHttpClient,
@@ -94,8 +95,7 @@ export class JobDetailService {
         config: registered.config,
         signal,
         timeoutMs: source.syncPolicy.requestTimeoutMs,
-        http: this.#http,
-        ...(this.#page ? { page: this.#page } : {}),
+        ...sourceTransport(source.adapterKey, this.#http, this.#page),
       });
       const normalizedSourceJob = await registered.adapter.normalize(
         { discovered, detail },

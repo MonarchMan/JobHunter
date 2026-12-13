@@ -60,6 +60,7 @@ export async function collectDjiPages(
     // 2、每页和首个主动请求均间隔至少一秒，短页确认边界，重复页不得算成功。
     for (let number = 1; number <= maximum; number++) {
       await delay(Math.max(1000, request.minimumRequestIntervalMs ?? 0), undefined, { signal });
+      await request.beforeRequest?.(signal);
       const timer = setTimeout(close, request.timeoutMs);
       let result: unknown;
       try {

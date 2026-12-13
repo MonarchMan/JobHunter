@@ -12,6 +12,8 @@ import {
   createExternalIdFingerprint,
   defineSourceContractSuite,
   FetchSourceHttpClient,
+  sourceTransport,
+  validProbe,
   SourceError,
   TokenBucketSourceRateLimitGate,
   type DiscoverContext,
@@ -313,6 +315,57 @@ function fetchReturning(response: Response): typeof fetch {
 }
 
 describe('FetchSourceHttpClient', () => {
+  it('子站及其重定向均按注册来源限流', async () => {
+    const keys: string[] = [];
+    const client = new FetchSourceHttpClient({
+      rateLimitGate: {
+        beforeRequest: ({ sourceKey }) => {
+          keys.push(sourceKey);
+          return Promise.resolve();
+        },
+      },
+      fetchImplementation: () =>
+        Promise.resolve(
+          keys.length === 1
+            ? new Response(null, { status: 302, headers: { location: '/second' } })
+            : new Response('{}'),
+        ),
+    });
+    await sourceTransport('registered', client).http.request({
+      sourceKey: 'portal',
+      requestId: 'check',
+      url: 'https://careers.example.com/jobs',
+      allowedHosts: ['careers.example.com'],
+      signal: new AbortController().signal,
+      responseType: 'json',
+    });
+    expect(keys).toEqual(['registered', 'registered']);
+  });
+  it('首屏探活只豁免主动截断，其他分页异常仍失败', () => {
+    const pages = [
+      {
+        page: 1,
+        url: 'https://careers.example.com',
+        capturedAt: 0,
+        total: 2,
+        records: [{ id: 'one' }],
+      },
+    ];
+    expect(
+      validProbe({
+        pages,
+        coverage: 'partial',
+        diagnostics: { reason: 'maximum_pages_reached', retryable: false },
+      }),
+    ).toBe(true);
+    expect(
+      validProbe({
+        pages,
+        coverage: 'partial',
+        diagnostics: { reason: 'pagination_not_advanced', retryable: false },
+      }),
+    ).toBe(false);
+  });
   it('returns bounded JSON and applies the project request headers', async () => {
     let received: RequestInit | undefined;
     const fetchImplementation: typeof fetch = (_input, init) => {

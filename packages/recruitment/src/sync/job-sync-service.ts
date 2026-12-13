@@ -16,6 +16,7 @@ import {
 } from '@jobhunter/recruitment/domain';
 import {
   canonicalizeOfficialUrl,
+  sourceTransport,
   discoveredJobSchema,
   isSourceError,
   SourceError,
@@ -258,8 +259,7 @@ export class JobSyncService {
             requestId: `${input.runId}:${job.externalJobId}:required-detail`,
             signal: input.signal,
             timeoutMs: input.source.syncPolicy.requestTimeoutMs,
-            http: this.#http,
-            ...(this.#page ? { page: this.#page } : {}),
+            ...sourceTransport(input.source.adapterKey, this.#http, this.#page),
           });
       }
       // 2、正文与身份验证通过后才允许后续归一化、过滤及短事务写入。
@@ -513,8 +513,7 @@ export class JobSyncService {
         config: registered.config,
         signal,
         timeoutMs: source.syncPolicy.requestTimeoutMs,
-        http: this.#http,
-        ...(this.#page ? { page: this.#page } : {}),
+        ...sourceTransport(source.adapterKey, this.#http, this.#page),
         cursor: source.cursor,
       };
       for await (const event of registered.adapter.discover(context)) {

@@ -1,4 +1,5 @@
 import { SourceError } from './errors.js';
+import { withAbort } from './transport.js';
 import { validateOfficialUrl } from './url-policy.js';
 
 /** 来源适配器使用的数据结构或契约。 */
@@ -55,7 +56,7 @@ function retryAfter(headers: Headers): number | undefined {
 }
 
 /** 将 HTTP 状态码映射为来源错误分类。 */
-function classifyStatus(status: number, headers: Headers): void {
+export function classifyStatus(status: number, headers: Headers = new Headers()): void {
   if (status === 401 || status === 403) {
     throw new SourceError(
       'access_blocked',
@@ -71,7 +72,7 @@ function classifyStatus(status: number, headers: Headers): void {
       ...(retryAfterAt === undefined ? {} : { retryAfterAt }),
     });
   }
-  if (status >= 500) {
+  if (status >= 500 || status === 408) {
     throw new SourceError('temporary', `Official source returned HTTP ${String(status)}.`);
   }
   if (status >= 400) {
@@ -142,7 +143,6 @@ export class FetchSourceHttpClient implements SourceHttpClient {
     // 1、执行限流和输入校验；2、校验官方 URL；3、处理有限重定向；4、限制响应并解析。
     request: SourceHttpRequest,
   ): Promise<SourceHttpResponse<TBody>> {
-    await this.#gate?.beforeRequest({ sourceKey: request.sourceKey, signal: request.signal });
     if (request.signal.aborted) {
       throw new SourceError('temporary', 'Source request was aborted before dispatch.');
     }
@@ -155,24 +155,30 @@ export class FetchSourceHttpClient implements SourceHttpClient {
       throw new SourceError('invalid_config', 'Source response size limit is invalid.');
     }
 
+    let current = validateOfficialUrl(request.url, request.allowedHosts);
+    await this.#gate?.beforeRequest({ sourceKey: request.sourceKey, signal: request.signal });
     const timeout = AbortSignal.timeout(timeoutMs);
     const signal = AbortSignal.any([request.signal, timeout]);
-    let current = validateOfficialUrl(request.url, request.allowedHosts);
     try {
       for (let redirects = 0; redirects <= this.#maximumRedirects; redirects += 1) {
-        const response = await this.#fetch(current, {
-          method: request.method ?? 'GET',
-          ...(request.body === undefined ? {} : { body: request.body }),
-          headers: {
-            accept: request.responseType === 'json' ? 'application/json' : 'text/html,*/*;q=0.8',
-            'user-agent': this.#userAgent,
-            'x-jobhunter-request-id': request.requestId,
-            ...request.headers,
-          },
-          redirect: 'manual',
-          signal,
-        });
+        if (redirects > 0)
+          await this.#gate?.beforeRequest({ sourceKey: request.sourceKey, signal });
+        const response = await withAbort(signal, () =>
+          this.#fetch(current, {
+            method: request.method ?? 'GET',
+            ...(request.body === undefined ? {} : { body: request.body }),
+            headers: {
+              accept: request.responseType === 'json' ? 'application/json' : 'text/html,*/*;q=0.8',
+              'user-agent': this.#userAgent,
+              'x-jobhunter-request-id': request.requestId,
+              ...request.headers,
+            },
+            redirect: 'manual',
+            signal,
+          }),
+        );
         if (response.status >= 300 && response.status < 400) {
+          await response.body?.cancel();
           const location = response.headers.get('location');
           if (!location || redirects === this.#maximumRedirects) {
             throw new SourceError('parse_changed', 'Source returned an invalid redirect chain.');
@@ -184,7 +190,7 @@ export class FetchSourceHttpClient implements SourceHttpClient {
           continue;
         }
         classifyStatus(response.status, response.headers);
-        const bytes = await readLimited(response, maximumBytes);
+        const bytes = await withAbort(signal, () => readLimited(response, maximumBytes));
         const text = new TextDecoder().decode(bytes);
         let body: unknown = text;
         if (request.responseType === 'json') {

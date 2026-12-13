@@ -4,6 +4,7 @@ import { normalizeJobTaxonomy } from '../normalization/job-taxonomy.js';
 import { normalizeRecruitmentCategory } from '../normalization/recruitment-category.js';
 import {
   SourceError,
+  validProbe,
   PageBoundary,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
@@ -214,6 +215,7 @@ function browserRequest(
   readonly allowedHosts: readonly string[];
   readonly signal: AbortSignal;
   readonly timeoutMs: number;
+  readonly operationTimeoutMs: number;
   readonly maximumPages: number;
   readonly maximumResponseBytes: number;
   readonly listEndpointPath: string;
@@ -227,15 +229,13 @@ function browserRequest(
     listEndpointPath: definition.browser?.listEndpointPath ?? '',
     responseShape: definition.browser?.responseShape ?? 'ats-job-posts',
     signal: context.signal,
-    // Browser collection covers navigation plus pagination. The ordinary
-    // per-request timeout is too short for a multi-page rendered list.
-    timeoutMs: Math.max(context.timeoutMs, 120_000),
+    // 单页截止时间和整轮预算独立，等待翻页令牌不挤占下一页的请求时间。
+    timeoutMs: context.timeoutMs,
+    operationTimeoutMs: definition.browser?.operationTimeoutMs ?? 3600000,
     maximumPages: 1_000,
     maximumResponseBytes: 2 * 1024 * 1024,
     ...(definition.browser?.pageSize ? { pageSize: definition.browser.pageSize } : {}),
-    ...(definition.browser?.operationTimeoutMs
-      ? { operationTimeoutMs: definition.browser.operationTimeoutMs }
-      : {}),
+
     ...(definition.browser?.minimumRequestIntervalMs
       ? { minimumRequestIntervalMs: definition.browser.minimumRequestIntervalMs }
       : {}),
@@ -617,9 +617,15 @@ export function createScriptedAdapter(
               `${definition.company.name} requires a normal browser collection session.`,
             );
           }
-          const collection = await context.page.collect(browserRequest(definition, context));
-          const count = collection.pages.reduce((total, page) => total + page.records.length, 0);
-          const ok = count > 0 && collection.coverage === 'complete';
+          const collection = await context.page.collect({
+            ...browserRequest(definition, context),
+            maximumPages: 1,
+            probe: true,
+            operationTimeoutMs: context.timeoutMs,
+          });
+          const sample = collection.pages[0]?.records[0];
+          if (sample !== undefined) parseRecord(sample);
+          const ok = sample !== undefined && validProbe(collection);
           return {
             status: ok ? 'healthy' : 'degraded',
             checkedAt: Date.now(),
@@ -649,6 +655,7 @@ export function createScriptedAdapter(
           throw new SourceError('invalid_config', 'HTTP list protocol is missing.');
         const parsed = definition.readCountedHttpPage(response.body);
         const ok = parsed.items.length > 0;
+        if (ok) parseRecord(parsed.items[0]);
         return {
           status: ok ? 'healthy' : 'degraded',
           checkedAt: Date.now(),

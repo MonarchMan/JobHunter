@@ -49,6 +49,7 @@ export async function collectJcetSap(
     // 3、额外短页确认终止，遇到重复满页或预算截断保留部分覆盖。
     for (let number = 1; number <= request.maximumPages; number++) {
       await delay(Math.max(1000, request.minimumRequestIntervalMs ?? 0), undefined, { signal });
+      await request.beforeRequest?.(signal);
       const timer = setTimeout(close, request.timeoutMs);
       let raw: unknown;
       try {

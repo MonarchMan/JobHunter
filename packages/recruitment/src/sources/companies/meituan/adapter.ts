@@ -4,6 +4,7 @@ import { normalizeJobTaxonomy } from '../../shared/normalization/job-taxonomy.js
 import { normalizeRecruitmentCategory } from '../../shared/normalization/recruitment-category.js';
 import {
   SourceError,
+  validProbe,
   discoverNumberedPages,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
@@ -362,16 +363,18 @@ function createMeituanChannelAdapter(options: {
             timeoutMs: context.timeoutMs,
             maximumResponseBytes: 2 * 1024 * 1024,
           });
-          const count = collection.pages.reduce((sum, page) => sum + page.records.length, 0);
+          const ok =
+            validProbe(collection) &&
+            meituanJobSchema.safeParse(collection.pages[0]?.records[0]).success;
           return {
-            status: count > 0 ? 'healthy' : 'degraded',
+            status: ok ? 'healthy' : 'degraded',
             checkedAt: Date.now(),
             latencyMs: Date.now() - startedAt,
             signals: [
               {
                 key: 'browser_json_intern_list',
-                ok: count > 0,
-                diagnostic: count > 0 ? null : 'Meituan returned no internship jobs.',
+                ok,
+                diagnostic: ok ? null : 'Meituan returned no usable internship jobs.',
               },
             ],
             errorCategory: null,

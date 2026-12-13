@@ -67,6 +67,7 @@ export async function collectCxtcCampus(
     /** 逐次限流；官网回调未触发时必须终止本条请求。 */
     const read = async (id: string | null): Promise<unknown> => {
       await delay(1000, undefined, { signal });
+      await request.beforeRequest?.(signal);
       const timeout = setTimeout(close, request.timeoutMs);
       try {
         const result = await page.evaluate(read51JobProject, id ?? { ctmid: project });
@@ -84,6 +85,7 @@ export async function collectCxtcCampus(
     for (let group = 0; group < (await groups.count()); group++) {
       if (group > 0) {
         await delay(1000, undefined, { signal });
+        await request.beforeRequest?.(signal);
         await groups.nth(group).click();
       }
       const section = await page.locator('.clist .iem').evaluateAll((nodes) =>
@@ -109,6 +111,7 @@ export async function collectCxtcCampus(
     const rows = [];
     // 2、分类编号同时决定官网展开列表的链接，严禁串入其他主体或专题的职位。
     for (const summary of list.joblist) {
+      if (request.probe && rows.length) break;
       if (ids.has(summary.jobid)) continue;
       ids.add(summary.jobid);
       const division = publicDivisions.get(summary.poscode);

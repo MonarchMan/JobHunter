@@ -31,6 +31,11 @@ export type SourcePageCollectionResponseShape =
 /** 来源适配器使用的数据结构或契约。 */
 export interface SourcePageCollectionRequest {
   readonly sourceKey: string;
+  /** 复合入口的注册键用于限流，驱动仍用原始协议键核对站点。 */
+  readonly rateLimitKey?: string;
+  /** 同一会话内主动发出的每次翻页与详情请求共用宿主限流。 */
+  readonly beforeRequest?: (signal: AbortSignal) => Promise<void>;
+  readonly probe?: boolean;
   readonly requestId: string;
   readonly url: string;
   readonly allowedHosts: readonly string[];

@@ -11,6 +11,10 @@ import type {
 function fixture(
   options: {
     sampled?: boolean;
+    status?: number;
+    replayStatus?: number;
+    beforeRequest?: () => Promise<void>;
+    maximumResponseBytes?: number;
     sharedJob?: boolean;
     many?: boolean;
     netease?: boolean;
@@ -77,7 +81,8 @@ function fixture(
     waitForResponse: () =>
       Promise.resolve({
         url: () => url,
-        status: () => 200,
+        status: () => options.status ?? 200,
+        headers: () => ({ 'retry-after': '5' }),
         request: () => ({
           method: () => (options.netease ? 'POST' : 'GET'),
           headers: () => ({}),
@@ -94,7 +99,11 @@ function fixture(
         ? Number(input.target.body.currentPage)
         : Number(new URL(input.target.url).searchParams.get('pageNum'));
       calls.push(number);
-      return Promise.resolve({ url: input.target.url, status: 200, body: response(number) });
+      return Promise.resolve({
+        url: input.target.url,
+        status: options.replayStatus ?? 200,
+        body: response(number),
+      });
     },
   } as unknown as Page;
   const request: SourcePageCollectionRequest = {
@@ -105,7 +114,8 @@ function fixture(
     signal: new AbortController().signal,
     timeoutMs: 1000,
     maximumPages: options.maximumPages ?? 40,
-    maximumResponseBytes: 100_000,
+    maximumResponseBytes: options.maximumResponseBytes ?? 100_000,
+    ...(options.beforeRequest ? { beforeRequest: options.beforeRequest } : {}),
     pageSize: 2,
     responseShape: options.netease ? 'netease-jobs' : 'xiaomi-jobs',
     listEndpointPath: new URL(url).pathname,
@@ -120,6 +130,36 @@ function fixture(
       ),
   };
 }
+
+describe('浏览器列表的传输边界', () => {
+  it('每次翻页和终页探测都先取令牌', async () => {
+    let tokens = 0;
+    const h = fixture({
+      beforeRequest: () => {
+        tokens++;
+        return Promise.resolve();
+      },
+    });
+    await h.run();
+    expect(h.calls).toEqual([2, 3]);
+    expect(tokens).toBe(2);
+  });
+  it('首页和翻页使用相同错误分类，保留限流恢复时间', async () => {
+    await expect(fixture({ status: 429 }).run()).rejects.toMatchObject({
+      category: 'rate_limited',
+      retryAfterAt: expect.any(Number) as number,
+    });
+    await expect(fixture({ status: 403 }).run()).rejects.toMatchObject({
+      category: 'access_blocked',
+    });
+    await expect(fixture({ replayStatus: 503 }).run()).rejects.toMatchObject({
+      category: 'temporary',
+    });
+    await expect(fixture({ maximumResponseBytes: 10 }).run()).rejects.toMatchObject({
+      category: 'parse_changed',
+    });
+  });
+});
 
 describe('Xiaomi publication identity and duplicate diagnostics', () => {
   it('缺失发布 ID 不借用 jobId，继续读取同页和下一页并禁用本轮下架', async () => {

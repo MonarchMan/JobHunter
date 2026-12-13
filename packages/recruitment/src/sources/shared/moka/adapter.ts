@@ -89,9 +89,9 @@ export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string,
             return selected;
           }),
         }));
-        const missingBody = pages.some((page) =>
-          page.records.some((raw) => !parseMokaPublicJob(raw).description),
-        );
+        const missingBody =
+          !request.probe &&
+          pages.some((page) => page.records.some((raw) => !parseMokaPublicJob(raw).description));
         return {
           ...all,
           pages,

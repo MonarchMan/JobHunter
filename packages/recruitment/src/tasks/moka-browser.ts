@@ -53,6 +53,7 @@ export async function collectMokaJobs(
       undefined,
       { signal },
     );
+    await request.beforeRequest?.(signal);
     last = Date.now();
     const timer = setTimeout(close, request.timeoutMs);
     try {
@@ -88,7 +89,7 @@ export async function collectMokaJobs(
       const records = [];
       for (const listed of parsed.records) {
         let job = listed;
-        if (job.status === 'open' && !job.description) {
+        if (!request.probe && job.status === 'open' && !job.description) {
           job = parseMokaJob(await invoke({ operation: 'detail', id: listed.id }), key, true);
           if (job.id !== listed.id)
             throw new SourceError('parse_changed', 'Moka detail identity differs.');

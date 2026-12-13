@@ -1,6 +1,7 @@
 import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
 import {
   SourceError,
+  validProbe,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
   type JobSourceAdapter,
@@ -43,15 +44,21 @@ function browserRequest(context: {
 }
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
-function collect(context: {
-  readonly page?: SourcePageClient;
-  readonly requestId: string;
-  readonly signal: AbortSignal;
-  readonly timeoutMs: number;
-}): Promise<SourcePageCollection> {
+function collect(
+  context: {
+    readonly page?: SourcePageClient;
+    readonly requestId: string;
+    readonly signal: AbortSignal;
+    readonly timeoutMs: number;
+  },
+  probe = false,
+): Promise<SourcePageCollection> {
   if (!context.page?.collect)
     throw new SourceError('access_blocked', '360 requires a normal anonymous browser session.');
-  return context.page.collect(browserRequest(context));
+  return context.page.collect({
+    ...browserRequest(context),
+    ...(probe ? { maximumPages: 1, probe } : {}),
+  });
 }
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
@@ -194,9 +201,9 @@ export function createQihoo360SocialAdapter(): JobSourceAdapter<Qihoo360Config, 
     async healthCheck(context): Promise<SourceHealth> {
       const startedAt = Date.now();
       try {
-        const collection = await collect(context);
-        const count = collection.pages.reduce((sum, page) => sum + page.records.length, 0);
-        const ok = count > 0 && collection.coverage === 'complete';
+        const collection = await collect(context, true);
+        const sample = collection.pages[0]?.records[0];
+        const ok = validProbe(collection) && qihoo360JobSchema.safeParse(sample).success;
         return {
           status: ok ? 'healthy' : 'degraded',
           checkedAt: Date.now(),

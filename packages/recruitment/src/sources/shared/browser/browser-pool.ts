@@ -1,6 +1,8 @@
+import { ZodError } from 'zod';
 import {
   SourceError,
   isSourceError,
+  withAbort,
   type SourcePageClient,
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
@@ -174,7 +176,8 @@ export class BrowserPool<TPage> {
         if (signal.aborted) {
           throw new SourceError('temporary', 'Browser operation timed out or was cancelled.');
         }
-        result = await request.execute(session.page, signal);
+        const page = session.page;
+        result = await withAbort(signal, () => request.execute(page, signal));
         completed = true;
       } catch (error) {
         operationError = this.#normalizeError(error, request.signal, timeoutSignal);
@@ -223,6 +226,8 @@ export class BrowserPool<TPage> {
       return new SourceError('temporary', 'Browser operation timed out.', { cause: error });
     }
     if (isSourceError(error)) return error;
+    if (error instanceof ZodError)
+      return new SourceError('parse_changed', 'Browser response schema changed.', { cause: error });
     return new SourceError('temporary', 'Browser operation failed.', { cause: error });
   }
 
@@ -263,22 +268,22 @@ export function createPooledSourcePageClient(
         requestId: request.requestId,
         signal: request.signal,
         timeoutMs: request.timeoutMs,
-        execute: (page) => page.snapshot(request),
+        execute: (page, signal) => page.snapshot({ ...request, signal }),
       }),
     collect: (request: SourcePageCollectionRequest) =>
       pool.execute({
-        sourceKey: request.sourceKey,
+        sourceKey: request.rateLimitKey ?? request.sourceKey,
         requestId: request.requestId,
         signal: request.signal,
         timeoutMs: request.operationTimeoutMs ?? request.timeoutMs,
-        execute: (page) => {
+        execute: (page, signal) => {
           if (!page.collect) {
             throw new SourceError(
               'access_blocked',
               'Browser session does not support structured collection.',
             );
           }
-          return page.collect(request);
+          return page.collect({ ...request, signal });
         },
       }),
   };

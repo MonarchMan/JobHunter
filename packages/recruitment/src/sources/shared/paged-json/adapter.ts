@@ -2,6 +2,7 @@ import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
 import { utcInstant } from '@jobhunter/common/domain';
 import {
   SourceError,
+  validProbe,
   PageBoundary,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
@@ -152,10 +153,8 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
     url: definition.metadata.canonicalEntryUrl,
     allowedHosts: officialHosts,
     signal: context.signal,
-    timeoutMs: Math.max(context.timeoutMs, 120_000),
-    ...(definition.browser?.operationTimeoutMs === undefined
-      ? {}
-      : { operationTimeoutMs: definition.browser.operationTimeoutMs }),
+    timeoutMs: context.timeoutMs,
+    operationTimeoutMs: definition.browser?.operationTimeoutMs ?? 3600000,
     maximumPages: 1_000,
     maximumResponseBytes: 2 * 1024 * 1024,
     pageSize: definition.pageSize(context.config),
@@ -382,11 +381,17 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
       const startedAt = Date.now();
       try {
         if (definition.browser && context.page?.collect) {
-          const collection = await context.page.collect(browserRequest(context));
-          const count = collection.pages.reduce((sum, page) => sum + page.records.length, 0);
+          const collection = await context.page.collect({
+            ...browserRequest(context),
+            maximumPages: 1,
+            probe: true,
+            operationTimeoutMs: context.timeoutMs,
+          });
+          const sample = collection.pages[0]?.records[0];
+          if (sample !== undefined) definition.parseRecord(sample);
           const ok =
-            collection.coverage !== 'unknown' &&
-            (count > 0 ||
+            validProbe(collection) &&
+            (sample !== undefined ||
               (definition.allowEmptyList === true && collection.coverage === 'complete'));
           return {
             status: ok ? 'healthy' : 'degraded',
@@ -403,6 +408,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
           };
         }
         const page = await requestPage({ ...context, cursor: null }, 1);
+        if (page.records.length) definition.parseRecord(page.records[0]);
         const ok = page.records.length > 0 || definition.allowEmptyList === true;
         return {
           status: ok ? 'healthy' : 'degraded',
@@ -415,7 +421,11 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
         const sourceError =
           error instanceof SourceError
             ? error
-            : new SourceError('temporary', 'Source health check failed.', { cause: error });
+            : new SourceError(
+                error instanceof ZodError ? 'parse_changed' : 'temporary',
+                'Source health check failed.',
+                { cause: error },
+              );
         return {
           status: 'unhealthy',
           checkedAt: Date.now(),

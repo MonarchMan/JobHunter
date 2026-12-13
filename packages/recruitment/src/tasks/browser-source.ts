@@ -12,6 +12,9 @@ import {
 } from '@jobhunter/recruitment';
 import {
   SourceError,
+  classifyStatus,
+  validateOfficialUrl,
+  withAbort,
   type SourcePageClient,
   type SourcePageCollectionRequest,
   type SourcePageCollection,
@@ -474,18 +477,18 @@ async function waitForListResponse(
       new URL(candidate.url()).pathname === request.listEndpointPath &&
       request.allowedHosts.includes(new URL(candidate.url()).hostname) &&
       candidate.request().method() === (request.responseShape === 'xiaomi-jobs' ? 'GET' : 'POST') &&
-      candidate.status() === 200,
+      (candidate.status() === 200 || candidate.status() >= 400),
     { timeout: timeoutMs },
   );
-  browserDebug(
-    'matched response',
-    response.status(),
-    response.url(),
-    response.request().postData(),
-  );
+  browserDebug('matched response', response.status(), request.listEndpointPath);
+  if (response.status() >= 400) classifyStatus(response.status(), new Headers(response.headers()));
+  if (Number(response.headers()['content-length']) > request.maximumResponseBytes)
+    throw new SourceError('parse_changed', 'Browser list exceeds size limit.');
   const template = requestTemplate(response);
   browserDebug('template headers', Object.keys(template.headers));
   const parsed = await browserListResponse(response);
+  if (Buffer.byteLength(JSON.stringify(parsed.body)) > request.maximumResponseBytes)
+    throw new SourceError('parse_changed', 'Browser list exceeds size limit.');
   return {
     page: readListResponse(parsed, request, expectedPage, expectedOffset),
     template,
@@ -504,6 +507,7 @@ async function requestJsonPage(
   if (request.minimumRequestIntervalMs) {
     await delay(request.minimumRequestIntervalMs, undefined, { signal: request.signal });
   }
+  await request.beforeRequest?.(request.signal);
   // 2、在当前匿名会话中更新页码和容量，不导出会话凭据。
   const target = buildBrowserPageRequest(
     template,
@@ -512,34 +516,65 @@ async function requestJsonPage(
     expectedOffset,
     request.pageSize,
   );
-  const response = await page.evaluate(
-    async ({ target: input, headers }) => {
-      const result = await fetch(input.url, {
-        method: input.method,
-        headers,
-        ...(input.method === 'GET' ? {} : { body: JSON.stringify(input.body) }),
-      });
-      const text = await result.text();
-      let parsed: unknown = null;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        // The boundary below reports a provider response change.
-      }
-      return { url: result.url, status: result.status, body: parsed };
-    },
-    {
-      target,
-      headers: template.headers,
-    },
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)]);
+  const response = await withAbort(signal, () =>
+    page.evaluate(
+      async ({ target: input, headers, timeoutMs, maximumBytes }) => {
+        const result = await fetch(input.url, {
+          method: input.method,
+          headers,
+          signal: AbortSignal.timeout(timeoutMs),
+          ...(input.method === 'GET' ? {} : { body: JSON.stringify(input.body) }),
+        });
+        const retryAfter = result.headers.get('retry-after');
+        if (!result.ok)
+          return {
+            url: result.url,
+            status: result.status,
+            retryAfter,
+            body: null,
+            oversized: false,
+          };
+        const bytes = await result.arrayBuffer();
+        if (bytes.byteLength > maximumBytes)
+          return {
+            url: result.url,
+            status: result.status,
+            retryAfter,
+            body: null,
+            oversized: true,
+          };
+        const text = new TextDecoder().decode(bytes);
+        let parsed: unknown = null;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          // The boundary below reports a provider response change.
+        }
+        return {
+          url: result.url,
+          status: result.status,
+          body: parsed,
+          retryAfter,
+          oversized: false,
+        };
+      },
+      {
+        target,
+        headers: template.headers,
+        timeoutMs: request.timeoutMs,
+        maximumBytes: request.maximumResponseBytes,
+      },
+    ),
   );
-  browserDebug('replayed JSON response', targetPage, response.status, response.url);
-  if (response.status !== 200) {
-    throw new SourceError(
-      'temporary',
-      `Browser JSON pagination returned HTTP ${String(response.status)}.`,
-    );
-  }
+  browserDebug('replayed JSON response', targetPage, response.status);
+  classifyStatus(
+    response.status,
+    new Headers(response.retryAfter ? { 'retry-after': response.retryAfter } : {}),
+  );
+  validateOfficialUrl(response.url, request.allowedHosts);
+  if (response.oversized)
+    throw new SourceError('parse_changed', 'Browser list exceeds size limit.');
   return readListResponse(
     {
       url: target.url,
@@ -729,21 +764,35 @@ function createSessionFactory(
         return ownedBrowser;
       }
       let context: BrowserContext | undefined;
+      /** 异步启动可能晚于取消，迟到的上下文也必须归还。 */
+      async function openPage(signal: AbortSignal): Promise<Page> {
+        const browser = await getBrowser();
+        signal.throwIfAborted();
+        context ??= await browser.newContext();
+        if (signal.aborted) {
+          await context.close();
+          signal.throwIfAborted();
+        }
+        return context.newPage();
+      }
       const pageClient: SourcePageClient = {
         async snapshot(request) {
-          const browser = await getBrowser();
-          context ??= await browser.newContext();
-          const page = await context.newPage();
-          await page.goto(request.url, {
+          validateOfficialUrl(request.url, request.allowedHosts);
+          const page = await openPage(request.signal);
+          const response = await page.goto(request.url, {
             waitUntil: 'domcontentloaded',
             timeout: request.timeoutMs,
           });
-          return { url: page.url(), html: await page.content(), capturedAt: Date.now() };
+          if (response) classifyStatus(response.status(), new Headers(response.headers()));
+          validateOfficialUrl(page.url(), request.allowedHosts);
+          const html = await page.content();
+          if (Buffer.byteLength(html) > request.maximumResponseBytes)
+            throw new SourceError('parse_changed', 'Browser snapshot exceeds size limit.');
+          return { url: page.url(), html, capturedAt: Date.now() };
         },
         async collect(request) {
-          const browser = await getBrowser();
-          context ??= await browser.newContext();
-          const page = await context.newPage();
+          validateOfficialUrl(request.url, request.allowedHosts);
+          const page = await openPage(request.signal);
           if (request.responseShape === 'dji-moka') return collectDjiPages(page, request, options);
           if (request.responseShape === 'moka-public-jobs') return collectMokaJobs(page, request);
           if (request.responseShape === 'jcet-sap') return collectJcetSap(page, request);
@@ -760,11 +809,11 @@ function createSessionFactory(
           if (browserDebugEnabled && request.responseShape !== 'kuaishou-jobs') {
             page.on('request', (candidate) => {
               if (candidate.url().includes(request.listEndpointPath))
-                browserDebug('request', candidate.method(), candidate.url());
+                browserDebug('request', candidate.method(), request.listEndpointPath);
             });
             page.on('response', (candidate) => {
               if (candidate.url().includes(request.listEndpointPath))
-                browserDebug('response', candidate.status(), candidate.url());
+                browserDebug('response', candidate.status(), request.listEndpointPath);
             });
           }
           return request.responseShape === 'kuaishou-jobs'

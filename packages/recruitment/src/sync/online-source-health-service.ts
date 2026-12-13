@@ -1,6 +1,8 @@
 import type { JobSourceId } from '@jobhunter/common/domain';
 import {
   SourceError,
+  sourceTransport,
+  withAbort,
   type AdapterRegistry,
   type SourceHealth,
   type SourceRequestContext,
@@ -51,11 +53,16 @@ export class OnlineSourceHealthService {
       const startedAt = this.#now();
       try {
         const registered = this.#registry.resolve(source.adapterKey, source.config);
-        const health = await registered.adapter.healthCheck(
-          this.#context(source, registered.config, signal),
+        const context = this.#context(source, registered.config, signal);
+        const health = await withAbort(signal, () =>
+          registered.adapter.healthCheck({
+            ...context,
+            ...sourceTransport(source.adapterKey, context.http, context.page, true),
+          }),
         );
         results.push({ sourceId: source.id, adapterKey: source.adapterKey, health });
       } catch (error) {
+        signal.throwIfAborted();
         const category = error instanceof SourceError ? error.category : 'temporary';
         results.push({
           sourceId: source.id,

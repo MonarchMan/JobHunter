@@ -71,18 +71,10 @@ import {
   MailRuntimeStateStore,
 } from '@jobhunter/recruitment/mail-connectors';
 /** 为来源 HTTP 客户端施加总并发和单来源限流。 */
-function limitSourceHttp(
-  client: SourceHttpClient,
-  semaphore: AsyncSemaphore,
-  rateLimit: SourceRateLimitGate,
-): SourceHttpClient {
+function limitSourceHttp(client: SourceHttpClient, semaphore: AsyncSemaphore): SourceHttpClient {
   return {
     async request(request) {
       try {
-        await rateLimit.beforeRequest({
-          sourceKey: request.sourceKey,
-          signal: request.signal,
-        });
         return await semaphore.run(request.signal, () => client.request(request));
       } catch (error) {
         if (error instanceof AsyncSemaphoreCancelledError) {
@@ -100,7 +92,7 @@ function limitSourcePage(
   semaphore: AsyncSemaphore,
   rateLimit: SourceRateLimitGate,
 ): SourcePageClient {
-  const collect = client.collect;
+  const collect = client.collect?.bind(client);
   return {
     async snapshot(request) {
       try {
@@ -120,11 +112,13 @@ function limitSourcePage(
       ? {
           async collect(request) {
             try {
-              await rateLimit.beforeRequest({
-                sourceKey: request.sourceKey,
-                signal: request.signal,
-              });
-              return await semaphore.run(request.signal, () => collect(request));
+              const sourceKey = request.rateLimitKey ?? request.sourceKey;
+              const beforeRequest = (signal: AbortSignal): Promise<void> =>
+                rateLimit.beforeRequest({ sourceKey, signal });
+              await beforeRequest(request.signal);
+              return await semaphore.run(request.signal, () =>
+                collect({ ...request, beforeRequest }),
+              );
             } catch (error) {
               if (error instanceof AsyncSemaphoreCancelledError) {
                 throw new SourceError(
@@ -196,22 +190,21 @@ export function createRecruitmentTasks(
   const sourceRateLimit: SourceRateLimitGate = {
     async beforeRequest(request) {
       const policy = sourcePolicies.get(request.sourceKey);
+      if (!policy) throw new SourceError('invalid_config', 'Missing source rate limit policy.');
       if (
-        policy &&
-        (await context.networkSemaphore.beforeSourceRequest(
+        await context.networkSemaphore.beforeSourceRequest(
           request.sourceKey,
           policy,
           request.signal,
-        ))
+        )
       )
         return;
       await localRateLimit.beforeRequest(request);
     },
   };
   const sourceHttp = limitSourceHttp(
-    new FetchSourceHttpClient(),
+    new FetchSourceHttpClient({ rateLimitGate: sourceRateLimit }),
     networkSemaphore,
-    sourceRateLimit,
   );
   const sourcePage = input.pageClient
     ? limitSourcePage(input.pageClient, networkSemaphore, sourceRateLimit)

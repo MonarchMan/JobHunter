@@ -50,6 +50,22 @@ const request = {
 afterEach(() => vi.restoreAllMocks());
 
 describe('Worker source browser ownership', () => {
+  it('导航忽略取消时仍按整轮预算释放上下文', async () => {
+    const fake = fakeBrowser();
+    vi.spyOn(chromium, 'launch').mockResolvedValue(fake.browser);
+    const original = fake.browser.newContext.bind(fake.browser);
+    vi.spyOn(fake.browser, 'newContext').mockImplementationOnce(async () => {
+      const context = await original();
+      const page = await context.newPage();
+      vi.spyOn(page, 'goto').mockReturnValueOnce(new Promise<never>(() => undefined));
+      vi.spyOn(context, 'newPage').mockResolvedValue(page);
+      return context;
+    });
+    const client = createSourcePageClient();
+    await expect(client.snapshot({ ...request, timeoutMs: 30 })).rejects.toThrow('timed out');
+    expect(fake.contexts[0]?.close).toHaveBeenCalledTimes(1);
+    await client.close();
+  });
   it('does not launch an unused client and releases context after navigation failure', async () => {
     const fake = fakeBrowser();
     const launch = vi.spyOn(chromium, 'launch').mockResolvedValue(fake.browser);

@@ -1,4 +1,4 @@
-import { parseContentHash, parseId } from '@jobhunter/common/domain';
+import { parseContentHash, parseId, utcInstant } from '@jobhunter/common/domain';
 import { isSourceError } from '@jobhunter/recruitment/source-contracts';
 import { z } from 'zod';
 import { TaskExecutionError, type TaskHandler } from '@jobhunter/common/tasks';
@@ -59,6 +59,9 @@ export function createSourceJobDetailTaskHandler(
             error.safeDiagnostic,
             {
               ...(error.category === 'parse_changed' ? { retryable: true } : {}),
+              ...(error.retryAfterAt === null
+                ? {}
+                : { retryAfterAt: utcInstant(error.retryAfterAt) }),
               cause: error,
             },
           );

@@ -50,6 +50,7 @@ export async function collectKuaishouPages(
   const invoke = async (input: Parameters<typeof invokeKuaishouRuntime>[0]): Promise<unknown> => {
     if (signal.aborted) throw new SourceError('temporary', 'Kuaishou collection was aborted.');
     await delay(Math.max(0, lastCall + interval - Date.now()), undefined, { signal });
+    await request.beforeRequest?.(signal);
     lastCall = Date.now();
     const timer = setTimeout(closeOnAbort, request.timeoutMs);
     try {

@@ -59,6 +59,7 @@ export async function collectDidiMoka(
       undefined,
       { signal },
     );
+    await request.beforeRequest?.(signal);
     last = Date.now();
     const timer = setTimeout(close, request.timeoutMs);
     try {

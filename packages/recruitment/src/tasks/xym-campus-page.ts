@@ -63,7 +63,10 @@ export async function collectXymCampus(
     for (; ; pageNumber++) {
       if (pageNumber > request.maximumPages)
         throw new SourceError('parse_changed', 'Campus project pagination exceeds limit.');
-      if (pageNumber > 1) await delay(1000, undefined, { signal });
+      if (pageNumber > 1) {
+        await delay(1000, undefined, { signal });
+        await request.beforeRequest?.(signal);
+      }
       const [response] = await Promise.all([
         page.waitForResponse((reply) => isList(reply.url()), options),
         pageNumber === 1
@@ -107,12 +110,14 @@ export async function collectXymCampus(
         else rows.set(row.JobID, row);
       }
       previousCount = summaries.length;
-      if (state.finished) break;
+      if (state.finished || request.probe) break;
     }
     // 2、逐条访问官网可分享的详情地址，并比对同一条记录的两个稳定 ID。
     const records = [];
     for (const summary of rows.values()) {
+      if (request.probe && records.length) break;
       await delay(1000, undefined, { signal });
+      await request.beforeRequest?.(signal);
       const target = request.url.replace('#/search?', '#/detail?') + '&JobID=' + summary.JobID;
       // 详情组件只在首次挂载时读取 JobID；连续切换哈希参数不会刷新职位正文。
       if (records.length) await page.goto('about:blank', options);
