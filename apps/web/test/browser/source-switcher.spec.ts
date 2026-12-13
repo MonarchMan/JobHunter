@@ -6,8 +6,10 @@ test('switches physical sources without stacking panels on desktop and mobile', 
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/sources');
-    const links = await page
-      .getByRole('navigation', { name: '招聘来源分页' })
+    // 分页与公司卡片在同一个流式面板中返回，不能在仅有外壳时读取链接或判断公司缺席。
+    const pagination = page.getByRole('navigation', { name: '招聘来源分页' });
+    await expect(pagination).toBeVisible();
+    const links = await pagination
       .getByRole('link')
       .evaluateAll((elements) =>
         elements.map((element) => element.getAttribute('href') ?? '/sources'),
@@ -15,9 +17,10 @@ test('switches physical sources without stacking panels on desktop and mobile', 
     const card = page
       .locator('[data-company-source-card]')
       .filter({ has: page.getByRole('heading', { name: '滴滴', exact: true }) });
-    for (const href of ['/sources', ...links]) {
-      await page.goto(href);
+    for (const href of links) {
       if (await card.count()) break;
+      await page.goto(href);
+      await expect(pagination).toBeVisible();
     }
     await expect(card).toBeVisible();
     const selector = card.getByRole('combobox', { name: '滴滴招聘渠道', exact: true });

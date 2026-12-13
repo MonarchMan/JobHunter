@@ -1,5 +1,5 @@
 import { loadQueryRuntime, type WebQueries } from './query-runtime.js';
-import type { WebApplicationContainer } from './container.js';
+import type { WebApplicationContainer } from './write-runtime.js';
 import { processSingleton } from './process-singleton.js';
 import { createRetryableSingleton } from './retryable-singleton.js';
 
@@ -21,7 +21,8 @@ export function getSharedWebRuntime(): Promise<SharedWebRuntime> {
   return processSingleton(slot, async () => {
     const base = await loadQueryRuntime();
     const complete = createRetryableSingleton(async () => {
-      const { completeWebContainer } = await import('./container.js');
+      // 只加载基于现有连接的装配函数，避免重新进入容器入口。
+      const { completeWebContainer } = await import('./write-runtime.js');
       return completeWebContainer(base);
     });
     try {

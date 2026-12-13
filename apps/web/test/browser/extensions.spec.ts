@@ -44,7 +44,9 @@ test('搜索扩展时按名称筛选并显示对应详情', async ({ page }) => 
   await page.goto('/extensions');
   const search = page.getByRole('searchbox', { name: '搜索扩展' });
   const rows = page.getByRole('list', { name: '已安装扩展' }).getByRole('listitem');
-  const total = await rows.count();
+  // 外壳可以先完成加载，等扩展目录出现后再记录清空搜索时应恢复的内容和顺序。
+  await expect(rows.first()).toBeVisible();
+  const initialRows = await rows.allTextContents();
   await search.fill(' boss ');
   await expect(rows).toHaveCount(1);
   await expect(page.locator('#extension-detail h2')).toHaveText('BOSS 直聘');
@@ -58,7 +60,7 @@ test('搜索扩展时按名称筛选并显示对应详情', async ({ page }) => 
   await expect(rows).toHaveCount(0);
   await expect(page.getByText('没有匹配的扩展')).toBeVisible();
   await search.fill('');
-  await expect(rows).toHaveCount(total);
+  await expect(rows).toHaveText(initialRows);
 });
 
 /** 在较矮的桌面视口验证滚轮可以浏览到列表末尾，并保持详情位置。 */

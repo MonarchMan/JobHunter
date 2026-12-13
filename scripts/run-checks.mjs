@@ -1,6 +1,14 @@
 import { spawnSync } from 'node:child_process';
 
-const checks = ['format:check', 'lint', 'boundaries', 'typecheck', 'test', 'docs:check'];
+const checks = [
+  'format:check',
+  'lint',
+  'boundaries',
+  'typecheck',
+  'architecture:check',
+  'test',
+  'docs:check',
+];
 const pnpmEntry = process.env.npm_execpath;
 
 if (!pnpmEntry) {

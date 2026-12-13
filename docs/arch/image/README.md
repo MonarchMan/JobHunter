@@ -41,7 +41,7 @@ pnpm architecture:serve
 | [jobhunter-flow.svg](jobhunter-flow.svg)                   | 生成的业务流程预览                   |
 | [生成器](../../../scripts/architecture/build.ts)           | 校验数据并生成上述产物               |
 
-只修改 JSON 或生成器源文件，不手动编辑生成产物：
+修改图数据、生成器或 [Web 公共样式](../../../apps/web/app/styles/tokens.css) 后，重新生成并验证产物。`pnpm check` 也会检查 HTML 和两张 SVG 是否与当前输入一致。
 
 ```shell
 pnpm architecture:build
