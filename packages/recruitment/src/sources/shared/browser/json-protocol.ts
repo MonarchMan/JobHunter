@@ -300,13 +300,27 @@ export function readListResponse(
       items = body.content.datas;
       total = listTotal(body.content.totalCount);
       break;
-    case 'meituan-jobs':
+    case 'meituan-jobs': {
       if (!isRecord(body) || !isRecord(body.data) || !isRecord(body.data.page)) {
         throw new SourceError('parse_changed', 'Meituan list response has no data/page object.');
       }
+      const page = body.data.page;
       items = body.data.list;
-      total = listTotal(body.data.page.totalCount);
+      total = listTotal(page.totalCount);
+      // 美团末页恰好满页时，下一页成功响应的 list 为 null。页内缺失列表仍按协议异常处理。
+      if (
+        items === null &&
+        body.status === 1 &&
+        currentPage > 1 &&
+        page.pageNo === currentPage &&
+        page.pageSize === limit &&
+        page.totalPage === currentPage - 1 &&
+        total === expectedOffset
+      ) {
+        items = [];
+      }
       break;
+    }
     case 'qihoo360-jobs':
       if (!isRecord(body)) {
         throw new SourceError('parse_changed', '360 list response has no response object.');

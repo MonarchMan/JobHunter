@@ -16,6 +16,8 @@ import {
   meituanConfigSchema,
   meituanDetailResponseSchema,
   meituanListResponseSchema,
+  readListResponse,
+  type BrowserListPage,
   type MeituanConfig,
   type MeituanDetail,
 } from '../../src/sources/index.js';
@@ -179,6 +181,38 @@ describe('Meituan source adapter contract', () => {
       discoveredCount: 2,
       diagnostics: { absenceReliable: false },
     });
+  });
+
+  it('美团实习仅在官网确认越过满页末尾时将 null 列表视为空页', () => {
+    const request = {
+      sourceKey: 'meituan.intern',
+      requestId: 'meituan-boundary',
+      url: 'https://zhaopin.meituan.com/web/campus',
+      allowedHosts: ['zhaopin.meituan.com'],
+      listEndpointPath: '/api/official/job/getJobList',
+      responseShape: 'meituan-jobs' as const,
+      signal: new AbortController().signal,
+      timeoutMs: 1000,
+      maximumPages: 1000,
+      maximumResponseBytes: 1024,
+    };
+    const read = (pageNo: number, status = 1): BrowserListPage => {
+      const page = { pageNo, pageSize: 10 };
+      return readListResponse(
+        {
+          url: new URL(request.listEndpointPath, request.url).href,
+          status: 200,
+          requestBody: { page },
+          body: { status, data: { page: { ...page, totalPage: 35, totalCount: 350 }, list: null } },
+        },
+        request,
+        pageNo,
+        (pageNo - 1) * page.pageSize,
+      );
+    };
+    expect(read(36)).toMatchObject({ items: [], total: 350 });
+    expect(() => read(35)).toThrow(SourceError);
+    expect(() => read(36, 0)).toThrow(SourceError);
   });
 
   it('deduplicates repeated internship records without degrading a fully fetched list', async () => {
