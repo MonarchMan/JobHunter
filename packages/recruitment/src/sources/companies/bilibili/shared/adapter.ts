@@ -73,72 +73,7 @@ function publishedAt(value: string | null | undefined): number | null {
   return timestamp;
 }
 
-/** 校验 collection 本身，防止浏览器缺页或短页被当成完整同步而关闭旧岗位。 */
-function validatedCollection(
-  collection: SourcePageCollection,
-  pageSize: number,
-  parseJob: BilibiliChannelOptions['parseJob'],
-): SourcePageCollection {
-  // 1、只接受已知总数；合法零结果由浏览器解析成功的业务响应提供诊断总数。
-  const total = collection.pages[0]?.total ?? collection.diagnostics?.expectedCount;
-  if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0) {
-    throw new SourceError('parse_changed', 'Bilibili collection has no verified total.');
-  }
-  const ids = new Set<string>();
-  const pageNumbers = new Set<number>();
-  let duplicateIds = 0;
-  let totalChanged = false;
-  let invalidBoundary = false;
-  const expectedPages = Math.ceil(total / pageSize);
-  // 2、逐页检查容量、页码、招聘类型及唯一 ID，同时清理原始记录字段。
-  const pages = [];
-  for (const page of collection.pages) {
-    if (!Number.isSafeInteger(page.page) || page.page < 1)
-      throw new SourceError('parse_changed', 'Bilibili page number is invalid.');
-    totalChanged ||= page.total !== total;
-    invalidBoundary ||=
-      pageNumbers.has(page.page) ||
-      (collection.coverage === 'complete' && page.page !== pages.length + 1) ||
-      page.records.length > pageSize;
-    pageNumbers.add(page.page);
-    const records = page.records.map((value) => {
-      const job = parseJob(value);
-      if (ids.has(job.id)) duplicateIds += 1;
-      ids.add(job.id);
-      return job;
-    });
-    pages.push({ ...page, records });
-  }
-  // 3、校验实际页序和职位身份；参考总数只影响下架判定。
-  const reason = invalidBoundary
-    ? 'invalid_page_boundary'
-    : (collection.diagnostics?.reason ??
-      (collection.coverage === 'complete' ? null : 'incomplete_collection'));
-  return {
-    ...collection,
-    pages,
-    coverage: invalidBoundary ? 'partial' : collection.coverage,
-    diagnostics: {
-      ...collection.diagnostics,
-      reason,
-      retryable: collection.diagnostics?.retryable ?? false,
-      absenceReliable:
-        collection.diagnostics?.absenceReliable !== false &&
-        reason === null &&
-        duplicateIds === 0 &&
-        !totalChanged &&
-        ids.size === total,
-      expectedCount: total,
-      discoveredCount: ids.size,
-      expectedPages,
-      fetchedPages: pages.length,
-      duplicateIds,
-      totalChanged,
-    },
-  };
-}
-
-/** 包装已有匿名客户端；无浏览器时立即报错，不发出裸 HTTP 请求。 */
+/** 同一套校验同时用于整批探活和逐页发现，跨页只保留页码、总数和身份。 */
 function validatedClient(
   page: SourcePageClient | undefined,
   pageSize: number,
@@ -150,16 +85,81 @@ function validatedClient(
   const collect = page.collect.bind(page);
   return {
     snapshot: page.snapshot.bind(page),
-    collect: async (request) =>
-      validatedCollection(
-        await collect({
-          ...request,
-          minimumRequestIntervalMs: 5_000,
-          ...(healthOnly ? { maximumPages: 1 } : {}),
-        }),
-        pageSize,
-        parseJob,
-      ),
+    collect: async (request) => {
+      const ids = new Set<string>();
+      const pageNumbers = new Set<number>();
+      let fetchedPages = 0;
+      let duplicateIds = 0;
+      const evidence = {
+        total: null as number | null,
+        totalChanged: false,
+        invalidBoundary: false,
+        skippedPage: false,
+      };
+      // 1、验证渠道和页码后才交付，重复与总量变化仅影响缺失判定。
+      const validate = (
+        input: SourcePageCollection['pages'][number],
+      ): SourcePageCollection['pages'][number] => {
+        if (!Number.isSafeInteger(input.page) || input.page < 1)
+          throw new SourceError('parse_changed', 'Bilibili page number is invalid.');
+        if (input.total === null || !Number.isSafeInteger(input.total) || input.total < 0)
+          throw new SourceError('parse_changed', 'Bilibili collection has no verified total.');
+        evidence.total ??= input.total;
+        evidence.totalChanged ||= input.total !== evidence.total;
+        fetchedPages++;
+        evidence.skippedPage ||= input.page !== fetchedPages;
+        evidence.invalidBoundary ||= pageNumbers.has(input.page) || input.records.length > pageSize;
+        pageNumbers.add(input.page);
+        const records = input.records.map((value) => {
+          const job = parseJob(value);
+          if (ids.has(job.id)) duplicateIds++;
+          ids.add(job.id);
+          return job;
+        });
+        return { ...input, records };
+      };
+      const deliver = request.onPage;
+      const collection = await collect({
+        ...request,
+        minimumRequestIntervalMs: 5000,
+        ...(healthOnly ? { maximumPages: 1 } : {}),
+        ...(deliver ? { onPage: (input) => deliver(validate(input)) } : {}),
+      });
+      // 2、批量驱动在此处校验；流式驱动已逐页校验，返回空数组。
+      const pages = collection.pages.map(validate);
+      const { total, totalChanged } = evidence;
+      const expected = total ?? collection.diagnostics?.expectedCount;
+      if (typeof expected !== 'number' || !Number.isSafeInteger(expected) || expected < 0)
+        throw new SourceError('parse_changed', 'Bilibili collection has no verified total.');
+      const invalidBoundary =
+        evidence.invalidBoundary || (collection.coverage === 'complete' && evidence.skippedPage);
+      const reason = invalidBoundary
+        ? 'invalid_page_boundary'
+        : (collection.diagnostics?.reason ??
+          (collection.coverage === 'complete' ? null : 'incomplete_collection'));
+      return {
+        ...collection,
+        pages,
+        coverage: invalidBoundary ? 'partial' : collection.coverage,
+        diagnostics: {
+          ...collection.diagnostics,
+          reason,
+          retryable: collection.diagnostics?.retryable ?? false,
+          absenceReliable:
+            collection.diagnostics?.absenceReliable !== false &&
+            reason === null &&
+            !duplicateIds &&
+            !totalChanged &&
+            ids.size === expected,
+          expectedCount: expected,
+          discoveredCount: ids.size,
+          expectedPages: Math.ceil(expected / pageSize),
+          fetchedPages,
+          duplicateIds,
+          totalChanged,
+        },
+      };
+    },
   };
 }
 

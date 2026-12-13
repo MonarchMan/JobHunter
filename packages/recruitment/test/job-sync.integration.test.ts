@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { createBilibiliCampusAdapter } from '@jobhunter/recruitment';
 import { scanTaskProjection } from '@jobhunter/recruitment/persistence/scan-task-sql';
 import {
   JobDetailService,
@@ -500,6 +502,64 @@ describe('JobSyncService', () => {
     expect(db.prepare('SELECT sum(missing_count) FROM jobs').pluck().get()).toBe(0);
     db.exec('DROP TRIGGER fail_second');
     expect(await run(fixture)).toMatchObject({ stats: { staled: 3, closed: 0 } });
+  });
+
+  it('浏览器后页失败时首页已经提交，未见职位不下架，重试不重复入库', async () => {
+    const fixture = await setup();
+    await run(fixture);
+    const registry = new AdapterRegistry();
+    const adapter = createBilibiliCampusAdapter();
+    registry.register({ ...adapter, metadata: { ...adapter.metadata, key: 'fixture.sync' } });
+    const row = z
+      .record(z.string(), z.unknown())
+      .parse(
+        JSON.parse(
+          await readFile(
+            new URL('./sources/fixtures/bilibili/campus/job.json', import.meta.url),
+            'utf8',
+          ),
+        ),
+      );
+    const db = fixture.handle.client;
+    const countJob = db
+      .prepare("SELECT count(*) FROM jobs WHERE external_job_id='900000010'")
+      .pluck();
+    let committedBeforeFailure: unknown;
+    const service = new JobSyncService({
+      uow: fixture.uow,
+      registry,
+      http: unusedHttp,
+      clock: fixture.clock,
+      ids: fixture.ids,
+      options: { normalizerVersion: 'normalize-v1' },
+      page: {
+        snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
+        collect: async (request) => {
+          if (!request.onPage) throw new Error('Streaming consumer missing.');
+          await request.onPage({
+            page: 1,
+            total: 2,
+            url: request.url,
+            records: [row],
+            capturedAt: fixture.clock.now(),
+          });
+          committedBeforeFailure = countJob.get();
+          throw new SourceError('temporary', 'Next page failed.');
+        },
+      },
+    });
+    const sync = (): Promise<JobSyncResult> =>
+      service.run({ sourceId, trigger: 'manual' }, new AbortController().signal);
+    expect(await sync()).toMatchObject({
+      status: 'partial',
+      coverage: 'partial',
+      errorCategory: 'temporary',
+      stats: { created: 1 },
+    });
+    expect(committedBeforeFailure).toBe(1);
+    expect(await sync()).toMatchObject({ status: 'partial', stats: { created: 0, unchanged: 1 } });
+    expect(countJob.get()).toBe(1);
+    expect(db.prepare('SELECT sum(missing_count) FROM jobs').pluck().get()).toBe(0);
   });
 
   it('完成事件和实际产出不一致，或提交终态失败时，旧职位缺失次数不变', async () => {

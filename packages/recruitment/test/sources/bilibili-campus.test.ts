@@ -72,6 +72,34 @@ function context(
 }
 
 describe('Bilibili campus contract (SWT-020, SWT-021)', () => {
+  it('逐页交付也先校验渠道和连续页码，保留完整覆盖统计', async () => {
+    const fixture = collection();
+    const first = fixture.pages[0];
+    const second = fixture.pages[1];
+    if (!first || !second) throw new Error('Missing pages');
+    const discover = (pages: SourcePageCollection['pages']): ReturnType<typeof collectDiscovery> =>
+      collectDiscovery(
+        createBilibiliCampusAdapter().discover({
+          ...context(),
+          page: {
+            snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
+            collect: async (request) => {
+              if (!request.onPage) throw new Error('No page consumer');
+              for (const item of pages) await request.onPage(item);
+              return { coverage: 'complete', pages: [] };
+            },
+          },
+        }),
+      );
+    expect(await discover(fixture.pages)).toEqual(
+      await collectDiscovery(createBilibiliCampusAdapter().discover(context())),
+    );
+    expect(await discover([first, { ...second, page: 3 }])).toMatchObject({
+      completion: { coverage: 'partial' },
+    });
+    await expect(discover([first, { ...second, records: [{ id: 'bad' }] }])).rejects.toThrow();
+  });
+
   it('passes the shared adapter contract and normalizes official fields', async () => {
     const adapter = createBilibiliCampusAdapter();
     const ctx = context();

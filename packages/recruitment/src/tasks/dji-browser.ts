@@ -88,13 +88,15 @@ export async function collectDjiPages(
         returned: data.records.length,
         duplicateIds: duplicates - previousDuplicates,
       });
-      pages.push({
+      const output = {
         page: number,
         url: request.url,
         records: data.records.filter((row) => row.status === 'open'),
         total: data.total,
         capturedAt: Date.now(),
-      });
+      };
+      if (request.onPage) await request.onPage(output);
+      else pages.push(output);
       if (data.records.length < 30) {
         reason = null;
         break;

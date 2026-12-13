@@ -149,13 +149,15 @@ export async function collectWanxiangJobs(
           detailUrl: `https://jobs.51job.com/all/${row.jobid}.html`,
         });
       }
-      pages.push({
+      const output = {
         page: number,
         records,
         url: request.url,
         total: expected,
         capturedAt: Date.now(),
-      });
+      };
+      if (request.onPage) await request.onPage(output);
+      else pages.push(output);
       if (listing.joblist.length < 500 || request.probe) {
         return {
           pages,

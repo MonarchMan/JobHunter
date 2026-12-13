@@ -2,6 +2,7 @@ import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
 import { utcInstant } from '@jobhunter/common/domain';
 import {
   SourceError,
+  SourcePageStream,
   validProbe,
   PageBoundary,
   canonicalizeOfficialUrl,
@@ -200,12 +201,12 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
       if (definition.browser && context.page?.collect) {
-        const collection = await context.page.collect(browserRequest(context));
+        const stream = new SourcePageStream(context.page, browserRequest(context));
         const seen = new Set<string>();
         let discoveredCount = 0;
         let duplicates = 0;
         let unidentified = false;
-        for (const page of collection.pages) {
+        for await (const page of stream) {
           for (const value of page.records) {
             const event = readJob(value, true);
             if (!event || 'skippedId' in event) {
@@ -223,11 +224,12 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
           }
           yield { type: 'page', page: page.page, discoveredCount };
         }
+        const collection = stream.summary;
         yield {
           type: 'complete',
           coverage: unidentified ? 'partial' : collection.coverage,
           cursor: null,
-          pages: collection.pages.length,
+          pages: collection.fetchedPages,
           discoveredCount,
           ...(duplicates || unidentified
             ? {
@@ -236,7 +238,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
                   ...collection.diagnostics,
                   duplicateIds: Math.max(duplicates, collection.diagnostics?.duplicateIds ?? 0),
                   discoveredCount,
-                  fetchedPages: collection.pages.length,
+                  fetchedPages: collection.fetchedPages,
                   reason:
                     collection.diagnostics?.reason ??
                     (unidentified ? 'missing_job_identity' : null),

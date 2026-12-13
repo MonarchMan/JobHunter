@@ -35,6 +35,8 @@ export interface SourcePageCollectionRequest {
   readonly rateLimitKey?: string;
   /** 同一会话内主动发出的每次翻页与详情请求共用宿主限流。 */
   readonly beforeRequest?: (signal: AbortSignal) => Promise<void>;
+  /** 流式驱动等待本页处理完成再翻页，已交付页不再放进返回集合。 */
+  readonly onPage?: (page: SourcePageCollectionPage) => Promise<void>;
   readonly probe?: boolean;
   readonly requestId: string;
   readonly url: string;
@@ -85,10 +87,7 @@ export interface SourcePageClient {
     readonly timeoutMs: number;
     readonly maximumResponseBytes: number;
   }): Promise<{ readonly url: string; readonly html: string; readonly capturedAt: number }>;
-  /**
-   * Optional same-session structured collection. The implementation owns page
-   * navigation and normal browser execution; it returns records only.
-   */
+  /** 同一会话内采集。批量驱动返回全部页面，流式驱动逐页等待确认并返回空页数组及最终证据。 */
   readonly collect?: (request: SourcePageCollectionRequest) => Promise<SourcePageCollection>;
 }
 

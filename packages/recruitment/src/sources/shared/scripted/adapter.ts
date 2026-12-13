@@ -4,6 +4,7 @@ import { normalizeJobTaxonomy } from '../normalization/job-taxonomy.js';
 import { normalizeRecruitmentCategory } from '../normalization/recruitment-category.js';
 import {
   SourceError,
+  SourcePageStream,
   validProbe,
   PageBoundary,
   canonicalizeOfficialUrl,
@@ -12,7 +13,6 @@ import {
   type JobSourceAdapter,
   type SourceHealth,
   type SourceHttpRequest,
-  type SourcePageCollection,
   type SourcePageCollectionResponseShape,
 } from '@jobhunter/recruitment/source-contracts';
 import { ZodError } from 'zod';
@@ -316,17 +316,15 @@ export function createScriptedAdapter(
             `${definition.company.name} requires a normal browser collection session.`,
           );
         }
-        const collection: SourcePageCollection = await context.page.collect(
-          browserRequest(definition, context),
-        );
+        const stream = new SourcePageStream(context.page, browserRequest(definition, context));
         const seen = new Set<string>();
         let discoveredCount = 0;
         let expectedCount: number | null = null;
         let totalChanged = false;
         let duplicateIds = 0;
         let unidentified = false;
-        let coverage: 'complete' | 'partial' | 'unknown' = collection.coverage;
-        for (const collectedPage of collection.pages) {
+
+        for await (const collectedPage of stream) {
           if (collectedPage.total !== null) {
             expectedCount ??= collectedPage.total;
             totalChanged ||= expectedCount !== collectedPage.total;
@@ -336,7 +334,7 @@ export function createScriptedAdapter(
             const id = text(value.id);
             if (!id) {
               unidentified = true;
-              coverage = 'partial';
+
               continue;
             }
             if (seen.has(id)) {
@@ -376,11 +374,13 @@ export function createScriptedAdapter(
           }
           yield { type: 'page', page: collectedPage.page, discoveredCount };
         }
+        const collection = stream.summary;
+        const coverage = unidentified ? 'partial' : collection.coverage;
         yield {
           type: 'complete',
           coverage,
           cursor: null,
-          pages: collection.pages.length,
+          pages: collection.fetchedPages,
           discoveredCount,
           diagnostics: {
             retryable: false,
@@ -394,7 +394,7 @@ export function createScriptedAdapter(
                   : 'incomplete_collection'),
             expectedCount,
             discoveredCount,
-            fetchedPages: collection.pages.length,
+            fetchedPages: collection.fetchedPages,
             duplicateIds: Math.max(duplicateIds, collection.diagnostics?.duplicateIds ?? 0),
             totalChanged: totalChanged || (collection.diagnostics?.totalChanged ?? false),
             absenceReliable:

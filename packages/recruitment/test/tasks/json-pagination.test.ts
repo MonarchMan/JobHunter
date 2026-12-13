@@ -2,6 +2,7 @@ import { assertExamples } from '../../../../scripts/test/examples.js';
 import type { Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { collectJsonPages } from '@jobhunter/recruitment/tasks/browser-source';
+import { SourcePageStream } from '@jobhunter/recruitment/source-contracts';
 import type {
   SourcePageCollectionRequest,
   SourcePageCollection,
@@ -11,6 +12,7 @@ import type {
 function fixture(
   options: {
     sampled?: boolean;
+    onClose?: (aborted: boolean) => void;
     status?: number;
     replayStatus?: number;
     beforeRequest?: () => Promise<void>;
@@ -28,7 +30,7 @@ function fixture(
     missingId?: boolean;
     overlap?: 'same-page' | 'earlier-page';
   } = {},
-): { calls: number[]; run: () => Promise<SourcePageCollection> } {
+): { calls: number[]; run: () => Promise<SourcePageCollection>; stream: SourcePageStream } {
   const calls: number[] = [];
   const total = options.pageCount ? options.pageCount * 2 : options.many ? 10 : 4;
   const url = options.netease
@@ -122,6 +124,21 @@ function fixture(
   };
   return {
     calls,
+    stream: new SourcePageStream(
+      {
+        snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
+        collect: async (input) => {
+          try {
+            const result = await collectJsonPages(page, input, {});
+            expect(result.pages).toHaveLength(0);
+            return result;
+          } finally {
+            options.onClose?.(input.signal.aborted);
+          }
+        },
+      },
+      request,
+    ),
     run: () =>
       collectJsonPages(
         page,
@@ -130,6 +147,48 @@ function fixture(
       ),
   };
 }
+
+describe('浏览器分页交付', () => {
+  it('消费当前页之后才翻页，不缓存已交付的页面，覆盖证据与整批采集一致', async () => {
+    const h = fixture();
+    const ids: string[] = [];
+    for await (const item of h.stream) {
+      expect(h.calls).toHaveLength(item.page - 1);
+      ids.push(...item.records.map((row) => String(row.id)));
+    }
+    expect(ids).toEqual(['a', 'b', 'b', 'd']);
+    expect(h.calls).toEqual([2, 3]);
+    const batch = await fixture().run();
+    expect(h.stream.summary).toEqual({
+      coverage: batch.coverage,
+      diagnostics: batch.diagnostics,
+      fetchedPages: 3,
+    });
+  });
+  it('后页失败保留已交付的第一页，不返回完整覆盖', async () => {
+    const h = fixture({ businessFailure: 2 });
+    const iterator = h.stream[Symbol.asyncIterator]();
+    await expect(iterator.next()).resolves.toMatchObject({ done: false, value: { page: 1 } });
+    expect(h.calls).toEqual([]);
+    await expect(iterator.next()).rejects.toMatchObject({ category: 'parse_changed' });
+    expect(h.calls).toEqual([2]);
+    expect(() => h.stream.summary).toThrow('not finished');
+  });
+  it('中途停止消费时取消浏览器并等待清理，不触发下一页', async () => {
+    const closed: boolean[] = [];
+    const h = fixture({
+      onClose: (aborted) => {
+        closed.push(aborted);
+      },
+    });
+    for await (const item of h.stream) {
+      expect(item.page).toBe(1);
+      break;
+    }
+    expect(closed).toEqual([true]);
+    expect(h.calls).toEqual([]);
+  });
+});
 
 describe('浏览器列表的传输边界', () => {
   it('每次翻页和终页探测都先取令牌', async () => {

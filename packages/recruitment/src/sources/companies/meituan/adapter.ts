@@ -4,6 +4,7 @@ import { normalizeJobTaxonomy } from '../../shared/normalization/job-taxonomy.js
 import { normalizeRecruitmentCategory } from '../../shared/normalization/recruitment-category.js';
 import {
   SourceError,
+  SourcePageStream,
   validProbe,
   discoverNumberedPages,
   canonicalizeOfficialUrl,
@@ -146,7 +147,7 @@ function createMeituanChannelAdapter(options: {
             'Meituan internship source requires an anonymous browser collection session.',
           );
         }
-        const collection = await context.page.collect({
+        const stream = new SourcePageStream(context.page, {
           sourceKey: options.key,
           requestId: context.requestId,
           url: options.entryUrl,
@@ -156,13 +157,13 @@ function createMeituanChannelAdapter(options: {
           maximumPages: 1_000,
           signal: context.signal,
           timeoutMs: context.timeoutMs,
-          operationTimeoutMs: 180_000,
+          operationTimeoutMs: 3600000,
           maximumResponseBytes: 2 * 1024 * 1024,
         });
         let discoveredCount = 0;
         const seen = new Set<string>();
         let duplicates = 0;
-        for (const collectedPage of collection.pages) {
+        for await (const collectedPage of stream) {
           for (const value of collectedPage.records) {
             const raw = identitySchema.parse(value);
             if (!raw) {
@@ -186,11 +187,12 @@ function createMeituanChannelAdapter(options: {
           }
           yield { type: 'page', page: collectedPage.page, discoveredCount };
         }
+        const collection = stream.summary;
         yield {
           type: 'complete',
           coverage: unidentified ? 'partial' : collection.coverage,
           cursor: null,
-          pages: collection.pages.length,
+          pages: collection.fetchedPages,
           discoveredCount,
           diagnostics: {
             ...collection.diagnostics,

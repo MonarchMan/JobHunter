@@ -6,9 +6,13 @@ import {
   type BrowserSession,
   type BrowserSessionFactory,
   createPooledSourcePageClient,
-  bilibiliCampusProtocol,
-  parseBilibiliSocialPage,
-  parseBilibiliSocialRequest,
+  buildBrowserPageRequest,
+  browserListMethod,
+  collectBrowserList,
+  readListResponse,
+  type BrowserListPage,
+  type BrowserListResponse,
+  type BrowserRequestTemplate,
 } from '@jobhunter/recruitment';
 import {
   SourceError,
@@ -18,7 +22,6 @@ import {
   type SourcePageClient,
   type SourcePageCollectionRequest,
   type SourcePageCollection,
-  type SourcePageCollectionResponseShape,
 } from '@jobhunter/recruitment/source-contracts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { collectKuaishouPages } from './kuaishou-browser.js';
@@ -57,150 +60,22 @@ async function launchBrowser(options: BrowserSourceOptions): Promise<Browser> {
   });
 }
 
-/** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
-function detailUrlFor(requestUrl: string, id: string): string {
-  const url = new URL(requestUrl);
-  const basePath = url.pathname.replace(/\/list\/?$/, '').replace(/\/$/, '');
-  url.pathname = `${basePath}/${id}/detail`;
-  url.search = '';
-  url.hash = '';
-  return url.toString();
-}
-
+export {
+  buildBrowserPageRequest,
+  shouldReplayFirstPage,
+  type BrowserRequestTemplate,
+  type BrowserPageRequest,
+} from '@jobhunter/recruitment';
 /** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
 function postData(response: Awaited<ReturnType<Page['waitForResponse']>>): Record<string, unknown> {
   try {
     const value: unknown = response.request().postDataJSON();
-    if (isRecord(value)) return value;
+    if (typeof value === 'object' && value !== null && !Array.isArray(value))
+      return value as Record<string, unknown>;
   } catch {
     // Normalize all provider-specific request parsing failures below.
   }
   throw new SourceError('parse_changed', 'Browser list request body was not valid JSON.');
-}
-
-/** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
-interface BrowserListPage {
-  readonly items: unknown[];
-  readonly total: number;
-  readonly limit: number;
-  readonly offset: number | null;
-}
-
-/** Worker 运行时数据结构或执行契约。 */
-export interface BrowserRequestTemplate {
-  readonly url: string;
-  readonly headers: Readonly<Record<string, string>>;
-  readonly body: Record<string, unknown>;
-}
-
-/** Worker 运行时数据结构或执行契约。 */
-export interface BrowserPageRequest {
-  readonly url: string;
-  readonly method: 'GET' | 'POST';
-  readonly body: Record<string, unknown>;
-}
-
-/** 根据模板构造指定页的可重放请求。 */
-export function buildBrowserPageRequest(
-  template: BrowserRequestTemplate,
-  responseShape: SourcePageCollectionResponseShape,
-  pageNumber: number,
-  offset: number,
-  pageSize?: number,
-): BrowserPageRequest {
-  const url = new URL(template.url);
-  const body = { ...template.body };
-  switch (responseShape) {
-    case 'wanxiang-jobs':
-    case '51job-campus-project':
-      throw new SourceError('parse_changed', 'Campus project requires its official page.');
-    case 'cxtc-campus':
-      throw new SourceError('parse_changed', 'XTC requires the official campus project client.');
-    case 'didi-moka':
-    case 'didi-moka-detail':
-    case 'dji-moka':
-      throw new SourceError('parse_changed', 'Didi requires its official runtime driver.');
-    case 'moka-public-jobs':
-      throw new SourceError('parse_changed', 'Moka requires its official runtime driver.');
-    case 'jcet-sap':
-      throw new SourceError('parse_changed', 'JCET requires its official runtime driver.');
-    case 'moka-public-page':
-      throw new SourceError('parse_changed', 'Moka public pages require the rendered page reader.');
-    case 'kuaishou-jobs':
-      throw new SourceError('parse_changed', 'Kuaishou requires its official runtime driver.');
-    case 'ats-job-posts':
-      url.searchParams.set('offset', String(offset));
-      body.offset = offset;
-      if (pageSize !== undefined) {
-        url.searchParams.set('limit', String(pageSize));
-        body.limit = pageSize;
-      }
-      break;
-    case 'alibaba-campus':
-      body.pageIndex = pageNumber;
-      if (pageSize !== undefined) body.pageSize = pageSize;
-      break;
-    case 'meituan-jobs':
-      body.page = {
-        ...(isRecord(body.page) ? body.page : {}),
-        pageNo: pageNumber,
-        ...(pageSize === undefined ? {} : { pageSize }),
-      };
-      body.jobType = [{ code: '2', subCode: [] }];
-      break;
-    case 'qihoo360-jobs':
-      body.page = pageNumber;
-      if (pageSize !== undefined) body.limit = pageSize;
-      break;
-    case 'xiaomi-jobs':
-      url.searchParams.set('pageNum', String(pageNumber));
-      if (pageSize !== undefined) url.searchParams.set('pageSize', String(pageSize));
-      break;
-    case 'netease-jobs':
-      body.currentPage = pageNumber;
-      if (pageSize !== undefined) body.pageSize = pageSize;
-      break;
-    case 'bilibili-campus':
-    case 'bilibili-intern':
-    case 'bilibili-social':
-      // B 站容量必须来自适配器配置，响应 pages/size 在末页不可靠。
-      body.pageNum = pageNumber;
-      if (pageSize !== undefined) body.pageSize = pageSize;
-      break;
-    case 'huawei-campus':
-      body.curPage = pageNumber;
-      if (pageSize !== undefined) body.pageSize = pageSize;
-      break;
-  }
-  return {
-    url: url.toString(),
-    method: responseShape === 'xiaomi-jobs' ? 'GET' : 'POST',
-    body,
-  };
-}
-
-/** 判断分页游标是否需要重新请求第一页。 */
-export function shouldReplayFirstPage(
-  request: SourcePageCollectionRequest,
-  capturedPageSize: number,
-): boolean {
-  return (
-    request.responseShape === 'meituan-jobs' ||
-    (request.pageSize !== undefined && request.pageSize !== capturedPageSize)
-  );
-}
-
-/** Worker 运行时数据结构或执行契约。 */
-interface BrowserListResponse {
-  readonly url: string;
-  readonly status: number;
-  readonly requestBody: Record<string, unknown>;
-  readonly body: unknown;
 }
 
 /** Worker 运行时数据结构或执行契约。 */
@@ -251,218 +126,6 @@ async function browserListResponse(
   };
 }
 
-/** HTTP 200 仍可能是业务失败。空集合必须有明确成功信号，不能单凭数组判定全站无职位。 */
-function checkListStatus(
-  shape: SourcePageCollectionRequest['responseShape'],
-  body: unknown,
-  empty: boolean,
-): void {
-  // B 站独立协议已经校验业务状态和渠道。
-  if (shape.startsWith('bilibili-')) return;
-  if (!isRecord(body)) throw new SourceError('parse_changed', 'Missing official list response.');
-  const signals: boolean[] = [];
-  if ('success' in body) signals.push(body.success === true);
-  if ('code' in body) {
-    const code = String(body.code);
-    if (shape === 'netease-jobs') signals.push(code === '200');
-    else if (shape === 'xiaomi-jobs' || shape === 'ats-job-posts' || shape === 'qihoo360-jobs')
-      signals.push(code === '0');
-    else signals.push(['0', '200', '000000'].includes(code));
-  }
-  if ('status' in body) {
-    signals.push(
-      shape === 'meituan-jobs'
-        ? body.status === 1
-        : ['0', '200', 'ok', 'success'].includes(String(body.status).toLowerCase()),
-    );
-  }
-  if (signals.includes(false) || (empty && !signals.length))
-    throw new SourceError('parse_changed', 'Official list response did not confirm success.');
-}
-
-/** 官网总数允许十进制字符串，不能把 null、布尔值或空白强制转换为零。 */
-function listTotal(value: unknown): number {
-  if (typeof value === 'number') return value;
-  return typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
-}
-
-/** 首次捕获与翻页使用同一协议校验。 */
-function readListResponse(
-  response: BrowserListResponse,
-  request: SourcePageCollectionRequest,
-  expectedPage: number,
-  expectedOffset: number,
-): BrowserListPage {
-  // Job records are read from the official JSON response, never from rendered
-  // job-card text. The browser is only the signed session that receives it.
-  const query = new URL(response.url).searchParams;
-  const requestBody = response.requestBody;
-  const queryLimit = Number(query.get('limit'));
-  const queryOffset = Number(query.get('offset'));
-  let limit: number;
-  let currentPage: number;
-  let offset: number | null = null;
-  switch (request.responseShape) {
-    case 'jcet-sap':
-      throw new SourceError('parse_changed', 'JCET requires its official runtime driver.');
-    case 'wanxiang-jobs':
-    case '51job-campus-project':
-      throw new SourceError('parse_changed', 'Campus project requires its official page.');
-    case 'cxtc-campus':
-      throw new SourceError('parse_changed', 'XTC requires the official campus project client.');
-    case 'didi-moka':
-    case 'didi-moka-detail':
-    case 'dji-moka':
-      throw new SourceError('parse_changed', 'Didi requires its official runtime driver.');
-    case 'moka-public-jobs':
-      throw new SourceError('parse_changed', 'Moka requires its official runtime driver.');
-    case 'moka-public-page':
-      throw new SourceError('parse_changed', 'Moka public pages require the rendered page reader.');
-    case 'kuaishou-jobs':
-      throw new SourceError('parse_changed', 'Kuaishou requires its official runtime driver.');
-    case 'ats-job-posts':
-      limit = queryLimit;
-      offset = queryOffset;
-      currentPage = Math.floor(offset / limit) + 1;
-      break;
-    case 'alibaba-campus':
-      limit = Number(requestBody.pageSize);
-      currentPage = Number(requestBody.pageIndex);
-      break;
-    case 'meituan-jobs':
-      if (!isRecord(requestBody.page)) {
-        throw new SourceError('parse_changed', 'Meituan list request has no page object.');
-      }
-      limit = Number(requestBody.page.pageSize);
-      currentPage = Number(requestBody.page.pageNo);
-      break;
-    case 'qihoo360-jobs':
-      limit = Number(requestBody.limit);
-      currentPage = Number(requestBody.page);
-      break;
-    case 'xiaomi-jobs':
-      limit = Number(query.get('pageSize'));
-      currentPage = Number(query.get('pageNum'));
-      break;
-    case 'netease-jobs':
-      limit = Number(requestBody.pageSize);
-      currentPage = Number(requestBody.currentPage);
-      break;
-    case 'bilibili-campus':
-    case 'bilibili-intern':
-    case 'bilibili-social': {
-      const pagination = (
-        request.responseShape === 'bilibili-social'
-          ? parseBilibiliSocialRequest
-          : bilibiliCampusProtocol(
-              request.responseShape === 'bilibili-intern' ? 'intern' : 'campus',
-            ).parseRequest
-      )(requestBody);
-      limit = pagination.pageSize;
-      currentPage = pagination.pageNum;
-      break;
-    }
-    case 'huawei-campus':
-      limit = Number(requestBody.pageSize);
-      currentPage = Number(requestBody.curPage);
-      break;
-  }
-  if (
-    !Number.isSafeInteger(limit) ||
-    limit <= 0 ||
-    !Number.isSafeInteger(currentPage) ||
-    currentPage < 1
-  ) {
-    throw new SourceError(
-      'parse_changed',
-      'Browser list response has invalid pagination parameters.',
-    );
-  }
-  if (currentPage !== expectedPage || (offset !== null && offset !== expectedOffset)) {
-    throw new SourceError(
-      'parse_changed',
-      'Browser list response pagination did not match the requested page.',
-    );
-  }
-  const body = response.body;
-  let items: unknown;
-  let total: number;
-  switch (request.responseShape) {
-    case 'ats-job-posts':
-      if (!isRecord(body) || !isRecord(body.data)) {
-        throw new SourceError('parse_changed', 'Browser list response has no data object.');
-      }
-      items = body.data.job_post_list;
-      total = listTotal(body.data.count);
-      break;
-    case 'alibaba-campus':
-      if (!isRecord(body) || !isRecord(body.content)) {
-        throw new SourceError('parse_changed', 'Alibaba list response has no content object.');
-      }
-      items = body.content.datas;
-      total = listTotal(body.content.totalCount);
-      break;
-    case 'meituan-jobs':
-      if (!isRecord(body) || !isRecord(body.data) || !isRecord(body.data.page)) {
-        throw new SourceError('parse_changed', 'Meituan list response has no data/page object.');
-      }
-      items = body.data.list;
-      total = listTotal(body.data.page.totalCount);
-      break;
-    case 'qihoo360-jobs':
-      if (!isRecord(body)) {
-        throw new SourceError('parse_changed', '360 list response has no response object.');
-      }
-      items = body.data;
-      total = listTotal(body.count);
-      break;
-    case 'xiaomi-jobs':
-      if (!isRecord(body) || !isRecord(body.data)) {
-        throw new SourceError('parse_changed', 'Xiaomi list response has no data object.');
-      }
-      items = body.data.list;
-      total = listTotal(body.data.total);
-      break;
-    case 'netease-jobs':
-      if (!isRecord(body) || !isRecord(body.data)) {
-        throw new SourceError('parse_changed', 'NetEase list response has no data object.');
-      }
-      items = body.data.list;
-      total = listTotal(body.data.total);
-      break;
-    case 'bilibili-campus':
-    case 'bilibili-intern':
-    case 'bilibili-social': {
-      // 公司模块按渠道校验业务 code 与职位性质，Worker 只负责浏览器传输。
-      const parsed = (
-        request.responseShape === 'bilibili-social'
-          ? parseBilibiliSocialPage
-          : bilibiliCampusProtocol(
-              request.responseShape === 'bilibili-intern' ? 'intern' : 'campus',
-            ).parsePage
-      )(body);
-      items = parsed.records;
-      total = parsed.total;
-      break;
-    }
-    case 'huawei-campus':
-      if (!isRecord(body) || !isRecord(body.data) || !isRecord(body.data.pageVO)) {
-        throw new SourceError('parse_changed', 'Huawei list response has no pageVO object.');
-      }
-      items = body.data.result;
-      total = listTotal(body.data.pageVO.totalRows);
-      break;
-  }
-  if (!Array.isArray(items) || !Number.isSafeInteger(total) || total < 0) {
-    throw new SourceError(
-      'parse_changed',
-      'Browser list response no longer matches the verified schema.',
-    );
-  }
-  checkListStatus(request.responseShape, body, items.length === 0);
-  return { items, total, limit, offset };
-}
-
 /** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
 async function waitForListResponse(
   page: Page,
@@ -476,7 +139,7 @@ async function waitForListResponse(
     (candidate) =>
       new URL(candidate.url()).pathname === request.listEndpointPath &&
       request.allowedHosts.includes(new URL(candidate.url()).hostname) &&
-      candidate.request().method() === (request.responseShape === 'xiaomi-jobs' ? 'GET' : 'POST') &&
+      candidate.request().method() === browserListMethod(request.responseShape) &&
       (candidate.status() === 200 || candidate.status() >= 400),
     { timeout: timeoutMs },
   );
@@ -601,152 +264,17 @@ export async function collectJsonPages(
       timeout: options.navigationTimeoutMs ?? request.timeoutMs,
     }),
   ]);
-  const firstTemplate = firstCapture.template;
-  // The campus landing page initially requests graduate + internship jobs.
-  // Reuse the initialized anonymous session but narrow the JSON body to the
-  // independently configured internship channel before collecting page 1.
-  const first = shouldReplayFirstPage(request, firstCapture.page.limit)
-    ? await requestJsonPage(page, request, firstTemplate, 1, 0)
-    : firstCapture.page;
-  // 1、按实际分页读取；重复 ID 只记录诊断，不重放已读页面。
-  const pages = [];
-  const maximumPages = Math.min(request.maximumPages, options.maximumPages ?? 1_000);
-  let coverage: SourcePageCollection['coverage'] = 'complete';
-  let totalChanged = false;
-  let paginationChanged = false;
-  let unidentified = false;
-  let duplicateIds = 0;
-  const seenIds = new Set<string>();
-  const idPages = new Map<string, number[]>();
-  const expectedPages = first.total === 0 ? 0 : Math.ceil(first.total / first.limit);
-  const sampled = options.pageSampling === 'first-last' && expectedPages > maximumPages;
-  const samplePages = sampled
-    ? maximumPages <= 1
-      ? [1]
-      : maximumPages === 2
-        ? [1, expectedPages]
-        : [1, Math.ceil(expectedPages / 2), expectedPages]
-    : [];
-  let terminal = false;
-  let stalled = false;
-  let previousFullPage: string | undefined;
-  for (let index = 0; index < (sampled ? samplePages.length : maximumPages); index += 1) {
-    const pageNumber = samplePages[index] ?? index + 1;
-    if (request.signal.aborted)
-      throw new SourceError('temporary', 'Browser collection was aborted.');
-    const expectedOffset = (pageNumber - 1) * first.limit;
-    const current =
-      pageNumber === 1
-        ? first
-        : await requestJsonPage(page, request, firstTemplate, pageNumber, expectedOffset);
-    const pageIds: string[] = [];
-    if (current.total !== first.total) totalChanged = true;
-    if (current.limit !== first.limit || current.items.length > current.limit) {
-      coverage = 'partial';
-      paginationChanged = true;
-    }
-    // 保留原始页长判断分页边界，缺失身份的行只限制覆盖，不截断同页其他职位。
-    const records: Record<string, unknown>[] = [];
-    for (const value of current.items) {
-      const raw = isRecord(value) ? value : {};
-      // 2、小米发布职位的身份是 jobPostId，同一 jobId 可以对应不同发布记录。
-      const rawId =
-        request.responseShape === 'xiaomi-jobs'
-          ? raw.jobPostId
-          : request.responseShape === 'meituan-jobs'
-            ? raw.jobUnionId
-            : (raw.id ??
-              raw.jobId ??
-              raw.jobPostId ??
-              raw.positionId ??
-              raw.publishId ??
-              raw.jobUnionId);
-      const id =
-        typeof rawId === 'string' || Number.isSafeInteger(rawId) ? String(rawId).trim() : '';
-      if (!id) {
-        unidentified = true;
-        coverage = 'partial';
-        continue;
-      }
-      if (seenIds.has(id)) {
-        duplicateIds += 1;
-      }
-      seenIds.add(id);
-      pageIds.push(id);
-      idPages.set(id, [...(idPages.get(id) ?? []), pageNumber]);
-      const explicitUrl = [raw.detailUrl, raw.sourceUrl, raw.url, raw.positionUrl].find(
-        (value): value is string => typeof value === 'string' && value.startsWith('https://'),
-      );
-      const detailUrl =
-        explicitUrl ??
-        (request.responseShape === 'ats-job-posts' ? detailUrlFor(request.url, id) : null);
-      records.push({
-        ...raw,
-        id,
-        ...(detailUrl ? { detailUrl } : {}),
-      });
-    }
-    pages.push({
-      page: pageNumber,
-      url: page.url(),
-      records,
-      total: current.total,
-      capturedAt: Date.now(),
-    });
-    if (!sampled && current.items.length < current.limit) {
-      terminal = true;
-      break;
-    }
-    if (!sampled) {
-      // 3、连续返回同一满页才判定分页未推进；与早先页面重叠不等于卡页。
-      const fullPage = JSON.stringify(pageIds.sort());
-      if (fullPage === previousFullPage) {
-        stalled = true;
-        coverage = 'partial';
-        break;
-      }
-      previousFullPage = fullPage;
-    }
-  }
-  if (sampled || !terminal) coverage = 'partial';
-  const truncated = !sampled && !terminal;
-  const duplicates = [...idPages].filter(([, numbers]) => numbers.length > 1);
-  return {
-    pages,
-    coverage,
-    diagnostics: {
-      reason: stalled
-        ? 'pagination_not_advanced'
-        : truncated
-          ? 'maximum_pages_reached'
-          : sampled
-            ? 'sampled_pages'
-            : paginationChanged
-              ? 'invalid_page_boundary'
-              : unidentified
-                ? 'missing_job_identity'
-                : null,
-      retryable: false,
-      absenceReliable:
-        coverage === 'complete' &&
-        duplicateIds === 0 &&
-        !totalChanged &&
-        seenIds.size === first.total,
-      expectedCount: first.total,
-      discoveredCount: seenIds.size,
-      expectedPages,
-      fetchedPages: pages.length,
-      duplicateIds,
-      totalChanged,
-      ...(duplicates.length
-        ? {
-            duplicateJobSamples: duplicates
-              .slice(0, 5)
-              .map(([id, numbers]) => ({ id, pages: [...new Set(numbers)] })),
-          }
-        : {}),
+  // Worker 只提供当前会话的传输，分页和覆盖判定归来源协议。
+  return collectBrowserList(
+    {
+      ...request,
+      maximumPages: Math.min(request.maximumPages, options.maximumPages ?? 1000),
+      pageSampling: request.pageSampling ?? options.pageSampling ?? 'sequential',
     },
-  };
+    firstCapture.page,
+    (number, offset) => requestJsonPage(page, request, firstCapture.template, number, offset),
+    () => page.url(),
+  );
 }
 
 /** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */

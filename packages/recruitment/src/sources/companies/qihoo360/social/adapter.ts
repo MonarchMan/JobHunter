@@ -1,6 +1,7 @@
 import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
 import {
   SourceError,
+  SourcePageStream,
   validProbe,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
@@ -35,7 +36,8 @@ function browserRequest(context: {
     url: entryUrl,
     allowedHosts: hosts,
     signal: context.signal,
-    timeoutMs: Math.max(context.timeoutMs, 60_000),
+    timeoutMs: context.timeoutMs,
+    operationTimeoutMs: 3600000,
     maximumPages: 10,
     maximumResponseBytes: 2 * 1024 * 1024,
     listEndpointPath: '/v2/index/getlistsearch',
@@ -78,18 +80,20 @@ export function createQihoo360SocialAdapter(): JobSourceAdapter<Qihoo360Config, 
     configSchema: qihoo360ConfigSchema,
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
-      const collection = await collect(context);
+      if (!context.page?.collect)
+        throw new SourceError('access_blocked', '360 requires a normal anonymous browser session.');
+      const stream = new SourcePageStream(context.page, browserRequest(context));
       let discoveredCount = 0;
       const seen = new Set<string>();
-      let coverage = collection.coverage;
+
       let unidentified = false;
       let duplicateIds = 0;
-      for (const page of collection.pages) {
+      for await (const page of stream) {
         for (const value of page.records) {
           const result = identitySchema.safeParse(value);
           if (!result.success) {
             unidentified = true;
-            coverage = 'partial';
+
             continue;
           }
           const job = result.data;
@@ -110,18 +114,20 @@ export function createQihoo360SocialAdapter(): JobSourceAdapter<Qihoo360Config, 
         }
         yield { type: 'page', page: page.page, discoveredCount };
       }
+      const collection = stream.summary;
+      const coverage = unidentified ? 'partial' : collection.coverage;
       yield {
         type: 'complete',
         coverage,
         cursor: null,
-        pages: collection.pages.length,
+        pages: collection.fetchedPages,
         discoveredCount,
         diagnostics: {
           retryable: false,
           ...collection.diagnostics,
           duplicateIds: Math.max(duplicateIds, collection.diagnostics?.duplicateIds ?? 0),
           discoveredCount,
-          fetchedPages: collection.pages.length,
+          fetchedPages: collection.fetchedPages,
           reason:
             collection.diagnostics?.reason ??
             (unidentified
