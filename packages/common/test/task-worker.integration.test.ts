@@ -513,6 +513,35 @@ describe('persistent task queue', () => {
     expect(claims[0]?.attemptCount).toBe(1);
   });
 
+  it('只读预检按到期时间和工作流范围筛选，空轮询不争用写锁', async () => {
+    const input = await setup();
+    const { tasks } = services(input, registryWith({ execute: () => undefined }));
+    const root = enqueueSync(tasks, 'ready').task;
+    const later = tasks.enqueue({
+      taskType: 'source.sync',
+      payload: { sourceId: 'later' },
+      idempotencyKey: 'source.sync:later',
+      availableAt: utcInstant(2_000),
+    }).task;
+    input.handle.client.pragma('busy_timeout=5');
+    const writer = openSqliteDatabase({ dataRoot: input.handle.dataRoot });
+    handles.push(writer);
+    writer.client.exec('BEGIN IMMEDIATE');
+    try {
+      const ready = (ids?: readonly string[]): ReadonlySet<string> | undefined =>
+        input.queue.readyTaskTypes(['source.sync', 'idle'], input.clock.now(), ids);
+      expect(ready()).toEqual(new Set(['source.sync']));
+      expect(ready([])).toEqual(new Set());
+      expect(ready([later.id])).toEqual(new Set());
+      expect(ready([root.id])).toEqual(new Set(['source.sync']));
+      input.clock.advance(1_000);
+      expect(ready([later.id])).toEqual(new Set(['source.sync']));
+      expect(input.queue.recoverExpired(input.clock.now())).toEqual({ recovered: 0, exhausted: 0 });
+    } finally {
+      writer.client.exec('ROLLBACK');
+    }
+  });
+
   it('recovers an expired lease and fails it after attempts are exhausted', async () => {
     const input = await setup(2);
     const registry = registryWith({ execute: () => undefined, maxAttempts: 2 });
@@ -527,6 +556,7 @@ describe('persistent task queue', () => {
     expect(first?.id).toBe(queued.task.id);
 
     input.clock.advance(1_001);
+    expect(input.queue.readyTaskTypes(['source.sync'], input.clock.now())).toBeUndefined();
     expect(input.queue.complete(queued.task.id, 'crashed-worker', input.clock.now())).toBe(false);
     const recovered = input.queue.claim({
       taskType: 'source.sync',

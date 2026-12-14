@@ -23,7 +23,14 @@ export function DeferredDetails({
         if (event.currentTarget.open) setVisited(true);
       }}
     >
-      <summary>{summary}</summary>
+      <summary
+        onClick={() => {
+          // 鼠标和键盘激活时即可开始加载，原生 toggle 仍覆盖浏览器自行展开的情况。
+          if (!visited && !open) setVisited(true);
+        }}
+      >
+        {summary}
+      </summary>
       {open || visited ? children : null}
     </details>
   );

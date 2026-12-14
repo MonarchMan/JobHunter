@@ -1,18 +1,21 @@
 'use client';
 
-import type { ReactElement } from 'react';
-import { usePathname, useSearchParams } from 'next/navigation.js';
+import { memo, type ReactElement } from 'react';
+import { usePathname } from 'next/navigation.js';
+import { pageSizes } from '../../../src/shared/page-size.js';
 import { useTableRouter } from './table-request.js';
 import { RouteSelectField } from '../forms/route-select-field.js';
 import styles from './pagination.module.css';
 
 /** 修改当前列表的数量与页码，保留筛选和其他列表的分页状态。 */
-export function PageSizeSelect({
+export const PageSizeSelect = memo(function PageSizeSelect({
   pageSize,
   pageParameter,
   sizeParameter,
   label,
+  local,
 }: Readonly<{
+  local?: boolean;
   pageSize: number;
   pageParameter: string;
   sizeParameter: string;
@@ -20,25 +23,27 @@ export function PageSizeSelect({
 }>): ReactElement {
   const router = useTableRouter();
   const pathname = usePathname();
-  const search = useSearchParams();
   return (
     <div className={styles.pageSize}>
       <RouteSelectField
         name={sizeParameter}
         label={`${label}每页数量`}
         value={String(pageSize)}
-        options={[10, 20, 50, 100].map((size) => ({
+        options={pageSizes.map((size) => ({
           value: String(size),
           label: `${String(size)} 条/页`,
         }))}
         onValueChange={(value) => {
-          const query = new URLSearchParams(search.toString());
+          // 切换数量时才需要其他筛选条件，输入关键词时不必更新整个下拉。
+          const query = new URLSearchParams(window.location.search);
           query.set(sizeParameter, value);
           query.delete(pageParameter);
           query.delete('cursor');
-          router.push(`${pathname}?${query.toString()}`, { scroll: false });
+          const href = `${pathname}?${query.toString()}`;
+          if (local) window.history.pushState(null, '', href);
+          else router.push(href, { scroll: false });
         }}
       />
     </div>
   );
-}
+});

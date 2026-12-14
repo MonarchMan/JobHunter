@@ -145,6 +145,15 @@ const TASK_COLUMNS = `
   lease_owner, lease_expires_at, last_heartbeat_at, cancel_requested_at,
   error_category, error_summary, public_state, created_at, started_at, finished_at`;
 
+/** 预检与领取使用相同的根任务及后代范围，空根数组不能扩大为全局。 */
+const CLAIM_SCOPE = `(? IS NULL OR id IN (
+  WITH RECURSIVE workflow(id) AS (
+    SELECT value FROM json_each(?)
+    UNION SELECT t.id FROM tasks t JOIN workflow w ON t.parent_task_id = w.id
+  )
+  SELECT id FROM workflow
+))`;
+
 const SCHEDULE_COLUMNS = `
   id, schedule_key, task_type, payload_json, cron_expression, timezone, enabled,
   next_run_at, last_enqueued_at, created_at, updated_at`;
@@ -152,6 +161,8 @@ const SCHEDULE_COLUMNS = `
 /** 实现通用任务队列的入队、租约、完成和失败重试。 */
 export class SqliteTaskRepository implements TaskQueue {
   readonly #client: Database.Database;
+  readonly #expired: Database.Statement<[number]>;
+  readonly #readyTypes: Database.Statement<[string, number, string | null, string | null]>;
   readonly #maxAttemptsFor: (taskType: string) => number;
   readonly #claimTransaction: (input: {
     readonly rootTaskIds?: readonly string[];
@@ -186,6 +197,17 @@ export class SqliteTaskRepository implements TaskQueue {
   ) {
     this.#client = client;
     this.#maxAttemptsFor = maxAttemptsFor;
+    // 只复用语句，不缓存任务状态。按类型走领取索引，找到一条到期记录即停止。
+    this.#expired = client.prepare(
+      "SELECT 1 FROM tasks WHERE status = 'running' AND lease_expires_at <= ? LIMIT 1",
+    );
+    this.#readyTypes = client
+      .prepare(
+        `SELECT kind.value FROM json_each(?) AS kind
+       WHERE EXISTS (SELECT 1 FROM tasks
+         WHERE task_type = kind.value AND status = 'pending' AND available_at <= ? AND ${CLAIM_SCOPE})`,
+      )
+      .pluck();
     const claimTransaction = client.transaction((input: ClaimTaskInput) =>
       this.#claimInside(input),
     );
@@ -518,7 +540,8 @@ export class SqliteTaskRepository implements TaskQueue {
     readonly exhausted: number;
   } {
     // 1、先读维护标记，避免 VACUUM 持有写锁时阻塞主 Worker；事务内仍再次校验。
-    if (isSqliteMaintenanceActive(this.#client)) return { recovered: 0, exhausted: 0 };
+    if (isSqliteMaintenanceActive(this.#client) || !this.#expired.get(now))
+      return { recovered: 0, exhausted: 0 };
     try {
       return this.#recoveryTransaction(now);
     } catch (error) {
@@ -527,7 +550,20 @@ export class SqliteTaskRepository implements TaskQueue {
     }
   }
 
-  /** 处理数据库类内部的辅助逻辑。 */
+  /** 每轮读取一次到期类型；CLI 指定根任务时只检查其自身及后代。 */
+  public readyTaskTypes(
+    types: readonly string[],
+    now: UtcInstant,
+    rootTaskIds?: readonly string[],
+  ): ReadonlySet<string> | undefined {
+    if (isSqliteMaintenanceActive(this.#client)) return new Set();
+    // 过期任务可能在本轮重新入队，交给原领取事务恢复后再按优先级选取。
+    if (this.#expired.get(now)) return undefined;
+    const roots = rootTaskIds ? JSON.stringify(rootTaskIds) : null;
+    return new Set(this.#readyTypes.all(JSON.stringify(types), now, roots, roots) as string[]);
+  }
+
+  /** 写事务内重新选择任务，即使同轮其他执行者已领取也不会重复分派。 */
   #claimInside(input: {
     readonly rootTaskIds?: readonly string[];
     readonly taskType: string;
@@ -537,20 +573,17 @@ export class SqliteTaskRepository implements TaskQueue {
   }): TaskRecord | null {
     // 1、维护保护与领取位于同一写事务，防止空闲检查后又领取新任务。
     if (isSqliteMaintenanceActive(this.#client)) return null;
-    this.#recoverExpiredInside(input.now);
+    if (this.#expired.get(input.now)) this.#recoverExpiredInside(input.now);
+    const roots = input.rootTaskIds ? JSON.stringify(input.rootTaskIds) : null;
     const candidate = this.#client
       .prepare(
         `SELECT id, task_type FROM tasks
          WHERE task_type = ? AND status = 'pending' AND available_at <= ?
-         AND (? IS NULL OR id IN (WITH RECURSIVE workflow(id) AS (SELECT value FROM json_each(?) UNION SELECT t.id FROM tasks t JOIN workflow w ON t.parent_task_id = w.id) SELECT id FROM workflow))
+         AND ${CLAIM_SCOPE}
          ORDER BY priority DESC, available_at ASC, created_at ASC, id ASC LIMIT 1`,
       )
-      .get(
-        input.taskType,
-        input.now,
-        input.rootTaskIds ? JSON.stringify(input.rootTaskIds) : null,
-        input.rootTaskIds ? JSON.stringify(input.rootTaskIds) : null,
-      ) as { readonly id: string; readonly task_type: string } | undefined;
+      .get(input.taskType, input.now, roots, roots) as
+      { readonly id: string; readonly task_type: string } | undefined;
     if (!candidate) return null;
     const leaseDurationMs = input.leaseDurationMsFor(candidate.task_type);
     if (!Number.isSafeInteger(leaseDurationMs) || leaseDurationMs < 1_000) {

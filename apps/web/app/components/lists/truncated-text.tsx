@@ -1,9 +1,8 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
+import { createPortal } from 'react-dom';
 import styles from './truncated-text.module.css';
-
-let dismissActiveTooltip: (() => void) | undefined;
 
 /** 文本通过公共悬停提示展示全文或补充信息，不设置 title，避免叠加原生提示。 */
 export function TruncatedText({
@@ -17,62 +16,131 @@ export function TruncatedText({
   focusable?: boolean;
   tooltip?: string;
 }>): ReactElement {
-  const root = useRef<HTMLSpanElement>(null);
-  const popup = useRef<HTMLSpanElement>(null);
-  const hoverTimer = useRef<number | undefined>(undefined);
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const open = hovered || focused;
-
-  /** 原值和提示面板共用悬停区域，短暂跨越间隙时延迟关闭。 */
-  function keepOpen(): void {
-    window.clearTimeout(hoverTimer.current);
-    setHovered(true);
-  }
-
-  function scheduleClose(): void {
-    window.clearTimeout(hoverTimer.current);
-    if (!open) return;
-    hoverTimer.current = window.setTimeout(() => {
-      setHovered(false);
-    }, 250);
-  }
-
-  useEffect(
-    () => () => {
-      window.clearTimeout(hoverTimer.current);
-    },
-    [],
+  return (
+    <span
+      className={[styles.root, className].filter(Boolean).join(' ')}
+      tabIndex={focusable ? 0 : undefined}
+      role="group"
+      data-truncated-text={focusable ? 'self' : 'link'}
+      data-tooltip={tooltip === value ? undefined : tooltip}
+      aria-label={tooltip === value ? value : `${value}，${tooltip}`}
+    >
+      <span className={styles.value} aria-hidden="true">
+        {value}
+      </span>
+    </span>
   );
+}
 
+/** 鼠标对应文本本身，键盘还可通过外层链接触发提示。 */
+function trigger(target: EventTarget | null, keyboard = false): HTMLElement | null {
+  if (!(target instanceof Element)) return null;
+  return (
+    target.closest<HTMLElement>('[data-truncated-text]') ??
+    (keyboard && target.matches('a, button')
+      ? target.querySelector<HTMLElement>('[data-truncated-text="link"]')
+      : null)
+  );
+}
+
+/** 各表共用一个提示，监听器和定时器数量不随行数增长。 */
+export function TextTooltipHost(): ReactElement | null {
+  const [panel, setPanel] = useState<{ anchor: HTMLElement; dismiss: () => void } | null>(null);
   useEffect(() => {
-    // 非独立焦点文本仍需响应外层职位链接的键盘焦点。
-    const target = focusable ? root.current : root.current?.closest('a, button');
-    if (!target) return;
-    const onFocus = (): void => {
-      setFocused(target.matches(':focus-visible'));
-    };
-    const onBlur = (): void => {
-      setFocused(false);
-    };
-    // 已聚焦的服务端 HTML 在水合时补齐状态；独立焦点由 React 委托处理。
-    if (target.ownerDocument.activeElement === target) onFocus();
-    if (focusable) return;
-    target.addEventListener('focus', onFocus);
-    target.addEventListener('blur', onBlur);
+    let timer: number | undefined;
+    let focused: HTMLElement | null = null;
+    let active: HTMLElement | null = null;
+    let hovered: HTMLElement | null = null;
+    function show(next: HTMLElement | null): void {
+      window.clearTimeout(timer);
+      if (!hovered?.isConnected) hovered = null;
+      active = next?.isConnected ? next : null;
+      setPanel(active ? { anchor: active, dismiss: detach } : null);
+    }
+    function detach(): void {
+      if (active?.isConnected) return;
+      focused = null;
+      if (!hovered?.isConnected) hovered = null;
+      active = null;
+      setPanel(null);
+    }
+    function enter(event: PointerEvent): void {
+      if (event.pointerType === 'touch') return;
+      const next = trigger(event.target);
+      if (!next || next === hovered) return;
+      hovered = next;
+      window.clearTimeout(timer);
+      if (active === next) return;
+      // 指针直接进入另一个单元格时，不让旧提示在下一段悬停延时里挡住文字。
+      if (active && active !== focused) show(null);
+      timer = window.setTimeout(() => {
+        show(next);
+      }, 1000);
+    }
+    function leave(event: PointerEvent): void {
+      if (!hovered || event.pointerType === 'touch' || trigger(event.relatedTarget) === hovered)
+        return;
+      hovered = null;
+      window.clearTimeout(timer);
+      // 允许指针跨越提示与文本之间的间隙以选取提示内容。
+      if (active && focused !== active)
+        timer = window.setTimeout(() => {
+          show(null);
+        }, 250);
+    }
+    function focus(): void {
+      const target = document.activeElement;
+      if (!target?.matches(':focus-visible')) return;
+      focused = trigger(target, true);
+      if (focused) show(focused);
+    }
+    function blur(): void {
+      if (focused && focused === active && hovered !== active) show(null);
+      focused = null;
+    }
+    function escape(event: KeyboardEvent): void {
+      if (event.key !== 'Escape' || !active?.isConnected) return;
+      // 在详情弹窗前处理 Escape，先关闭提示。
+      event.preventDefault();
+      event.stopPropagation();
+      show(null);
+    }
+    focus();
+    document.addEventListener('pointerover', enter, true);
+    document.addEventListener('pointerout', leave, true);
+    document.addEventListener('focusin', focus, true);
+    document.addEventListener('focusout', blur, true);
+    document.addEventListener('keydown', escape, true);
     return () => {
-      target.removeEventListener('focus', onFocus);
-      target.removeEventListener('blur', onBlur);
+      window.clearTimeout(timer);
+      document.removeEventListener('pointerover', enter, true);
+      document.removeEventListener('pointerout', leave, true);
+      document.removeEventListener('focusin', focus, true);
+      document.removeEventListener('focusout', blur, true);
+      document.removeEventListener('keydown', escape, true);
     };
-  }, [focusable]);
+  }, []);
+  return panel ? createPortal(<TextTooltip {...panel} />, panel.anchor) : null;
+}
 
+/** 挂在触发值内以保留弹窗和可访问语义，只有当前提示参与测量。 */
+function TextTooltip({
+  anchor,
+  dismiss,
+}: {
+  anchor: HTMLElement;
+  dismiss: () => void;
+}): ReactElement {
+  const popup = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const element = popup.current;
-    const anchor = root.current;
-    if (!open || !element || !anchor) return;
-
+    if (!element) return;
     /** 顶层提示绕开表格 overflow；以原值中心定位，靠近视口边缘时收窄换行。 */
     const position = (): void => {
+      if (!anchor.isConnected) {
+        dismiss();
+        return;
+      }
       const bounds = anchor.getBoundingClientRect();
       const center = bounds.left + bounds.width / 2;
       const available = Math.min(center, window.innerWidth - center) - 12;
@@ -87,95 +155,38 @@ export function TruncatedText({
       const below = bounds.bottom + 7;
       element.style.top = `${String(below + size.height <= window.innerHeight - 12 ? below : Math.max(12, bounds.top - size.height - 7))}px`;
     };
-    const dismiss = (): void => {
-      window.clearTimeout(hoverTimer.current);
-      if (element.matches(':popover-open')) element.hidePopover();
-      setHovered(false);
-      setFocused(false);
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || dismissActiveTooltip !== dismiss) return;
-      // 先关闭提示，避免同一按键同时关闭其所属详情弹窗。
-      event.preventDefault();
-      event.stopPropagation();
-      dismiss();
-    };
-    // 键盘焦点和鼠标可能位于不同单元格，全页只保留最近打开的提示。
-    dismissActiveTooltip?.();
-    dismissActiveTooltip = dismiss;
-    position();
+
+    function update(): void {
+      if (!element) return;
+      element.textContent = anchor.dataset.tooltip ?? anchor.getAttribute('aria-label');
+      position();
+    }
+    update();
+    const changes = new MutationObserver(update);
+    changes.observe(anchor, { attributes: true, attributeFilter: ['aria-label', 'data-tooltip'] });
     const observer = new ResizeObserver(position);
     observer.observe(anchor);
     observer.observe(element);
     window.addEventListener('resize', position);
     window.addEventListener('scroll', position, true);
-    document.addEventListener('keydown', onKeyDown, true);
     return () => {
-      if (dismissActiveTooltip === dismiss) dismissActiveTooltip = undefined;
+      changes.disconnect();
       observer.disconnect();
       window.removeEventListener('resize', position);
       window.removeEventListener('scroll', position, true);
-      document.removeEventListener('keydown', onKeyDown, true);
       if (element.matches(':popover-open')) element.hidePopover();
     };
-  }, [open, tooltip]);
-
+  }, [anchor, dismiss]);
   return (
     <span
-      ref={root}
-      className={[styles.root, className].filter(Boolean).join(' ')}
-      tabIndex={focusable ? 0 : undefined}
-      role="group"
-      aria-label={tooltip === value ? value : `${value}，${tooltip}`}
-      onFocus={
-        focusable
-          ? (event) => {
-              setFocused(event.currentTarget.matches(':focus-visible'));
-            }
-          : undefined
-      }
-      onBlur={
-        focusable
-          ? () => {
-              setFocused(false);
-            }
-          : undefined
-      }
-      onPointerEnter={(event) => {
-        if (event.pointerType === 'touch') return;
-        if (open) {
-          keepOpen();
-          return;
-        }
-        window.clearTimeout(hoverTimer.current);
-        hoverTimer.current = window.setTimeout(() => {
-          setHovered(true);
-        }, 1000);
+      ref={popup}
+      popover="manual"
+      className={styles.tooltip}
+      role="tooltip"
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
       }}
-      onPointerLeave={scheduleClose}
-    >
-      <span className={styles.value} aria-hidden="true">
-        {value}
-      </span>
-      {open ? (
-        <span
-          ref={popup}
-          popover="manual"
-          className={styles.tooltip}
-          role="tooltip"
-          onPointerEnter={(event) => {
-            if (event.pointerType !== 'touch') keepOpen();
-          }}
-          onPointerLeave={scheduleClose}
-          onClick={(event) => {
-            // 提示内允许选择、复制文本，点击不能触发表格行弹窗或外层职位链接。
-            event.preventDefault();
-            event.stopPropagation();
-          }}
-        >
-          {tooltip}
-        </span>
-      ) : null}
-    </span>
+    />
   );
 }

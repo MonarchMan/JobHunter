@@ -220,6 +220,12 @@ export interface TaskQueue {
   /** 累计领取次数减最近手动重试日志中的起点，不修改累计审计次数。 */
   attemptsInCurrentRound(taskId: TaskId): number;
   summary(now: UtcInstant): TaskQueueSummary;
+  /** 只读提示本轮可领取的类型，未提供提示时仍逐队列尝试；最终资格由 claim 判断。 */
+  readyTaskTypes?(
+    types: readonly string[],
+    now: UtcInstant,
+    rootTaskIds?: readonly string[],
+  ): ReadonlySet<string> | undefined;
   claim(input: {
     readonly rootTaskIds?: readonly string[];
     readonly taskType: string;

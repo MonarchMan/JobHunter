@@ -4,7 +4,7 @@ import { listPageSize } from '../../src/server/job-query.js';
 import { canonicalJobSubfamilies } from '@jobhunter/recruitment/domain';
 import type { Metadata } from 'next';
 import type { ReactElement } from 'react';
-import { Pagination } from '../components/lists/pagination.js';
+import { JobsPagination } from './jobs-pagination.js';
 import { JobsRefresh } from './jobs-refresh.js';
 import { PageHeader } from '../components/layout/page-header.js';
 import { JobsTable } from './jobs-table.js';
@@ -79,13 +79,12 @@ export default async function JobsPage({
       ? `/sources?channel=platform${query.providerKey ? `&provider=${query.providerKey}` : ''}`
       : '/sources';
   const pagination = (
-    <Pagination
+    <JobsPagination
       total={page.page.total}
       pageSize={page.page.pageSize}
       currentPage={page.page.current}
       totalPages={page.page.totalPages}
-      label="职位分页"
-      createHref={(pageNumber) => `/jobs${pageHref(parameters, 'page', pageNumber)}`}
+      firstHref={`/jobs${pageHref(parameters, 'page', 1)}`}
     />
   );
   return (

@@ -1,6 +1,14 @@
 'use client';
 
-import type { ReactElement, ReactNode } from 'react';
+import {
+  memo,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { SearchButton } from '../components/forms/search-button.js';
 import { NavigationForm } from '../components/forms/navigation-form.js';
 import { TableLink, useTablePending, useTableRouter } from '../components/lists/table-request.js';
@@ -11,11 +19,18 @@ import type { JobsFilterFields } from './jobs-filter-types.js';
 import styles from './page.module.css';
 
 /** 把重复提交保护留在表单外壳，等待期间复用整组筛选控件和输入草稿。 */
-function FilterSubmission({ children }: { children: ReactNode }): ReactElement {
+function FilterSubmission({
+  children,
+  form,
+}: {
+  children: ReactNode;
+  form: Ref<HTMLFormElement>;
+}): ReactElement {
   const router = useTableRouter();
   const pending = useTablePending();
   return (
     <NavigationForm
+      ref={form}
       className={styles.filters}
       action="/jobs"
       onSubmit={(event) => {
@@ -41,9 +56,29 @@ function FilterSubmitButton(): ReactElement {
   return <SearchButton busy={useTablePending()} />;
 }
 
-/** 按需加载的筛选表单；值来自服务端查询快照，同一 URL 收起重开不重建草稿。 */
-export function JobsFilterForm({
-  formKey,
+/** 同页提交只更新结果。历史导航、清除或返回值被规范化时，按目标快照恢复草稿。 */
+export function JobsFilterForm({ formKey, values, ...options }: JobsFilterFields): ReactElement {
+  const form = useRef<HTMLFormElement>(null);
+  const previousKey = useRef(formKey);
+  const [initial, setInitial] = useState({ reset: 0, values });
+  useLayoutEffect(() => {
+    if (previousKey.current === formKey || !form.current) return;
+    previousKey.current = formKey;
+    // 以真实提交值比较，覆盖原生输入、组合框和下拉框；仅翻页不重置草稿。
+    const current = new FormData(form.current);
+    if (Object.entries(values).some(([name, value]) => current.get(name) !== value)) {
+      setInitial((last) => ({ reset: last.reset + 1, values }));
+    }
+  }, [formKey, values]);
+  return (
+    <FilterSubmission form={form}>
+      <FilterControls key={initial.reset} {...options} values={initial.values} />
+    </FilterSubmission>
+  );
+}
+
+/** 原生输入和下拉框各自持有草稿，只在需要重置时重新初始化。 */
+function Fields({
   source,
   provider,
   values,
@@ -51,9 +86,9 @@ export function JobsFilterForm({
   subfamilies,
   companies,
   clearHref,
-}: JobsFilterFields): ReactElement {
+}: Omit<JobsFilterFields, 'formKey'>): ReactElement {
   return (
-    <FilterSubmission key={formKey}>
+    <>
       <input type="hidden" name="source" value={source} />
       {source === 'platform' && provider && (
         <input type="hidden" name="provider" value={provider} />
@@ -168,6 +203,25 @@ export function JobsFilterForm({
           </TableLink>
         </div>
       </div>
-    </FilterSubmission>
+    </>
   );
 }
+
+/** 查询快照会重建选项数组；内容相同时保留已加载的控件及键盘焦点。 */
+const FilterControls = memo(
+  Fields,
+  (before, after) =>
+    before.values === after.values &&
+    before.source === after.source &&
+    before.provider === after.provider &&
+    before.clearHref === after.clearHref &&
+    before.profiles.length === after.profiles.length &&
+    before.profiles.every(
+      (item, index) =>
+        item.value === after.profiles[index]?.value && item.label === after.profiles[index].label,
+    ) &&
+    before.companies.length === after.companies.length &&
+    before.companies.every((item, index) => item === after.companies[index]) &&
+    before.subfamilies.length === after.subfamilies.length &&
+    before.subfamilies.every((item, index) => item === after.subfamilies[index]),
+);

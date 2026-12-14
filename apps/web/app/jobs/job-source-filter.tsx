@@ -1,23 +1,21 @@
 'use client';
 
-import { useSearchParams } from 'next/navigation.js';
 import { useTableRouter } from '../components/lists/table-request.js';
-import type { ReactElement } from 'react';
+import { memo, type ReactElement } from 'react';
 import { RouteSelectField } from '../components/forms/route-select-field.js';
 import { platformOptions } from '../components/forms/platform-options.js';
 
 /** 来源切换只查询本地职位；重置不适用于新来源的类别、公司和分页。 */
-export function JobSourceFilter({
+export const JobSourceFilter = memo(function JobSourceFilter({
   field,
   value,
 }: Readonly<
   { field: 'source'; value: 'official' | 'platform' } | { field: 'provider'; value: string }
 >): ReactElement {
   const router = useTableRouter();
-  const parameters = useSearchParams();
   const change = (selection: string): void => {
     // 1、来源是已提交 URL 状态，不因重新渲染触发上游采集。
-    const next = new URLSearchParams(parameters.toString());
+    const next = new URLSearchParams(window.location.search);
     for (const name of ['page', 'cursor', 'company']) next.delete(name);
     if (field === 'source') {
       next.delete('category');
@@ -43,4 +41,4 @@ export function JobSourceFilter({
       }
     />
   );
-}
+});

@@ -9,6 +9,7 @@ import { ToastProvider } from './components/toast-provider.js';
 import { PluginMediaProvider } from './components/plugin-media.js';
 import { getPluginImageUrls, getWebPluginMedia } from '../src/server/plugin-media.js';
 import DefaultLoading from './loading.js';
+import { TextTooltipHost } from './components/lists/truncated-text.js';
 
 // 导航与 favicon 使用同一小图，避免切页更新站点图标时解码展示用原图。
 const shellBrandIcon = '/assets/brand/jobhunter-mark-96.png';
@@ -69,6 +70,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
         </header>
         <Suspense fallback={<DefaultLoading />}>
           <ToastProvider>
+            <TextTooltipHost />
             <PageMedia>{children}</PageMedia>
           </ToastProvider>
         </Suspense>

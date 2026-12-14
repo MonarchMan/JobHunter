@@ -292,12 +292,29 @@ test('paginates the price catalog and deletes the selected quote across reloads'
   const rows = table.locator('tbody tr');
   const pager = page.getByRole('navigation', { name: '模型定价分页' });
   await expect(rows).toHaveCount(20);
+  const reads: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (
+      request.method() === 'GET' &&
+      (url.pathname === '/tasks' || url.pathname === '/api/settings/pricing')
+    )
+      reads.push(url.pathname);
+  });
   const first = await rows.first().getByRole('rowheader').innerText();
   await pager.getByRole('link', { name: '2', exact: true }).click();
   await expect(pager.getByRole('link', { name: '2', exact: true })).toHaveAttribute(
     'aria-current',
     'page',
   );
+  await expect(rows.first().getByRole('rowheader')).not.toHaveText(first);
+  await pager.getByRole('combobox').click();
+  await page.getByRole('option', { name: '10 条/页', exact: true }).click();
+  await expect(rows).toHaveCount(10);
+  await expect(rows.first().getByRole('rowheader')).toHaveText(first);
+  expect(reads).toEqual([]);
+  await page.goBack();
+  await expect(rows).toHaveCount(20);
   await expect(rows.first().getByRole('rowheader')).not.toHaveText(first);
   const model = await rows.first().getByRole('rowheader').innerText();
   const currency = await rows.first().getByRole('cell').first().innerText();

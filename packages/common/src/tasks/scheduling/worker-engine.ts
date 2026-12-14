@@ -28,6 +28,7 @@ export interface TaskExecutionReservation {
 }
 
 export interface TaskExecutionPort {
+  assertHealthy?(): void;
   metrics?(): Readonly<Record<string, unknown>>;
   deferExpansion?(milliseconds: number): void;
   reserve?(taskType: string, affinity?: string): TaskExecutionReservation | undefined;
@@ -550,12 +551,31 @@ export class WorkerEngine implements TaskCancellationNotifier {
     let emptyDelay = this.#options.emptyPollMinimumMs;
     while (!this.#stopping) {
       if (failure) throw failure;
+      this.#executor?.assertHealthy?.();
+      // 1、只为本轮有到期任务的类型预留容量，减少空轮询的写锁和无效扩容。
+      let ready: ReadonlySet<string> | undefined;
+      try {
+        ready = this.#queue.readyTaskTypes?.(
+          this.#registry.taskTypes(),
+          this.#clock.now(),
+          this.#options.rootTaskIds(),
+        );
+      } catch (error) {
+        if (!this.#isQueueBusy(error)) throw error;
+        this.#executor?.deferExpansion?.(5_000);
+        ready = new Set();
+      }
+      // 2、按原队列顺序分派，空组也占轮转位置，实际领取时重新校验工作流范围。
       let claimedAny = false;
       for (let index = 0; index < queues.length; index++) {
+        if (ready?.size === 0) break;
         const key = queues[(cursor + index) % queues.length];
         if (!key) continue;
+        const types = this.#orderedTypes(key);
+        const candidates = ready ? types.filter((type) => ready.has(type)) : types;
+        if (!candidates.length) continue;
         const previous = this.#inFlight.size;
-        const execution = this.#runTypesOnce(this.#orderedTypes(key));
+        const execution = this.#runTypesOnce(candidates);
         const claimed = this.#inFlight.size > previous;
         claimedAny ||= claimed;
         void execution.catch((error: unknown) => {

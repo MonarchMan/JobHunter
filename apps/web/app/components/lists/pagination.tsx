@@ -13,6 +13,8 @@ interface PaginationProperties {
   readonly pageParameter?: string;
   readonly sizeParameter?: string;
   readonly scrollTargetId?: string;
+  /** 仅限已持有完整数据、可从 URL 恢复当前页的本地列表。 */
+  readonly local?: boolean;
 }
 
 function pageItems(currentPage: number, totalPages: number): readonly (number | 'ellipsis')[] {
@@ -48,6 +50,7 @@ export function Pagination({
   pageParameter = 'page',
   sizeParameter = 'pageSize',
   scrollTargetId,
+  local = false,
 }: PaginationProperties): ReactElement {
   return (
     <nav className={styles.pagination} aria-label={label}>
@@ -60,6 +63,7 @@ export function Pagination({
             </span>
           ) : (
             <TableLink
+              local={local}
               className={item === currentPage ? styles.current : undefined}
               href={scrollTargetId ? `${createHref(item)}#${scrollTargetId}` : createHref(item)}
               scroll={Boolean(scrollTargetId)}
@@ -73,6 +77,7 @@ export function Pagination({
       </div>
       <div className={styles.details}>
         <PageSizeSelect
+          local={local}
           pageSize={pageSize}
           pageParameter={pageParameter}
           sizeParameter={sizeParameter}

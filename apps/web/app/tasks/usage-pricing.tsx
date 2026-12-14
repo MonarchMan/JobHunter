@@ -2,6 +2,7 @@
 import { memo, useCallback, useEffect, useState, type ReactElement, type SubmitEvent } from 'react';
 import type { ManagedPrice, PriceSetting } from '@jobhunter/common/config/pricing-settings';
 import { useSearchParams } from 'next/navigation.js';
+import { parsePageSize } from '../../src/shared/page-size.js';
 import { DataTable } from '../components/lists/data-table.js';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { Icon } from '../components/ui-icon.js';
@@ -21,9 +22,10 @@ const priceFormat = new Intl.NumberFormat('zh-CN', {
 });
 
 /** 价格目录只在进入管理页后加载，留空的单价继承当前配置。 */
-export function UsagePricing({ pageSize }: { pageSize: number }): ReactElement {
+export function UsagePricing(): ReactElement {
   const [rows, setRows] = useState<ManagedPrice[] | null>(null);
   const search = useSearchParams();
+  const pageSize = parsePageSize(search.get('pricePageSize'));
   const query = search.get('priceQuery') ?? '';
   const [edit, setEdit] = useState<ManagedPrice | 'new' | null>(null);
   const [error, setError] = useState('');
@@ -245,6 +247,7 @@ export function UsagePricing({ pageSize }: { pageSize: number }): ReactElement {
                       pageParameter: 'pricePage',
                       sizeParameter: 'pricePageSize',
                       label: '模型定价分页',
+                      local: true,
                       createHref: priceHref,
                     }
                   : undefined

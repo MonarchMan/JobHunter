@@ -82,9 +82,14 @@ export class ThreadTaskExecutor implements TaskExecutionPort {
     await Promise.all([...this.#slots].map((slot) => slot.initialized));
   }
 
+  /** 没有到期任务时也让宿主及时发现不可恢复的线程故障。 */
+  assertHealthy(): void {
+    if (this.#fatal) throw this.#fatal;
+  }
+
   /** 领取前原子预留，池满返回空值，由调度者稍后公平重试。 */
   reserve(_taskType: string, affinity?: string): TaskExecutionReservation | undefined {
-    if (this.#fatal) throw this.#fatal;
+    this.assertHealthy();
     if (this.#closed || this.activeCount >= this.options.maxActiveTasks) return undefined;
     let slot = affinity ? this.#affinities.get(affinity) : undefined;
     if (slot && (!slot.ready || slot.stopping || slot.active >= this.options.maxTasksPerThread))

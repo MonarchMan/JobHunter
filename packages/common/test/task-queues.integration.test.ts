@@ -125,6 +125,7 @@ for (const pooled of [false, true]) {
       started.push('outside');
       return Promise.resolve();
     });
+    register(registry, 'idle', () => Promise.resolve());
     const executor: TaskExecutionPort = {
       execute: (task, context) => registry.execute(task.taskType, context, task.payload),
       reserve: (type, affinity) => {
@@ -154,6 +155,8 @@ for (const pooled of [false, true]) {
       expect(started.filter((type) => type !== 'outside')).toEqual(['a', 'b', 'a']);
       expect(maximum).toBe(1);
       if (pooled) {
+        // 空队列和已取完的类型不再触发线程预留或扩容。
+        expect(reservations).toHaveLength(4);
         expect(reservations).toContain('a/session:a');
         expect(reservations).toContain('b/session:b');
       }
@@ -185,10 +188,11 @@ describe('共享队列额度与释放', () => {
     const executions: Promise<boolean>[] = [];
     try {
       const a = enqueue(f.tasks, 'a').task;
+      // 先领取要取消的任务，避免同一毫秒入队的两条任务按随机 ID 决定先后。
+      executions.push(f.engine.runOnce('a'));
       enqueue(f.tasks, 'a');
       enqueue(f.tasks, 'b');
       enqueue(f.tasks, 'b');
-      executions.push(f.engine.runOnce('a'));
       expect(await f.engine.runOnce('a')).toBe(false);
       executions.push(f.engine.runOnce('b'));
       expect(await f.engine.runOnce('b')).toBe(false);

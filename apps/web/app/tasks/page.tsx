@@ -125,7 +125,7 @@ export default async function TasksPage({
       >
         <TableRequestScope>
           {view === 'pricing' ? (
-            <UsagePricing pageSize={listPageSize(parameters, 'pricePageSize')} />
+            <UsagePricing />
           ) : report ? (
             <UsageContent result={report} todayItems={todayItems} />
           ) : (

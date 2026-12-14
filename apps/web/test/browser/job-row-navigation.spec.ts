@@ -101,12 +101,21 @@ test('job filters and detail round trip retain the same document and browser his
   const originalUrl = page.url();
   const documentTimeOrigin = await page.evaluate(() => performance.timeOrigin);
   const form = page.getByRole('form', { name: '职位筛选' });
-  await form.getByRole('textbox', { name: '关键词' }).fill('AI 产品');
+  const keyword = form.getByRole('textbox', { name: '关键词' });
+  await keyword.fill('AI 产品');
+  await keyword.evaluate((node) => {
+    node.setAttribute('data-before-search', 'true');
+  });
   await form.getByRole('button', { name: '搜索' }).click();
   const detail = page.getByRole('link', { name: '查看职位详情：AI 产品实习生' });
   await expect(detail).toBeVisible({ timeout: 45_000 });
   const filteredUrl = page.url();
   expect(new URL(filteredUrl).searchParams.get('q')).toBe('AI 产品');
+  await expect(keyword).toHaveAttribute('data-before-search', 'true');
+  await page.goBack();
+  await expect(keyword).toHaveValue('大模型');
+  await page.goForward();
+  await expect(keyword).toHaveValue('AI 产品');
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTimeOrigin);
   await detail.click();
   const back = page.getByRole('link', { name: '← 返回职位列表' });

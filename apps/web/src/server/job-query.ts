@@ -1,4 +1,5 @@
 import { webJobQuerySchema, type WebJobQuery } from '@jobhunter/matching/contracts/web';
+import { parsePageSize } from '../shared/page-size.js';
 
 /** 模块使用的类型约束。 */
 export type SearchParameterSource = Readonly<
@@ -119,6 +120,5 @@ export function listPageSize(
   name = 'pageSize',
   defaultSize: 10 | 20 = 20,
 ): number {
-  const value = Number(firstSearchParameter(source, name));
-  return [10, 20, 50, 100].includes(value) ? value : defaultSize;
+  return parsePageSize(firstSearchParameter(source, name), defaultSize);
 }
