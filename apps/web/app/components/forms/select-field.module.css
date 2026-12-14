@@ -59,15 +59,20 @@
   padding-inline-end: 1rem;
 }
 
-.optionMeasure {
-  display: grid;
-}
-
-.optionSizer > span,
-.optionMeasure > span {
+.optionSizer > span {
   grid-column: 1;
   grid-row: 1;
-  white-space: nowrap;
+}
+
+/* 多行文本的固有宽度取最长一行，不能让隐藏行撑高触发框。 */
+.optionSizer .optionMeasure {
+  white-space: pre;
+  height: 0;
+  overflow: hidden;
+}
+
+.optionMeasure::before {
+  content: attr(data-labels);
 }
 
 .trigger .icon {
@@ -243,7 +248,7 @@
   flex: 0 0 22px;
 }
 
-.optionLabel > span:not(.optionIconSizer) {
+.optionLabel > span:not(.optionIconSizer, .optionMeasure) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

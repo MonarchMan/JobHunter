@@ -7,6 +7,13 @@ import type {
 } from '@jobhunter/recruitment/contracts/job-scores';
 import { z } from 'zod';
 
+// 列表翻页复用相同的边界校验，避免逐次装配数组及对象 Schema。
+const id = z.uuidv7();
+const contentIdsSchema = z.array(id).max(100);
+const scoresSchema = z.array(
+  z.object({ jobRevisionId: id, totalScore: z.number().min(0).max(100) }),
+);
+
 /** 只读取匹配模块拥有的评分记录，不查询招聘侧的职位或修订表。 */
 export class SqliteJobScoreReader implements JobScoreSnapshotReader {
   public constructor(private readonly client: Database.Database) {}
@@ -16,7 +23,7 @@ export class SqliteJobScoreReader implements JobScoreSnapshotReader {
     return {
       sql: `SELECT CAST(job_revision_id AS TEXT) AS content_id, MAX(total_score) AS score
             FROM ${matchMetadataSql} WHERE profile_version_id = ? GROUP BY content_id`,
-      parameters: [z.uuidv7().parse(profileVersionId)],
+      parameters: [id.parse(profileVersionId)],
     };
   }
 
@@ -25,25 +32,20 @@ export class SqliteJobScoreReader implements JobScoreSnapshotReader {
     profileVersionId: ProfileVersionId,
     contentIds: readonly string[],
   ): ReturnType<JobScoreSnapshotReader['scores']> {
-    const ids = z
-      .array(z.uuidv7())
-      .max(100)
-      .parse([...new Set(contentIds)]);
+    const ids = contentIdsSchema.parse([...new Set(contentIds)]);
     if (ids.length === 0) return [];
-    const profile = z.uuidv7().parse(profileVersionId);
+    const profile = id.parse(profileVersionId);
     // 1、在数据库边界校验评分与修订身份，不返回模型输入或完整匹配结果。
-    return z
-      .array(z.object({ jobRevisionId: z.uuidv7(), totalScore: z.number().min(0).max(100) }))
-      .parse(
-        this.client
-          .prepare(
-            `SELECT job_revision_id AS jobRevisionId, MAX(total_score) AS totalScore
+    return scoresSchema.parse(
+      this.client
+        .prepare(
+          `SELECT job_revision_id AS jobRevisionId, MAX(total_score) AS totalScore
              FROM ${matchMetadataSql}
              WHERE profile_version_id = ?
                AND job_revision_id IN (SELECT value FROM json_each(?))
              GROUP BY job_revision_id`,
-          )
-          .all(profile, JSON.stringify(ids)),
-      );
+        )
+        .all(profile, JSON.stringify(ids)),
+    );
   }
 }

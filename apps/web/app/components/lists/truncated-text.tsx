@@ -32,6 +32,7 @@ export function TruncatedText({
 
   function scheduleClose(): void {
     window.clearTimeout(hoverTimer.current);
+    if (!open) return;
     hoverTimer.current = window.setTimeout(() => {
       setHovered(false);
     }, 250);
@@ -54,10 +55,11 @@ export function TruncatedText({
     const onBlur = (): void => {
       setFocused(false);
     };
+    // 已聚焦的服务端 HTML 在水合时补齐状态；独立焦点由 React 委托处理。
+    if (target.ownerDocument.activeElement === target) onFocus();
+    if (focusable) return;
     target.addEventListener('focus', onFocus);
     target.addEventListener('blur', onBlur);
-    // 静态 HTML 已可聚焦，水合前发生的原生焦点事件不会重放给此监听；挂载时同步当前焦点。
-    onFocus();
     return () => {
       target.removeEventListener('focus', onFocus);
       target.removeEventListener('blur', onBlur);
@@ -125,6 +127,20 @@ export function TruncatedText({
       tabIndex={focusable ? 0 : undefined}
       role="group"
       aria-label={tooltip === value ? value : `${value}，${tooltip}`}
+      onFocus={
+        focusable
+          ? (event) => {
+              setFocused(event.currentTarget.matches(':focus-visible'));
+            }
+          : undefined
+      }
+      onBlur={
+        focusable
+          ? () => {
+              setFocused(false);
+            }
+          : undefined
+      }
       onPointerEnter={(event) => {
         if (event.pointerType === 'touch') return;
         if (open) {

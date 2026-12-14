@@ -3,13 +3,12 @@
 import type { WebCalendarItem } from '@jobhunter/recruitment/contracts/web';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { z } from 'zod';
 import { Icon } from '../components/ui-icon.js';
 import {
   addMonths,
   calendarGrid,
   calendarItemDateRange,
-  calendarItemOccursOn,
+  indexCalendarItems,
   calendarWeekdays,
   monthStart,
   sortCalendarItems,
@@ -36,39 +35,6 @@ const timingStatusLabels: Readonly<Record<WebCalendarItem['timingStatus'], strin
   completed: '已完成',
 };
 
-/** 浏览器只校验日历响应本身，避免把应用层服务端聚合入口打入客户端包。 */
-const calendarResponseSchema = z
-  .object({
-    items: z.array(
-      z
-        .object({
-          id: z.string().min(1),
-          sourceEventId: z.string().min(1),
-          applicationId: z.string().min(1),
-          companyName: z.string().min(1),
-          roleTitle: z.string().min(1),
-          activityType: z.enum(['interview', 'written_exam', 'assessment']),
-          timingStatus: z.enum(['upcoming', 'completed']),
-          stageLabel: z.string().min(1).max(320).nullable(),
-          scheduledStartAt: z.iso.datetime().nullable(),
-          scheduledEndAt: z.iso.datetime().nullable(),
-          deadlineAt: z.iso.datetime().nullable(),
-          scheduledStartLocalDate: z.iso.date().nullable(),
-          scheduledEndLocalDate: z.iso.date().nullable(),
-          deadlineLocalDate: z.iso.date().nullable(),
-          timePrecision: z.enum(['exact_time', 'date_only', 'time_range', 'date_range', 'unknown']),
-          timezoneSource: z.enum(['explicit', 'mailbox_default', 'not_applicable', 'unknown']),
-          timezoneText: z.string().min(1).max(128).nullable(),
-          location: z.string().nullable(),
-          meetingUrl: z.url().nullable(),
-          actionUrl: z.url().nullable(),
-          receivedAt: z.iso.datetime(),
-        })
-        .strict(),
-    ),
-  })
-  .strict();
-
 /** 工作台日历首屏数据。 */
 export interface DashboardCalendarProps {
   readonly initialItems: readonly WebCalendarItem[];
@@ -92,9 +58,20 @@ export function DashboardCalendar({
   const [loadedMonths, setLoadedMonths] = useState<readonly string[]>([monthStart(initialMonth)]);
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      request.current?.abort();
+    },
+    [],
+  );
   const triggerReference = useRef<HTMLButtonElement>(null);
 
   const miniGrid = useMemo(() => calendarGrid(initialMonth), [initialMonth]);
+  const miniDays = useMemo(
+    () => indexCalendarItems(items, miniGrid, timezone),
+    [items, miniGrid, timezone],
+  );
   const upcomingItems = useMemo(
     () =>
       sortCalendarItems(
@@ -110,31 +87,50 @@ export function DashboardCalendar({
   /** 按需读取弹窗中尚未加载的月份，并按日程稳定 ID 合并缓存。 */
   async function loadMonth(month: string): Promise<void> {
     const key = monthStart(month);
-    if (loadedMonths.includes(key)) return;
+    // 快速翻月时只接收最后一次请求，返回已缓存月份也要清除旧的错误或等待状态。
+    request.current?.abort();
+    setLoadFailed(false);
+    if (loadedMonths.includes(key)) {
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    request.current = controller;
     const range = calendarGrid(key);
     setLoading(true);
-    setLoadFailed(false);
     try {
       const query = new URLSearchParams({
         dateFrom: range.dateFrom,
         dateTo: range.dateTo,
         timezone,
       });
-      const response = await fetch(`/api/calendar?${query.toString()}`, { cache: 'no-store' });
+      // 校验代码与跨月查询并行加载，首屏直接使用已校验的服务端快照。
+      const [response, { webCalendarRangeSchema }] = await Promise.all([
+        fetch(`/api/calendar?${query.toString()}`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        }),
+        import('@jobhunter/recruitment/contracts/web'),
+      ]);
       if (!response.ok) throw new Error(`Calendar request failed with ${String(response.status)}.`);
       const payload: unknown = await response.json();
-      const data = calendarResponseSchema.parse(readEnvelopeData(payload));
+      if (controller.signal.aborted) return;
+      const data = webCalendarRangeSchema.parse(readEnvelopeData(payload));
       setItems((current) => mergeCalendarItems(current, data.items));
       setLoadedMonths((current) => (current.includes(key) ? current : [...current, key]));
     } catch {
-      setLoadFailed(true);
+      if (!controller.signal.aborted) setLoadFailed(true);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        request.current = null;
+        setLoading(false);
+      }
     }
   }
 
   /** 打开详情并把焦点日期定位到用户选择的日期。 */
   function openCalendar(date = today): void {
+    void loadMonth(date);
     setVisibleMonth(monthStart(date));
     setSelectedDate(date);
     setOpen(true);
@@ -171,7 +167,7 @@ export function DashboardCalendar({
           <CalendarWeekHeader compact />
           <div className={styles.miniGrid}>
             {miniGrid.dates.map((date) => {
-              const dayItems = items.filter((item) => calendarItemOccursOn(item, date, timezone));
+              const dayItems = miniDays.get(date) ?? [];
               const inMonth = date.startsWith(initialMonth.slice(0, 7));
               return (
                 <button
@@ -186,7 +182,6 @@ export function DashboardCalendar({
                     .join(' ')}
                   aria-label={`${formatDateLabel(date)}，${String(dayItems.length)} 项日程`}
                   onClick={() => {
-                    if (!inMonth) void loadMonth(monthStart(date));
                     openCalendar(date);
                   }}
                 >
@@ -275,6 +270,7 @@ export function DashboardCalendar({
             void loadMonth(visibleMonth);
           }}
           onClose={() => {
+            request.current?.abort();
             setOpen(false);
           }}
         />
@@ -324,13 +320,13 @@ function CalendarDialog({
         : items.filter((item) => item.activityType === activityFilter),
     [activityFilter, items],
   );
+  const days = useMemo(
+    () => indexCalendarItems(filteredItems, grid, timezone),
+    [filteredItems, grid, timezone],
+  );
   const selectedItems = useMemo(
-    () =>
-      sortCalendarItems(
-        filteredItems.filter((item) => calendarItemOccursOn(item, selectedDate, timezone)),
-        timezone,
-      ),
-    [filteredItems, selectedDate, timezone],
+    () => sortCalendarItems(days.get(selectedDate) ?? [], timezone),
+    [days, selectedDate, timezone],
   );
 
   useEffect(() => {
@@ -426,9 +422,7 @@ function CalendarDialog({
           <CalendarWeekHeader />
           <div className={styles.fullGrid}>
             {grid.dates.map((date) => {
-              const dayItems = filteredItems.filter((item) =>
-                calendarItemOccursOn(item, date, timezone),
-              );
+              const dayItems = days.get(date) ?? [];
               const inMonth = date.startsWith(visibleMonth.slice(0, 7));
               return (
                 <button
@@ -578,13 +572,15 @@ function formatMonth(value: string): string {
   return `${String(year)} 年 ${String(month)} 月`;
 }
 
+const dayLabel = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'UTC',
+  month: 'long',
+  day: 'numeric',
+  weekday: 'long',
+});
+
 function formatDateLabel(value: string): string {
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'UTC',
-    month: 'long',
-    day: 'numeric',
-    weekday: 'long',
-  }).format(new Date(`${value}T00:00:00.000Z`));
+  return dayLabel.format(new Date(`${value}T00:00:00.000Z`));
 }
 
 function formatWeekday(value: string): string {

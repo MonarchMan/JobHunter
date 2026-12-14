@@ -223,6 +223,9 @@ function Pipeline({
   );
 }
 
+const scheduleTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' });
+const progressDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+
 function ScheduleText({
   schedule,
 }: {
@@ -231,9 +234,7 @@ function ScheduleText({
   if (!schedule) return null;
   const date = schedule.scheduledStartLocalDate ?? schedule.deadlineLocalDate;
   const time = schedule.scheduledStartAt
-    ? new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' }).format(
-        new Date(schedule.scheduledStartAt),
-      )
+    ? scheduleTime.format(new Date(schedule.scheduledStartAt))
     : null;
   return (
     <span className={styles.schedule}>
@@ -248,7 +249,5 @@ function roundStatus(value: string): string {
 }
 
 function formatDate(value: string): string {
-  return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(
-    new Date(value),
-  );
+  return progressDate.format(new Date(value));
 }

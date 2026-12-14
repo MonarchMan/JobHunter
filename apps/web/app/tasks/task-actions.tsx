@@ -23,7 +23,21 @@ interface TaskActionsProps {
 }
 
 /** 每一轮失败使用独立令牌，失败响应重发沿用当前令牌。 */
-export function TaskActions({ task, ...props }: TaskActionsProps): ReactElement {
+export function TaskActions({ task, ...props }: TaskActionsProps): ReactElement | null {
+  // 只读和已结束的行不订阅路由、通知，也不创建操作令牌。
+  const batch = task.kind === 'source_job_detail_batch';
+  const canRetry = batch
+    ? (task.jobDetailBatch?.counts.failed ?? 0) > 0
+    : task.queueManaged && task.status === 'failed';
+
+  if (!batch && !task.queueManaged)
+    return task.managementHref ? (
+      <NavigationLink href={task.managementHref}>查看流程</NavigationLink>
+    ) : (
+      <small>{task.taskType === 'maintenance.sqlite' ? '系统自动维护' : '由外部流程管理'}</small>
+    );
+  if (!canRetry && (batch || (task.status !== 'pending' && task.status !== 'running'))) return null;
+
   const identity = [
     task.id,
     task.status,
@@ -31,25 +45,22 @@ export function TaskActions({ task, ...props }: TaskActionsProps): ReactElement 
     task.finishedAt,
     task.jobDetailBatch?.counts.failed,
   ].join(':');
-  return <TaskActionButtons key={identity} task={task} {...props} />;
+  return <TaskActionButtons key={identity} task={task} canRetry={canRetry} {...props} />;
 }
 
 /** 真实任务按状态操作；聚合批次仅重试失败成员，不提供虚假的批次取消。 */
 function TaskActionButtons({
   task,
+  canRetry,
   size = 'compact',
   onComplete,
-}: TaskActionsProps): ReactElement | null {
+}: TaskActionsProps & { canRetry: boolean }): ReactElement {
   const router = useTableRouter();
   const [retryToken, setRetryToken] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const { showToast } = useToast();
   const batch = task.kind === 'source_job_detail_batch';
-  const canRetry = batch
-    ? (task.jobDetailBatch?.counts.failed ?? 0) > 0
-    : task.queueManaged && task.status === 'failed';
-
   const act = async (action: 'retry' | 'cancel'): Promise<void> => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -85,13 +96,6 @@ function TaskActionButtons({
     }
   };
 
-  if (!batch && !task.queueManaged)
-    return task.managementHref ? (
-      <NavigationLink href={task.managementHref}>查看流程</NavigationLink>
-    ) : (
-      <small>由外部流程管理</small>
-    );
-  if (!canRetry && (batch || (task.status !== 'pending' && task.status !== 'running'))) return null;
   return (
     <div
       className={[styles.cell, size === 'regular' ? styles.regular : null]

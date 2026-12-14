@@ -1,14 +1,21 @@
 'use client';
 
 import { useRouter } from 'next/navigation.js';
-import { resumeTemplates, type ResumeTemplateKey } from '@jobhunter/user/templates';
+import type { ResumeTemplateKey } from '@jobhunter/user/templates';
 import type { ReactElement } from 'react';
 import { useState, useTransition } from 'react';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
 import styles from './resume-template-entry.module.css';
 
-export function ResumeTemplateEntry({ profileId }: Readonly<{ profileId: string }>): ReactElement {
+/** 模板选项由服务端取自模板目录，浏览器只接收可选键与名称。 */
+export function ResumeTemplateEntry({
+  profileId,
+  options,
+}: Readonly<{
+  profileId: string;
+  options: readonly { value: ResumeTemplateKey; label: string }[];
+}>): ReactElement {
   const router = useRouter();
   const [templateKey, setTemplateKey] = useState<ResumeTemplateKey>('technical-blueprint');
   const [saving, setSaving] = useState(false);
@@ -48,7 +55,7 @@ export function ResumeTemplateEntry({ profileId }: Readonly<{ profileId: string 
         name="resumeTemplate"
         label="简历模板"
         value={templateKey}
-        options={resumeTemplates.map((template) => ({ value: template.key, label: template.name }))}
+        options={options}
         onValueChange={(value) => {
           setTemplateKey(value as ResumeTemplateKey);
         }}

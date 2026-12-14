@@ -1,7 +1,7 @@
 'use client';
 
 import * as SelectPrimitive from '@radix-ui/react-select';
-import type { CSSProperties, ReactElement } from 'react';
+import type { CSSProperties, KeyboardEvent, ReactElement } from 'react';
 import { useRef, useState } from 'react';
 import { Icon } from '../ui-icon.js';
 import type { SelectFieldOption, SelectFieldProperties } from './select-field-types.js';
@@ -11,6 +11,22 @@ import styles from './select-field.module.css';
 const valuePrefix = 'jobhunter-select:';
 const encode = (value: string): string => `${valuePrefix}${value}`;
 const decode = (value: string): string => value.slice(valuePrefix.length);
+
+/** 相邻选项同步移焦，避免 Radix 延后移焦时紧随其后的 Enter 仍提交旧值。 */
+function focusAdjacentOption(event: KeyboardEvent<HTMLDivElement>): void {
+  if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  const current = event.target;
+  if (!(current instanceof HTMLElement) || current.getAttribute('role') !== 'option') return;
+  const next =
+    event.key === 'ArrowDown' ? current.nextElementSibling : current.previousElementSibling;
+  // 边界、禁用项及其他按键继续沿用控件的默认导航。
+  if (!(next instanceof HTMLElement) || !next.matches('[role="option"]:not([data-disabled])'))
+    return;
+  event.preventDefault();
+  next.scrollIntoView({ block: 'nearest' });
+  next.focus({ preventScroll: true });
+}
 
 /** 仅在首次打开后挂载的 Radix 实现；接续触发请求，保留关闭及两级选项语义。 */
 export function SelectFieldInteraction({
@@ -109,6 +125,7 @@ export function SelectFieldInteraction({
         {/* 首次打开后保留弹层子树，让 Radix 完成关闭和焦点恢复。 */}
         <SelectPrimitive.Portal container={portalContainer}>
           <SelectPrimitive.Content
+            onKeyDown={focusAdjacentOption}
             onCloseAutoFocus={(event) => {
               if (!cascading) return;
               // 1、切层期间旧弹层不得抢走新层焦点；真正关闭才回到当前触发框。

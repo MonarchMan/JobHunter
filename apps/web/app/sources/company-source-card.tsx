@@ -22,6 +22,9 @@ import {
 } from './source-actions.js';
 import styles from './company-source-card.module.css';
 
+const successDate = new Intl.DateTimeFormat('zh-CN');
+const scheduleDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
+
 function classNames(...names: readonly (string | false | undefined)[]): string {
   return names.filter(Boolean).join(' ');
 }
@@ -125,21 +128,14 @@ function SourcePanel({
           <div>
             <dt>下次执行</dt>
             <dd>
-              {source.schedule
-                ? new Intl.DateTimeFormat('zh-CN', {
-                    dateStyle: 'short',
-                    timeStyle: 'short',
-                  }).format(new Date(source.schedule.nextRunAt))
-                : '—'}
+              {source.schedule ? scheduleDate.format(new Date(source.schedule.nextRunAt)) : '—'}
             </dd>
           </div>
         ) : null}
         <div>
           <dt>最近成功</dt>
           <dd>
-            {source.lastSuccessAt
-              ? new Intl.DateTimeFormat('zh-CN').format(new Date(source.lastSuccessAt))
-              : '暂无'}
+            {source.lastSuccessAt ? successDate.format(new Date(source.lastSuccessAt)) : '暂无'}
           </dd>
         </div>
         {detailed ? (
@@ -383,11 +379,7 @@ function CompanyOverview({
         </div>
         <div>
           <dt>最近成功</dt>
-          <dd>
-            {latestSuccessAt
-              ? new Intl.DateTimeFormat('zh-CN').format(new Date(latestSuccessAt))
-              : '暂无'}
-          </dd>
+          <dd>{latestSuccessAt ? successDate.format(new Date(latestSuccessAt)) : '暂无'}</dd>
         </div>
       </dl>
     </section>

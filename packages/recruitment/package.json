@@ -124,6 +124,11 @@
       "types": "./dist/jobs/*.d.ts",
       "import": "./dist/jobs/*.js"
     },
+    "./domain/taxonomy": {
+      "development": "./src/domain/job/taxonomy.ts",
+      "types": "./dist/domain/job/taxonomy.d.ts",
+      "import": "./dist/domain/job/taxonomy.js"
+    },
     "./domain": {
       "development": "./src/domain/index.ts",
       "types": "./dist/domain/index.d.ts",

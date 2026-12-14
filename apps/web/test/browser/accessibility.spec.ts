@@ -56,6 +56,8 @@ test('filter controls and diagnostic tables expose semantic names', async ({ pag
 
 test('keyboard can skip navigation, filter jobs and return to the list', async ({ page }) => {
   await page.goto('/jobs');
+  // 列表就绪后再开始完整的键盘操作，避免焦点落在即将卸载的流式占位页。
+  await expect(page.getByRole('table', { name: '可投递职位列表' })).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: '跳到主要内容' })).toBeFocused();
   await page.keyboard.press('Enter');

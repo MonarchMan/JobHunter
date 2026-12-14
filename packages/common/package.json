@@ -164,6 +164,11 @@
       "types": "./dist/browser/executable.d.ts",
       "import": "./dist/browser/executable.js"
     },
+    "./usage/currency": {
+      "development": "./src/usage/currency.ts",
+      "types": "./dist/usage/currency.d.ts",
+      "import": "./dist/usage/currency.js"
+    },
     "./usage": {
       "development": "./src/usage/service.ts",
       "types": "./dist/usage/service.d.ts",

@@ -27,6 +27,7 @@ export function DashboardHero(): ReactElement {
         <div className={styles.brandSymbol} aria-hidden="true">
           <img
             src="/assets/brand/jobhunter-logo.png"
+            decoding="async"
             alt=""
             width={112}
             height={112}

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactElement } from 'react';
-import { webTaskChildrenSchema, type WebTaskChildren } from '@jobhunter/recruitment/contracts/web';
+import type { WebTaskChildren } from '@jobhunter/recruitment/contracts/web';
 import { DataTable } from '../components/lists/data-table.js';
 import { TruncatedText } from '../components/lists/truncated-text.js';
 import { taskStatusLabels } from '../components/status-labels.js';
@@ -28,11 +28,15 @@ export function TaskBatchChildren({
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    void fetch(`/api/tasks/${batchId}/children?page=${String(page)}`, {
-      cache: 'no-store',
-      signal: controller.signal,
-    })
-      .then(async (response) => {
+    // 只有打开批次详情才需要解析子任务契约。
+    void Promise.all([
+      import('@jobhunter/recruitment/contracts/web'),
+      fetch(`/api/tasks/${batchId}/children?page=${String(page)}`, {
+        cache: 'no-store',
+        signal: controller.signal,
+      }),
+    ])
+      .then(async ([{ webTaskChildrenSchema }, response]) => {
         const body = (await response.json()) as { data?: unknown; error?: { message?: string } };
         if (!response.ok) throw new Error(body.error?.message ?? '子任务加载失败。');
         const data = webTaskChildrenSchema.parse(body.data);

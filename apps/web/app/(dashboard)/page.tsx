@@ -1,7 +1,6 @@
 import { cache, Suspense, type ReactElement } from 'react';
 import { SectionLoading } from '../components/layout/section-loading.js';
 import { browserTestRenderDelay } from '../../src/server/browser-test-render-delay.js';
-import { DashboardHero } from '../_dashboard/dashboard-hero.js';
 import { DashboardNextAction } from '../_dashboard/dashboard-next-action.js';
 import { DashboardHighlightJobs } from '../_dashboard/dashboard-highlight-jobs.js';
 import { DashboardSteps } from '../_dashboard/dashboard-steps.js';
@@ -115,8 +114,7 @@ async function OverviewSection(): Promise<ReactElement> {
 /** 先返回可操作的工作台外框，各数据区就绪后独立显示。 */
 export default function DashboardPage(): ReactElement {
   return (
-    <main id="main-content" className={styles.page} tabIndex={-1}>
-      <DashboardHero />
+    <>
       <Suspense fallback={null}>
         <ActionSection />
       </Suspense>
@@ -127,6 +125,6 @@ export default function DashboardPage(): ReactElement {
         <OverviewSection />
       </Suspense>
       <DashboardResources />
-    </main>
+    </>
   );
 }

@@ -86,6 +86,9 @@ export function DashboardResources(): ReactElement {
                   <img
                     className={styles.logo}
                     src={`/assets/interview-resources/${resource.logo}`}
+                    loading="lazy"
+                    decoding="async"
+                    fetchPriority="low"
                     alt=""
                     width={32}
                     height={32}

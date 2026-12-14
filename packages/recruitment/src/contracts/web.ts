@@ -5,7 +5,7 @@ import {
   recruitmentScheduleActivityTypeSchema,
   recruitmentScheduleTimePrecisionSchema,
   recruitmentScheduleTimezoneSourceSchema,
-} from '../domain/index.js';
+} from '../domain/recruitment-mail/schedule-types.js';
 import { webPaginationSchema } from '@jobhunter/common/web-contracts';
 import { isChannelLink, type ChannelLink } from '../sources/catalog/channel-link.js';
 import { matchingAutomationSettingSchema } from '../ports/settings.js';

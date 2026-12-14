@@ -23,6 +23,7 @@ test('renders official company logos from local files (UIR-016, SEM-006)', async
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/sources');
+    await expect(page.getByRole('navigation', { name: '招聘来源分页' })).toBeVisible();
     const hrefs = await page
       .getByRole('navigation', { name: '招聘来源分页' })
       .getByRole('link')
@@ -31,6 +32,7 @@ test('renders official company logos from local files (UIR-016, SEM-006)', async
     // 2、按实际分页查找，不假设新增公司永远位于同一页。
     for (const href of hrefs) {
       await page.goto(href);
+      await expect(page.locator('[data-company-source-card]').first()).toBeVisible();
       for (const [name, slug] of companies) {
         const card = page
           .locator('[data-company-source-card]')

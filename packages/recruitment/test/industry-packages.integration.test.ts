@@ -158,6 +158,12 @@ describe('industry plugin worker loop', () => {
       });
       const page = jobs.query({ page: 1, pageSize: 10 });
       expect(page.total).toBe(2);
+      // 正文命中后仅回查当前页，越界时取最后一页，无命中时不返回计数占位行。
+      expect(jobs.query({ search: '评测', page: 99, pageSize: 1 })).toMatchObject({
+        total: 2,
+        items: page.items.slice(1),
+      });
+      expect(jobs.query({ search: '无匹配内容', page: 1 })).toMatchObject({ total: 0, items: [] });
       expect(page.items.map((item) => item.companyName).sort()).toEqual([
         'energy',
         'manufacturing',

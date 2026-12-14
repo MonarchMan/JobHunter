@@ -34,20 +34,29 @@ export function SelectFieldSizer({
   readonly options: readonly SelectFieldOption[];
   readonly label: string;
 }): ReactElement {
+  // 按有无图标各测量一次，测量文字不进入按钮的文本内容。
+  const labels: string[] = [];
+  const icons: string[] = [];
+  let nested = false;
+  for (const option of options) {
+    (option.iconSrc ? icons : labels).push(option.label);
+    if (option.children) {
+      nested = true;
+      for (const child of option.children) labels.push(childLabel(option.label, child.label));
+    }
+  }
+  if (nested) labels.push(`返回${label}`);
   return (
     <span className={styles.optionSizer} aria-hidden="true">
-      {options.map((option) => (
-        <span className={styles.optionMeasure} key={option.value}>
-          <span className={option.iconSrc ? styles.optionLabel : undefined}>
-            {option.iconSrc ? <span className={styles.optionIconSizer} /> : null}
-            {option.label}
-          </span>
-          {option.children?.map((child) => (
-            <span key={child.value}>{childLabel(option.label, child.label)}</span>
-          ))}
+      {labels.length > 0 && (
+        <span className={styles.optionMeasure} data-labels={labels.join('\n')} />
+      )}
+      {icons.length > 0 && (
+        <span className={styles.optionLabel}>
+          <span className={styles.optionIconSizer} />
+          <span className={styles.optionMeasure} data-labels={icons.join('\n')} />
         </span>
-      ))}
-      {options.some((option) => option.children) ? <span>返回{label}</span> : null}
+      )}
     </span>
   );
 }

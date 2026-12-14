@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { convertUsageCost } from './currency.js';
+export { convertUsageCost } from './currency.js';
 import type { ModelBilling } from '../contracts/model-usage.js';
 
 /** 单个持久化请求；状态仅表示所属 Agent 运行，不代表 HTTP 请求结果。 */
@@ -344,18 +346,4 @@ export class UsageService {
       pages,
     };
   }
-}
-
-/** 按报告指定汇率换算微单位金额，保留显示精度且不重新定价。 */
-export function convertUsageCost(
-  amount: number,
-  source: ModelBilling['currency'],
-  target: ModelBilling['currency'],
-  usdToCnyRate: number,
-): number {
-  return source === target
-    ? amount
-    : target === 'CNY'
-      ? amount * usdToCnyRate
-      : amount / usdToCnyRate;
 }

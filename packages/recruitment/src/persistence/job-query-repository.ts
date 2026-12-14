@@ -15,6 +15,8 @@ import type Database from 'better-sqlite3';
 import { z } from 'zod';
 
 const id = z.uuidv7();
+const locationsSchema = z.array(z.string());
+const scoreSchema = z.number().min(0).max(100).nullable();
 const filterSchema = z
   .object({
     sourceKind: z.enum(['official', 'platform']).optional(),
@@ -217,14 +219,25 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       outerParameters.push(cursor.sortValue, cursor.sortValue, cursor.id);
     }
 
+    // 分类列表按发布日期翻页时让 SQLite 先读职位索引，避免逐公司扫描后再全量排序。
+    // 指定公司时保留优化器选择公司索引的能力。两条路径均按公司主键等值连接。
+    const companyJoin =
+      filter.recruitmentCategory &&
+      sort === 'published_desc' &&
+      filter.direction === 'desc' &&
+      !filter.companyIds?.length &&
+      !filter.companySelectors?.length
+        ? 'CROSS JOIN'
+        : 'JOIN';
+    const columns = `j.id, j.company_id, company.name AS company_name, j.content_id, j.title, j.department,
+               j.job_family, j.job_subfamily, j.recruitment_category, j.locations_json,
+               j.status, j.detail_url, j.apply_url, j.published_at, j.updated_at`;
     const baseSql = `
       FROM (
-        SELECT j.id, j.company_id, company.name AS company_name, j.content_id, j.title, j.department,
-               j.job_family, j.job_subfamily, j.recruitment_category, j.locations_json,
-               j.status, j.detail_url, j.apply_url, j.published_at, j.updated_at,
+        SELECT ${columns},
                ${scoresAffectPage ? 'scores.score' : 'NULL'} AS score
         FROM jobs j
-        JOIN companies company ON company.id = j.company_id
+        ${companyJoin} companies company ON company.id = j.company_id
         JOIN job_sources source ON source.id = j.source_id
         ${scoreJoin}
         ${innerConditions.length > 0 ? `WHERE ${innerConditions.join(' AND ')}` : ''}
@@ -262,20 +275,23 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
             queryLimit,
             ...(paged ? [(page - 1) * limit] : []),
           );
-    // 1、关键词匹配只执行一次，物化结果不包含正文；计数和分页扫描轻量结果集。
+    // 1、关键词匹配只执行一次，临时表仅保留排序和定位所需的字段；翻页后再读取标题、链接等展示信息。
     if (sharedSearch) {
       const result = this.#client
         .prepare<unknown[], (JobQueryRow & { total: number }) | { id: null; total: number }>(
           `
         WITH matched AS MATERIALIZED (
-          SELECT query.*, ${sortExpression} AS sort_value ${baseSql}
+          SELECT query.id, query.score, ${sortExpression} AS sort_value ${baseSql}
         ), totals AS (SELECT COUNT(*) AS total FROM matched),
         page_rows AS (
           SELECT * FROM matched ORDER BY sort_value DESC, id ASC LIMIT ?
           OFFSET (SELECT MIN(?, MAX(0, (total - 1) / ?)) * ? FROM totals)
         )
-        SELECT page_rows.*, totals.total FROM totals LEFT JOIN page_rows ON TRUE
-        ORDER BY sort_value DESC, id ASC
+        SELECT ${columns}, page_rows.score, page_rows.sort_value, totals.total
+        FROM totals LEFT JOIN page_rows ON TRUE
+        LEFT JOIN jobs j ON j.id = page_rows.id
+        LEFT JOIN companies company ON company.id = j.company_id
+        ORDER BY page_rows.sort_value DESC, page_rows.id ASC
       `,
         )
         .all(
@@ -315,18 +331,15 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       jobFamily: row.job_family,
       jobSubfamily: row.job_subfamily,
       recruitmentCategory: row.recruitment_category,
-      locations: z.array(z.string()).parse(JSON.parse(row.locations_json) as unknown),
+      locations: locationsSchema.parse(JSON.parse(row.locations_json) as unknown),
       status: row.status,
       detailUrl: row.detail_url,
       applyUrl: row.apply_url,
       publishedAt: row.published_at === null ? null : utcInstant(row.published_at),
       updatedAt: utcInstant(row.updated_at),
-      score: z
-        .number()
-        .min(0)
-        .max(100)
-        .nullable()
-        .parse(row.score ?? (row.content_id ? (pageScores.get(row.content_id) ?? null) : null)),
+      score: scoreSchema.parse(
+        row.score ?? (row.content_id ? (pageScores.get(row.content_id) ?? null) : null),
+      ),
     }));
     const last = pageRows.at(-1);
     return {
@@ -378,7 +391,7 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       department: row.department,
       jobFamily: row.job_family,
       jobSubfamily: row.job_subfamily,
-      locations: z.array(z.string()).parse(JSON.parse(row.locations_json) as unknown),
+      locations: locationsSchema.parse(JSON.parse(row.locations_json) as unknown),
       employmentType: row.employment_type,
       recruitmentCategory: row.recruitment_category,
       experienceText: row.experience_text,
@@ -389,7 +402,7 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       applyUrl: row.apply_url,
       publishedAt: row.published_at === null ? null : utcInstant(row.published_at),
       updatedAt: utcInstant(row.updated_at),
-      score: z.number().min(0).max(100).nullable().parse(row.score),
+      score: scoreSchema.parse(row.score),
       firstSeenAt: utcInstant(row.first_seen_at),
       lastSeenAt: utcInstant(row.last_seen_at),
       closedAt: row.closed_at === null ? null : utcInstant(row.closed_at),

@@ -3,12 +3,8 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from '
 import { useSearchParams } from 'next/navigation.js';
 import { TableLink, useTableRouter } from '../components/lists/table-request.js';
 import { DataTableLoading } from '../components/lists/data-table-loading.js';
-import {
-  convertUsageCost,
-  type UsageCall,
-  type UsageReport,
-  type UsageTotals,
-} from '@jobhunter/common/usage';
+import { convertUsageCost } from '@jobhunter/common/usage/currency';
+import type { UsageCall, UsageReport, UsageTotals } from '@jobhunter/common/usage';
 import { requestPriceDetail } from './request-price.js';
 import { UsageChecklist } from './usage-checklist.js';
 import { todayMetrics, type TodayMetric } from './usage-display.js';

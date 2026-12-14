@@ -1,5 +1,11 @@
 import { z } from 'zod';
 import {
+  recruitmentScheduleActivityTypeSchema,
+  recruitmentScheduleTimePrecisionSchema,
+  recruitmentScheduleTimezoneSourceSchema,
+} from './schedule-types.js';
+export * from './schedule-types.js';
+import {
   type CompanyId,
   type JobId,
   type UtcInstant,
@@ -40,37 +46,6 @@ export type JobApplicationStatus = z.infer<typeof jobApplicationStatusSchema>;
 /** 分类器对一封邮件的结论。 */
 export const recruitmentMailDecisionSchema = z.enum(['accepted', 'needs_review', 'ignored']);
 export type RecruitmentMailDecision = z.infer<typeof recruitmentMailDecisionSchema>;
-
-/** 可进入求职日历的招聘活动类型。 */
-export const recruitmentScheduleActivityTypeSchema = z.enum([
-  'interview',
-  'written_exam',
-  'assessment',
-]);
-export type RecruitmentScheduleActivityType = z.infer<typeof recruitmentScheduleActivityTypeSchema>;
-
-/** 日程事实的时间精度；仅日期事实不得伪造为午夜时间。 */
-export const recruitmentScheduleTimePrecisionSchema = z.enum([
-  'exact_time',
-  'date_only',
-  'time_range',
-  'date_range',
-  'unknown',
-]);
-export type RecruitmentScheduleTimePrecision = z.infer<
-  typeof recruitmentScheduleTimePrecisionSchema
->;
-
-/** 日程时间使用的时区来源。 */
-export const recruitmentScheduleTimezoneSourceSchema = z.enum([
-  'explicit',
-  'mailbox_default',
-  'not_applicable',
-  'unknown',
-]);
-export type RecruitmentScheduleTimezoneSource = z.infer<
-  typeof recruitmentScheduleTimezoneSourceSchema
->;
 
 /** 招聘邮件中的可执行日程事实；改期旧时间只用于定位待替换安排。 */
 export const recruitmentScheduleFactSchema: z.ZodType<RecruitmentScheduleFact> = z

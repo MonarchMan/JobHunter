@@ -291,7 +291,7 @@ export class WebDiagnosticsService {
     if (!current) return { kind: 'not_found' };
     // 1、根据执行归属保护没有 Handler 的审计和外部流程记录。
     if (!this.#tasks.hasHandler(current.taskType))
-      throw new TypeError('This record is managed outside the task queue.');
+      throw new TypeError('This record is read-only because it is managed outside the task queue.');
     if (mutation.kind === 'cancel') {
       const result = this.#tasks.cancel(taskId);
       const task = result.kind === 'not_found' ? null : this.getTask(result.task.id);

@@ -4,10 +4,10 @@ import {
   canonicalJobFamilies,
   canonicalJobSubfamilies,
   normalizeJobTaxonomy,
-} from '@jobhunter/recruitment/domain';
+} from '@jobhunter/recruitment/domain/taxonomy';
 import type { CandidateProfileData } from '@jobhunter/user/domain';
 import type { ReactElement, ReactNode, SyntheticEvent } from 'react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useTransition } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation.js';
 import { mutationHeaders } from '../../src/client/csrf.js';
@@ -16,7 +16,6 @@ import { SelectField } from '../components/forms/select-field.js';
 import { NumberField } from '../components/forms/number-field.js';
 import { useToast } from '../components/toast-provider.js';
 import { ResumePolish } from './resume-polish.js';
-import { ResumeTemplateEntry } from './resume-template-entry.js';
 import { emptyConstraints, MatchingConstraintsFields } from './matching-constraints.js';
 import styles from './resume-editor.module.css';
 
@@ -54,6 +53,14 @@ const meaningful = (value: string | null | undefined): value is string =>
 const dateInputValue = (value: string | null): string =>
   value && /^\d{4}-\d{2}$/.test(value) ? `${value}-01` : (value ?? '');
 const selectableJobFamilies = canonicalJobFamilies.filter((family) => family !== '其他');
+// 每个子类仅分类一次，保留原有选项顺序。
+const subfamiliesByFamily = new Map<string, string[]>();
+for (const name of canonicalJobSubfamilies) {
+  const family = normalizeJobTaxonomy(name).jobFamily;
+  const names = subfamiliesByFamily.get(family) ?? [];
+  names.push(name);
+  subfamiliesByFamily.set(family, names);
+}
 const targetRoleOptions = [
   { value: '', label: '请选择职位大类' },
   ...selectableJobFamilies.map((family) => ({
@@ -61,9 +68,10 @@ const targetRoleOptions = [
     label: family,
     children: [
       { value: `${family}/`, label: '不限' },
-      ...canonicalJobSubfamilies
-        .filter((subfamily) => normalizeJobTaxonomy(subfamily).jobFamily === family)
-        .map((subfamily) => ({ value: `${family}/${subfamily}`, label: subfamily })),
+      ...(subfamiliesByFamily.get(family) ?? []).map((subfamily) => ({
+        value: `${family}/${subfamily}`,
+        label: subfamily,
+      })),
     ],
   })),
 ];
@@ -622,17 +630,26 @@ function PreviewDialog({
 }
 
 export function ResumeEditor({
+  templateEntry,
   profileId,
   versionId,
   profile,
-}: Readonly<{ profileId: string; versionId: string; profile: Draft }>): ReactElement {
+}: Readonly<{
+  profileId: string;
+  versionId: string;
+  profile: Draft;
+  templateEntry: ReactElement;
+}>): ReactElement {
   const router = useRouter();
   const { showToast } = useToast();
-  const [draft, setDraft] = useState<Draft>(() => prepareDraft(profile));
+  const initialDraft = useMemo(() => prepareDraft(profile), [profile]);
+  const [draft, setDraft] = useState(initialDraft);
   const [intendedRolesText, setIntendedRolesText] = useState(() =>
     (profile.intendedRoles ?? []).join('，'),
   );
-  const [busy, setBusy] = useState(false);
+  const [saving, setBusy] = useState(false);
+  const [refreshing, startRefresh] = useTransition();
+  const busy = saving || refreshing;
   const [saved, setSaved] = useState(false);
   const [preview, setPreview] = useState(false);
   const [activeSection, setActiveSection] = useState<ResumeSectionId>('resume-basic');
@@ -642,9 +659,11 @@ export function ResumeEditor({
   );
   const previewButton = useRef<HTMLButtonElement>(null);
   const allowUnload = useRef(false);
-  const dirty =
-    !saved &&
-    JSON.stringify(cleanDraft(draft)) !== JSON.stringify(cleanDraft(prepareDraft(profile)));
+  const baseline = useMemo(() => JSON.stringify(cleanDraft(initialDraft)), [initialDraft]);
+  const dirty = useMemo(
+    () => !saved && draft !== initialDraft && JSON.stringify(cleanDraft(draft)) !== baseline,
+    [baseline, draft, initialDraft, saved],
+  );
 
   useEffect(() => {
     // 资料流式挂载可能晚于 URL 锚点生效，挂载后补做一次章节定位。
@@ -703,6 +722,7 @@ export function ResumeEditor({
   };
   const save = async (event: SyntheticEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    if (busy) return;
     // 1. 资格字段的应用内校验先于请求，保留草稿并聚焦首个错误。
     const invalid = event.currentTarget.querySelector<HTMLElement>('[aria-invalid="true"]');
     if (invalid) {
@@ -728,8 +748,11 @@ export function ResumeEditor({
       if (!response.ok) throw new Error(body.error?.message ?? '结构化简历保存失败。');
       allowUnload.current = true;
       setSaved(true);
-      showToast('结构化简历已保存为新版本。');
-      router.refresh();
+      // 保存会替换版本及表单，提示与刷新一起提交，避免下一次输入被迟到的快照覆盖。
+      startRefresh(() => {
+        router.refresh();
+        showToast('结构化简历已保存为新版本。');
+      });
     } catch (error) {
       setFeedback({
         kind: 'error',
@@ -748,6 +771,8 @@ export function ResumeEditor({
     <form
       className={classNames(styles['structured-resume'], styles['resume-editor-form'])}
       data-resume-editor
+      inert={busy}
+      aria-busy={busy}
       onSubmit={(event) => {
         void save(event);
       }}
@@ -1224,7 +1249,7 @@ export function ResumeEditor({
       <footer className={styles['resume-editor-actions']} data-resume-editor-actions>
         {dirty ? <span>有尚未保存的修改</span> : null}
         <div>
-          <ResumeTemplateEntry profileId={profileId} />
+          {templateEntry}
           <button
             ref={previewButton}
             type="button"

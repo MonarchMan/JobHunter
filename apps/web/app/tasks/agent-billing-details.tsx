@@ -5,6 +5,21 @@ import { DataTable } from '../components/lists/data-table.js';
 import styles from '../components/lists/data-table.module.css';
 import { TruncatedText } from '../components/lists/truncated-text.js';
 
+// 大批量请求详情共用同一时区格式，避免为每行重复初始化两次。
+const requestTimeOptions = {
+  timeZone: 'Asia/Shanghai',
+  hour12: false,
+  hour: 'numeric',
+  minute: 'numeric',
+  second: 'numeric',
+} as const;
+const requestTime = new Intl.DateTimeFormat('zh-CN', requestTimeOptions);
+const requestDate = new Intl.DateTimeFormat('zh-CN', {
+  ...requestTimeOptions,
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+});
 const currencySymbols = { USD: '$', CNY: '¥' } as const;
 
 /** 展示逐请求的用量与费用明细；每个单元格只展示一个值。 */
@@ -71,14 +86,8 @@ export function AgentBillingDetails({
               {/* 单元格只展示时分秒，完整日期时间悬停可见。 */}
               <td>
                 <TruncatedText
-                  value={requestedAt.toLocaleTimeString('zh-CN', {
-                    timeZone: 'Asia/Shanghai',
-                    hour12: false,
-                  })}
-                  tooltip={requestedAt.toLocaleString('zh-CN', {
-                    timeZone: 'Asia/Shanghai',
-                    hour12: false,
-                  })}
+                  value={requestTime.format(requestedAt)}
+                  tooltip={requestDate.format(requestedAt)}
                 />
               </td>
               <td className={styles.model}>{call.model}</td>

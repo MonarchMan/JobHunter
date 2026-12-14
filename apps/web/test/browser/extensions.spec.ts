@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 
 /** 跨文档导航后检查真实传输量，避免把已显示图片或 HTTP 304 误判成本地缓存命中。 */
 test('切换页面再返回时直接复用插件 Logo', async ({ page }) => {
@@ -155,7 +156,19 @@ test('扩展展示 Logo、属性与介绍，并持久化独立启停开关', asy
 });
 
 /** 全部停用不移除标签，启用任一平台后按清单恢复默认选择。 */
-test('统一招聘平台全部停用时提示不可用，重新启用后恢复', async ({ page }) => {
+test('统一招聘平台全部停用时提示不可用，重新启用后恢复', async ({ page, request, baseURL }) => {
+  // 夹具没有后台执行者。记录已连接平台的原任务，恢复插件时只清理本例产生的断开任务。
+  const readTask = async (provider: string): Promise<{ id: string; status: string } | null> => {
+    const response = await request.get(`/api/platforms/${provider}`);
+    return z
+      .object({
+        data: z.object({ task: z.object({ id: z.uuid(), status: z.string() }).nullable() }),
+      })
+      .parse(await response.json()).data.task;
+  };
+  const previous = new Map<string, string | undefined>();
+  for (const provider of ['boss', 'zhilian'])
+    previous.set(provider, (await readTask(provider))?.id);
   await page.goto('/extensions');
   const switches = ['BOSS 直聘', '智联招聘', '前程无忧', '猎聘'].map((name) =>
     page.getByRole('switch', { name: `启用${name}`, exact: true }),
@@ -187,6 +200,17 @@ test('统一招聘平台全部停用时提示不可用，重新启用后恢复',
     for (const toggle of switches) {
       if (!(await toggle.isChecked())) await toggle.click();
       await expect(toggle).toBeChecked();
+    }
+    const csrf = z
+      .object({ data: z.object({ token: z.string() }) })
+      .parse(await (await request.get('/api/csrf')).json());
+    for (const [provider, id] of previous) {
+      const task = await readTask(provider);
+      if (task?.status !== 'pending' || task.id === id) continue;
+      const response = await request.post(`/api/tasks/${task.id}/cancel`, {
+        headers: { Origin: baseURL ?? '', 'x-jobhunter-csrf': csrf.data.token },
+      });
+      expect(response.ok()).toBe(true);
     }
   }
 });

@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactElement,
@@ -159,8 +160,13 @@ export function ToastProvider({ children }: Readonly<{ children: ReactNode }>): 
     };
   }, [showToast]);
 
+  // 通知增删不应重绘每个表格行和表单中的通知调用方。
+  const actions = useMemo(
+    () => ({ showToast, showToastAfterReload }),
+    [showToast, showToastAfterReload],
+  );
   return (
-    <ToastContext.Provider value={{ showToast, showToastAfterReload }}>
+    <ToastContext.Provider value={actions}>
       {children}
       <div className={styles.viewport} role="region" aria-label="通知">
         {toasts.map((toast) => (

@@ -6,6 +6,7 @@ test('job filters fit two rows on desktop and wrap without overflow on mobile', 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/jobs?category=internship');
   const form = page.getByRole('form', { name: '职位筛选' });
+  await expect(form).toBeVisible();
   const selectBoxes = await Promise.all(
     (await form.locator('[data-authored-select-trigger]:visible').all()).map((control) =>
       control.boundingBox(),
