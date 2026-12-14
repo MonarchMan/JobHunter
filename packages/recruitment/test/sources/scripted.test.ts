@@ -9,14 +9,16 @@ import type {
   SourcePageCollection,
   SourcePageClient,
 } from '@jobhunter/recruitment/source-contracts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   createAlibabaAdapter,
   createByteDanceAdapter,
   createDewuAdapter,
   createDewuInternAdapter,
+  createDewuSocialAdapter,
   createHuaweiAdapter,
   createInlineChannelViewAdapter,
+  createAlibabaSocialAdapter,
   createXiaohongshuAdapter,
   createXiaohongshuSocialAdapter,
   scriptedConfigSchema,
@@ -88,6 +90,22 @@ describe('script-reference source adapters', () => {
         applyUrl: 'https://campus-talent.alibaba.com/campus/position/ali-fixture-1',
       },
     });
+  });
+
+  it('allows a five-minute Alibaba social browser collection budget', async () => {
+    const collection = await collectionFixture('alibaba');
+    const collect = vi.fn().mockResolvedValue(collection);
+    const page: SourcePageClient = {
+      snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
+      collect,
+    };
+    const config = scriptedConfigSchema.parse({});
+    for await (const _event of createAlibabaSocialAdapter().discover(
+      context({ request: () => Promise.reject(new Error('Unexpected HTTP')) }, config, page),
+    )) {
+      void _event;
+    }
+    expect(collect).toHaveBeenCalledWith(expect.objectContaining({ operationTimeoutMs: 300_000 }));
   });
 
   it('collects Huawei campus records and normalizes internship fields', async () => {
@@ -325,6 +343,53 @@ describe('script-reference source adapters', () => {
       discoveredCount: 1,
       diagnostics: { absenceReliable: true },
     });
+  });
+
+  it('skips Dewu social records without official body', async () => {
+    const fixture = await collectionFixture('dewu', 'duplicate-collection.json');
+    const first = fixture.pages[0];
+    const valid = first?.records[0];
+    if (!first || !valid) throw new Error('Expected a Dewu fixture page.');
+    const data: SourcePageCollection = {
+      coverage: 'complete',
+      pages: [
+        {
+          ...first,
+          total: 2,
+          records: [
+            { ...valid, description: '负责交易系统开发。', requirement: null },
+            { ...valid, id: '2004', description: '', requirement: null },
+          ],
+        },
+      ],
+    };
+    const config = scriptedConfigSchema.parse({});
+    const page: SourcePageClient = {
+      snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
+      collect: () => Promise.resolve(data),
+    };
+    const adapter = createDewuSocialAdapter();
+    const events = [];
+    for await (const event of adapter.discover(
+      context({ request: () => Promise.reject(new Error('Unexpected HTTP')) }, config, page),
+    ))
+      events.push(event);
+    expect(
+      events.find((event) => event.type === 'job' && event.job.externalJobId === '2004'),
+    ).toMatchObject({
+      job: { skip: { reason: 'missing_official_body', recruitmentCategory: 'social' } },
+    });
+    const discovered = events.find((event) => event.type === 'job' && !event.job.skip);
+    if (discovered?.type !== 'job') throw new Error('Expected the valid social record.');
+    await expect(
+      adapter.normalize(
+        { discovered: discovered.job, detail: null },
+        { sourceId, companyId, config },
+      ),
+    ).resolves.toMatchObject({
+      job: { recruitmentCategory: 'social', description: '负责交易系统开发。' },
+    });
+    expect(events.at(-1)).toMatchObject({ coverage: 'complete', discoveredCount: 2 });
   });
 
   it('requires a browser collection session for browser transport', async () => {

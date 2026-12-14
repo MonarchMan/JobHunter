@@ -221,6 +221,24 @@ describe('Kuaishou physical source contracts (SWT-009..011)', () => {
       parseKuaishouPage({ code: 1, result: { total: 0, list: [] } }, 'kuaishou.social', 1, 1),
     ).toThrow();
     expect(() => parseKuaishouPage('<html>verification</html>', 'kuaishou.social', 1, 1)).toThrow();
+    expect(parseKuaishouPage(envelope([], 0, 1, 0), 'kuaishou.social', 2, 1)).toMatchObject({
+      terminal: true,
+    });
+    expect(() => parseKuaishouPage(envelope([], 0, 1, 0), 'kuaishou.social', 1, 1)).toThrow();
+    try {
+      parseKuaishouPage(
+        { code: 10001, message: 'timeout of 5000ms exceeded' },
+        'kuaishou.social',
+        1,
+        1,
+      );
+      throw new Error('Expected official timeout to fail.');
+    } catch (error) {
+      expect(error).toMatchObject({
+        category: 'temporary',
+        safeDiagnostic: 'Kuaishou official runtime timed out.',
+      });
+    }
     expect(parseKuaishouDictionaries({ code: 0, result: dictionaries })).toEqual(dictionaries);
     expect(() => kuaishouConfigSchema.parse({ pageSize: 101 })).toThrow();
     expect(() => kuaishouConfigSchema.parse({ keyword: '研发' })).toThrow();

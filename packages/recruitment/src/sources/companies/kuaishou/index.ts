@@ -9,6 +9,7 @@ export {
   parseKuaishouJob,
   parseKuaishouPage,
   validateKuaishouCollection,
+  type KuaishouParsedPage,
   type KuaishouKey,
   type KuaishouConfig,
 } from './protocol.js';

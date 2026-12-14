@@ -20,6 +20,12 @@ function createOppoCampusChannelAdapter(options: {
   }[];
   readonly category: 'internship' | 'campus';
 }): JobSourceAdapter<OppoInternConfig, never> {
+  /** 官网正文可只落在职责或要求任一字段，不能追加空标题。 */
+  const officialBody = (job: OppoInternJob): string =>
+    job.positionDesc && job.positionRequire
+      ? `岗位职责\n${job.positionDesc}\n\n任职要求\n${job.positionRequire}`
+      : job.positionDesc || job.positionRequire;
+
   return createInlinePagedJsonAdapter({
     metadata: {
       key: options.key,
@@ -74,7 +80,8 @@ function createOppoCampusChannelAdapter(options: {
       recruitmentCategory: options.category,
       locations: job.workCityName ? [job.workCityName] : [],
       employmentType: job.recruitmentTypeName,
-      description: `岗位职责\n${job.positionDesc}\n\n任职要求\n${job.positionRequire}`,
+      description: officialBody(job),
+      ...(officialBody(job) ? {} : { missingOfficialBody: true as const }),
       detailUrl: `https://careers.oppo.com/university/oppo/campus/post/${String(job.idRecruitPosition)}?recruitType=${job.recruitmentType}`,
       publishedAtMs:
         job.releaseTime && Number.isFinite(Date.parse(job.releaseTime))

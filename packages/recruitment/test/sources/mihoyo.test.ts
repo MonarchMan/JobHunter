@@ -92,6 +92,17 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
     expect(normalized.job.recruitmentCategory).toBe('social');
     expect(() => parseMihoyoJob(detail, 'mihoyo.campus')).toThrow();
   });
+
+  it('accepts the official other employment type for social positions', () => {
+    const job = parseMihoyoJob(
+      { ...fixture.social, id: '9509', jobNatureId: 6, jobNature: '其他' },
+      'mihoyo.social',
+    );
+    expect(job.jobNature).toBe('其他');
+    expect(() =>
+      parseMihoyoJob({ ...fixture.social, id: '9509', jobNatureId: 6 }, 'mihoyo.campus'),
+    ).toThrow();
+  });
   for (const key of Object.keys(mihoyoSites) as MihoyoKey[]) {
     const job = fixture[mihoyoSites[key].channel];
     const discovered = {

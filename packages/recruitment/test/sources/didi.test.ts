@@ -107,6 +107,17 @@ describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
       ),
     ).toThrow('Didi public job schema changed (status:invalid_value).');
   });
+
+  it('accepts current social details without recruitType and excludes paused rows', () => {
+    const social = listed('didi.social');
+    const current = structuredClone(fixture.socialDetail);
+    delete (current.data as { recruitType?: string }).recruitType;
+    const parsed = parseDidiDetail(current, 'didi.social', social);
+    expect(parsed.status).toBe('open');
+    const paused = structuredClone(current);
+    (paused.data as { jdStatus: number }).jdStatus = 3;
+    expect(() => parseDidiDetail(paused, 'didi.social', social)).toThrow('Didi job is not open.');
+  });
   assertExamples(['complete', 'partial'] as const)(
     'excludes known full-time rows after raw pagination validation: %s (SWT-014)',
     async (coverage) => {

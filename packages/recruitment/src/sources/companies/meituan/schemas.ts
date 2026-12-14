@@ -35,8 +35,15 @@ export const meituanJobSchema = z
     jobStatus: z.string().min(1),
     jobFamily: z.string().nullable().optional(),
     jobFamilyGroup: z.string().nullable().optional(),
-    cityList: z.array(meituanCitySchema).default([]),
-    department: z.array(meituanDepartmentSchema).default([]),
+    // 官网部分记录会把空城市/部门序列化为 null，边界统一归一为空数组。
+    cityList: z
+      .array(meituanCitySchema)
+      .nullish()
+      .transform((value) => value ?? []),
+    department: z
+      .array(meituanDepartmentSchema)
+      .nullish()
+      .transform((value) => value ?? []),
     workYear: z.string().nullable().optional(),
     desc: z.string().nullable().optional(),
     departmentIntro: z.string().nullable().optional(),

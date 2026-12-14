@@ -30,8 +30,9 @@ const jobSchema = z.object({
   title: z.string().trim().min(1),
   addressDetailList: z.array(z.object({ addressDetail: z.string().trim().min(1) })),
   competencyType: z.string(),
-  jobNature: z.enum(['全职', '实习', '第三方编制']),
-  jobNatureId: z.union([z.literal(1), z.literal(3), z.literal(5)]),
+  // 官网社招还包含“其他”用工性质；仍必须与官方编码一一对应。
+  jobNature: z.enum(['全职', '实习', '第三方编制', '其他']),
+  jobNatureId: z.union([z.literal(1), z.literal(3), z.literal(5), z.literal(6)]),
   projectName: z.string().trim().min(1),
   channelDetailIds: z.array(z.number().int()),
 });
@@ -69,8 +70,11 @@ export function parseMihoyoJob(value: unknown, key: MihoyoKey): MihoyoJob {
   const site = mihoyoSites[key];
   if (
     !job.channelDetailIds.includes(1) ||
-    !(site.hireType === 0 ? [1, 5].includes(job.jobNatureId) : job.jobNatureId === site.nature) ||
-    job.jobNature !== ({ 1: '全职', 3: '实习', 5: '第三方编制' } as const)[job.jobNatureId]
+    !(site.hireType === 0
+      ? [1, 5, 6].includes(job.jobNatureId)
+      : job.jobNatureId === site.nature) ||
+    job.jobNature !==
+      ({ 1: '全职', 3: '实习', 5: '第三方编制', 6: '其他' } as const)[job.jobNatureId]
   )
     throw new SourceError('parse_changed', 'Mihoyo recruitment channel differs.');
   return job;

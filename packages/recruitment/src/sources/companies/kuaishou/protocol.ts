@@ -75,13 +75,29 @@ const jobSchema = rawJobSchema.extend({
 });
 /** 快手公开职位。 */
 export type KuaishouJob = z.infer<typeof jobSchema>;
+/** 单页解析结果；末页后的空哨兵不进入持久化页面集合。 */
+export interface KuaishouParsedPage {
+  readonly total: number;
+  readonly records: KuaishouJob[];
+  readonly terminal?: true;
+}
 /** 主站字典；校园站的职位自带地点字典。 */
 export type KuaishouDictionaries = Record<string, { code: string; name: string }[]>;
 
 /** 只接受成功业务响应，错误消息不透传，避免泄露内部内容。 */
 function result(value: unknown): unknown {
-  const parsed = z.object({ code: z.literal(0), result: z.unknown() }).safeParse(value);
+  const parsed = z
+    .object({ code: z.number().int(), result: z.unknown().optional() })
+    .safeParse(value);
   if (!parsed.success)
+    throw new SourceError(
+      'parse_changed',
+      'Kuaishou public API did not return a valid success envelope.',
+    );
+  // 官网运行时偶发 10001 表示内部 5 秒超时，应作为可重试临时故障处理。
+  if (parsed.data.code === 10001)
+    throw new SourceError('temporary', 'Kuaishou official runtime timed out.');
+  if (parsed.data.code !== 0 || parsed.data.result === undefined)
     throw new SourceError(
       'parse_changed',
       'Kuaishou public API did not return a valid success envelope.',
@@ -145,8 +161,20 @@ export function parseKuaishouPage(
   pageSize: number,
   dictionaries: KuaishouDictionaries = {},
   project?: string,
-): { total: number; records: KuaishouJob[] } {
+): KuaishouParsedPage {
   // 1、白名单解析公开数据；整页不符合协议时不能报告为合法零结果。
+  const unwrapped = result(value);
+  // 官网越过实际末页后会返回固定空哨兵；仅第 2 页起可作终止信号，不掩盖首页异常。
+  const terminalSentinel = z
+    .object({
+      total: z.literal(0),
+      pageNum: z.literal(1),
+      pageSize: z.literal(0),
+      list: z.array(z.unknown()).max(0),
+    })
+    .loose()
+    .safeParse(unwrapped).success;
+  if (pageNum > 1 && terminalSentinel) return { total: 0, records: [], terminal: true };
   const parsed = z
     .object({
       total: z.number().int().nonnegative(),
@@ -154,7 +182,7 @@ export function parseKuaishouPage(
       pageSize: z.literal(pageSize),
       list: z.array(rawJobSchema),
     })
-    .safeParse(result(value));
+    .safeParse(unwrapped);
   if (!parsed.success) throw new SourceError('parse_changed', 'Kuaishou list schema changed.');
   const site = kuaishouSite(key);
   const lookup = (type: string, code: string): string => {
