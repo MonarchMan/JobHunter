@@ -54,6 +54,8 @@ export interface WorkerEngineOptions {
   readonly shutdownGraceMs?: number;
   readonly services?: Readonly<Record<string, unknown>>;
   readonly taskTypeConcurrency?: Readonly<Record<string, number>>;
+  /** 逻辑队列总额度，成员类型的配置不能突破此上限。 */
+  readonly taskQueueConcurrency?: Readonly<Record<string, number>>;
 }
 
 /** 运行任务必须携带领取时生成的分派身份，缺失时拒绝提交。 */
@@ -97,6 +99,9 @@ export class WorkerEngine implements TaskCancellationNotifier {
   readonly #options: Required<WorkerEngineOptions>;
   readonly #controllers = new Map<TaskId, AbortController>();
   readonly #inFlight = new Set<Promise<void>>();
+  readonly #activeQueues = new Map<string, number>();
+  readonly #activeTypes = new Map<string, number>();
+  readonly #lastClaimedType = new Map<string, string>();
   #stopping = false;
 
   /** 执行应用组件对外暴露的操作。 */
@@ -135,6 +140,7 @@ export class WorkerEngine implements TaskCancellationNotifier {
       shutdownGraceMs: input.options.shutdownGraceMs ?? 10_000,
       services: input.options.services ?? {},
       taskTypeConcurrency: input.options.taskTypeConcurrency ?? {},
+      taskQueueConcurrency: input.options.taskQueueConcurrency ?? {},
     };
     if (!this.#options.workerId.trim()) throw new TypeError('Worker ID must not be empty.');
     for (const [taskType, concurrency] of Object.entries(this.#options.taskTypeConcurrency)) {
@@ -143,14 +149,61 @@ export class WorkerEngine implements TaskCancellationNotifier {
         throw new TypeError(`Invalid task type concurrency for ${taskType}.`);
       }
     }
+    for (const [key, concurrency] of Object.entries(this.#options.taskQueueConcurrency)) {
+      if (!key.trim() || key !== key.trim()) throw new TypeError('Invalid task queue key.');
+      if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 32)
+        throw new TypeError(`Invalid task queue concurrency for ${key}.`);
+    }
+  }
+
+  /** 所属队列由 Handler 声明，通用引擎不识别业务类型。 */
+  #queueKey(taskType: string): string {
+    return this.#registry.has(taskType)
+      ? (this.#registry.get(taskType).queueKey ?? taskType)
+      : taskType;
+  }
+
+  /** 按注册顺序枚举队列；多个成员不再增加组间轮转权重。 */
+  #queueKeys(): readonly string[] {
+    return [...new Set(this.#registry.taskTypes().map((type) => this.#queueKey(type)))];
+  }
+
+  /** 独立队列继承既有类型额度，共享队列默认只提供一个执行名额。 */
+  #queueLimit(key: string): number {
+    return (
+      this.#options.taskQueueConcurrency[key] ??
+      (this.#registry.has(key) && this.#queueKey(key) === key
+        ? (this.#options.taskTypeConcurrency[key] ?? 1)
+        : 1)
+    );
+  }
+
+  /** 从上次成功分派类型的下一项轮转，空类型与不可分派的会话不会挡住兄弟项。 */
+  #orderedTypes(key: string): readonly string[] {
+    const types = this.#registry.taskTypes().filter((type) => this.#queueKey(type) === key);
+    const start = types.indexOf(this.#lastClaimedType.get(key) ?? '') + 1;
+    return [...types.slice(start), ...types.slice(0, start)];
   }
 
   /** 尝试领取并执行一个任务；返回是否实际领取到任务。 */
   public async runOnce(taskType?: string): Promise<boolean> {
+    return this.#runTypesOnce(
+      taskType ? [taskType] : this.#queueKeys().flatMap((key) => this.#orderedTypes(key)),
+    );
+  }
+
+  /** 所有领取入口复用组与类型额度；在首个 await 前完成检查和占位。 */
+  async #runTypesOnce(types: readonly string[]): Promise<boolean> {
     if (this.#stopping) return false;
-    const queues = taskType ? [taskType] : this.#registry.taskTypes();
-    // 1、按任务类型领取一个租约；2. 执行完成后再返回给轮询器。
-    for (const queueType of queues) {
+    // 1、组与类型同时有名额才预留线程并领取，未领取不消耗额度。
+    for (const queueType of types) {
+      const key = this.#queueKey(queueType);
+      if (
+        (this.#activeQueues.get(key) ?? 0) >= this.#queueLimit(key) ||
+        (this.#activeTypes.get(queueType) ?? 0) >=
+          (this.#options.taskTypeConcurrency[queueType] ?? 1)
+      )
+        continue;
       const affinity = this.#registry.has(queueType)
         ? this.#registry.get(queueType).executionAffinity
         : undefined;
@@ -177,12 +230,18 @@ export class WorkerEngine implements TaskCancellationNotifier {
         reservation?.release();
         continue;
       }
+      this.#activeQueues.set(key, (this.#activeQueues.get(key) ?? 0) + 1);
+      this.#activeTypes.set(queueType, (this.#activeTypes.get(queueType) ?? 0) + 1);
+      this.#lastClaimedType.set(key, queueType);
       const execution = this.#execute(task, reservation);
       this.#inFlight.add(execution);
       try {
         await execution;
       } finally {
         this.#inFlight.delete(execution);
+        // 2、成功、失败、取消与提交异常都释放名额，避免后续任务永久等待。
+        this.#activeQueues.set(key, (this.#activeQueues.get(key) ?? 1) - 1);
+        this.#activeTypes.set(queueType, (this.#activeTypes.get(queueType) ?? 1) - 1);
         reservation?.release();
       }
       return true;
@@ -203,6 +262,7 @@ export class WorkerEngine implements TaskCancellationNotifier {
     this.#logger.info('task.started', {
       taskId: task.id,
       taskType: task.taskType,
+      queueKey: this.#queueKey(task.taskType),
       attempt: task.attemptCount,
       leaseOwner: executionOwner(task),
     });
@@ -453,7 +513,7 @@ export class WorkerEngine implements TaskCancellationNotifier {
     return true;
   }
 
-  /** 启动调度循环和按任务类型拆分的领取循环，直到 Worker 停止。 */
+  /** 启动调度循环和按逻辑队列拆分的领取循环，直到 Worker 停止。 */
   public async run(signal?: AbortSignal): Promise<void> {
     // 1、监听外部退出信号；2. 并行运行调度器和任务领取器。
     const shutdown = (): void => {
@@ -468,13 +528,9 @@ export class WorkerEngine implements TaskCancellationNotifier {
       this.#runSchedulerLoop(),
       ...(this.#executor?.reserve
         ? [this.#runPooledClaimLoop()]
-        : this.#registry
-            .taskTypes()
-            .flatMap((taskType) =>
-              Array.from({ length: this.#options.taskTypeConcurrency[taskType] ?? 1 }, () =>
-                this.#runClaimLoop(taskType),
-              ),
-            )),
+        : this.#queueKeys().flatMap((key) =>
+            Array.from({ length: this.#queueLimit(key) }, () => this.#runClaimLoop(key)),
+          )),
     ];
     try {
       await Promise.all(loops);
@@ -486,37 +542,29 @@ export class WorkerEngine implements TaskCancellationNotifier {
     }
   }
 
-  /** 池模式统一轮转类型，领取前预留容量，避免热点类型抢占全部槽位。 */
+  /** 池模式轮转逻辑队列，组内类型也轮转，成员较多的组不额外占用轮转次数。 */
   async #runPooledClaimLoop(): Promise<void> {
-    const types = this.#registry.taskTypes();
-    const counts = new Map<string, number>();
+    const queues = this.#queueKeys();
     let cursor = 0;
     let failure: Error | undefined;
     let emptyDelay = this.#options.emptyPollMinimumMs;
     while (!this.#stopping) {
       if (failure) throw failure;
       let claimedAny = false;
-      for (let index = 0; index < types.length; index++) {
-        const taskType = types[(cursor + index) % types.length];
-        if (!taskType) continue;
-        if ((counts.get(taskType) ?? 0) >= (this.#options.taskTypeConcurrency[taskType] ?? 1))
-          continue;
+      for (let index = 0; index < queues.length; index++) {
+        const key = queues[(cursor + index) % queues.length];
+        if (!key) continue;
         const previous = this.#inFlight.size;
-        const execution = this.runOnce(taskType);
+        const execution = this.#runTypesOnce(this.#orderedTypes(key));
         const claimed = this.#inFlight.size > previous;
         claimedAny ||= claimed;
-        if (claimed) counts.set(taskType, (counts.get(taskType) ?? 0) + 1);
-        void execution
-          .catch((error: unknown) => {
-            if (this.#isQueueBusy(error)) this.#executor?.deferExpansion?.(5_000);
-            if (!this.#isQueueBusy(error))
-              failure = error instanceof Error ? error : new Error('Task scheduling failed');
-          })
-          .finally(() => {
-            if (claimed) counts.set(taskType, (counts.get(taskType) ?? 1) - 1);
-          });
+        void execution.catch((error: unknown) => {
+          if (this.#isQueueBusy(error)) this.#executor?.deferExpansion?.(5_000);
+          if (!this.#isQueueBusy(error))
+            failure = error instanceof Error ? error : new Error('Task scheduling failed');
+        });
       }
-      cursor = types.length ? (cursor + 1) % types.length : 0;
+      cursor = queues.length ? (cursor + 1) % queues.length : 0;
       try {
         await this.#delay.wait(
           this.#inFlight.size ? Math.min(this.#options.emptyPollMinimumMs, 100) : emptyDelay,
@@ -531,16 +579,16 @@ export class WorkerEngine implements TaskCancellationNotifier {
     }
   }
 
-  /** 以指数退避轮询指定任务类型，领取成功后恢复最小空轮询间隔。 */
-  async #runClaimLoop(taskType: string): Promise<void> {
+  /** 内联执行按组轮询；组内仍由统一领取路径分配名额与轮转类型。 */
+  async #runClaimLoop(queueKey: string): Promise<void> {
     let emptyDelay = this.#options.emptyPollMinimumMs;
     while (!this.#stopping) {
       let claimed = false;
       try {
-        claimed = await this.runOnce(taskType);
+        claimed = await this.#runTypesOnce(this.#orderedTypes(queueKey));
       } catch (error) {
         if (!this.#isQueueBusy(error)) throw error;
-        this.#logger.warn('worker.queue_busy', { phase: 'claim', taskType });
+        this.#logger.warn('worker.queue_busy', { phase: 'claim', queueKey });
       }
       if (claimed) {
         emptyDelay = this.#options.emptyPollMinimumMs;

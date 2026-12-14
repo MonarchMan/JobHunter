@@ -53,6 +53,7 @@ export function createPlatformRetentionTaskHandler(
 ): TaskHandler<PlatformRetentionCommand, PlatformRetentionResult> {
   return {
     taskType: 'platform.retention',
+    queueKey: 'file.io',
     payloadSchema: platformRetentionCommandSchema,
     outputSchema: platformRetentionResultSchema,
     defaultMaxAttempts: 1,

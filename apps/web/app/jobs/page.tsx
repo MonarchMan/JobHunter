@@ -19,6 +19,8 @@ import styles from './page.module.css';
 import { JobsFilterMemory } from './jobs-filter-memory.js';
 import { JobSourceFilter } from './job-source-filter.js';
 import { JobsFilters } from './jobs-filters.js';
+import { DataTableLoading } from '../components/lists/data-table-loading.js';
+import { TableLink, TableRequestScope } from '../components/lists/table-request.js';
 
 export const dynamic = 'force-dynamic';
 // 快速往返复用相同筛选 URL；“刷新职位”仍绕过客户端快照。
@@ -87,88 +89,94 @@ export default async function JobsPage({
     />
   );
   return (
-    <main id="main-content" tabIndex={-1}>
-      <JobsFilterMemory enabled={jobListPreferences.rememberFilters} />
-      <PageHeader title="职位列表">
-        <div data-job-source-switcher>
-          <JobSourceFilter field="source" value={query.sourceKind} />
-        </div>
-      </PageHeader>
-      <JobsFilters
-        open={hasFilters}
-        formKey={JSON.stringify(Object.entries(parameters).filter(([name]) => name !== 'page'))}
-        source={query.sourceKind}
-        provider={query.providerKey ?? ''}
-        values={{
-          ...Object.fromEntries(
-            ['subfamily', 'status', 'company', 'q', 'location', 'minScore'].map((name) => [
-              name,
-              fieldValue(parameters, name),
-            ]),
-          ),
-          category: query.recruitmentCategory,
-          sort: query.sort,
-          direction: query.direction ?? 'desc',
-          profile: fieldValue(parameters, 'profile') || (defaultProfileId ?? ''),
-        }}
-        profiles={profiles
-          .filter((profile) => profile.currentVersionId !== null)
-          .map((profile) => ({ value: profile.currentVersionId ?? '', label: profile.name }))}
-        subfamilies={canonicalJobSubfamilies}
-        companies={
-          query.sourceKind === 'platform' ? page.items.map((job) => job.companyName) : companies
-        }
-        clearHref={clearHref}
-      />
-      <div className={styles.resultToolbar}>
-        <p className={styles.resultSummary} aria-live="polite">
-          当前类别：
-          {query.recruitmentCategory === 'all'
-            ? '全部'
-            : query.recruitmentCategory === 'campus'
-              ? '校招'
-              : query.recruitmentCategory === 'social'
-                ? '社招'
-                : '实习'}{' '}
-          · 共 {page.page.total} 个职位
-        </p>
-        <div className={styles.resultActions}>
-          {query.sourceKind === 'platform' && (
-            <JobSourceFilter field="provider" value={query.providerKey ?? ''} />
-          )}
-          <JobsRefresh />
-        </div>
-      </div>
-      {page.items.length === 0 ? (
-        <>
-          <section className="empty-state page-empty-state" aria-labelledby="jobs-empty-title">
-            <EmptyStateIcon name="search" />
-            <h2 id="jobs-empty-title">没有符合条件的职位</h2>
-            <p>
-              {query.sourceKind === 'platform'
-                ? '尝试减少筛选条件，或前往招聘来源获取职位。'
-                : '尝试减少筛选条件，或先同步官网来源。'}
-            </p>
-            <div className="inline-actions">
-              <NavigationLink className="button-secondary" href={clearHref}>
-                清除筛选
-              </NavigationLink>
-              <NavigationLink className="button-primary" href={sourcesHref}>
-                管理招聘来源
-              </NavigationLink>
-            </div>
-          </section>
-          {pagination}
-        </>
-      ) : (
-        <JobsTable
-          pagination={pagination}
-          jobs={page.items}
-          profileVersionId={query.profileVersionId}
-          sort={query.sort}
-          direction={query.direction ?? 'desc'}
+    <TableRequestScope>
+      <main id="main-content" tabIndex={-1}>
+        <JobsFilterMemory enabled={jobListPreferences.rememberFilters} />
+        <PageHeader title="职位列表">
+          <div data-job-source-switcher>
+            <JobSourceFilter field="source" value={query.sourceKind} />
+          </div>
+        </PageHeader>
+        <JobsFilters
+          open={hasFilters}
+          formKey={JSON.stringify(Object.entries(parameters).filter(([name]) => name !== 'page'))}
+          source={query.sourceKind}
+          provider={query.providerKey ?? ''}
+          values={{
+            ...Object.fromEntries(
+              ['subfamily', 'status', 'company', 'q', 'location', 'minScore'].map((name) => [
+                name,
+                fieldValue(parameters, name),
+              ]),
+            ),
+            category: query.recruitmentCategory,
+            sort: query.sort,
+            direction: query.direction ?? 'desc',
+            profile: fieldValue(parameters, 'profile') || (defaultProfileId ?? ''),
+          }}
+          profiles={profiles
+            .filter((profile) => profile.currentVersionId !== null)
+            .map((profile) => ({ value: profile.currentVersionId ?? '', label: profile.name }))}
+          subfamilies={canonicalJobSubfamilies}
+          companies={
+            query.sourceKind === 'platform' ? page.items.map((job) => job.companyName) : companies
+          }
+          clearHref={clearHref}
         />
-      )}
-    </main>
+        <div className={styles.resultToolbar}>
+          <p className={styles.resultSummary} aria-live="polite">
+            当前类别：
+            {query.recruitmentCategory === 'all'
+              ? '全部'
+              : query.recruitmentCategory === 'campus'
+                ? '校招'
+                : query.recruitmentCategory === 'social'
+                  ? '社招'
+                  : '实习'}{' '}
+            · 共 {page.page.total} 个职位
+          </p>
+          <div className={styles.resultActions}>
+            {query.sourceKind === 'platform' && (
+              <JobSourceFilter field="provider" value={query.providerKey ?? ''} />
+            )}
+            <JobsRefresh />
+          </div>
+        </div>
+        {page.items.length === 0 ? (
+          <DataTableLoading>
+            <section
+              data-table-empty
+              className="empty-state page-empty-state"
+              aria-labelledby="jobs-empty-title"
+            >
+              <EmptyStateIcon name="search" />
+              <h2 id="jobs-empty-title">没有符合条件的职位</h2>
+              <p>
+                {query.sourceKind === 'platform'
+                  ? '尝试减少筛选条件，或前往招聘来源获取职位。'
+                  : '尝试减少筛选条件，或先同步官网来源。'}
+              </p>
+              <div className="inline-actions">
+                <TableLink className="button-secondary" href={clearHref}>
+                  清除筛选
+                </TableLink>
+                <NavigationLink className="button-primary" href={sourcesHref}>
+                  管理招聘来源
+                </NavigationLink>
+              </div>
+            </section>
+            {pagination}
+          </DataTableLoading>
+        ) : (
+          <JobsTable
+            pagination={pagination}
+            jobs={page.items}
+            profileVersionId={query.profileVersionId}
+            sort={query.sort}
+            direction={query.direction ?? 'desc'}
+          />
+        )}
+      </main>
+    </TableRequestScope>
   );
 }

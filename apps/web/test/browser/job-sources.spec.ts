@@ -13,7 +13,7 @@ test('jobs default to official and isolate platform provider, categories and pag
   const source = page.getByRole('combobox', { name: '来源类型', exact: true });
   const provider = page.getByRole('combobox', { name: '招聘平台', exact: true });
   const refresh = page.getByRole('button', { name: '刷新职位', exact: true });
-  await expect(source).toHaveText('官网来源');
+  await expect(source.locator(':scope > span').first()).toHaveText('官网来源');
   await expect(provider).toHaveCount(0);
   // 1、来源范围属于列表标题级操作；控件自带可访问名称，不再重复显示标签。
   const sourceSwitcher = page.locator('[data-job-source-switcher]');
@@ -122,11 +122,8 @@ test('jobs default to official and isolate platform provider, categories and pag
 });
 
 /** 清除普通过滤条件与空状态恢复不得丢失已选择的平台。 */
-test('platform empty recovery and filter clearing preserve the selected provider', async ({
-  page,
-}) => {
-  // 1、每个平台都从空结果恢复，验证两个清除入口和管理来源使用相同范围。
-  for (const provider of ['boss', 'zhilian', '51job', 'liepin']) {
+for (const provider of ['boss', 'zhilian', '51job', 'liepin']) {
+  test(`platform empty recovery and filter clearing preserve ${provider}`, async ({ page }) => {
     await page.goto(`/jobs?source=platform&provider=${provider}&q=not-a-real-job`);
     await expect(page.getByRole('heading', { name: '没有符合条件的职位' })).toBeVisible();
     for (const name of ['清除', '清除筛选']) {
@@ -145,5 +142,5 @@ test('platform empty recovery and filter clearing preserve the selected provider
       'src',
       new RegExp(`^/plugin-media/platform\\.${provider}\\?hash=[a-f0-9]{64}$`, 'u'),
     );
-  }
-});
+  });
+}

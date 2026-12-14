@@ -30,6 +30,7 @@ export function createManualJobScoreTaskHandler(input: {
 }): TaskHandler<z.infer<typeof manualJobScoreTaskPayloadSchema>, z.infer<typeof outputSchema>> {
   return {
     taskType: 'match.score-job',
+    queueKey: 'match.scoring',
     payloadSchema: manualJobScoreTaskPayloadSchema,
     outputSchema,
     defaultMaxAttempts: 3,

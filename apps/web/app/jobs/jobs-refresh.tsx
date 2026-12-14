@@ -1,10 +1,10 @@
 'use client';
 
-import { useRouter } from 'next/navigation.js';
+import { useTableRouter } from '../components/lists/table-request.js';
 import { useTransition, type ReactElement } from 'react';
 
 export function JobsRefresh(): ReactElement {
-  const router = useRouter();
+  const router = useTableRouter();
   const [pending, startTransition] = useTransition();
   return (
     <div className="jobs-refresh">

@@ -70,20 +70,19 @@
     gap: 0.35rem;
   }
 
+  /* 所有菜单项共用侧栏边界与内容缩进，保证悬停和选中底色左右对齐。 */
   .link {
+    width: calc(100% + 0.75rem);
     min-height: 2.9rem;
-    padding: 0.8rem 0.9rem 0.8rem var(--sidebar-menu-inset);
+    margin-left: -0.75rem;
+    padding: 0.8rem 0.9rem 0.8rem calc(var(--sidebar-menu-inset) + 0.75rem);
     border-radius: var(--radius-control);
   }
 
+  /* 未选中项悬停时复用紫色反馈，当前项始终保持选中样式。 */
   .link:not(.current):hover {
-    background: var(--surface-muted);
-  }
-
-  .current {
-    width: calc(100% + 0.75rem);
-    margin-left: -0.75rem;
-    padding-left: calc(var(--sidebar-menu-inset) + 0.75rem);
+    background: var(--nav-selected-bg);
+    color: var(--nav-selected-ink);
   }
 
   .current::after {

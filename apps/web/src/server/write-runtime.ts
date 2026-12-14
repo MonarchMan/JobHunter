@@ -59,6 +59,7 @@ import {
 } from '@jobhunter/user/interview';
 import { createSourceHealthTaskHandler } from '@jobhunter/recruitment/sync/source-health-handler';
 import { createSourceSyncTaskHandler } from '@jobhunter/recruitment/sync/job-sync-handler';
+import { createSourceJobDetailTaskHandler } from '@jobhunter/recruitment/sync/job-detail-handler';
 import { ProfileJobIntakePolicy } from '@jobhunter/matching/profile-job-intake-policy';
 import { SourceManagementService } from '@jobhunter/recruitment/source-management-service';
 import { SourceScheduleReconciliationService } from '@jobhunter/recruitment/sync/source-schedule-reconciliation-service';
@@ -253,6 +254,12 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
   registry.register(
     createSourceSyncTaskHandler({
       run: () => Promise.reject(new Error('Web process cannot execute source synchronization.')),
+    }),
+  );
+  registry.register(
+    createSourceJobDetailTaskHandler({
+      run: () =>
+        Promise.reject(new Error('Web process cannot execute job detail synchronization.')),
     }),
   );
   registry.register(

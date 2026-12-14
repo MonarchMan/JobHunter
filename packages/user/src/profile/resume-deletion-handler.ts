@@ -54,6 +54,7 @@ export function createResumeDeletionTaskHandler(
 > {
   return {
     taskType: 'resume.delete.confirmed',
+    queueKey: 'file.io',
     payloadSchema: resumeDeletionTaskPayloadSchema,
     outputSchema: resumeDeletionTaskOutputSchema,
     defaultMaxAttempts: 3,
@@ -91,6 +92,7 @@ export function createArtifactPurgeTaskHandler(
 > {
   return {
     taskType: 'resume.artifact.purge',
+    queueKey: 'file.io',
     payloadSchema: artifactPurgeTaskPayloadSchema,
     outputSchema: artifactPurgeTaskOutputSchema,
     defaultMaxAttempts: 5,

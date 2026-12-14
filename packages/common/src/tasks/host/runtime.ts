@@ -77,6 +77,7 @@ export interface TaskRuntimeOptions {
   readonly pollIntervalMs?: number;
   readonly maxConcurrentNetworkTasks?: number;
   readonly taskTypeConcurrency?: Readonly<Record<string, number>>;
+  readonly taskQueueConcurrency?: Readonly<Record<string, number>>;
   readonly logger?: TaskLogger;
   /** 组合根借用的日志器，所有权仍属于宿主。 */
   readonly diagnosticLogger?: SafeLogger;
@@ -226,6 +227,7 @@ export function createTaskRuntime(
         emptyPollMaximumMs: Math.max(input.pollIntervalMs ?? 1_000, 10_000),
         schedulerPollMs: input.pollIntervalMs ?? 1_000,
         ...(input.taskTypeConcurrency ? { taskTypeConcurrency: input.taskTypeConcurrency } : {}),
+        ...(input.taskQueueConcurrency ? { taskQueueConcurrency: input.taskQueueConcurrency } : {}),
       },
       ...(input.logger ? { logger: input.logger } : {}),
     });

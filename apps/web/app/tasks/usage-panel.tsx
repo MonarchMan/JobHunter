@@ -1,6 +1,8 @@
 'use client';
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation.js';
+import { useSearchParams } from 'next/navigation.js';
+import { TableLink, useTableRouter } from '../components/lists/table-request.js';
+import { DataTableLoading } from '../components/lists/data-table-loading.js';
 import {
   convertUsageCost,
   type UsageCall,
@@ -129,7 +131,7 @@ export function UsagePanel({
   report: UsagePanelReport;
   todayItems: TodayMetric[];
 }): ReactElement {
-  const router = useRouter();
+  const router = useTableRouter();
   const search = useSearchParams();
   const [expanded, setExpanded] = useState(false);
   const [metric, updateMetric] = useState<UsageMetric>('tokens');
@@ -537,8 +539,11 @@ export function UsagePanel({
                 prefetch={false}
                 onNavigate={(event) => {
                   // 报告已包含三个视图的数据。仅跨页返回第一页时需要重新查询。
-                  if (page !== 1 || filters.page !== 1) return;
                   event.preventDefault();
+                  if (page !== 1 || filters.page !== 1) {
+                    router.push(displayHref('view', key));
+                    return;
+                  }
                   if (key === currentView) return;
                   window.history.pushState(null, '', displayHref('view', key));
                 }}
@@ -624,135 +629,139 @@ export function UsagePanel({
             {shanghaiLogDateTime.format(filters.bucket + report.interval)} × 清除时段
           </button>
         )}
-        {count === 0 ? (
-          <div className={styles.empty}>
-            <h3>暂无用量记录</h3>
-          </div>
-        ) : (
-          <div className={styles.tableScroll}>
-            <table>
-              <caption className="sr-only">
-                {currentView === 'logs'
-                  ? '请求日志'
-                  : currentView === 'models'
-                    ? '模型用量汇总'
-                    : '供应商用量汇总'}
-              </caption>
-              <thead>
-                {currentView === 'logs' ? (
-                  <tr>
-                    <th>时间</th>
-                    {columns
-                      .filter(([key]) => visible.includes(key))
-                      .map(([key, label]) => (
-                        <th
-                          key={key}
-                          title={
-                            key === 'speed'
-                              ? '输出不少于 100 Tokens 时：输出 / 首个有效内容到响应结束的秒数'
-                              : key === 'first'
-                                ? '从请求开始到首个有效流式内容'
-                                : undefined
-                          }
+        <DataTableLoading>
+          {count === 0 ? (
+            <div data-table-empty className={styles.empty}>
+              <h3>暂无用量记录</h3>
+            </div>
+          ) : (
+            <div data-table-scroll className={styles.tableScroll}>
+              <table>
+                <caption className="sr-only">
+                  {currentView === 'logs'
+                    ? '请求日志'
+                    : currentView === 'models'
+                      ? '模型用量汇总'
+                      : '供应商用量汇总'}
+                </caption>
+                <thead>
+                  {currentView === 'logs' ? (
+                    <tr>
+                      <th>时间</th>
+                      {columns
+                        .filter(([key]) => visible.includes(key))
+                        .map(([key, label]) => (
+                          <th
+                            key={key}
+                            title={
+                              key === 'speed'
+                                ? '输出不少于 100 Tokens 时：输出 / 首个有效内容到响应结束的秒数'
+                                : key === 'first'
+                                  ? '从请求开始到首个有效流式内容'
+                                  : undefined
+                            }
+                          >
+                            {label}
+                            {key === 'speed' || key === 'first' ? (
+                              <>
+                                {' '}
+                                <span className={styles.info}>?</span>
+                              </>
+                            ) : null}
+                          </th>
+                        ))}
+                    </tr>
+                  ) : (
+                    <tr>
+                      <th>{currentView === 'models' ? '模型' : '供应商'}</th>
+                      <th>请求数</th>
+                      <th>Tokens</th>
+                      <th>成本</th>
+                      <th>缓存命中率</th>
+                      <th>成功率</th>
+                      <th title="有效输出总数 / 生成时间总和，仅成功流式且输出至少 100 Tokens">
+                        速度 <span className={styles.info}>?</span>
+                      </th>
+                      <th title="成功流式请求首字时间的中位数">
+                        首字 <span className={styles.info}>?</span>
+                      </th>
+                    </tr>
+                  )}
+                </thead>
+                <tbody>
+                  {currentView === 'logs'
+                    ? report.calls.map((call) => (
+                        <tr
+                          key={call.id}
+                          title={`${call.statusCode == null ? '无状态码' : `HTTP ${String(call.statusCode)}`}${call.transportError ? ` · ${call.transportError}` : ''}`}
                         >
-                          {label}
-                          {key === 'speed' || key === 'first' ? (
-                            <>
-                              {' '}
-                              <span className={styles.info}>?</span>
-                            </>
-                          ) : null}
-                        </th>
+                          <td title={shanghaiLogDateTime.format(call.requestedAt)}>
+                            {shanghaiLogTime.format(call.requestedAt)}
+                          </td>
+                          {columns
+                            .filter(([key]) => visible.includes(key))
+                            .map(([key]) => (
+                              <td key={key}>{cell(key, call)}</td>
+                            ))}
+                        </tr>
+                      ))
+                    : groups.slice((page - 1) * 20, page * 20).map((group) => (
+                        <tr key={group.name}>
+                          <td>
+                            {currentView === 'providers' ? (
+                              <UsageProvider provider={group.name} />
+                            ) : (
+                              group.name
+                            )}
+                          </td>
+                          <td>{number(group.total.requests)}</td>
+                          <td title={group.total.unknownTokens ? '部分请求用量未上报' : undefined}>
+                            {compact(group.total.tokens)}
+                          </td>
+                          <td>
+                            {group.total.unpriced === group.total.requests
+                              ? '—'
+                              : costs(group.total)}
+                          </td>
+                          <td>{rate(group.total)}</td>
+                          <td>{success(group.total)}</td>
+                          <td>{speed(group.total.outputTokensPerSecond)}</td>
+                          <td>{seconds(group.total.firstTokenMs)}</td>
+                        </tr>
                       ))}
-                  </tr>
-                ) : (
-                  <tr>
-                    <th>{currentView === 'models' ? '模型' : '供应商'}</th>
-                    <th>请求数</th>
-                    <th>Tokens</th>
-                    <th>成本</th>
-                    <th>缓存命中率</th>
-                    <th>成功率</th>
-                    <th title="有效输出总数 / 生成时间总和，仅成功流式且输出至少 100 Tokens">
-                      速度 <span className={styles.info}>?</span>
-                    </th>
-                    <th title="成功流式请求首字时间的中位数">
-                      首字 <span className={styles.info}>?</span>
-                    </th>
-                  </tr>
-                )}
-              </thead>
-              <tbody>
-                {currentView === 'logs'
-                  ? report.calls.map((call) => (
-                      <tr
-                        key={call.id}
-                        title={`${call.statusCode == null ? '无状态码' : `HTTP ${String(call.statusCode)}`}${call.transportError ? ` · ${call.transportError}` : ''}`}
-                      >
-                        <td title={shanghaiLogDateTime.format(call.requestedAt)}>
-                          {shanghaiLogTime.format(call.requestedAt)}
-                        </td>
-                        {columns
-                          .filter(([key]) => visible.includes(key))
-                          .map(([key]) => (
-                            <td key={key}>{cell(key, call)}</td>
-                          ))}
-                      </tr>
-                    ))
-                  : groups.slice((page - 1) * 20, page * 20).map((group) => (
-                      <tr key={group.name}>
-                        <td>
-                          {currentView === 'providers' ? (
-                            <UsageProvider provider={group.name} />
-                          ) : (
-                            group.name
-                          )}
-                        </td>
-                        <td>{number(group.total.requests)}</td>
-                        <td title={group.total.unknownTokens ? '部分请求用量未上报' : undefined}>
-                          {compact(group.total.tokens)}
-                        </td>
-                        <td>
-                          {group.total.unpriced === group.total.requests ? '—' : costs(group.total)}
-                        </td>
-                        <td>{rate(group.total)}</td>
-                        <td>{success(group.total)}</td>
-                        <td>{speed(group.total.outputTokensPerSecond)}</td>
-                        <td>{seconds(group.total.firstTokenMs)}</td>
-                      </tr>
-                    ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <nav className={styles.pagination} aria-label="用量日志分页">
-          <span className={styles.recordCount}>共 {count} 条记录</span>
-          {page > 1 ? (
-            <NavigationLink
-              aria-label="上一页"
-              href={href({ usagePage: String(page - 1) })}
-              prefetch={false}
-            >
-              ‹
-            </NavigationLink>
-          ) : (
-            <span aria-label="上一页">‹</span>
+                </tbody>
+              </table>
+            </div>
           )}
-          <span>
-            {page} / {pages}
-          </span>
-          {page < pages ? (
-            <NavigationLink
-              aria-label="下一页"
-              href={href({ usagePage: String(page + 1) })}
-              prefetch={false}
-            >
-              ›
-            </NavigationLink>
-          ) : (
-            <span aria-label="下一页">›</span>
-          )}
-        </nav>
+          <nav className={styles.pagination} aria-label="用量日志分页">
+            <span className={styles.recordCount}>共 {count} 条记录</span>
+            {page > 1 ? (
+              <TableLink
+                aria-label="上一页"
+                href={href({ usagePage: String(page - 1) })}
+                prefetch={false}
+              >
+                ‹
+              </TableLink>
+            ) : (
+              <span aria-label="上一页">‹</span>
+            )}
+            <span>
+              {page} / {pages}
+            </span>
+            {page < pages ? (
+              <TableLink
+                aria-label="下一页"
+                href={href({ usagePage: String(page + 1) })}
+                prefetch={false}
+              >
+                ›
+              </TableLink>
+            ) : (
+              <span aria-label="下一页">›</span>
+            )}
+          </nav>
+        </DataTableLoading>
       </section>
       <dialog
         ref={dialog}

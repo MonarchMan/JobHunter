@@ -23,6 +23,7 @@ export function createResumePdfExportTaskHandler(
 ): TaskHandler<z.infer<typeof payloadSchema>, z.infer<typeof outputSchema>> {
   return {
     taskType: 'resume.export.pdf@v1',
+    queueKey: 'file.io',
     payloadSchema,
     outputSchema,
     defaultMaxAttempts: 3,
@@ -77,6 +78,7 @@ export function createResumeExportCleanupTaskHandler(
 ): TaskHandler<Record<string, never>, z.infer<typeof cleanupOutputSchema>> {
   return {
     taskType: 'resume.export.cleanup@v1',
+    queueKey: 'file.io',
     payloadSchema: z.object({}).strict(),
     outputSchema: cleanupOutputSchema,
     defaultMaxAttempts: 3,

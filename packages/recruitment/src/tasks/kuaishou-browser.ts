@@ -69,9 +69,9 @@ export async function collectKuaishouPages(
   /** 单次调用有独立截止时间，结果大小受限；不输出上游请求头、签名或错误正文。 */
   const invoke = async (input: Parameters<typeof invokeKuaishouRuntime>[0]): Promise<unknown> => {
     if (signal.aborted) throw new SourceError('temporary', 'Kuaishou collection was aborted.');
-    let value = await callRuntime(input);
-    if (isOfficialTimeout(value)) value = await callRuntime(input);
     try {
+      let value = await callRuntime(input);
+      if (isOfficialTimeout(value)) value = await callRuntime(input);
       if (Buffer.byteLength(JSON.stringify(value)) > request.maximumResponseBytes)
         throw new SourceError('parse_changed', 'Kuaishou response exceeds the configured limit.');
       return value;
@@ -141,12 +141,14 @@ export async function collectKuaishouPages(
       if (sampled) continue;
       // 官网末页哨兵不写入页面集合，但仍作为本轮分页的终止证据。
       if (lastParsed.terminal) break;
-      const step = boundary.advance(lastParsed.records.map((row) => String(row.id)), size);
+      const step = boundary.advance(
+        lastParsed.records.map((row) => row.id),
+        size,
+      );
       stalled = step === 'pagination_not_advanced';
       if (step !== 'next') break;
     }
-    const complete =
-      !sampled && (lastParsed.terminal === true || lastParsed.records.length < size);
+    const complete = !sampled && (lastParsed.terminal === true || lastParsed.records.length < size);
     return validateKuaishouCollection(
       {
         pages,

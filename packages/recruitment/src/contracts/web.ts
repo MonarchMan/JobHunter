@@ -286,6 +286,9 @@ export const webTaskSchema = z
     kind: z.enum(['task', 'source_job_detail_batch']),
     id: z.uuid(),
     taskType: z.string(),
+    /** 由已注册处理器决定执行归属，不用业务类型白名单控制重试。 */
+    queueManaged: z.boolean().default(false),
+    managementHref: z.string().startsWith('/').nullable().default(null),
     status: webTaskStatusSchema,
     attemptCount: z.number().int().nonnegative(),
     errorCategory: z.string().nullable(),
@@ -305,6 +308,12 @@ export const webTaskSchema = z
 
 /** 应用层使用的类型约束。 */
 export type WebTask = z.infer<typeof webTaskSchema>;
+
+/** 批次子任务仅返回安全投影及分页信息。 */
+export const webTaskChildrenSchema = z
+  .object({ tasks: z.array(webTaskSchema), pagination: webPaginationSchema })
+  .strict();
+export type WebTaskChildren = z.infer<typeof webTaskChildrenSchema>;
 
 /** Agent 运行摘要 Schema。 */
 export const webAgentRunSummarySchema = z
@@ -368,6 +377,13 @@ export type WebDiagnostics = z.infer<typeof webDiagnosticsSchema>;
 /** 任务取消或重试请求 Schema。 */
 export const webTaskMutationSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('cancel'), taskId: z.uuid() }).strict(),
+  z
+    .object({
+      kind: z.literal('retry_batch'),
+      taskId: z.uuid(),
+      idempotencyToken: z.string().trim().min(8).max(200),
+    })
+    .strict(),
   z
     .object({
       kind: z.literal('retry'),

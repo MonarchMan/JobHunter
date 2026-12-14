@@ -1,5 +1,5 @@
 import { webTaskMutationSchema } from '@jobhunter/recruitment/contracts/web';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import {
   badRequestResponse,
   dataResponse,
@@ -20,9 +20,15 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
   if (!verifyMutationRequest(request)) return forbiddenResponse();
   try {
     const { id } = await context.params;
-    const body = (await request.json()) as Readonly<Record<string, unknown>>;
+    const body = z
+      .object({
+        idempotencyToken: z.string(),
+        targetKind: z.enum(['task', 'source_job_detail_batch']).default('task'),
+      })
+      .strict()
+      .parse(await request.json());
     const mutation = webTaskMutationSchema.parse({
-      kind: 'retry',
+      kind: body.targetKind === 'source_job_detail_batch' ? 'retry_batch' : 'retry',
       taskId: id,
       idempotencyToken: body.idempotencyToken,
     });
@@ -32,7 +38,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     return dataResponse(result, { status: 202 });
   } catch (error) {
     if (error instanceof ZodError || error instanceof TypeError)
-      return badRequestResponse('仅失败任务可以重试。');
+      return badRequestResponse('重试参数无效，或任务当前无法重试，请刷新后再试。');
     return errorResponse(error, request);
   }
 }

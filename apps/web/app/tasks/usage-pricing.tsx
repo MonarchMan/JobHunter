@@ -210,15 +210,21 @@ export function UsagePricing({ pageSize }: { pageSize: number }): ReactElement {
               新增定价
             </button>
           </div>
-          {!rows && !error && <p role="status">正在加载定价…</p>}
-          {matches && (
+          {(matches !== undefined || !error) && (
             <DataTable
+              loading={!rows || busy}
               label="模型定价"
               columns={['模型', '币种', ...tableFields.map(([, label]) => label), '操作']}
               tableClassName={styles.prices}
-              empty={matches.length === 0 && '没有匹配的定价'}
+              empty={
+                !matches ? (
+                  <span className="sr-only">正在加载定价…</span>
+                ) : (
+                  matches.length === 0 && '没有匹配的定价'
+                )
+              }
               pagination={
-                matches.length
+                matches?.length
                   ? {
                       currentPage: page,
                       totalPages,
@@ -232,7 +238,7 @@ export function UsagePricing({ pageSize }: { pageSize: number }): ReactElement {
                   : undefined
               }
             >
-              {matches.slice((page - 1) * pageSize, page * pageSize).map((item) => (
+              {matches?.slice((page - 1) * pageSize, page * pageSize).map((item) => (
                 <tr key={JSON.stringify([item.provider, item.model, item.currency])}>
                   <th scope="row">{item.model}</th>
                   <td>{item.currency}</td>

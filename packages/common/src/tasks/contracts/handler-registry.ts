@@ -11,6 +11,11 @@ export const voidTaskOutputSchema = {
 /** 校验处理器类型、重试次数和租约时长。 */
 function validateHandler(handler: RegisteredTaskHandler): void {
   if (!handler.taskType.trim()) throw new TypeError('Task type must not be empty.');
+  if (
+    handler.queueKey !== undefined &&
+    (!handler.queueKey.trim() || handler.queueKey !== handler.queueKey.trim())
+  )
+    throw new TypeError('Task queue key must be nonempty and normalized.');
   if (!Number.isSafeInteger(handler.defaultMaxAttempts) || handler.defaultMaxAttempts < 1) {
     throw new TypeError(`Invalid default max attempts for task type: ${handler.taskType}`);
   }

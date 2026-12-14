@@ -26,6 +26,7 @@ export function createCleanupTaskHandler(
 ): TaskHandler<z.infer<typeof cleanupTaskPayloadSchema>, z.infer<typeof cleanupTaskOutputSchema>> {
   return {
     taskType: 'maintenance.cleanup',
+    queueKey: 'file.io',
     payloadSchema: cleanupTaskPayloadSchema,
     outputSchema: cleanupTaskOutputSchema,
     defaultMaxAttempts: 2,

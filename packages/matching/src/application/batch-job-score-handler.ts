@@ -33,6 +33,7 @@ export function createBatchJobScoreTaskHandler(
 ): TaskHandler<z.infer<typeof payloadSchema>, z.infer<typeof progressSchema>> {
   return {
     taskType: 'match.score-batch',
+    queueKey: 'match.scoring',
     payloadSchema,
     outputSchema: progressSchema,
     defaultMaxAttempts: 3,

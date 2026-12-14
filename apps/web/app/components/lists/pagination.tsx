@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { NavigationLink } from '../layout/navigation-pending.js';
+import { TableLink } from './table-request.js';
 import { PageSizeSelect } from './page-size-select.js';
 import styles from './pagination.module.css';
 
@@ -59,7 +59,7 @@ export function Pagination({
               …
             </span>
           ) : (
-            <NavigationLink
+            <TableLink
               className={item === currentPage ? styles.current : undefined}
               href={scrollTargetId ? `${createHref(item)}#${scrollTargetId}` : createHref(item)}
               scroll={Boolean(scrollTargetId)}
@@ -67,7 +67,7 @@ export function Pagination({
               aria-current={item === currentPage ? 'page' : undefined}
             >
               {item}
-            </NavigationLink>
+            </TableLink>
           ),
         )}
       </div>

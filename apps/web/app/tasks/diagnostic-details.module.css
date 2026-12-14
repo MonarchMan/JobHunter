@@ -82,6 +82,24 @@
   border-top: 1px solid var(--line);
 }
 
+/* 子任务在弹窗内独立横向滚动，长 ID 和错误不得撑宽窄屏弹窗。 */
+.childTasks {
+  min-width: 0;
+}
+
+.childTable {
+  min-width: 36rem;
+  table-layout: fixed;
+}
+
+.childPagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
 .body .progress {
   display: grid;
   justify-items: center;

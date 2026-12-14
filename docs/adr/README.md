@@ -35,6 +35,7 @@
 | 0072 | [招聘平台作为静态内置插件发布](./0072-builtin-platform-plugins.md) |
 | 0073 | [内置扩展的启用状态](./0073-extension-activation.md) |
 | 0074 | [按业务能力划分四个模块](./0074-business-module-boundaries.md) |
+| 0075 | [按资源与业务执行边界共享逻辑任务队列](./0075-shared-logical-task-queues.md) |
 
 ## 历史编号
 

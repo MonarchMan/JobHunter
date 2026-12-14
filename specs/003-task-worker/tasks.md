@@ -2,6 +2,8 @@
 
 > 状态：In Progress
 
+- [x] **WRK-T045** 合并评分、文件 I/O 和招聘平台逻辑队列；验证共享额度、组内公平、独立组并行、平台 affinity、失败释放及 Web/CLI 22 种类型到 12 条队列的装配一致性。（WRK-011、WRK-012）
+
 - [x] **WRK-T001** 实现 HandlerRegistry、payload Schema 和任务应用端口。（WRK-001、WRK-Q03）
 - [x] **WRK-T002** 实现入队、幂等冲突返回和任务查询。（WRK-001、WRK-010）
 - [x] **WRK-T003** 实现 `BEGIN IMMEDIATE` 原子领取与租约条件更新测试。（WRK-002、WRK-003）

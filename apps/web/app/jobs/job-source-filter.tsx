@@ -1,6 +1,7 @@
 'use client';
 
-import { useRouter, useSearchParams } from 'next/navigation.js';
+import { useSearchParams } from 'next/navigation.js';
+import { useTableRouter } from '../components/lists/table-request.js';
 import type { ReactElement } from 'react';
 import { RouteSelectField } from '../components/forms/route-select-field.js';
 import { platformOptions } from '../components/forms/platform-options.js';
@@ -12,7 +13,7 @@ export function JobSourceFilter({
 }: Readonly<
   { field: 'source'; value: 'official' | 'platform' } | { field: 'provider'; value: string }
 >): ReactElement {
-  const router = useRouter();
+  const router = useTableRouter();
   const parameters = useSearchParams();
   const change = (selection: string): void => {
     // 1、来源是已提交 URL 状态，不因重新渲染触发上游采集。

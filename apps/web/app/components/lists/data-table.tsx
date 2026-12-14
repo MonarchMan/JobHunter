@@ -1,7 +1,8 @@
 import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import { Pagination } from './pagination.js';
 import { Icon } from '../ui-icon.js';
-import { NavigationLink } from '../layout/navigation-pending.js';
+import { TableLink } from './table-request.js';
+import { DataTableLoading } from './data-table-loading.js';
 import styles from './data-table.module.css';
 
 /** 普通列可直接传标题；交互列提供自定义内容或目标排序链接。 */
@@ -35,7 +36,7 @@ function TableHeading({ column }: { column: TableColumn }): ReactElement {
       {sort ? (
         <span className={styles.sortHeading}>
           {label}
-          <NavigationLink
+          <TableLink
             className={styles.sortControl}
             href={sort.href}
             scroll={false}
@@ -45,7 +46,7 @@ function TableHeading({ column }: { column: TableColumn }): ReactElement {
           >
             <Icon name="chevronUp" />
             <Icon name="chevronDown" />
-          </NavigationLink>
+          </TableLink>
         </span>
       ) : (
         (content ?? label)
@@ -63,6 +64,8 @@ export function DataTable({
   pagination,
   tableClassName,
   scrollClassName,
+  loading,
+  loadingClassName,
   ...attributes
 }: {
   label: string;
@@ -72,10 +75,16 @@ export function DataTable({
   pagination?: ComponentProps<typeof Pagination> | ReactElement | undefined;
   tableClassName?: string | undefined;
   scrollClassName?: string | undefined;
+  loading?: boolean;
+  loadingClassName?: string;
 }): ReactElement {
-  return (
+  const content = (
     <>
-      <div {...attributes} className={[styles.scroll, scrollClassName].filter(Boolean).join(' ')}>
+      <div
+        {...attributes}
+        data-table-scroll
+        className={[styles.scroll, scrollClassName].filter(Boolean).join(' ')}
+      >
         <table role="table" aria-label={label} className={tableClassName}>
           <thead role="rowgroup">
             <tr role="row">
@@ -102,5 +111,12 @@ export function DataTable({
       </div>
       {pagination && ('createHref' in pagination ? <Pagination {...pagination} /> : pagination)}
     </>
+  );
+  return loading === undefined ? (
+    content
+  ) : (
+    <DataTableLoading loading={loading} loadingClassName={loadingClassName}>
+      {content}
+    </DataTableLoading>
   );
 }

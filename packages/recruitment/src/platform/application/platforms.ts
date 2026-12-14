@@ -667,6 +667,7 @@ export function createPlatformTaskHandler(
     releasesExecutionAffinity: (output) =>
       output.status === 'disconnected' || output.status === 'selection_required',
     taskType: `platform.${providerKey}`,
+    queueKey: 'platform.acquisition',
     payloadSchema,
     outputSchema: platformResultSchema,
     defaultMaxAttempts: 1,

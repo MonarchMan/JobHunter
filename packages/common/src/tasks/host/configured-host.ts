@@ -45,6 +45,7 @@ export function createConfiguredTaskHost(
       pollIntervalMs: config.worker.pollIntervalMs.value,
       maxConcurrentNetworkTasks: config.worker.maxConcurrentNetworkTasks.value,
       taskTypeConcurrency: config.worker.taskTypeConcurrency.value,
+      taskQueueConcurrency: config.worker.taskQueueConcurrency.value,
       ...(config.model.modelName.value &&
       config.model.apiKey.value &&
       hasConfiguredModel(config.model)

@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, type ReactElement } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation.js';
+import { useSearchParams } from 'next/navigation.js';
+import { useTableRouter } from '../components/lists/table-request.js';
 
 const storageKey = 'jobhunter.jobs.filters';
 
 /** 在用户启用偏好后保存并恢复职位筛选 URL。 */
 export function JobsFilterMemory({ enabled }: Readonly<{ enabled: boolean }>): ReactElement | null {
-  const router = useRouter();
+  const router = useTableRouter();
   const parameters = useSearchParams().toString();
 
   useEffect(() => {

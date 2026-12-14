@@ -1,7 +1,8 @@
 'use client';
 
 import type { ReactElement } from 'react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation.js';
+import { usePathname, useSearchParams } from 'next/navigation.js';
+import { useTableRouter } from './table-request.js';
 import { RouteSelectField } from '../forms/route-select-field.js';
 import styles from './pagination.module.css';
 
@@ -17,7 +18,7 @@ export function PageSizeSelect({
   sizeParameter: string;
   label: string;
 }>): ReactElement {
-  const router = useRouter();
+  const router = useTableRouter();
   const pathname = usePathname();
   const search = useSearchParams();
   return (

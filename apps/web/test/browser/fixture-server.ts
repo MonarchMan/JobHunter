@@ -1,4 +1,5 @@
 import { seedUsageFixture } from './usage-fixture.js';
+import { seedTaskDetailBatches } from '../fixtures/task-detail-batches.js';
 import { browserSourcePackage } from '../fixtures/source-package.js';
 import { composeIndustryCatalog } from '@jobhunter/recruitment/catalog-data';
 import { seedSourceCatalog } from '@jobhunter/recruitment/persistence/source-catalog-seed';
@@ -585,6 +586,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       )
       .run(ids.agentRun);
     seedUsageFixture(database.client, ids.agentRun);
+    seedTaskDetailBatches(database.client, ids.source);
     database.client.exec(`INSERT INTO agent_runs
       (id,agent_key,definition_hash,model_config_hash,input_hash,cache_key,
        status,error_category,error_summary,started_at,finished_at)

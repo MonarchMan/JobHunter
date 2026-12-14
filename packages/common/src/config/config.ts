@@ -71,6 +71,7 @@ export interface AppConfig {
     readonly pollIntervalMs: SourcedValue<number>;
     readonly maxConcurrentNetworkTasks: SourcedValue<number>;
     readonly taskTypeConcurrency: SourcedValue<Readonly<Record<string, number>>>;
+    readonly taskQueueConcurrency: SourcedValue<Readonly<Record<string, number>>>;
   };
   readonly model: {
     readonly provider: SourcedValue<ModelProvider>;
@@ -112,6 +113,7 @@ export interface ConfigOverrides {
   readonly workerPollIntervalMs?: number;
   readonly maxConcurrentNetworkTasks?: number;
   readonly taskTypeConcurrency?: Readonly<Record<string, number>>;
+  readonly taskQueueConcurrency?: Readonly<Record<string, number>>;
   readonly modelBaseUrl?: string;
   readonly modelName?: string;
   readonly modelApiKey?: string;
@@ -170,6 +172,7 @@ function environmentCostCurrency(value: string | undefined): 'USD' | 'CNY' | und
 /** 执行应用层的解析、转换或编排辅助逻辑。 */
 function environmentConcurrency(
   value: string | undefined,
+  label = 'task type concurrency',
 ): Readonly<Record<string, number>> | undefined {
   const text = nonEmpty(value);
   if (text === undefined) return undefined;
@@ -178,10 +181,9 @@ function environmentConcurrency(
       .record(z.string().trim().min(1), z.number().int().min(1).max(32))
       .parse(JSON.parse(text));
   } catch (error) {
-    throw new TypeError(
-      'task type concurrency must be a JSON object with integer values from 1 to 32.',
-      { cause: error },
-    );
+    throw new TypeError(`${label} must be a JSON object with integer values from 1 to 32.`, {
+      cause: error,
+    });
   }
 }
 
@@ -349,6 +351,11 @@ export function resolveAppConfig(input: {
     environmentConcurrency(environment.TASK_TYPE_CONCURRENCY),
     defaultTaskTypeConcurrency,
   );
+  const taskQueueConcurrency = choose(
+    input.cli?.taskQueueConcurrency,
+    environmentConcurrency(environment.TASK_QUEUE_CONCURRENCY, 'task queue concurrency'),
+    {},
+  );
   const requestIntervalMs = choose(
     input.cli?.platformRequestIntervalMs,
     environmentInteger(environment.PLATFORM_REQUEST_INTERVAL_MS, 'platform request interval'),
@@ -446,6 +453,7 @@ export function resolveAppConfig(input: {
         value: z.number().int().min(1).max(32).parse(maxConcurrentNetworkTasks.value),
       },
       taskTypeConcurrency,
+      taskQueueConcurrency,
     },
     model: {
       provider: { value: inferredProvider, source: modelBaseUrl.source },

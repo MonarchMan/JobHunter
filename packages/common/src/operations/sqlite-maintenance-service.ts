@@ -53,6 +53,23 @@ export const sqliteMaintenancePolicy = {
   freeRatio: 0.25,
 } as const;
 
+/** 仅识别驱动明确报告的锁冲突，避免把结构或磁盘错误伪装成可重试繁忙。 */
+function isDatabaseBusy(error: unknown): boolean {
+  const visited = new Set<unknown>();
+  let current = error;
+  while (current instanceof Error && !visited.has(current)) {
+    if (
+      'code' in current &&
+      typeof current.code === 'string' &&
+      /^(SQLITE_BUSY|SQLITE_LOCKED)(_|$)/u.test(current.code)
+    )
+      return true;
+    visited.add(current);
+    current = current.cause;
+  }
+  return false;
+}
+
 /** 依照阈值与冷却期编排检查，不涉及 SQLite 驱动或文件系统。 */
 export class SqliteMaintenanceService {
   public constructor(
@@ -65,9 +82,24 @@ export class SqliteMaintenanceService {
 
   /** 一次到期检查最多执行一次整理；忙碌留待下个周期，失败保留安全原因。 */
   public async check(): Promise<SqliteMaintenanceSummary | null> {
-    // 1、原子占用本次检查时刻，其他进程及重启补查不会重复执行。
+    // 1、原子占用本次检查时刻；锁忙只输出只读跳过摘要，不推进持久检查时钟。
     const started = this.now();
-    const state = this.repository.beginCheck(started, started + this.policy.checkIntervalMs);
+    let state: SqliteMaintenanceState | null;
+    try {
+      state = this.repository.beginCheck(started, started + this.policy.checkIntervalMs);
+    } catch (error) {
+      if (!isDatabaseBusy(error)) throw error;
+      const space = this.repository.inspect();
+      return sqliteMaintenanceSummarySchema.parse({
+        checkedAt: started,
+        outcome: 'skipped',
+        reason: 'database_busy',
+        before: space,
+        after: space,
+        durationMs: Math.max(0, this.now() - started),
+        reclaimedBytes: 0,
+      });
+    }
     if (!state) return null;
     const before = this.repository.inspect();
     let lastDailyAt = state.lastDailyAt;

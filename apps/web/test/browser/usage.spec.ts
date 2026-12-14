@@ -352,7 +352,9 @@ test('remembers daily summary, metric and currency across filtered usage and tas
   page,
 }) => {
   await page.goto('/tasks?tab=usage&range=30d&model=missing-fixture');
-  await expect(page.getByRole('combobox', { name: '供应商 / 模型' })).toHaveText('missing-fixture');
+  await expect(
+    page.getByRole('combobox', { name: '供应商 / 模型' }).locator(':scope > span').first(),
+  ).toHaveText('missing-fixture');
   const tabs = page.getByRole('navigation', { name: '任务视图' });
   const summary = tabs.locator('small');
   await expect(summary).toContainText('$');
@@ -379,9 +381,9 @@ test('remembers daily summary, metric and currency across filtered usage and tas
     'true',
   );
   await page.getByRole('button', { name: '用量设置', exact: true }).click();
-  await expect(drawer.getByRole('combobox', { name: '币种', exact: true })).toHaveText(
-    'CNY · 人民币',
-  );
+  await expect(
+    drawer.getByRole('combobox', { name: '币种', exact: true }).locator(':scope > span').first(),
+  ).toHaveText('CNY · 人民币');
   await drawer.getByRole('button', { name: '今日用量摘要' }).click();
   await drawer.getByRole('checkbox', { name: '金额' }).uncheck();
   await drawer.getByRole('checkbox', { name: '请求数' }).uncheck();

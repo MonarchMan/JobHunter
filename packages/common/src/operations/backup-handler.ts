@@ -18,6 +18,7 @@ export function createBackupTaskHandler(storage?: {
 }): TaskHandler<z.infer<typeof command>, z.infer<typeof result>> {
   return {
     taskType: 'maintenance.backup',
+    queueKey: 'file.io',
     payloadSchema: command,
     outputSchema: result,
     defaultMaxAttempts: 1,

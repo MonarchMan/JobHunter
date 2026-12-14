@@ -110,12 +110,14 @@ describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
 
   it('accepts current social details without recruitType and excludes paused rows', () => {
     const social = listed('didi.social');
-    const current = structuredClone(fixture.socialDetail);
-    delete (current.data as { recruitType?: string }).recruitType;
+    const current = structuredClone(fixture.socialDetail) as {
+      data: { recruitType?: string; jdStatus: number };
+    };
+    delete current.data.recruitType;
     const parsed = parseDidiDetail(current, 'didi.social', social);
     expect(parsed.status).toBe('open');
     const paused = structuredClone(current);
-    (paused.data as { jdStatus: number }).jdStatus = 3;
+    paused.data.jdStatus = 3;
     expect(() => parseDidiDetail(paused, 'didi.social', social)).toThrow('Didi job is not open.');
   });
   assertExamples(['complete', 'partial'] as const)(

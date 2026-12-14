@@ -3,7 +3,7 @@
 import type { ReactElement } from 'react';
 import { SearchButton } from '../components/forms/search-button.js';
 import { NavigationForm } from '../components/forms/navigation-form.js';
-import { NavigationLink } from '../components/layout/navigation-pending.js';
+import { TableLink, useTableRequest, useTableRouter } from '../components/lists/table-request.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { NumberField } from '../components/forms/number-field.js';
 import { CompanyCombobox } from '../components/forms/company-combobox.js';
@@ -21,11 +21,22 @@ export function JobsFilterForm({
   companies,
   clearHref,
 }: JobsFilterFields): ReactElement {
+  const router = useTableRouter();
+  const pending = useTableRequest()?.pending ?? false;
   return (
     <NavigationForm
       key={formKey}
       className={styles.filters}
       action="/jobs"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (pending) return;
+        const query = new URLSearchParams();
+        for (const [name, value] of new FormData(event.currentTarget)) {
+          if (typeof value === 'string') query.append(name, value);
+        }
+        router.push(`/jobs?${query.toString()}`);
+      }}
       aria-label="职位筛选"
       noValidate
       data-job-filters
@@ -138,10 +149,10 @@ export function JobsFilterForm({
           />
         </label>
         <div className={styles.filterActions}>
-          <SearchButton />
-          <NavigationLink className="button-secondary" href={clearHref}>
+          <SearchButton busy={pending} />
+          <TableLink className="button-secondary" href={clearHref}>
             清除
-          </NavigationLink>
+          </TableLink>
         </div>
       </div>
     </NavigationForm>

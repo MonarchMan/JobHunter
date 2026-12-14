@@ -23,6 +23,7 @@ import styles from './diagnostic-details.module.css';
 import { AgentBillingDetails } from './agent-billing-details.js';
 import { hasSyncRunIssue, taskPresentation } from './task-presentation.js';
 import { taskNetworkAdvice } from './task-error-copy.js';
+import { TaskBatchChildren } from './task-batch-children.js';
 
 /** 桌面表格与窄屏卡片共用同一行；名称按钮提供键盘入口和焦点恢复。 */
 export function DiagnosticRecord({ children }: Readonly<{ children: ReactNode }>): ReactElement {
@@ -125,6 +126,7 @@ export function TaskDetailsDialog({
 }: Readonly<Pick<WebTask, 'id' | 'kind' | 'taskType'> & { revision: number }>): ReactElement {
   const [open, setOpen] = useState(false);
   const [task, setTask] = useState<WebTask | null>(null);
+  const [mutationRevision, setMutationRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const triggerReference = useRef<HTMLButtonElement>(null);
   const displayName = kind === 'source_job_detail_batch' ? '职位详情同步' : labelTaskType(taskType);
@@ -150,7 +152,7 @@ export function TaskDetailsDialog({
     return () => {
       controller.abort();
     };
-  }, [id, kind, open, revision]);
+  }, [id, kind, open, revision, mutationRevision]);
 
   const presentation = task ? taskPresentation(task) : null;
   const networkAdvice = presentation
@@ -421,12 +423,20 @@ export function TaskDetailsDialog({
                     {networkAdvice ? <p>{networkAdvice}</p> : null}
                   </section>
                 ) : null}
-                {task.kind === 'task' ? (
-                  <TaskActions
-                    taskId={task.id}
-                    status={task.status}
-                    taskType={task.taskType}
-                    size="regular"
+                <TaskActions
+                  task={task}
+                  size="regular"
+                  onComplete={() => {
+                    setMutationRevision((value) => value + 1);
+                  }}
+                />
+                {task.jobDetailBatch ? (
+                  <TaskBatchChildren
+                    batchId={task.id}
+                    revision={`${String(revision)}:${String(mutationRevision)}`}
+                    onComplete={() => {
+                      setMutationRevision((value) => value + 1);
+                    }}
                   />
                 ) : null}
               </>

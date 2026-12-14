@@ -150,6 +150,7 @@ export function JobsTable({
         />
       </div>
       <DataTable
+        loading={false}
         label="可投递职位列表"
         scrollClassName={styles.tableScroll}
         pagination={pagination}

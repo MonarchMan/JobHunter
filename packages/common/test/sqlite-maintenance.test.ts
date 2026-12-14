@@ -92,6 +92,21 @@ describe('SQLite maintenance policy', () => {
     expect(repository.inspect).not.toHaveBeenCalled();
   });
 
+  it('maps lock contention during check acquisition to a read-only skip summary', async () => {
+    const { repository, service, space } = fixture();
+    repository.beginCheck.mockImplementation(() => {
+      throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
+    });
+    await expect(service.check()).resolves.toMatchObject({
+      outcome: 'skipped',
+      reason: 'database_busy',
+      reclaimedBytes: 0,
+    });
+    expect(repository.finishCheck).not.toHaveBeenCalled();
+    expect(repository.optimize).not.toHaveBeenCalled();
+    expect(space.databaseBytes).toBeGreaterThan(0);
+  });
+
   it('records safe failure without advancing the successful vacuum cooldown', async () => {
     const { service, repository } = fixture();
     repository.maintain.mockRejectedValue(new Error('secret local path'));

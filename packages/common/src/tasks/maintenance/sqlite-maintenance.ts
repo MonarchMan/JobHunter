@@ -3,7 +3,10 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { sqliteMaintenanceSummarySchema } from '@jobhunter/common/operations/sqlite-maintenance-service';
+import {
+  sqliteMaintenancePolicy,
+  sqliteMaintenanceSummarySchema,
+} from '@jobhunter/common/operations/sqlite-maintenance-service';
 import type { TaskLogger } from '@jobhunter/common/tasks';
 import { isSqliteMaintenanceActive } from '@jobhunter/common/persistence/maintenance';
 import type { SqliteDatabaseHandle } from '@jobhunter/common/persistence/connection';
@@ -76,6 +79,13 @@ export function createSqliteMaintenanceTick(
     }
     // 4、子进程输出需经边界校验；日志只记录数值和固定原因，不含路径和正文。
     const summary = sqliteMaintenanceSummarySchema.nullable().parse(JSON.parse(stdout) as unknown);
-    if (summary) logger?.info('database.maintenance', { ...summary });
+    if (summary) {
+      const level =
+        summary.outcome === 'failed' || summary.reason === 'database_busy' ? 'warn' : 'info';
+      logger?.[level]('database.maintenance', { ...summary });
+      // 1、锁忙不推进持久时钟，内存退避避免每分钟重复告警。
+      if (summary.reason === 'database_busy')
+        nextPollAt = Date.now() + sqliteMaintenancePolicy.checkIntervalMs;
+    }
   };
 }

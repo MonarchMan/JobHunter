@@ -151,3 +151,53 @@
   color: var(--primary-hover);
   stroke-width: 3;
 }
+/* 仅覆盖本层结果，表头、分页和行内嵌套表不重复绘制遮罩。 */
+.mask > [data-table-scroll] > table > tbody,
+.mask > [data-table-empty] {
+  position: relative;
+}
+
+.mask > [data-table-scroll] > table > tbody::before,
+.mask > [data-table-empty]::before,
+.mask > [data-table-scroll] > table > tbody::after,
+.mask > [data-table-empty]::after {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  content: '';
+}
+
+.mask > [data-table-scroll] > table > tbody::before,
+.mask > [data-table-empty]::before {
+  inset: 0;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  backdrop-filter: blur(1.5px);
+}
+
+.mask > [data-table-scroll] > table > tbody::after,
+.mask > [data-table-empty]::after {
+  visibility: var(--table-spinner-visibility, hidden);
+  top: var(--table-spinner-y, 50%);
+  left: var(--table-spinner-x, 50%);
+  translate: -50% -50%;
+  box-sizing: border-box;
+  width: min(1.75rem, var(--table-spinner-room, 1.75rem));
+  height: min(1.75rem, var(--table-spinner-room, 1.75rem));
+  border: 3px solid var(--line-hover);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: table-spin 800ms linear infinite;
+}
+
+@keyframes table-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mask > [data-table-scroll] > table > tbody::after,
+  .mask > [data-table-empty]::after {
+    animation: none;
+  }
+}

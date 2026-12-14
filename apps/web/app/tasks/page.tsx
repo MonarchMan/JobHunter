@@ -1,9 +1,6 @@
 import { TaskTabs } from './task-tabs.js';
 import { UsagePricing } from './usage-pricing.js';
 import { UsagePanel } from './usage-panel.js';
-import { SearchButton } from '../components/forms/search-button.js';
-import { NavigationForm } from '../components/forms/navigation-form.js';
-import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { listPageSize } from '../../src/server/job-query.js';
 import type { Metadata } from 'next';
 import { Suspense, type ReactElement } from 'react';
@@ -28,7 +25,8 @@ import {
 } from '../../src/server/job-query.js';
 import { TaskActions } from './task-actions.js';
 import { taskPresentation } from './task-presentation.js';
-import { TaskAutoRefresh } from './task-auto-refresh.js';
+import { TaskFilterForm } from './task-filter-form.js';
+import { TableRequestScope } from '../components/lists/table-request.js';
 import {
   AgentRunDetailsDialog,
   DiagnosticRecord,
@@ -125,13 +123,15 @@ export default async function TasksPage({
           ]
         }
       >
-        {view === 'pricing' ? (
-          <UsagePricing pageSize={listPageSize(parameters, 'pricePageSize')} />
-        ) : report ? (
-          <UsageContent result={report} todayItems={todayItems} />
-        ) : (
-          <TasksContent parameters={parameters} />
-        )}
+        <TableRequestScope>
+          {view === 'pricing' ? (
+            <UsagePricing pageSize={listPageSize(parameters, 'pricePageSize')} />
+          ) : report ? (
+            <UsageContent result={report} todayItems={todayItems} />
+          ) : (
+            <TasksContent parameters={parameters} />
+          )}
+        </TableRequestScope>
       </NavigationPanel>
     </main>
   );
@@ -283,71 +283,56 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
   });
   // 仅已打开的详情使用本轮快照标识重新查询，不随列表传输详情。
   const diagnosticsRevision = Date.now();
+  const fields = (
+    <>
+      <label>
+        时间
+        <SelectField
+          name="range"
+          label="时间"
+          defaultValue={range}
+          options={[
+            { value: 'today', label: '当天' },
+            { value: '7d', label: '近7天' },
+            { value: '30d', label: '近30天' },
+            { value: 'all', label: '全部' },
+          ]}
+        />
+      </label>
+      <label>
+        状态
+        <SelectField
+          name="status"
+          label="状态"
+          defaultValue={status ?? ''}
+          options={[
+            { value: '', label: '全部' },
+            { value: 'pending', label: '等待中' },
+            { value: 'running', label: taskStatusLabels.running },
+            { value: 'failed', label: '失败' },
+            { value: 'warning', label: '警告' },
+            { value: 'succeeded', label: '已完成' },
+            { value: 'cancelled', label: '已取消' },
+          ]}
+        />
+      </label>
+      <label>
+        类型
+        <SelectField
+          name="type"
+          label="类型"
+          defaultValue={taskType ?? ''}
+          options={[
+            { value: '', label: '全部' },
+            ...Object.entries(taskTypeLabels).map(([value, label]) => ({ value, label })),
+          ]}
+        />
+      </label>
+    </>
+  );
   return (
     <>
-      <NavigationForm
-        key={JSON.stringify([range, status, taskType])}
-        className={styles.filters}
-        action="/tasks"
-        aria-label="任务筛选"
-        noValidate
-      >
-        <label>
-          时间
-          <SelectField
-            name="range"
-            label="时间"
-            defaultValue={range}
-            options={[
-              { value: 'today', label: '当天' },
-              { value: '7d', label: '近7天' },
-              { value: '30d', label: '近30天' },
-              { value: 'all', label: '全部' },
-            ]}
-          />
-        </label>
-        <label>
-          状态
-          <SelectField
-            name="status"
-            label="状态"
-            defaultValue={status ?? ''}
-            options={[
-              { value: '', label: '全部' },
-              { value: 'pending', label: '等待中' },
-              { value: 'running', label: taskStatusLabels.running },
-              { value: 'failed', label: '失败' },
-              { value: 'warning', label: '警告' },
-              { value: 'succeeded', label: '已完成' },
-              { value: 'cancelled', label: '已取消' },
-            ]}
-          />
-        </label>
-        <label>
-          类型
-          <SelectField
-            name="type"
-            label="类型"
-            defaultValue={taskType ?? ''}
-            options={[
-              { value: '', label: '全部' },
-              ...Object.entries(taskTypeLabels).map(([value, label]) => ({ value, label })),
-            ]}
-          />
-        </label>
-        <SearchButton />
-        <NavigationLink className="button-secondary" href="/tasks">
-          清除
-        </NavigationLink>
-        <TaskAutoRefresh />
-      </NavigationForm>
-
-      <section
-        className={['panel', dataTableStyles.panel].filter(Boolean).join(' ')}
-        aria-labelledby="task-heading"
-        data-task-section
-      >
-        <h2 id="task-heading">后台任务</h2>
+      <TaskFilterForm fieldsKey={JSON.stringify([range, status, taskType])} fields={fields}>
         <DataTable
           data-task-table
           label="后台任务列表"
@@ -416,84 +401,81 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
                     tooltip={`${time(task.startedAt)} - ${time(task.finishedAt)}`}
                   />
                 </td>
-                <td
-                  role="cell"
-                  className={task.kind === 'task' ? styles.cardActions : styles.desktopOnly}
-                >
-                  {task.kind === 'task' ? (
-                    <TaskActions taskId={task.id} status={task.status} taskType={task.taskType} />
-                  ) : (
-                    '—'
-                  )}
+                <td role="cell" className={styles.cardActions}>
+                  <TaskActions task={task} />
                 </td>
               </DiagnosticRecord>
             );
           })}
         </DataTable>
-      </section>
+      </TaskFilterForm>
 
-      <section
-        className={['panel', dataTableStyles.panel].filter(Boolean).join(' ')}
-        aria-labelledby="agent-heading"
-        data-agent-section
-      >
-        <div className={styles.sectionHeading}>
-          <h2 id="agent-heading">Agent 运行</h2>
-          <CurrencySelect value={displayCurrency} hrefs={currencyHrefs} />
-        </div>
-        <DataTable
-          data-agent-table
-          label="Agent 运行列表"
-          columns={['Agent', '状态', 'Token', '估算成本', '时间']}
-          scrollClassName={styles.desktopTable}
-          tableClassName={styles.agentTable}
-          empty={
-            diagnostics.agentRuns.length === 0 && (
-              <>
-                <strong>暂无 Agent 运行记录</strong>
-                <span>简历提取、匹配或建议生成后，运行记录会显示在这里。</span>
-              </>
-            )
-          }
-          pagination={{
-            total: diagnostics.agentPagination.total,
-            pageSize: diagnostics.agentPagination.pageSize,
-            pageParameter: 'agentPage',
-            sizeParameter: 'agentPageSize',
-            currentPage: diagnostics.agentPagination.current,
-            totalPages: diagnostics.agentPagination.totalPages,
-            label: 'Agent 运行分页',
-            createHref: (page) => `/tasks${pageHref(parameters, 'agentPage', page)}`,
-          }}
+      <TableRequestScope>
+        <section
+          className={['panel', dataTableStyles.panel].filter(Boolean).join(' ')}
+          aria-labelledby="agent-heading"
+          data-agent-section
         >
-          {diagnostics.agentRuns.map((run) => (
-            <DiagnosticRecord key={run.id}>
-              <td role="cell" className={styles.cardTitle}>
-                <AgentRunDetailsDialog run={run} />
-              </td>
-              <td role="cell">
-                <span className={`status status-${run.status}`}>
-                  {labelStatus(agentRunStatusLabels, run.status)}
-                </span>
-              </td>
-              <td role="cell" className={styles.desktopOnly}>
-                {run.inputTokens ?? '—'} / {run.outputTokens ?? '—'}
-              </td>
-              <td role="cell" className={styles.desktopOnly}>
-                {/* 未报告用量的请求不抹去已知费用，实际缺价继续明示。 */}
-                {run.estimatedCostMicros !== null
-                  ? formatCost(run.estimatedCostMicros, run.costCurrency, displayCurrency)
-                  : (run.hasUnpricedRequests ?? run.pricingVersion?.split(',').includes('unpriced'))
-                    ? '未定价'
-                    : formatCost(run.knownCostMicros ?? null, run.costCurrency, displayCurrency)}
-              </td>
-              <td role="cell" className={styles.cardTime}>
-                {time(run.startedAt)}
-              </td>
-            </DiagnosticRecord>
-          ))}
-        </DataTable>
-      </section>
+          <div className={styles.sectionHeading}>
+            <h2 id="agent-heading">Agent 运行</h2>
+            <CurrencySelect value={displayCurrency} hrefs={currencyHrefs} />
+          </div>
+          <DataTable
+            data-agent-table
+            loading={false}
+            label="Agent 运行列表"
+            columns={['Agent', '状态', 'Token', '估算成本', '时间']}
+            scrollClassName={styles.desktopTable}
+            tableClassName={styles.agentTable}
+            empty={
+              diagnostics.agentRuns.length === 0 && (
+                <>
+                  <strong>暂无 Agent 运行记录</strong>
+                  <span>简历提取、匹配或建议生成后，运行记录会显示在这里。</span>
+                </>
+              )
+            }
+            pagination={{
+              total: diagnostics.agentPagination.total,
+              pageSize: diagnostics.agentPagination.pageSize,
+              pageParameter: 'agentPage',
+              sizeParameter: 'agentPageSize',
+              currentPage: diagnostics.agentPagination.current,
+              totalPages: diagnostics.agentPagination.totalPages,
+              label: 'Agent 运行分页',
+              createHref: (page) => `/tasks${pageHref(parameters, 'agentPage', page)}`,
+            }}
+          >
+            {diagnostics.agentRuns.map((run) => (
+              <DiagnosticRecord key={run.id}>
+                <td role="cell" className={styles.cardTitle}>
+                  <AgentRunDetailsDialog run={run} />
+                </td>
+                <td role="cell">
+                  <span className={`status status-${run.status}`}>
+                    {labelStatus(agentRunStatusLabels, run.status)}
+                  </span>
+                </td>
+                <td role="cell" className={styles.desktopOnly}>
+                  {run.inputTokens ?? '—'} / {run.outputTokens ?? '—'}
+                </td>
+                <td role="cell" className={styles.desktopOnly}>
+                  {/* 未报告用量的请求不抹去已知费用，实际缺价继续明示。 */}
+                  {run.estimatedCostMicros !== null
+                    ? formatCost(run.estimatedCostMicros, run.costCurrency, displayCurrency)
+                    : (run.hasUnpricedRequests ??
+                        run.pricingVersion?.split(',').includes('unpriced'))
+                      ? '未定价'
+                      : formatCost(run.knownCostMicros ?? null, run.costCurrency, displayCurrency)}
+                </td>
+                <td role="cell" className={styles.cardTime}>
+                  {time(run.startedAt)}
+                </td>
+              </DiagnosticRecord>
+            ))}
+          </DataTable>
+        </section>
+      </TableRequestScope>
     </>
   );
 }

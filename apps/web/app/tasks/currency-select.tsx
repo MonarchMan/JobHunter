@@ -1,6 +1,6 @@
 'use client';
 
-import { useRouter } from 'next/navigation.js';
+import { useTableRouter } from '../components/lists/table-request.js';
 import type { ReactElement } from 'react';
 import { RouteSelectField } from '../components/forms/route-select-field.js';
 import styles from './page.module.css';
@@ -13,7 +13,7 @@ export function CurrencySelect({
   value: 'USD' | 'CNY';
   hrefs: Readonly<Record<'USD' | 'CNY', string>>;
 }>): ReactElement {
-  const router = useRouter();
+  const router = useTableRouter();
   return (
     <div className={styles.currencyPicker}>
       <RouteSelectField

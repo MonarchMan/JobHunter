@@ -91,6 +91,11 @@ export class TaskService {
     return this.#queue.get(taskId);
   }
 
+  /** 是否有独立执行处理器；审计和外部流程占位记录不能交给普通队列。 */
+  public hasHandler(taskType: string): boolean {
+    return this.#registry.has(taskType);
+  }
+
   /** 按条件分页查询任务。 */
   public list(filter: TaskListFilter = {}): readonly TaskRecord[] {
     return this.#queue.list(filter);

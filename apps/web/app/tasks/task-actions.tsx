@@ -1,9 +1,10 @@
 'use client';
 
-import { useRouter } from 'next/navigation.js';
+import { useTableRouter } from '../components/lists/table-request.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import type { ReactElement } from 'react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import type { WebTask } from '@jobhunter/recruitment/contracts/web';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import styles from './task-actions.module.css';
 import { Icon } from '../components/ui-icon.js';
@@ -11,59 +12,98 @@ import { useToast } from '../components/toast-provider.js';
 
 interface ActionResponse {
   readonly error?: { readonly message?: string };
+  readonly data?: { readonly retried?: number; readonly deduplicated?: boolean };
 }
 
-export function TaskActions({
-  taskId,
-  status,
-  taskType,
+/** 操作所需安全字段；业务类型不参与按钮资格判断。 */
+interface TaskActionsProps {
+  readonly task: WebTask;
+  readonly size?: 'compact' | 'regular';
+  readonly onComplete?: () => void;
+}
+
+/** 每一轮失败使用独立令牌，失败响应重发沿用当前令牌。 */
+export function TaskActions({ task, ...props }: TaskActionsProps): ReactElement {
+  const identity = [
+    task.id,
+    task.status,
+    task.attemptCount,
+    task.finishedAt,
+    task.jobDetailBatch?.counts.failed,
+  ].join(':');
+  return <TaskActionButtons key={identity} task={task} {...props} />;
+}
+
+/** 真实任务按状态操作；聚合批次仅重试失败成员，不提供虚假的批次取消。 */
+function TaskActionButtons({
+  task,
   size = 'compact',
-}: Readonly<{
-  taskId: string;
-  status: string;
-  taskType?: string;
-  size?: 'compact' | 'regular';
-}>): ReactElement | null {
-  const router = useRouter();
-  const [retryToken] = useState(() => crypto.randomUUID());
+  onComplete,
+}: TaskActionsProps): ReactElement | null {
+  const router = useTableRouter();
+  const [retryToken, setRetryToken] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   const { showToast } = useToast();
+  const batch = task.kind === 'source_job_detail_batch';
+  const canRetry = batch
+    ? (task.jobDetailBatch?.counts.failed ?? 0) > 0
+    : task.queueManaged && task.status === 'failed';
 
   const act = async (action: 'retry' | 'cancel'): Promise<void> => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     try {
-      const response = await fetch(`/api/tasks/${taskId}/${action}`, {
+      const response = await fetch(`/api/tasks/${task.id}/${action}`, {
         method: 'POST',
         headers: await mutationHeaders(),
-        body: JSON.stringify(action === 'retry' ? { idempotencyToken: retryToken } : {}),
+        body: JSON.stringify(
+          action === 'retry' ? { idempotencyToken: retryToken, targetKind: task.kind } : {},
+        ),
       });
       const result = (await response.json()) as ActionResponse;
       if (!response.ok) throw new Error(result.error?.message ?? '任务操作失败。');
-      showToast(action === 'retry' ? '任务已重新入队。' : '取消请求已提交。');
+      // 批次最大尝试次数可能不变；已确认的操作结束后换令牌，下一轮失败仍可重试。
+      if (action === 'retry') setRetryToken(crypto.randomUUID());
+      showToast(
+        action === 'cancel'
+          ? '取消请求已提交。'
+          : batch
+            ? result.data?.deduplicated
+              ? '该批次重试请求已处理。'
+              : `已重新入队 ${String(result.data?.retried ?? 0)} 个失败任务。`
+            : '任务已重新入队。',
+      );
+      onComplete?.();
       router.refresh();
     } catch (error) {
       showToast(error instanceof Error ? error.message : '任务操作失败。', 'error');
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
 
-  // 1、维护审计由专用子进程管理，不提供普通队列的重试和取消入口。
-  if (taskType === 'interview.experience-research')
-    return <NavigationLink href={`/interview/research/${taskId}`}>查看研究流程</NavigationLink>;
-  if (taskType === 'maintenance.sqlite') return <small>系统自动维护</small>;
-  if (status !== 'failed' && status !== 'pending' && status !== 'running') return null;
+  if (!batch && !task.queueManaged)
+    return task.managementHref ? (
+      <NavigationLink href={task.managementHref}>查看流程</NavigationLink>
+    ) : (
+      <small>由外部流程管理</small>
+    );
+  if (!canRetry && (batch || (task.status !== 'pending' && task.status !== 'running'))) return null;
   return (
     <div
       className={[styles.cell, size === 'regular' ? styles.regular : null]
         .filter(Boolean)
         .join(' ')}
     >
-      {status === 'failed' ? (
+      {canRetry ? (
         <button
           type="button"
           className="button-primary"
-          aria-label={`重试任务 ${taskId}`}
+          aria-label={batch ? `重试失败项 ${task.id}` : `重试任务 ${task.id}`}
+          title={batch ? '重试失败项' : '重试'}
           disabled={busy}
           onClick={() => {
             void act('retry');
@@ -75,7 +115,7 @@ export function TaskActions({
         <button
           type="button"
           className={styles.cancel}
-          aria-label={`取消任务 ${taskId}`}
+          aria-label={`取消任务 ${task.id}`}
           disabled={busy}
           onClick={() => {
             void act('cancel');

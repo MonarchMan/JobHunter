@@ -201,6 +201,45 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
     this.#client = client;
   }
 
+  /** 复用当前连接及嵌套事务，让批次选择和原任务重试原子提交。 */
+  public transaction<T>(action: () => T): T {
+    return this.#client.transaction(action).immediate();
+  }
+
+  /** 查询批次安全成员标识；优先展示失败项，同状态按创建时间和 ID 稳定分页。 */
+  public listTaskBatchChildren(input: {
+    readonly runId: string;
+    readonly failedOnly?: boolean;
+    readonly limit?: number;
+    readonly offset?: number;
+  }): { readonly ids: readonly string[]; readonly total: number } {
+    const condition = `task_type = 'source.job-detail' AND source_run_id = ?
+      AND source_id IS NOT NULL ${input.failedOnly ? "AND status = 'failed'" : ''}`;
+    const { total } = this.#client
+      .prepare(`SELECT COUNT(*) AS total FROM tasks WHERE ${condition}`)
+      .get(input.runId) as { total: number };
+    const rows = this.#client
+      .prepare(
+        `SELECT id FROM tasks WHERE ${condition}
+        ORDER BY CASE WHEN status = 'failed' THEN 0 ELSE 1 END, created_at, id LIMIT ? OFFSET ?`,
+      )
+      .all(input.runId, input.limit ?? -1, input.offset ?? 0) as { id: string }[];
+    return { ids: rows.map((row) => row.id), total };
+  }
+
+  /** 已接受的批次操作以原任务重试日志为凭据，不因后续再次失败而重放。 */
+  public hasTaskBatchRetry(runId: string, token: string): boolean {
+    return Boolean(
+      this.#client
+        .prepare(
+          `SELECT 1 FROM task_retry_logs log JOIN tasks task ON task.id = log.task_id
+          WHERE task.source_run_id = ? AND task.task_type = 'source.job-detail'
+            AND log.retry_token = ? LIMIT 1`,
+        )
+        .get(runId, token),
+    );
+  }
+
   /** 当前页普通任务一次关联来源和同步运行，仅投影 WebTask 所需安全字段。 */
   public getTaskDetails(ids: readonly string[]): readonly WebTask[] {
     // 1、空页无需访问数据库；ID 通过 JSON 参数绑定，避免动态拼接用户输入。
