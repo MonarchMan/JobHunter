@@ -75,8 +75,19 @@ test('职位列表不等待收起的筛选器，展开后保留未提交条件',
   await expect(keyword).toBeHidden();
   await summary.click();
   await expect(keyword).toHaveValue('大模型');
+  // 同一职位筛选后仍在列表里，详情链接必须改用本次查询的返回地址。
+  const detail = page.getByRole('link', { name: '查看职位详情：大模型应用实习生' });
+  await expect(detail).toBeVisible();
   await form.getByRole('button', { name: '搜索' }).click();
-  await expect(page.getByRole('link', { name: '查看职位详情：大模型应用实习生' })).toBeVisible();
+  await expect(page).toHaveURL((url) => url.searchParams.get('q') === '大模型');
+  const url = new URL(page.url());
+  await expect
+    .poll(() =>
+      detail.evaluate((link) =>
+        new URL((link as HTMLAnchorElement).href).searchParams.get('returnTo'),
+      ),
+    )
+    .toBe(url.pathname + url.search);
   await expect(keyword).toHaveValue('大模型');
 });
 

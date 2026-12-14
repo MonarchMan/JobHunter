@@ -66,7 +66,7 @@
   border-radius: 50%;
   color: var(--primary);
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: var(--font-weight-strong);
 }
 
 .step strong {
@@ -84,7 +84,7 @@
 .step > a {
   color: var(--primary);
   font-size: 1.2rem;
-  font-weight: 800;
+  font-weight: var(--font-weight-strong);
   text-decoration: none;
 }
 

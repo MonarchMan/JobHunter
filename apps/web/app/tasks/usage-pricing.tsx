@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, type ReactElement, type SubmitEvent } from 'react';
+import { memo, useCallback, useEffect, useState, type ReactElement, type SubmitEvent } from 'react';
 import type { ManagedPrice, PriceSetting } from '@jobhunter/common/config/pricing-settings';
 import { useSearchParams } from 'next/navigation.js';
 import { DataTable } from '../components/lists/data-table.js';
@@ -63,12 +63,11 @@ export function UsagePricing({ pageSize }: { pageSize: number }): ReactElement {
       rates,
     });
   }
-  /** 删除按报价身份提交；操作完成后直接使用配置层返回的最新目录。 */
-  async function remove({ provider, model, currency }: ManagedPrice): Promise<void> {
-    if (window.confirm(`删除 ${provider} 的 ${model}（${currency}）定价？`))
-      await update('DELETE', { provider, model, currency });
-  }
-  async function update(method: 'PATCH' | 'DELETE', entry: object): Promise<void> {
+  /** 写入后始终使用最新目录，筛选词变化不重建行操作。 */
+  const update = useCallback(async function update(
+    method: 'PATCH' | 'DELETE',
+    entry: object,
+  ): Promise<void> {
     setBusy(true);
     setError('');
     try {
@@ -88,9 +87,22 @@ export function UsagePricing({ pageSize }: { pageSize: number }): ReactElement {
     } finally {
       setBusy(false);
     }
-  }
+  }, []);
+  const beginEdit = useCallback((item: ManagedPrice) => {
+    setEdit(item);
+    setError('');
+  }, []);
+  /** 删除按报价身份提交；操作完成后直接使用配置层返回的最新目录。 */
+  const remove = useCallback(
+    async function remove({ provider, model, currency }: ManagedPrice): Promise<void> {
+      if (window.confirm(`删除 ${provider} 的 ${model}（${currency}）定价？`))
+        await update('DELETE', { provider, model, currency });
+    },
+    [update],
+  );
+  const keyword = query.trim().toLowerCase();
   const matches = rows?.filter((item) =>
-    (item.provider + ' ' + item.model).toLowerCase().includes(query.trim().toLowerCase()),
+    (item.provider + ' ' + item.model).toLowerCase().includes(keyword),
   );
   const totalPages = Math.max(1, Math.ceil((matches?.length ?? 0) / pageSize));
   const requestedPage = Number(search.get('pricePage'));
@@ -239,39 +251,13 @@ export function UsagePricing({ pageSize }: { pageSize: number }): ReactElement {
               }
             >
               {matches?.slice((page - 1) * pageSize, page * pageSize).map((item) => (
-                <tr key={JSON.stringify([item.provider, item.model, item.currency])}>
-                  <th scope="row">{item.model}</th>
-                  <td>{item.currency}</td>
-                  {tableFields.map(([key], index) => {
-                    const price = item.rates[key] ?? item.defaults[index];
-                    return <td key={key}>{price == null ? '—' : priceFormat.format(price)}</td>;
-                  })}
-                  <td>
-                    <div className={styles.rowActions}>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        className="button-secondary"
-                        aria-label={`编辑 ${item.model}（${item.provider}，${item.currency}）`}
-                        onClick={() => {
-                          setEdit(item);
-                          setError('');
-                        }}
-                      >
-                        <Icon name="edit" size={16} />
-                      </button>
-                      <button
-                        disabled={busy}
-                        type="button"
-                        className="button-secondary"
-                        aria-label={`删除 ${item.model}（${item.provider}，${item.currency}）`}
-                        onClick={() => void remove(item)}
-                      >
-                        <Icon name="trash" size={16} />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
+                <PriceRow
+                  key={JSON.stringify([item.provider, item.model, item.currency])}
+                  item={item}
+                  busy={busy}
+                  edit={beginEdit}
+                  remove={remove}
+                />
               ))}
             </DataTable>
           )}
@@ -280,3 +266,51 @@ export function UsagePricing({ pageSize }: { pageSize: number }): ReactElement {
     </>
   );
 }
+
+/** 搜索只改变可见行集合，复用保留行的价格格式化结果和操作按钮。 */
+const PriceRow = memo(function PriceRow({
+  item,
+  busy,
+  edit,
+  remove,
+}: {
+  item: ManagedPrice;
+  busy: boolean;
+  edit: (item: ManagedPrice) => void;
+  remove: (item: ManagedPrice) => Promise<void>;
+}): ReactElement {
+  return (
+    <tr>
+      <th scope="row">{item.model}</th>
+      <td>{item.currency}</td>
+      {tableFields.map(([key], index) => {
+        const price = item.rates[key] ?? item.defaults[index];
+        return <td key={key}>{price == null ? '—' : priceFormat.format(price)}</td>;
+      })}
+      <td>
+        <div className={styles.rowActions}>
+          <button
+            type="button"
+            disabled={busy}
+            className="button-secondary"
+            aria-label={`编辑 ${item.model}（${item.provider}，${item.currency}）`}
+            onClick={() => {
+              edit(item);
+            }}
+          >
+            <Icon name="edit" size={16} />
+          </button>
+          <button
+            disabled={busy}
+            type="button"
+            className="button-secondary"
+            aria-label={`删除 ${item.model}（${item.provider}，${item.currency}）`}
+            onClick={() => void remove(item)}
+          >
+            <Icon name="trash" size={16} />
+          </button>
+        </div>
+      </td>
+    </tr>
+  );
+});

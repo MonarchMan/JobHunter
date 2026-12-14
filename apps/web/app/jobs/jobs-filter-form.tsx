@@ -1,31 +1,21 @@
 'use client';
 
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { SearchButton } from '../components/forms/search-button.js';
 import { NavigationForm } from '../components/forms/navigation-form.js';
-import { TableLink, useTableRequest, useTableRouter } from '../components/lists/table-request.js';
+import { TableLink, useTablePending, useTableRouter } from '../components/lists/table-request.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { NumberField } from '../components/forms/number-field.js';
 import { CompanyCombobox } from '../components/forms/company-combobox.js';
 import type { JobsFilterFields } from './jobs-filter-types.js';
 import styles from './page.module.css';
 
-/** 按需加载的筛选表单；值来自服务端查询快照，同一 URL 收起重开不重建草稿。 */
-export function JobsFilterForm({
-  formKey,
-  source,
-  provider,
-  values,
-  profiles,
-  subfamilies,
-  companies,
-  clearHref,
-}: JobsFilterFields): ReactElement {
+/** 把重复提交保护留在表单外壳，等待期间复用整组筛选控件和输入草稿。 */
+function FilterSubmission({ children }: { children: ReactNode }): ReactElement {
   const router = useTableRouter();
-  const pending = useTableRequest()?.pending ?? false;
+  const pending = useTablePending();
   return (
     <NavigationForm
-      key={formKey}
       className={styles.filters}
       action="/jobs"
       onSubmit={(event) => {
@@ -41,6 +31,29 @@ export function JobsFilterForm({
       noValidate
       data-job-filters
     >
+      {children}
+    </NavigationForm>
+  );
+}
+
+/** 只有提交按钮需要跟随筛选请求的状态变化。 */
+function FilterSubmitButton(): ReactElement {
+  return <SearchButton busy={useTablePending()} />;
+}
+
+/** 按需加载的筛选表单；值来自服务端查询快照，同一 URL 收起重开不重建草稿。 */
+export function JobsFilterForm({
+  formKey,
+  source,
+  provider,
+  values,
+  profiles,
+  subfamilies,
+  companies,
+  clearHref,
+}: JobsFilterFields): ReactElement {
+  return (
+    <FilterSubmission key={formKey}>
       <input type="hidden" name="source" value={source} />
       {source === 'platform' && provider && (
         <input type="hidden" name="provider" value={provider} />
@@ -149,12 +162,12 @@ export function JobsFilterForm({
           />
         </label>
         <div className={styles.filterActions}>
-          <SearchButton busy={pending} />
+          <FilterSubmitButton />
           <TableLink className="button-secondary" href={clearHref}>
             清除
           </TableLink>
         </div>
       </div>
-    </NavigationForm>
+    </FilterSubmission>
   );
 }

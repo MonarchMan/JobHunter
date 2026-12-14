@@ -73,7 +73,7 @@
   box-shadow: none;
   color: var(--primary-hover);
   font-size: 0.72rem;
-  font-weight: 750;
+  font-weight: var(--font-weight-strong);
 }
 
 .resume-edit-outline-toggle:hover:not(:disabled),
@@ -113,7 +113,7 @@
 .resume-edit-outline a[aria-current='location'] {
   background: var(--primary-soft);
   color: var(--primary-hover);
-  font-weight: 800;
+  font-weight: var(--font-weight-strong);
 }
 
 .resume-edit-outline a[aria-current='location']::before {
@@ -295,7 +295,7 @@
   color: var(--primary-hover);
   font-family: var(--font-mono);
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: var(--font-weight-strong);
 }
 
 .resume-remove {

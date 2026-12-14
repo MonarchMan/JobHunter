@@ -2,7 +2,7 @@
 
 import type { WebJobListItem, WebJobQuery } from '@jobhunter/matching/contracts/web';
 import type { MouseEvent, ReactElement } from 'react';
-import { memo, useCallback, useState } from 'react';
+import { createContext, memo, useCallback, useContext, useState } from 'react';
 import { useSearchParams } from 'next/navigation.js';
 import { JobScoreAction } from './job-score-action.js';
 import { JobStatus } from './job-status.js';
@@ -16,21 +16,31 @@ import { scoreBand } from './score-band.js';
 
 const jobDateFormatter = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai' });
 
+/** 只传输表格实际使用的标量，使相同职位跨查询仍能按展示值复用。 */
+export type JobRowData = Pick<
+  WebJobListItem,
+  'id' | 'title' | 'companyName' | 'department' | 'status' | 'score' | 'detailUrl' | 'applyUrl'
+> & { location: string; date: string | null };
+
+/** 筛选条件变化时只需刷新详情链接的返回地址。 */
+const DetailQuery = createContext('');
+
 /** 分数链接在桌面和移动端使用一致的契合度档位，同时保留详情入口。 */
 function JobScoreLink({
   score,
-  href,
+  jobId,
   jobTitle,
 }: Readonly<{
   score: number | null;
-  href: string;
+  jobId: string;
   jobTitle: string;
 }>): ReactElement {
+  const suffix = useContext(DetailQuery);
   const band = scoreBand(score);
   return (
     <NavigationLink
       className={styles.detailLink}
-      href={href}
+      href={`/jobs/${encodeURIComponent(jobId)}?${suffix}`}
       data-row-detail-link
       data-score-band={band.key}
       aria-label={`查看职位详情：${jobTitle}`}
@@ -80,15 +90,14 @@ export function JobsTable({
   direction,
   pagination,
 }: Readonly<{
-  jobs: readonly WebJobListItem[];
+  jobs: readonly JobRowData[];
   profileVersionId: string | undefined;
   sort: WebJobQuery['sort'];
   direction: 'asc' | 'desc';
   pagination: ReactElement;
 }>): ReactElement {
   const dateSort = sort === 'updated_desc' ? 'updated_desc' : 'published_desc';
-  const dateField = dateSort === 'updated_desc' ? 'updatedAt' : 'publishedAt';
-  const dateLabel = dateField === 'updatedAt' ? '更新时间' : '发布时间';
+  const dateLabel = dateSort === 'updated_desc' ? '更新时间' : '发布时间';
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const search = useSearchParams().toString();
   /** 表头切换保留筛选条件，并从新排序的第一页开始。 */
@@ -176,41 +185,38 @@ export function JobsTable({
           '操作',
         ]}
       >
-        {jobs.map((job) => (
-          <JobRow
-            key={job.id}
-            job={job}
-            selected={selected.has(job.id)}
-            toggle={toggle}
-            href={`/jobs/${encodeURIComponent(job.id)}?${suffix}`}
-            profileVersionId={profileVersionId}
-            dateField={dateField}
-            dateLabel={dateLabel}
-          />
-        ))}
+        <DetailQuery.Provider value={suffix}>
+          {jobs.map((job) => (
+            <JobRow
+              key={job.id}
+              {...job}
+              selected={selected.has(job.id)}
+              toggle={toggle}
+              profileVersionId={profileVersionId}
+              dateLabel={dateLabel}
+            />
+          ))}
+        </DetailQuery.Provider>
       </DataTable>
     </>
   );
 }
 
-/** 单选只更新命中的行；切换列表、日期列或评分画像时仍使用完整的新快照。 */
+/** 选择、日期列、评分画像和职位展示值任何一项变化时更新对应行。 */
 const JobRow = memo(function JobRow({
-  job,
   selected,
   toggle,
-  href,
   profileVersionId,
-  dateField,
   dateLabel,
-}: Readonly<{
-  job: WebJobListItem;
-  selected: boolean;
-  toggle: (jobId: string) => void;
-  href: string;
-  profileVersionId: string | undefined;
-  dateField: 'publishedAt' | 'updatedAt';
-  dateLabel: string;
-}>): ReactElement {
+  ...job
+}: Readonly<
+  JobRowData & {
+    selected: boolean;
+    toggle: (jobId: string) => void;
+    profileVersionId: string | undefined;
+    dateLabel: string;
+  }
+>): ReactElement {
   return (
     <tr
       role="row"
@@ -241,12 +247,9 @@ const JobRow = memo(function JobRow({
           />
         </a>
         <span className={styles.jobMeta}>
-          {job.department || job.jobSubfamily ? (
-            <span
-              className={styles.department}
-              title={job.department ?? job.jobSubfamily ?? undefined}
-            >
-              {job.department ?? job.jobSubfamily}
+          {job.department ? (
+            <span className={styles.department} title={job.department}>
+              {job.department}
             </span>
           ) : null}
           <JobStatus status={job.status} />
@@ -260,16 +263,16 @@ const JobRow = memo(function JobRow({
       </td>
       <td role="cell" className={styles.locationCell}>
         <TruncatedText
-          value={job.locations.join('、') || '地点未注明'}
+          value={job.location}
           className={['location-truncate', styles.cardText].join(' ')}
         />
       </td>
       <td role="cell" className={styles.scoreCell}>
-        <JobScoreLink score={job.score} href={href} jobTitle={job.title} />
+        <JobScoreLink score={job.score} jobId={job.id} jobTitle={job.title} />
       </td>
       <td role="cell" className={styles.dateCell}>
         <span className={[styles.mobileDateLabel, 'sr-only'].join(' ')}>{dateLabel}：</span>
-        <JobDate value={job[dateField]} />
+        <JobDate value={job.date} />
       </td>
       <td role="cell" className={styles.actionsCell}>
         <div className={styles.rowActions} data-row-navigation-ignore>

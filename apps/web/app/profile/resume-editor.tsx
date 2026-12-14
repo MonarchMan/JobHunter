@@ -207,17 +207,47 @@ function EditorSection({
   );
 }
 
+/** 目录独立跟踪可见章节，滚动切换高亮时不更新整份简历表单。 */
 function ResumeSectionNavigation({
-  activeSection,
   collapsed,
-  onActiveSectionChange,
   onCollapsedChange,
 }: Readonly<{
-  activeSection: ResumeSectionId;
   collapsed: boolean;
-  onActiveSectionChange: (section: ResumeSectionId) => void;
   onCollapsedChange: (collapsed: boolean) => void;
 }>): ReactElement {
+  const [activeSection, setActiveSection] = useState<ResumeSectionId>('resume-basic');
+  useEffect(() => {
+    let frame = 0;
+    const updateActiveSection = (): void => {
+      frame = 0;
+      const firstSection = document.getElementById(resumeSections[0][0]);
+      const scrollMargin = firstSection
+        ? Number.parseFloat(window.getComputedStyle(firstSection).scrollMarginTop) || 0
+        : 0;
+      const marker = Math.min(window.innerHeight - 1, scrollMargin + 1);
+      let currentSection: ResumeSectionId = resumeSections[0][0];
+      for (const [section] of resumeSections) {
+        const element = document.getElementById(section);
+        if (!element || element.getBoundingClientRect().top > marker) break;
+        currentSection = section;
+      }
+      setActiveSection((current) => (current === currentSection ? current : currentSection));
+    };
+    const scheduleUpdate = (): void => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(updateActiveSection);
+    };
+
+    scheduleUpdate();
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate);
+    return () => {
+      window.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, []);
+
   return (
     <nav
       className={styles['resume-edit-outline']}
@@ -253,7 +283,7 @@ function ResumeSectionNavigation({
               event.preventDefault();
               window.history.pushState(null, '', `#${href}`);
               document.getElementById(href)?.scrollIntoView({ block: 'start' });
-              onActiveSectionChange(href);
+              setActiveSection(href);
             }}
           >
             {label}
@@ -652,7 +682,6 @@ export function ResumeEditor({
   const busy = saving || refreshing;
   const [saved, setSaved] = useState(false);
   const [preview, setPreview] = useState(false);
-  const [activeSection, setActiveSection] = useState<ResumeSectionId>('resume-basic');
   const [outlineCollapsed, setOutlineCollapsed] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(
     null,
@@ -684,38 +713,6 @@ export function ResumeEditor({
       window.removeEventListener('beforeunload', beforeUnload);
     };
   }, [dirty]);
-
-  useEffect(() => {
-    let frame = 0;
-    const updateActiveSection = (): void => {
-      frame = 0;
-      const firstSection = document.getElementById(resumeSections[0][0]);
-      const scrollMargin = firstSection
-        ? Number.parseFloat(window.getComputedStyle(firstSection).scrollMarginTop) || 0
-        : 0;
-      const marker = Math.min(window.innerHeight - 1, scrollMargin + 1);
-      let currentSection: ResumeSectionId = resumeSections[0][0];
-      for (const [section] of resumeSections) {
-        const element = document.getElementById(section);
-        if (!element || element.getBoundingClientRect().top > marker) break;
-        currentSection = section;
-      }
-      setActiveSection((current) => (current === currentSection ? current : currentSection));
-    };
-    const scheduleUpdate = (): void => {
-      if (frame) return;
-      frame = window.requestAnimationFrame(updateActiveSection);
-    };
-
-    updateActiveSection();
-    window.addEventListener('scroll', scheduleUpdate, { passive: true });
-    window.addEventListener('resize', scheduleUpdate);
-    return () => {
-      window.removeEventListener('scroll', scheduleUpdate);
-      window.removeEventListener('resize', scheduleUpdate);
-      if (frame) window.cancelAnimationFrame(frame);
-    };
-  }, []);
 
   const updateArray = <K extends keyof Draft>(key: K, value: Draft[K]): void => {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -817,9 +814,7 @@ export function ResumeEditor({
         )}
       >
         <ResumeSectionNavigation
-          activeSection={activeSection}
           collapsed={outlineCollapsed}
-          onActiveSectionChange={setActiveSection}
           onCollapsedChange={setOutlineCollapsed}
         />
 

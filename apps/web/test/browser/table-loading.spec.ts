@@ -154,6 +154,10 @@ for (const action of ['搜索职位', '刷新职位', '手动刷新用量', '首
         await page.getByRole('button', { name: '搜索', exact: true }).click();
       } else await page.getByRole('button', { name: usage ? '立即刷新' : '刷新职位' }).click();
       await expect(results).toHaveAttribute('aria-busy', 'true');
+      if (action === '搜索职位') {
+        await expect(page.getByRole('button', { name: '搜索', exact: true })).toBeDisabled();
+        await expect(page.getByRole('textbox', { name: '关键词' })).toHaveValue('表格加载回归');
+      }
       const body = results.locator('tbody, [data-table-empty]').first();
       await expect
         .poll(() => body.evaluate((element) => getComputedStyle(element, '::after').content))

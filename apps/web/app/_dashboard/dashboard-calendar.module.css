@@ -120,7 +120,7 @@
   background: transparent;
   color: var(--ink);
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: var(--font-weight-strong);
 }
 
 .miniDay:hover {
@@ -319,7 +319,7 @@
 .dialogHeader span {
   color: var(--primary);
   font-size: 0.7rem;
-  font-weight: 800;
+  font-weight: var(--font-weight-strong);
   letter-spacing: 0.08em;
 }
 
@@ -497,7 +497,7 @@
 .agenda > header span {
   color: var(--primary);
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: var(--font-weight-strong);
 }
 
 .agenda > header h3 {

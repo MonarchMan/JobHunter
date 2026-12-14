@@ -18,7 +18,7 @@
 .toolbar > span {
   color: var(--text-secondary);
   font-size: 0.85rem;
-  font-weight: 500;
+  font-weight: var(--font-weight-regular);
 }
 .toolbar input {
   width: min(100%, 18rem);
@@ -32,7 +32,7 @@
 }
 .prices tbody th {
   overflow-wrap: anywhere;
-  font-weight: 500;
+  font-weight: var(--font-weight-regular);
 }
 .catalog thead th:first-child {
   width: 28%;

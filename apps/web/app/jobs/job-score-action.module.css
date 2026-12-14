@@ -13,7 +13,7 @@
   padding: 0 0.8rem;
   cursor: pointer;
   font-size: 0.82rem;
-  font-weight: 800;
+  font-weight: var(--font-weight-strong);
 }
 
 .popover {
@@ -52,21 +52,21 @@
   gap: 0.2rem;
   color: var(--muted-ink);
   font-size: 0.76rem;
-  font-weight: 500;
+  font-weight: var(--font-weight-regular);
   line-height: 1.4;
 }
 
 .popover small {
   color: var(--muted-ink);
   font-size: 0.76rem;
-  font-weight: 500;
+  font-weight: var(--font-weight-regular);
   line-height: 1.45;
 }
 
 .hint {
   color: var(--muted-ink);
   font-size: 0.76rem;
-  font-weight: 500;
+  font-weight: var(--font-weight-regular);
   line-height: 1.4;
 }
 

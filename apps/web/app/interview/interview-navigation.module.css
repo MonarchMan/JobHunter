@@ -33,7 +33,7 @@
   border: 0;
   border-radius: calc(var(--radius-control) - 1px);
   font-size: 0.92rem;
-  font-weight: 550;
+  font-weight: var(--font-weight-regular);
 }
 
 .header nav a:hover {
@@ -42,7 +42,7 @@
 .header nav a[aria-current='page'] {
   background: var(--nav-selected-bg);
   color: var(--nav-selected-ink);
-  font-weight: 650;
+  font-weight: var(--font-weight-strong);
 }
 
 @media (max-width: 42rem) {

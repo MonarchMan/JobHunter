@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { trackTableLoadingPosition } from './table-loading-position.js';
-import { TableRequestScope, useTableRequest } from './table-request.js';
+import { TableRequestScope, useTablePending } from './table-request.js';
 import styles from './data-table.module.css';
 
 /** 视觉类延迟应用；自定义类只替换外观，不绕过键盘、指针和辅助技术保护。 */
@@ -30,7 +30,7 @@ export function DataTableLoading({ loading = false, ...props }: LoadingProps): R
 
 /** 立即冻结旧结果，仅延迟视觉反馈；结束或卸载时取消尚未显示的遮罩。 */
 function LoadingSurface({ children, loadingClassName = styles.mask }: LoadingProps): ReactElement {
-  const busy = Boolean(useTableRequest()?.pending);
+  const busy = useTablePending();
   const [visible, setVisible] = useState(false);
   const surface = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {

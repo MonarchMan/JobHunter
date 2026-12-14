@@ -12,11 +12,9 @@ import {
 import { useRouter } from 'next/navigation.js';
 import { NavigationLink } from '../layout/navigation-pending.js';
 
-/** 操作只在最近的作用域标记前台请求，不拦截后台刷新或页外导航。 */
-const RequestContext = createContext<{
-  pending: boolean;
-  start: (action: () => void) => void;
-} | null>(null);
+/** 发起请求的控件只订阅稳定的 start，等待状态变化只通知按钮和结果区。 */
+const StartContext = createContext<((action: () => void) => void) | null>(null);
+const PendingContext = createContext(false);
 
 /** 共享一组筛选控件与结果的请求生命周期；子表继承外层刷新而不影响兄弟表。 */
 export function TableRequestScope({
@@ -26,16 +24,20 @@ export function TableRequestScope({
   children: ReactNode;
   loading?: boolean;
 }): ReactElement {
-  const parent = useContext(RequestContext);
+  const parent = useContext(PendingContext);
   const [local, start] = useTransition();
-  const pending = loading || local || Boolean(parent?.pending);
-  const value = useMemo(() => ({ pending, start }), [pending, start]);
-  return <RequestContext.Provider value={value}>{children}</RequestContext.Provider>;
+  return (
+    <StartContext.Provider value={start}>
+      <PendingContext.Provider value={loading || local || parent}>
+        {children}
+      </PendingContext.Provider>
+    </StartContext.Provider>
+  );
 }
 
 /** 没有作用域的静态列表不启用请求跟踪。 */
-export function useTableRequest(): React.ContextType<typeof RequestContext> {
-  return useContext(RequestContext);
+export function useTablePending(): boolean {
+  return useContext(PendingContext);
 }
 
 /** 把更新列表的路由操作加入作用域，保留原有历史和滚动语义。 */
@@ -44,7 +46,7 @@ export function useTableRouter(): Pick<
   'push' | 'replace' | 'refresh'
 > {
   const router = useRouter();
-  const start = useTableRequest()?.start;
+  const start = useContext(StartContext);
   return useMemo(
     () =>
       start
@@ -74,7 +76,7 @@ export function useTableRouter(): Pick<
 export function TableLink(
   props: Omit<ComponentProps<typeof NavigationLink>, 'href' | 'onNavigate'> & { href: string },
 ): ReactElement {
-  const scope = useTableRequest();
+  const scope = useContext(StartContext);
   const router = useTableRouter();
   return (
     <NavigationLink

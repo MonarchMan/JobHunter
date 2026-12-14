@@ -170,7 +170,18 @@ export default async function JobsPage({
         ) : (
           <JobsTable
             pagination={pagination}
-            jobs={page.items}
+            jobs={page.items.map((job) => ({
+              id: job.id,
+              title: job.title,
+              companyName: job.companyName,
+              department: job.department ?? job.jobSubfamily,
+              location: job.locations.join('、') || '地点未注明',
+              status: job.status,
+              score: job.score,
+              detailUrl: job.detailUrl,
+              applyUrl: job.applyUrl,
+              date: query.sort === 'updated_desc' ? job.updatedAt : job.publishedAt,
+            }))}
             profileVersionId={query.profileVersionId}
             sort={query.sort}
             direction={query.direction ?? 'desc'}

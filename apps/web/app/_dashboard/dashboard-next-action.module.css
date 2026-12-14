@@ -40,7 +40,7 @@
   background: var(--primary-soft);
   color: var(--primary);
   font-size: 1.15rem;
-  font-weight: 800;
+  font-weight: var(--font-weight-strong);
 }
 
 .content {
@@ -52,7 +52,7 @@
   margin: 0;
   color: var(--ink);
   font-size: 0.88rem;
-  font-weight: 750;
+  font-weight: var(--font-weight-strong);
   line-height: 1.4;
   letter-spacing: -0.01em;
 }
@@ -61,7 +61,7 @@
   margin: 0.25rem 0 0;
   color: var(--ink);
   font-size: 1rem;
-  font-weight: 500;
+  font-weight: var(--font-weight-regular);
   line-height: 1.45;
 }
 
@@ -78,7 +78,7 @@
 
 .topJobPreview strong {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--font-weight-strong);
 }
 
 .separator {
@@ -87,7 +87,7 @@
 
 .score {
   color: var(--primary);
-  font-weight: 650;
+  font-weight: var(--font-weight-strong);
 }
 
 .action {
@@ -101,7 +101,7 @@
   background: var(--primary);
   color: var(--text-on-strong);
   font-size: 0.85rem;
-  font-weight: 650;
+  font-weight: var(--font-weight-strong);
   text-decoration: none;
   transition: background 120ms ease-out;
 }

@@ -4,7 +4,7 @@
   background: var(--neutral-soft);
   color: var(--text-secondary);
   font-size: 0.7rem;
-  font-weight: 800;
+  font-weight: var(--font-weight-strong);
   white-space: nowrap;
 }
 

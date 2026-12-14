@@ -2,7 +2,7 @@
 
 import { usePathname } from 'next/navigation.js';
 import type { ReactElement } from 'react';
-import { useRef } from 'react';
+import { memo, useRef } from 'react';
 import { Icon } from '../ui-icon.js';
 import { NavigationLink } from './navigation-pending.js';
 import styles from './site-nav.module.css';
@@ -34,6 +34,36 @@ function isCurrentPath(pathname: string, href: string): boolean {
   return href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
 }
 
+/** 链接定义固定，跨页时只更新离开和进入的两个菜单项。 */
+const MenuLink = memo(function MenuLink({
+  link,
+  current,
+  secondary = false,
+}: {
+  link: (typeof primaryLinks)[number] | (typeof secondaryLinks)[number];
+  current: boolean;
+  secondary?: boolean;
+}): ReactElement {
+  return (
+    <NavigationLink
+      className={[styles.link, secondary && styles.secondary, current && styles.current]
+        .filter(Boolean)
+        .join(' ')}
+      href={link.href}
+      prefetch={current ? false : null}
+      aria-current={current ? 'page' : undefined}
+    >
+      <Icon name={link.icon} />
+      <span className={styles.fullLabel}>{link.label}</span>
+      {!secondary && (
+        <span className={styles.shortLabel}>
+          {'shortLabel' in link ? link.shortLabel : link.label}
+        </span>
+      )}
+    </NavigationLink>
+  );
+});
+
 export function SiteNav(): ReactElement {
   const pathname = usePathname();
   const moreNavigationReference = useRef<HTMLDetailsElement>(null);
@@ -41,43 +71,17 @@ export function SiteNav(): ReactElement {
 
   return (
     <nav id="main-navigation" className={styles.nav} aria-label="主导航">
-      {primaryLinks.map((link) => {
-        const current = isCurrentPath(pathname, link.href);
-        return (
-          <NavigationLink
-            className={[styles.link, current ? styles.current : undefined]
-              .filter(Boolean)
-              .join(' ')}
-            href={link.href}
-            prefetch={current ? false : null}
-            aria-current={current ? 'page' : undefined}
-            key={link.href}
-          >
-            <Icon name={link.icon} />
-            <span className={styles.fullLabel}>{link.label}</span>
-            <span className={styles.shortLabel}>
-              {'shortLabel' in link ? link.shortLabel : link.label}
-            </span>
-          </NavigationLink>
-        );
-      })}
-      {secondaryLinks.map((link) => {
-        const current = isCurrentPath(pathname, link.href);
-        return (
-          <NavigationLink
-            className={[styles.link, styles.secondary, current ? styles.current : undefined]
-              .filter(Boolean)
-              .join(' ')}
-            href={link.href}
-            prefetch={current ? false : null}
-            aria-current={current ? 'page' : undefined}
-            key={link.href}
-          >
-            <Icon name={link.icon} />
-            <span className={styles.fullLabel}>{link.label}</span>
-          </NavigationLink>
-        );
-      })}
+      {primaryLinks.map((link) => (
+        <MenuLink key={link.href} link={link} current={isCurrentPath(pathname, link.href)} />
+      ))}
+      {secondaryLinks.map((link) => (
+        <MenuLink
+          key={link.href}
+          link={link}
+          current={isCurrentPath(pathname, link.href)}
+          secondary
+        />
+      ))}
       <details
         ref={moreNavigationReference}
         className={styles.more}

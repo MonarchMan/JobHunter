@@ -23,7 +23,7 @@
 
 .tableScroll thead th {
   font-size: 1rem;
-  font-weight: 750;
+  font-weight: var(--font-weight-strong);
 }
 
 .tableScroll th:nth-child(1) {
@@ -196,7 +196,7 @@
 
 .jobLink {
   color: var(--primary-hover);
-  font-weight: 750;
+  font-weight: var(--font-weight-strong);
 }
 
 .mobileSelectAll,

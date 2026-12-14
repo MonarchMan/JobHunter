@@ -129,7 +129,8 @@ test('我的页简历操作栏不遮挡移动导航，并随可用宽度切换�
     const [templateBox, exportBox, previewBox, saveBox] = boxes;
     // 2、所有尺寸下保持触控高度与单行文字，不允许页面或控件横向溢出。
     for (const box of boxes) {
-      expect(box.height).toBe(44);
+      // 吸底控件的视口坐标相减会产生亚像素舍入误差，仍校验到千分之一像素。
+      expect(box.height).toBeCloseTo(44, 3);
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
     }
@@ -195,7 +196,7 @@ test('窄屏模板选择、打开失败提示和预览仍然可用', async ({ pa
   const preview = actions.getByRole('button', { name: '预览', exact: true });
   const previewBox = await controlBounds(preview);
   expect(previewBox.y).toBeGreaterThanOrEqual(errorBox.y + errorBox.height);
-  expect(previewBox.height).toBe(44);
+  expect(previewBox.height).toBeCloseTo(44, 3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   // 2、预览打开与关闭恢复焦点，保留原有交互行为。
   await preview.click();

@@ -26,7 +26,7 @@
   margin: 0;
   color: var(--ink);
   font-size: 1.12rem;
-  font-weight: 650;
+  font-weight: var(--font-weight-strong);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -52,7 +52,7 @@
   min-width: 0;
   color: var(--muted-ink);
   font-size: 0.85rem;
-  font-weight: 550;
+  font-weight: var(--font-weight-regular);
 }
 
 .createForm input,
@@ -137,7 +137,7 @@
 .sender {
   color: var(--muted-ink);
   font-size: 0.78rem;
-  font-weight: 600;
+  font-weight: var(--font-weight-strong);
 }
 
 .userMessage {
@@ -259,7 +259,7 @@
     background: transparent;
     color: var(--ink);
     font-size: 0.95rem;
-    font-weight: 650;
+    font-weight: var(--font-weight-strong);
   }
 
   .settingsToggle:hover:not(:disabled) {

@@ -60,7 +60,7 @@
 
 .quietAction {
   color: var(--text-secondary);
-  font-weight: 500;
+  font-weight: var(--font-weight-regular);
   text-decoration: none;
 }
 
@@ -106,7 +106,7 @@
 .liveStatus strong {
   margin-left: auto;
   color: var(--text-primary);
-  font-weight: 600;
+  font-weight: var(--font-weight-strong);
 }
 
 .liveDot {
@@ -140,7 +140,7 @@
   display: block;
   color: var(--text-primary);
   font-size: 1.05rem;
-  font-weight: 600;
+  font-weight: var(--font-weight-strong);
 }
 
 .note p {
