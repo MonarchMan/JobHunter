@@ -80,7 +80,9 @@ function openLinkedRow(event: MouseEvent<HTMLElement>): void {
   )
     return;
   // 2、点击同一行的原生链接而非另造导航；其冒泡会被上面的 a 检查终止。
-  event.currentTarget.querySelector<HTMLAnchorElement>('a[data-row-detail-link]')?.click();
+  const row = target.closest('tr');
+  if (row?.parentElement === event.currentTarget)
+    row.querySelector<HTMLAnchorElement>('a[data-row-detail-link]')?.click();
 }
 
 export function JobsTable({
@@ -159,6 +161,7 @@ export function JobsTable({
       <DataTable
         loading={false}
         label="可投递职位列表"
+        onBodyClick={openLinkedRow}
         scrollClassName={styles.tableScroll}
         pagination={pagination}
         columns={[
@@ -221,7 +224,6 @@ const JobRow = memo(function JobRow({
     <tr
       role="row"
       className={[styles.linkedRow, job.status === 'stale' ? styles.staleRow : ''].join(' ')}
-      onClick={openLinkedRow}
     >
       <td role="cell" className={styles.selectionCell} data-row-navigation-ignore>
         <input
@@ -233,6 +235,24 @@ const JobRow = memo(function JobRow({
           aria-label={`选择职位：${job.title}`}
         />
       </td>
+      <JobCells {...job} profileVersionId={profileVersionId} dateLabel={dateLabel} />
+    </tr>
+  );
+});
+
+/** 全选只更新行首复选框。其余单元格按展示字段和画像复用，详情链接仍随查询上下文更新。 */
+const JobCells = memo(function JobCells({
+  profileVersionId,
+  dateLabel,
+  ...job
+}: Readonly<
+  JobRowData & {
+    profileVersionId: string | undefined;
+    dateLabel: string;
+  }
+>): ReactElement {
+  return (
+    <>
       <td role="cell" className={styles.titleCell}>
         <a
           className={styles.jobLink}
@@ -288,6 +308,6 @@ const JobRow = memo(function JobRow({
           <JobScoreAction jobIds={[job.id]} profileVersionId={profileVersionId} />
         </div>
       </td>
-    </tr>
+    </>
   );
 });

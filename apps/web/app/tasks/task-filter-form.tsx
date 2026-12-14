@@ -24,10 +24,12 @@ type TaskNavigation = { kind: 'search'; href: string } | { kind: 'refresh'; manu
 
 /** 统一调度任务筛选与刷新。仅字段随 URL 重置，刷新偏好与尚未派发的用户意图留在表单。 */
 export function TaskFilterForm({
+  revision,
   fieldsKey,
   fields,
   children,
 }: {
+  revision: string;
   fieldsKey: string;
   fields: ReactNode;
   children: ReactNode;
@@ -110,7 +112,12 @@ export function TaskFilterForm({
         >
           清除
         </NavigationLink>
-        <TaskRefreshControls refresh={refresh} updated={updated} busy={pending || searching} />
+        <TaskRefreshControls
+          revision={revision}
+          refresh={refresh}
+          updated={updated}
+          busy={pending || searching}
+        />
       </form>
       <section
         className={['panel', dataTableStyles.panel].filter(Boolean).join(' ')}

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   CancelTaskResult,
   EnqueueTaskResult,
@@ -161,6 +162,7 @@ const SCHEDULE_COLUMNS = `
 /** 实现通用任务队列的入队、租约、完成和失败重试。 */
 export class SqliteTaskRepository implements TaskQueue {
   readonly #client: Database.Database;
+  readonly #connectionId = randomUUID();
   readonly #expired: Database.Statement<[number]>;
   readonly #readyTypes: Database.Statement<[string, number, string | null, string | null]>;
   readonly #maxAttemptsFor: (taskType: string) => number;
@@ -548,6 +550,21 @@ export class SqliteTaskRepository implements TaskQueue {
       if (isSqliteMaintenanceActive(this.#client)) return { recovered: 0, exhausted: 0 };
       throw error;
     }
+  }
+
+  /** 连接内写入和其他连接提交分别计数。连接更换时不能沿用旧计数。 */
+  public activity(): { revision: string; active: boolean } {
+    const row = this.#client
+      .prepare(
+        `SELECT data_version AS external, total_changes() AS local,
+       EXISTS(SELECT 1 FROM tasks WHERE status IN ('pending','running')) AS active
+       FROM pragma_data_version`,
+      )
+      .get() as { external: number; local: number; active: number };
+    return {
+      revision: [this.#connectionId, row.external, row.local].join('.'),
+      active: row.active === 1,
+    };
   }
 
   /** 每轮读取一次到期类型；CLI 指定根任务时只检查其自身及后代。 */

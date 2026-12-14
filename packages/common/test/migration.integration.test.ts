@@ -281,6 +281,7 @@ it('merges scans into task stages and preserves observation identity and parent 
     INSERT INTO jobs(id,company_id,source_id,external_job_id,title,locations_json,description,detail_url,apply_url,status,missing_count,content_hash,first_seen_at,last_seen_at,created_at,updated_at)
       VALUES('job','company','source','job','Fixture','[]','Fixture','https://example.com','https://example.com','active',0,'${'a'.repeat(64)}',1,1,1,1);
     INSERT INTO job_observations(job_id,sync_run_id,observed_at) VALUES('job','scan',2);
+    INSERT INTO job_observations(job_id,platform_task_id,observed_at) VALUES('job','parent',3);
     INSERT INTO sync_seen_jobs(sync_run_id,job_id) VALUES('scan','job');
   `);
   old.close();
@@ -304,7 +305,22 @@ it('merges scans into task stages and preserves observation identity and parent 
   expect(db.client.prepare("SELECT attempt_count FROM tasks WHERE id='parent'").pluck().get()).toBe(
     3,
   );
-  expect(db.client.prepare('SELECT sync_run_id FROM job_observations').pluck().get()).toBe('scan');
+  expect(db.client.prepare('SELECT * FROM job_observations ORDER BY observed_at').all()).toEqual([
+    { job_id: 'job', sync_run_id: 'scan', observed_at: 2, platform_task_id: null },
+    { job_id: 'job', sync_run_id: null, observed_at: 3, platform_task_id: 'parent' },
+  ]);
+  expect(() =>
+    db.client.exec(
+      "INSERT INTO job_observations(job_id,platform_task_id,observed_at) VALUES('job','parent',4)",
+    ),
+  ).toThrow(/UNIQUE/);
+  expect(
+    db.client
+      .prepare('EXPLAIN QUERY PLAN SELECT job_id FROM job_observations WHERE platform_task_id=?')
+      .all('parent')
+      .map((row) => (row as { detail: string }).detail)
+      .join(' '),
+  ).toContain('job_observations_platform_idx');
   expect(db.client.pragma('foreign_key_check')).toEqual([]);
   db.client
     .exec(`UPDATE tasks SET status='running',lease_owner='attempt-4',lease_expires_at=100 WHERE id='parent';

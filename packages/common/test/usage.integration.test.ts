@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { UsageService } from '../src/usage/service.js';
 import { SqliteUsageRepository } from '../src/persistence/usage-repository.js';
 import { modelBillingSchema } from '../src/contracts/model-usage.js';
@@ -133,6 +133,30 @@ describe('usage ledger (USG-002, USG-003, USG-004)', () => {
       db.close();
     }
   });
+  it('翻页只读取当页诊断，改变账本或跨小时后重新统计', () => {
+    const { db, insert } = fixture();
+    try {
+      insert(
+        'page',
+        Array.from({ length: 25 }, (_, i) => billing(now - i)),
+      );
+      const repository = new SqliteUsageRepository(db);
+      const scan = vi.spyOn(repository, 'measures');
+      const service = new UsageService(repository);
+      const first = service.query({}, now);
+      const second = service.query({ page: 2 }, now + 100);
+      expect(second.total).toEqual(first.total);
+      expect(second.calls).toHaveLength(5);
+      expect(scan).toHaveBeenCalledTimes(1);
+      insert('new', [billing(now + 200)]);
+      expect(service.query({ page: 2 }, now + 200).calls).toHaveLength(6);
+      expect(service.query({}, now + 3600000).buckets.length).toBe(first.buckets.length + 1);
+      expect(scan).toHaveBeenCalledTimes(3);
+    } finally {
+      db.close();
+    }
+  });
+
   it('keeps unknown usage and failed runs, filters before aggregating and paginates only logs', () => {
     const { db, service, insert } = fixture();
     try {

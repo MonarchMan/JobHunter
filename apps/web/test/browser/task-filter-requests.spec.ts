@@ -105,3 +105,36 @@ for (const { scenario, refreshFirst, clear } of [
     await expect(form.getByRole('button', { name: '立即刷新' })).toBeEnabled();
   });
 }
+
+test('定时探测在空闲时退避，暂停时不请求，变化时刷新一次', async ({ page }) => {
+  await page.goto('/tasks?range=all');
+  const pause = page.getByRole('button', { name: '暂停自动刷新' });
+  await pause.click();
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  let checks = 0;
+  let pages = 0;
+  let revision = 'first';
+  await page.route('**/api/tasks/activity', async (route) => {
+    checks++;
+    await route.fulfill({ json: { data: { revision, active: false } } });
+  });
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/tasks') pages++;
+  });
+  await page.clock.fastForward(60_000);
+  expect(checks).toBe(0);
+  await page.getByRole('button', { name: '恢复自动刷新' }).click();
+  await page.clock.fastForward(10_000);
+  await expect.poll(() => pages).toBe(1);
+  await expect(pause).toBeEnabled();
+  await expect(page.getByText('刚刚更新')).toBeVisible();
+  await page.clock.fastForward(10_000);
+  await expect.poll(() => checks).toBe(2);
+  await page.clock.fastForward(10_000);
+  expect(checks).toBe(2);
+  expect(pages).toBe(1);
+  revision = 'second';
+  await page.clock.fastForward(10_000);
+  await expect.poll(() => pages).toBe(2);
+});

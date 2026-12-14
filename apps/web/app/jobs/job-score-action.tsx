@@ -61,51 +61,51 @@ export function JobScoreAction({
     }
   };
 
+  const action = unavailableReason ? (
+    <button
+      type="button"
+      className={['button-secondary', styles.trigger].filter(Boolean).join(' ')}
+      disabled
+      title={unavailableReason}
+    >
+      <Icon name="score" />
+      {label}
+    </button>
+  ) : (
+    <>
+      <button
+        ref={triggerReference}
+        type="button"
+        className={['button-secondary', styles.trigger, busy ? 'is-busy' : undefined]
+          .filter(Boolean)
+          .join(' ')}
+        aria-expanded={open}
+        aria-controls={panelId}
+        aria-haspopup="dialog"
+        disabled={busy}
+        onClick={() => {
+          setOpen((current) => !current);
+        }}
+      >
+        <Icon name="score" />
+        {busy ? '提交中…' : label}
+      </button>
+      {open && (
+        <ScorePanel
+          triggerReference={triggerReference}
+          setOpen={setOpen}
+          panelId={panelId}
+          busy={busy}
+          score={score}
+        />
+      )}
+    </>
+  );
+  if (!showHint) return action;
   return (
     <div className={styles.action}>
-      {unavailableReason ? (
-        <button
-          type="button"
-          className={['button-secondary', styles.trigger].filter(Boolean).join(' ')}
-          disabled
-          title={unavailableReason}
-        >
-          <Icon name="score" />
-          {label}
-        </button>
-      ) : (
-        <>
-          <button
-            ref={triggerReference}
-            type="button"
-            className={['button-secondary', styles.trigger, busy ? 'is-busy' : undefined]
-              .filter(Boolean)
-              .join(' ')}
-            aria-expanded={open}
-            aria-controls={panelId}
-            aria-haspopup="dialog"
-            disabled={busy}
-            onClick={() => {
-              setOpen((current) => !current);
-            }}
-          >
-            <Icon name="score" />
-            {busy ? '提交中…' : label}
-          </button>
-          {open && (
-            <ScorePanel
-              triggerReference={triggerReference}
-              setOpen={setOpen}
-              panelId={panelId}
-              busy={busy}
-              score={score}
-            />
-          )}
-        </>
-      )}
-      {showHint && unavailableReason ? (
-        <span className={styles.hint}>{unavailableReason}</span>
-      ) : null}
+      {action}
+      {unavailableReason ? <span className={styles.hint}>{unavailableReason}</span> : null}
     </div>
   );
 }

@@ -78,6 +78,7 @@ export async function serveTaskThread(
   if (!port || !executeAssigned) throw new Error('Task worker requires execution application');
   const controllers = new Map<string, AbortController>();
   const active = new Set<Promise<void>>();
+  const loopDelay = monitorEventLoopDelay({ resolution: 20 });
   let stopping = false;
   let finish!: () => void;
   const stopped = new Promise<void>((resolve) => {
@@ -107,6 +108,8 @@ export async function serveTaskThread(
       return;
     }
     const controller = new AbortController();
+    // 空闲线程仍按期上报存活，只有实际执行期间需要高频延迟采样。
+    if (!controllers.size) loopDelay.enable();
     controllers.set(data.id, controller);
     const work = (async () => {
       try {
@@ -139,13 +142,12 @@ export async function serveTaskThread(
         }
       } finally {
         controllers.delete(data.id);
+        if (!controllers.size) loopDelay.disable();
       }
     })();
     active.add(work);
     void work.finally(() => active.delete(work));
   };
-  const loopDelay = monitorEventLoopDelay({ resolution: 20 });
-  loopDelay.enable();
   let previous = performance.eventLoopUtilization();
   const heartbeat = setInterval(() => {
     const current = performance.eventLoopUtilization();
@@ -154,7 +156,7 @@ export async function serveTaskThread(
     port.postMessage({
       kind: 'alive',
       utilization: delta.utilization,
-      eventLoopDelayMs: loopDelay.percentile(95) / 1_000_000,
+      ...(loopDelay.count ? { eventLoopDelayMs: loopDelay.percentile(95) / 1_000_000 } : {}),
     });
     loopDelay.reset();
   }, 5_000);

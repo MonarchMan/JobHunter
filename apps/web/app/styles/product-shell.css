@@ -37,7 +37,6 @@ main {
     background-color var(--motion-fast) var(--ease-standard),
     border-color var(--motion-fast) var(--ease-standard),
     box-shadow var(--motion-standard) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-standard),
     transform var(--motion-fast) var(--ease-out);
 }
 

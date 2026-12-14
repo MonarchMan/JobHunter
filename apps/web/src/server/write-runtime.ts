@@ -129,6 +129,7 @@ export interface WebApplicationServices extends Readonly<
   readonly profiles: ProfileManagementService;
   readonly webProfiles: WebProfileService;
   readonly webSources: WebSourceService;
+  readonly activity: () => { revision: string; active: boolean };
   readonly diagnostics: WebDiagnosticsService;
   readonly usage: UsageService;
   readonly resumeDeletion: WebResumeDeletionService;
@@ -397,6 +398,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
       new SqliteUsageRepository(database.client),
       Number(process.env.MODEL_USD_TO_CNY_RATE ?? '7.2'),
     ),
+    activity: () => queue.activity(),
     diagnostics: new WebDiagnosticsService({
       tasks,
       repository: new SqliteWebDiagnosticsRepository(database.client),

@@ -280,8 +280,8 @@ assertExamples([true, false])(
       expect(ledger.listForRun(rows[0]?.id ?? 'missing')[0]?.failureReason).toContain('dimensions');
       expect(
         new SqliteUsageRepository(db.client)
-          .read(0, Date.now() + 1000)
-          .calls.find((call) => call.id === first.requestId)?.failureReason,
+          .page({ start: 0, end: Date.now() + 1000 }, 0, 20)
+          .find((call) => call.id === first.requestId)?.failureReason,
       ).toContain('dimensions');
       expect(
         db.client
@@ -390,7 +390,7 @@ it('persists each negotiation attempt before the next HTTP and retains the ledge
     await runner.runStep(input);
     expect(sent).toBe(2);
     const usage = new SqliteUsageRepository(db.client);
-    const before = usage.read(0, now + 1).calls;
+    const before = usage.page({ start: 0, end: now + 1 }, 0, 20);
     expect(before).toHaveLength(2);
     new SqliteAgentRunCleanup(db.client).prune(result.run.id, false);
     expect(store.get(result.run.id)).toBeNull();
@@ -398,7 +398,7 @@ it('persists each negotiation attempt before the next HTTP and retains the ledge
       { agent_run_id: null },
       { agent_run_id: null },
     ]);
-    expect(usage.read(0, now + 1).calls).toEqual(
+    expect(usage.page({ start: 0, end: now + 1 }, 0, 20)).toEqual(
       before.map((call) => ({ ...call, status: 'deleted' })),
     );
     expect(db.client.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
@@ -502,7 +502,7 @@ it('retains an interrupted request start without inventing final usage (USG-009)
     ledger.save('run', { id: 'request', state: 'running', billing });
     db.close();
     db = openSqliteDatabase({ dataRoot: root.path });
-    expect(new SqliteUsageRepository(db.client).read(0, 2).calls).toMatchObject([
+    expect(new SqliteUsageRepository(db.client).page({ start: 0, end: 2 }, 0, 20)).toMatchObject([
       {
         id: 'request',
         requestState: 'running',

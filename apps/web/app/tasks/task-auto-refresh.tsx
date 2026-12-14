@@ -2,12 +2,20 @@
 
 import { useRouter } from 'next/navigation.js';
 import type { ReactElement } from 'react';
-import { useCallback, useEffect, useState, useTransition } from 'react';
+import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
 import styles from './task-auto-refresh.module.css';
 import { Icon } from '../components/ui-icon.js';
 import { useTableRouter } from '../components/lists/table-request.js';
 
-export function TaskAutoRefresh({ compact = false }: { compact?: boolean } = {}): ReactElement {
+export function TaskAutoRefresh({
+  compact = false,
+  revision,
+  rolling,
+}: {
+  compact?: boolean;
+  revision: string;
+  rolling: boolean;
+}): ReactElement {
   const router = useRouter();
   const tableRouter = useTableRouter();
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
@@ -26,6 +34,8 @@ export function TaskAutoRefresh({ compact = false }: { compact?: boolean } = {})
   return (
     <TaskRefreshControls
       compact={compact}
+      revision={revision}
+      rolling={rolling}
       refresh={refresh}
       busy={refreshing}
       updated={updatedAt !== null}
@@ -36,34 +46,84 @@ export function TaskAutoRefresh({ compact = false }: { compact?: boolean } = {})
 /** 刷新入口只发出意图，由所属视图决定能否发送请求。暂停不影响手动刷新。 */
 export function TaskRefreshControls({
   compact = false,
+  revision,
+  rolling = false,
   refresh,
   busy,
   updated,
 }: {
   compact?: boolean;
+  revision: string;
+  rolling?: boolean;
   refresh: (manual: boolean) => void;
   busy: boolean;
   updated: boolean;
 }): ReactElement {
   const [paused, setPaused] = useState(false);
+  // 独立页面与 API 可能使用不同的 SQLite 连接。记住已触发刷新的一次探测，避免重复比较不同连接的计数。
+  const observed = useRef(revision);
   useEffect(() => {
-    if (paused) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') refresh(false);
-    }, 10000);
-    const onVisibilityChange = (): void => {
-      if (document.visibilityState === 'visible') refresh(false);
+    if (paused || busy) return;
+    let timer: number;
+    let request: AbortController | undefined;
+    let delay = 10_000;
+    // 上海日期边界与小时桶无需数据库写入也会变化，滚动窗口还需处理请求自然移出。
+    const period = rolling ? 60_000 : compact ? 3_600_000 : 86_400_000;
+    const windowKey = (): number => Math.floor((Date.now() + 8 * 3_600_000) / period);
+    let previous = windowKey();
+    const schedule = (): void => {
+      if (!document.hidden) timer = window.setTimeout(() => void check(), delay);
     };
+    async function check(): Promise<void> {
+      if (document.hidden) return;
+      const controller = new AbortController();
+      request = controller;
+      try {
+        const response = await fetch('/api/tasks/activity', {
+          cache: 'no-store',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        });
+        if (!response.ok) throw Error();
+        const { data } = (await response.json()) as { data: { revision: string; active: boolean } };
+        if (controller.signal.aborted) return;
+        if (typeof data.revision !== 'string' || typeof data.active !== 'boolean') throw Error();
+        const changed = observed.current !== data.revision && revision !== data.revision;
+        observed.current = data.revision;
+        if (changed || previous !== windowKey()) {
+          previous = windowKey();
+          refresh(false);
+        }
+        delay = changed || data.active ? 10_000 : Math.min(delay * 2, 60_000);
+      } catch {
+        // 探测端点临时不可用时仍允许原有刷新路径取得最新状态。
+        if (controller.signal.aborted) return;
+        delay = 10_000;
+        refresh(false);
+      }
+      schedule();
+    }
+    const stop = (): void => {
+      window.clearTimeout(timer);
+      request?.abort();
+    };
+    const onVisibilityChange = (): void => {
+      stop();
+      if (document.hidden) return;
+      delay = 10_000;
+      refresh(false);
+      schedule();
+    };
+    schedule();
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      window.clearInterval(timer);
+      stop();
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [paused, refresh]);
+  }, [paused, busy, refresh, revision, compact, rolling]);
 
   return (
     <div className={styles.refresh} aria-live="polite" data-task-refresh>
-      {!compact && <span>{paused ? '自动刷新已暂停' : '自动刷新 · 每 10 秒'}</span>}
+      {!compact && <span>{paused ? '自动刷新已暂停' : '自动刷新'}</span>}
       {updated && !compact ? <small>刚刚更新</small> : null}
       <button
         type="button"

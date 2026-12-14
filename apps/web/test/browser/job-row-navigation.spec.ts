@@ -19,6 +19,14 @@ for (const width of [1280, 768, 390]) {
       .filter({ has: page.getByRole('link', { name: '大模型应用实习生', exact: true }) });
     await expect(record).toBeVisible();
     // 1、勾选、评分弹层及官网链接都不能触发父行导航。
+    if (width === 1280) {
+      const all = page.getByRole('checkbox', { name: '选择当前页全部职位' });
+      const rows = page.locator('tbody input[type="checkbox"]');
+      await all.check();
+      await expect(page.locator('tbody input:checked')).toHaveCount(await rows.count());
+      await all.uncheck();
+      await expect(page.locator('tbody input:checked')).toHaveCount(0);
+    }
     await record.getByRole('checkbox').check();
     await expect(record.getByRole('checkbox')).toBeChecked();
     expect(page.url()).toBe(listUrl);

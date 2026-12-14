@@ -15,9 +15,7 @@ const localSlot: { load?: () => Promise<SharedWebRuntime> } = {};
 export function getSharedWebRuntime(): Promise<SharedWebRuntime> {
   const runtime = globalThis as typeof globalThis & { __jobhunterWebRuntime?: typeof localSlot };
   const slot =
-    process.env.NODE_ENV === 'production' && process.env.TASK_HOST_TOKEN
-      ? (runtime.__jobhunterWebRuntime ??= {})
-      : localSlot;
+    process.env.NODE_ENV === 'production' ? (runtime.__jobhunterWebRuntime ??= {}) : localSlot;
   return processSingleton(slot, async () => {
     const base = await loadQueryRuntime();
     const complete = createRetryableSingleton(async () => {

@@ -182,7 +182,9 @@ export function createTaskRuntime(
   };
   const capabilities: TaskCapability[] = [];
   const abort = new AbortController();
-  const eventLoopDelay = input.logger ? monitorEventLoopDelay({ resolution: 20 }) : null;
+  // 调度进程与业务线程都只在有工作时采样，避免空闲时每 20 毫秒唤醒。
+  const eventLoopDelay = input.logger?.debug ? monitorEventLoopDelay({ resolution: 20 }) : null;
+  let assigned = 0;
   let metrics: ReturnType<typeof setInterval> | undefined;
   try {
     // 2、先登记全部处理器，再创建计划，防止计划引用尚未注册的任务。
@@ -191,19 +193,20 @@ export function createTaskRuntime(
     if (input.recoverPreviousExecutions) queue.revokePreviousExecutions(clock.now());
     if (!input.executionOnly) for (const capability of capabilities) capability.initialize?.();
     // 2.a、只记录公共并发和事件循环指标，不记录业务正文或外部地址。
-    if (input.logger) {
-      eventLoopDelay?.enable();
+    if (eventLoopDelay) {
       metrics = setInterval(() => {
         input.logger?.debug?.('worker.runtime', {
           executionRole: input.executionOnly ? 'thread' : 'scheduler',
           ...input.executor?.metrics?.(),
           networkActive: networkSemaphore.activeCount,
           networkQueued: networkSemaphore.queuedCount,
-          eventLoopDelayP95Ms: Number(
-            ((eventLoopDelay?.percentile(95) ?? 0) / 1_000_000).toFixed(2),
-          ),
+          ...(eventLoopDelay.count
+            ? {
+                eventLoopDelayP95Ms: Number((eventLoopDelay.percentile(95) / 1_000_000).toFixed(2)),
+              }
+            : {}),
         });
-        eventLoopDelay?.reset();
+        eventLoopDelay.reset();
       }, 30_000);
       metrics.unref();
     }
@@ -216,6 +219,10 @@ export function createTaskRuntime(
       clock,
       scheduleService: schedules,
       retryPolicy: new RetryPolicy({ next: () => Math.random() }),
+      onBusyChange(busy) {
+        if (busy) eventLoopDelay?.enable();
+        else if (!assigned) eventLoopDelay?.disable();
+      },
       periodicWork: createSqliteMaintenanceTick(database, input.logger, abort.signal),
       isQueueBusy: isSqliteUnavailableError,
       ...(input.executor ? { executor: input.executor } : {}),
@@ -226,6 +233,7 @@ export function createTaskRuntime(
         emptyPollMinimumMs: input.pollIntervalMs ?? 1_000,
         emptyPollMaximumMs: Math.max(input.pollIntervalMs ?? 1_000, 10_000),
         schedulerPollMs: input.pollIntervalMs ?? 1_000,
+        periodicPollMs: 60_000,
         ...(input.taskTypeConcurrency ? { taskTypeConcurrency: input.taskTypeConcurrency } : {}),
         ...(input.taskQueueConcurrency ? { taskQueueConcurrency: input.taskQueueConcurrency } : {}),
       },
@@ -285,44 +293,49 @@ export function createTaskRuntime(
           throw new TypeError('Invalid task dispatch');
         const owner = task.leaseOwner;
         const handler = registry.get(task.taskType);
-        return withTaskExecution(
-          {
-            taskId: task.id,
-            taskType: task.taskType,
-            parentTaskId: task.parentTaskId,
-            logger: input.logger,
-            owner: task.leaseOwner,
-            attempt: task.attemptCount,
-            now: () => clock.now(),
-          },
-          () =>
-            registry.execute(
-              task.taskType,
-              {
-                taskId: task.id,
-                attempt: task.attemptCount,
-                signal,
-                clock,
-                logger: input.logger ?? {
-                  info() {
-                    /* 未配置日志时忽略诊断。 */
+        if (++assigned === 1) eventLoopDelay?.enable();
+        try {
+          return await withTaskExecution(
+            {
+              taskId: task.id,
+              taskType: task.taskType,
+              parentTaskId: task.parentTaskId,
+              logger: input.logger,
+              owner: task.leaseOwner,
+              attempt: task.attemptCount,
+              now: () => clock.now(),
+            },
+            () =>
+              registry.execute(
+                task.taskType,
+                {
+                  taskId: task.id,
+                  attempt: task.attemptCount,
+                  signal,
+                  clock,
+                  logger: input.logger ?? {
+                    info() {
+                      /* 未配置日志时忽略诊断。 */
+                    },
+                    warn() {
+                      /* 未配置日志时忽略诊断。 */
+                    },
+                    error() {
+                      /* 未配置日志时忽略诊断。 */
+                    },
                   },
-                  warn() {
-                    /* 未配置日志时忽略诊断。 */
-                  },
-                  error() {
-                    /* 未配置日志时忽略诊断。 */
+                  services: {},
+                  checkpoint(result) {
+                    if (!queue.checkpoint(task.id, owner, task.attemptCount, clock.now(), result))
+                      throw new TaskExecutionError('cancelled', 'Task dispatch was revoked.');
                   },
                 },
-                services: {},
-                checkpoint(result) {
-                  if (!queue.checkpoint(task.id, owner, task.attemptCount, clock.now(), result))
-                    throw new TaskExecutionError('cancelled', 'Task dispatch was revoked.');
-                },
-              },
-              handler.retryPayload?.(task.payload, task.result) ?? task.payload,
-            ),
-        );
+                handler.retryPayload?.(task.payload, task.result) ?? task.payload,
+              ),
+          );
+        } finally {
+          if (--assigned === 0) eventLoopDelay?.disable();
+        }
       },
       close() {
         // 3、关闭幂等并等待在途任务，资源释放顺序与构造顺序相反。

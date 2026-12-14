@@ -46,7 +46,7 @@ export function PlatformBrowser({
   const portInput = useRef<HTMLInputElement>(null);
   const intent = useRef<{ command: PlatformCommand; idempotencyToken: string } | null>(null);
   const submitting = useRef(false);
-  const lifetime = useRef<AbortController | null>(null);
+  const lifetime = useRef<{ signal: AbortSignal; refresh: () => void } | null>(null);
   const mutationVersion = useRef(0);
   const generation = state.connection?.generation;
   const progress = state.task?.progress;
@@ -72,9 +72,9 @@ export function PlatformBrowser({
   useEffect(() => {
     // 1、串行轮询本地数据库；卸载中止请求，不自动触发采集或连接。
     const controller = new AbortController();
-    lifetime.current = controller;
     let timer: ReturnType<typeof setTimeout>;
     let refreshing = false;
+    let delay = 3000;
     const cancelled = (): boolean => controller.signal.aborted;
     const hidden = (): boolean => document.hidden;
     const refresh = async (): Promise<void> => {
@@ -90,26 +90,37 @@ export function PlatformBrowser({
         if (!response.ok) throw new Error('state unavailable');
         const result = (await response.json()) as { data: WebPlatformSnapshot };
         if (!cancelled() && version === mutationVersion.current && !submitting.current) {
-          setState(result.data);
+          const next = result.data;
+          const running = next.task?.status === 'pending' || next.task?.status === 'running';
+          delay = running ? 3000 : Math.min(delay * 2, 30_000);
+          setState((previous) =>
+            JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
+          );
           setReadError(false);
         }
       } catch {
-        if (!cancelled()) setReadError(true);
+        if (!cancelled() && version === mutationVersion.current) {
+          delay = 3000;
+          setReadError(true);
+        }
       } finally {
         refreshing = false;
-        if (!cancelled() && !hidden()) timer = setTimeout(() => void refresh(), 3000);
+        if (!cancelled() && !hidden()) timer = setTimeout(() => void refresh(), delay);
       }
     };
-    const visible = (): void => {
+    // 提交与恢复可见共用同一个轮询循环，任务结束时不额外发起第二次查询。
+    const resume = (): void => {
       clearTimeout(timer);
+      delay = 3000;
       if (!document.hidden) void refresh();
     };
-    document.addEventListener('visibilitychange', visible);
+    lifetime.current = { signal: controller.signal, refresh: resume };
+    document.addEventListener('visibilitychange', resume);
     void refresh();
     return () => {
       controller.abort();
       clearTimeout(timer);
-      document.removeEventListener('visibilitychange', visible);
+      document.removeEventListener('visibilitychange', resume);
     };
   }, [endpoint]);
 
@@ -120,8 +131,9 @@ export function PlatformBrowser({
     if (command?.action === 'connect' || command?.action === 'acquire')
       command = { ...command, profileSearch: true };
     setFieldError(null);
-    const signal = lifetime.current?.signal;
-    if (!signal || signal.aborted) return;
+    const session = lifetime.current;
+    if (!session || session.signal.aborted) return;
+    const { signal } = session;
     const cancelled = (): boolean => signal.aborted;
     submitting.current = true;
     mutationVersion.current++;
@@ -154,6 +166,7 @@ export function PlatformBrowser({
         ...previous,
         task: { id: taskId, status: 'pending', error: null },
       }));
+      session.refresh();
     } catch {
       if (!cancelled()) setError('未能确认提交结果。请使用“确认上次提交”，不会重复创建任务。');
     } finally {

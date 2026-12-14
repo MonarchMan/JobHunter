@@ -197,7 +197,8 @@ test('display currency converts all costs without hiding requests or changing To
 test('usage is readable on mobile and chart data supports keyboard focus', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/tasks?tab=usage');
-  const bar = page.getByRole('region', { name: '使用趋势' }).getByRole('button').nth(3);
+  // 当天的小时桶只生成到当前时间，凌晨同样应当可以聚焦。
+  const bar = page.getByRole('region', { name: '使用趋势' }).getByRole('button').first();
   await bar.focus();
   await expect(bar).toBeFocused();
   await page.getByRole('combobox', { name: '状态码' }).click();

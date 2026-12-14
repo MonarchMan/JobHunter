@@ -143,18 +143,22 @@ type TaskContentProperties = Readonly<{ parameters: SearchParameterSource }>;
 async function loadUsage(
   parameters: SearchParameterSource,
   currency: string | undefined,
-): Promise<UsageReport> {
+): Promise<UsageReport & { revision: string }> {
   const container = await getWebContainer();
-  return container.services.usage.query({
-    range: firstSearchParameter(parameters, 'range'),
-    model: firstSearchParameter(parameters, 'model'),
-    status: firstSearchParameter(parameters, 'usageStatus'),
-    provider: firstSearchParameter(parameters, 'provider'),
-    statusCode: firstSearchParameter(parameters, 'statusCode'),
-    currency,
-    page: firstSearchParameter(parameters, 'usagePage'),
-    bucket: firstSearchParameter(parameters, 'bucket'),
-  });
+  const revision = container.services.activity().revision;
+  return {
+    revision,
+    ...container.services.usage.query({
+      range: firstSearchParameter(parameters, 'range'),
+      model: firstSearchParameter(parameters, 'model'),
+      status: firstSearchParameter(parameters, 'usageStatus'),
+      provider: firstSearchParameter(parameters, 'provider'),
+      statusCode: firstSearchParameter(parameters, 'statusCode'),
+      currency,
+      page: firstSearchParameter(parameters, 'usagePage'),
+      bucket: firstSearchParameter(parameters, 'bucket'),
+    }),
+  };
 }
 /** 从同一次请求账本快照生成今日摘要，忽略图表的时段及供应商选择。 */
 async function TodaySummary({
@@ -198,11 +202,12 @@ async function UsageContent({
   result,
   todayItems,
 }: {
-  result: Promise<UsageReport>;
+  result: Promise<UsageReport & { revision: string }>;
   todayItems: TodayMetric[];
 }): Promise<ReactElement> {
   await browserTestRenderDelay('usage');
   const {
+    revision,
     filters,
     total,
     interval,
@@ -218,6 +223,7 @@ async function UsageContent({
   } = await result;
   return (
     <UsagePanel
+      revision={revision}
       todayItems={todayItems}
       report={{
         filters,
@@ -265,6 +271,7 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
   );
   const container = await getWebContainer();
   const { range, ...timeFilter } = taskTimeRange(firstSearchParameter(parameters, 'range'));
+  const revision = container.services.activity().revision;
   const diagnostics = container.services.diagnostics.list({
     ...timeFilter,
     ...(status === 'warning' ||
@@ -332,7 +339,11 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
   );
   return (
     <>
-      <TaskFilterForm fieldsKey={JSON.stringify([range, status, taskType])} fields={fields}>
+      <TaskFilterForm
+        revision={revision}
+        fieldsKey={JSON.stringify([range, status, taskType])}
+        fields={fields}
+      >
         <DataTable
           data-task-table
           label="后台任务列表"

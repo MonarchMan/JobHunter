@@ -121,9 +121,11 @@ const ranges = [
 
 /** 统计主视图：公共下拉框更新 URL，所有聚合与分页使用同一筛选集。 */
 export function UsagePanel({
+  revision,
   report,
   todayItems,
 }: {
+  revision: string;
   report: UsagePanelReport;
   todayItems: TodayMetric[];
 }): ReactElement {
@@ -352,7 +354,7 @@ export function UsagePanel({
           />
         </div>
         <div className={styles.actions}>
-          <TaskAutoRefresh compact />
+          <TaskAutoRefresh compact revision={revision} rolling={report.filters.range === '24h'} />
           <button
             type="button"
             className={styles.iconTrigger}

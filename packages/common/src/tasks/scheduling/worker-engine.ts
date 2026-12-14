@@ -52,6 +52,8 @@ export interface WorkerEngineOptions {
   readonly emptyPollMinimumMs?: number;
   readonly emptyPollMaximumMs?: number;
   readonly schedulerPollMs?: number;
+  /** 独立维护轮询不参与任务调度和租约恢复。 */
+  readonly periodicPollMs?: number;
   readonly shutdownGraceMs?: number;
   readonly services?: Readonly<Record<string, unknown>>;
   readonly taskTypeConcurrency?: Readonly<Record<string, number>>;
@@ -92,6 +94,7 @@ export class WorkerEngine implements TaskCancellationNotifier {
   readonly #scheduleService: ScheduleService;
   readonly #logger: TaskLogger;
   readonly #delay: WorkerDelay;
+  readonly #onBusyChange: ((busy: boolean) => void) | undefined;
   readonly #periodicWork: ((signal: AbortSignal) => Promise<void>) | undefined;
   readonly #isQueueBusy: (error: unknown) => boolean;
   readonly #executor: TaskExecutionPort | undefined;
@@ -114,6 +117,7 @@ export class WorkerEngine implements TaskCancellationNotifier {
     readonly scheduleService: ScheduleService;
     readonly logger?: TaskLogger;
     readonly workerDelay?: WorkerDelay;
+    readonly onBusyChange?: (busy: boolean) => void;
     readonly periodicWork?: (signal: AbortSignal) => Promise<void>;
     readonly isQueueBusy?: (error: unknown) => boolean;
     readonly executor?: TaskExecutionPort;
@@ -126,6 +130,7 @@ export class WorkerEngine implements TaskCancellationNotifier {
     this.#scheduleService = input.scheduleService;
     this.#logger = input.logger ?? silentLogger;
     this.#delay = input.workerDelay ?? nativeWorkerDelay;
+    this.#onBusyChange = input.onBusyChange;
     this.#periodicWork = input.periodicWork;
     this.#isQueueBusy = (error) =>
       !hasNonRetryableAgentError(error) && (input.isQueueBusy?.(error) ?? false);
@@ -138,6 +143,7 @@ export class WorkerEngine implements TaskCancellationNotifier {
       emptyPollMinimumMs: input.options.emptyPollMinimumMs ?? 1_000,
       emptyPollMaximumMs: input.options.emptyPollMaximumMs ?? 10_000,
       schedulerPollMs: input.options.schedulerPollMs ?? 1_000,
+      periodicPollMs: input.options.periodicPollMs ?? input.options.schedulerPollMs ?? 1_000,
       shutdownGraceMs: input.options.shutdownGraceMs ?? 10_000,
       services: input.options.services ?? {},
       taskTypeConcurrency: input.options.taskTypeConcurrency ?? {},
@@ -237,6 +243,7 @@ export class WorkerEngine implements TaskCancellationNotifier {
       const execution = this.#execute(task, reservation);
       this.#inFlight.add(execution);
       try {
+        if (this.#inFlight.size === 1) this.#onBusyChange?.(true);
         await execution;
       } finally {
         this.#inFlight.delete(execution);
@@ -244,6 +251,7 @@ export class WorkerEngine implements TaskCancellationNotifier {
         this.#activeQueues.set(key, (this.#activeQueues.get(key) ?? 1) - 1);
         this.#activeTypes.set(queueType, (this.#activeTypes.get(queueType) ?? 1) - 1);
         reservation?.release();
+        if (this.#inFlight.size === 0) this.#onBusyChange?.(false);
       }
       return true;
     }
@@ -638,7 +646,7 @@ export class WorkerEngine implements TaskCancellationNotifier {
         }
       }
       try {
-        await this.#delay.wait(this.#options.schedulerPollMs, this.#lifecycle.signal);
+        await this.#delay.wait(this.#options.periodicPollMs, this.#lifecycle.signal);
       } catch {
         return;
       }

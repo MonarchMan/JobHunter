@@ -66,6 +66,7 @@ export function DataTable({
   scrollClassName,
   loading,
   loadingClassName,
+  onBodyClick,
   ...attributes
 }: {
   label: string;
@@ -77,6 +78,7 @@ export function DataTable({
   scrollClassName?: string | undefined;
   loading?: boolean;
   loadingClassName?: string;
+  onBodyClick?: ComponentProps<'tbody'>['onClick'];
 }): ReactElement {
   const content = (
     <>
@@ -96,7 +98,7 @@ export function DataTable({
               ))}
             </tr>
           </thead>
-          <tbody role="rowgroup">
+          <tbody role="rowgroup" onClick={onBodyClick}>
             {empty ? (
               <tr role="row">
                 <td role="cell" colSpan={columns.length} className={styles.empty}>

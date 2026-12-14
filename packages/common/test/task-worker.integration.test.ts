@@ -513,6 +513,24 @@ describe('persistent task queue', () => {
     expect(claims[0]?.attemptCount).toBe(1);
   });
 
+  it('空闲探测识别本连接和外部连接的提交，检查本身不触发变化', async () => {
+    const input = await setup();
+    const writer = openSqliteDatabase({ dataRoot: input.handle.dataRoot });
+    handles.push(writer);
+    const before = input.queue.activity();
+    expect(before.active).toBe(false);
+    expect(input.queue.activity()).toEqual(before);
+    const { tasks } = services(input, registryWith({ execute: () => undefined }));
+    enqueueSync(tasks, 'pulse');
+    const active = input.queue.activity();
+    expect(active.active).toBe(true);
+    expect(active.revision).not.toBe(before.revision);
+    writer.client.exec("UPDATE tasks SET status='cancelled' WHERE status='pending'");
+    const idle = input.queue.activity();
+    expect(idle.active).toBe(false);
+    expect(idle.revision).not.toBe(active.revision);
+  });
+
   it('只读预检按到期时间和工作流范围筛选，空轮询不争用写锁', async () => {
     const input = await setup();
     const { tasks } = services(input, registryWith({ execute: () => undefined }));
