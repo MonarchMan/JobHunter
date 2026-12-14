@@ -84,8 +84,8 @@ const socialListSchema = z.object({
 const socialDetailSchema = z.object({
   jdNo: z.string().min(1),
   jobName: z.string().trim().min(1),
-  recruitType: z.literal('1'),
-  jdStatus: z.literal(2),
+  // 详情由稳定 jdNo 与已验证列表身份绑定；官网新详情不再回显 recruitType。
+  jdStatus: z.union([z.literal(2), z.literal(3)]),
   jobDesc: z.string().trim().min(1),
   qualification: z.string().trim().min(1),
   workArea: z.string().trim().min(1),
@@ -275,6 +275,8 @@ export function parseDidiDetail(value: unknown, key: DidiKey, listed: DidiJob): 
     const job = parse(socialDetailSchema, socialData(value));
     if (job.jdNo !== listed.jdNo)
       throw new SourceError('parse_changed', 'Didi detail job number differs.');
+    // 官网开放态包括 2 和 3；关闭态没有正文，详情阶段按 not_found 隔离。
+    if (job.jdStatus === 3) throw new SourceError('not_found', 'Didi job is not open.');
     return parseDidiJob(
       {
         ...listed,

@@ -91,6 +91,19 @@ describe('Meituan source adapter contract', () => {
     expect(detail().jobRequirement).toContain('人工智能');
   });
 
+  it('normalizes official null city and department arrays to empty collections', () => {
+    const response = structuredClone(listPage1) as {
+      readonly data: { readonly list: Record<string, unknown>[] };
+    };
+    response.data.list.forEach((job) => {
+      job.cityList = null;
+      job.department = null;
+    });
+    const parsed = meituanListResponseSchema.parse(response);
+    expect(parsed.data.list.every((job) => job.cityList.length === 0)).toBe(true);
+    expect(parsed.data.list.every((job) => job.department.length === 0)).toBe(true);
+  });
+
   it('passes the common source contract', async () => {
     const raw = firstRaw();
     expect(raw).toBeDefined();

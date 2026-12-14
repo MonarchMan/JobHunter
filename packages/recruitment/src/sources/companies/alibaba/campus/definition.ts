@@ -30,7 +30,12 @@ function definition(options: {
         ? `https://talent-holding.alibaba.com/off-campus/position-detail?positionId=${encodeURIComponent(id)}`
         : `https://campus-talent.alibaba.com/campus/position/${encodeURIComponent(id)}`,
     transport: 'browser',
-    browser: { listEndpointPath: '/position/search', responseShape: 'alibaba-campus' },
+    browser: {
+      listEndpointPath: '/position/search',
+      responseShape: 'alibaba-campus',
+      // 社招完整分页常超过通用 120 秒预算；整轮浏览器采集使用 5 分钟。
+      operationTimeoutMs: 300_000,
+    },
     request: ({ config, page, requestId, signal, timeoutMs }) =>
       jsonRequest({
         sourceKey: options.key,

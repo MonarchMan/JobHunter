@@ -12,6 +12,7 @@ import {
   parseKuaishouPage,
   selectKuaishouProject,
   validateKuaishouCollection,
+  type KuaishouParsedPage,
   type KuaishouKey,
 } from '@jobhunter/recruitment';
 import { errors, type Page } from 'playwright';
@@ -45,14 +46,30 @@ export async function collectKuaishouPages(
   signal.addEventListener('abort', closeOnAbort, { once: true });
   let lastCall = 0;
   const interval = Math.max(5_000, request.minimumRequestIntervalMs ?? 0);
-  /** 单次调用有独立截止时间，结果大小受限；不输出上游请求头、签名或错误正文。 */
-  const invoke = async (input: Parameters<typeof invokeKuaishouRuntime>[0]): Promise<unknown> => {
-    if (signal.aborted) throw new SourceError('temporary', 'Kuaishou collection was aborted.');
+  /** 官网业务码 10001 是短暂超时；按原限流间隔重试一次。 */
+  const isOfficialTimeout = (value: unknown): boolean =>
+    typeof value === 'object' &&
+    value !== null &&
+    'code' in value &&
+    (value as { readonly code?: unknown }).code === 10001;
+  const callRuntime = async (
+    input: Parameters<typeof invokeKuaishouRuntime>[0],
+  ): Promise<unknown> => {
     await delay(Math.max(0, lastCall + interval - Date.now()), undefined, { signal });
     lastCall = Date.now();
     const timer = setTimeout(closeOnAbort, request.timeoutMs);
     try {
-      const value = await page.evaluate(invokeKuaishouRuntime, input);
+      return await page.evaluate(invokeKuaishouRuntime, input);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  /** 单次调用有独立截止时间，结果大小受限；不输出上游请求头、签名或错误正文。 */
+  const invoke = async (input: Parameters<typeof invokeKuaishouRuntime>[0]): Promise<unknown> => {
+    if (signal.aborted) throw new SourceError('temporary', 'Kuaishou collection was aborted.');
+    let value = await callRuntime(input);
+    if (isOfficialTimeout(value)) value = await callRuntime(input);
+    try {
       if (Buffer.byteLength(JSON.stringify(value)) > request.maximumResponseBytes)
         throw new SourceError('parse_changed', 'Kuaishou response exceeds the configured limit.');
       return value;
@@ -62,8 +79,6 @@ export async function collectKuaishouPages(
         page.isClosed() ? 'temporary' : 'parse_changed',
         'Kuaishou official runtime call failed.',
       );
-    } finally {
-      clearTimeout(timer);
     }
   };
   try {
@@ -85,7 +100,7 @@ export async function collectKuaishouPages(
       ? {}
       : parseKuaishouDictionaries(await invoke({ campus: false, operation: 'dictionaries' }));
     const pages: SourcePageCollection['pages'][number][] = [];
-    const read = async (number: number): Promise<number> => {
+    const read = async (number: number): Promise<KuaishouParsedPage> => {
       const value = await invoke({
         campus: site.campus,
         operation: 'list',
@@ -95,16 +110,17 @@ export async function collectKuaishouPages(
         ...(project ? { project } : {}),
       });
       const parsed = parseKuaishouPage(value, key, number, size, dictionaries, project);
-      pages.push({
-        page: number,
-        url: site.entry,
-        records: parsed.records,
-        total: parsed.total,
-        capturedAt: Date.now(),
-      });
-      return parsed.total;
+      if (!parsed.terminal)
+        pages.push({
+          page: number,
+          url: site.entry,
+          records: parsed.records,
+          total: parsed.total,
+          capturedAt: Date.now(),
+        });
+      return parsed;
     };
-    const total = await read(1);
+    const total = (await read(1)).total;
     const count = Math.max(1, Math.ceil(total / size));
     const limit = Math.max(
       1,
@@ -115,11 +131,14 @@ export async function collectKuaishouPages(
     const numbers = sampled
       ? [...new Set([1, ...(limit >= 3 ? [Math.ceil(count / 2)] : []), count])]
       : Array.from({ length: limit }, (_, index) => index + 1);
+    let lastParsed: KuaishouParsedPage | undefined;
     for (const number of numbers.slice(1)) {
       if (!sampled && (pages.at(-1)?.records.length ?? 0) < size) break;
-      await read(number);
+      lastParsed = await read(number);
+      if (!sampled && (lastParsed.terminal || lastParsed.records.length < size)) break;
     }
-    const complete = !sampled && (pages.at(-1)?.records.length ?? 0) < size;
+    const complete =
+      !sampled && (lastParsed?.terminal === true || (pages.at(-1)?.records.length ?? 0) < size);
     return validateKuaishouCollection(
       {
         pages,

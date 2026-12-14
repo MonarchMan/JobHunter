@@ -15,6 +15,7 @@ import {
   createNeteaseAdapter,
   createNeteaseInternAdapter,
   createNeteaseSocialAdapter,
+  createOppoCampusAdapter,
   createOppoInternAdapter,
   createQihoo360SocialAdapter,
   createVivoSocialAdapter,
@@ -30,6 +31,7 @@ import {
   vivoCampusConfigSchema,
   xiaomiInternConfigSchema,
 } from '../../../src/sources/index.js';
+import type { oppoInternListSchema } from '../../../src/sources/index.js';
 
 const companyId = parseId('018f0000-0000-7000-8000-000000000111', 'Company');
 const sourceId = parseId('018f0000-0000-7000-8000-000000000214', 'JobSource');
@@ -273,6 +275,41 @@ describe('new official source adapters', () => {
       adapter.normalize({ discovered: first, detail: null }, ctx),
     ).resolves.toMatchObject({
       job: { recruitmentCategory: 'internship', employmentType: '实习生' },
+    });
+  });
+
+  it('keeps OPPO campus records when only one official body field is present', async () => {
+    const body = await fixture('oppo/intern/page-1.json');
+    const campusBody = structuredClone(body) as ReturnType<typeof oppoInternListSchema.parse>;
+    const [first, second] = campusBody.data.records;
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    if (!first || !second) return;
+    campusBody.data.records = [
+      { ...first, projectId: 30, recruitmentType: 'Graduate', positionRequire: '' },
+      {
+        ...second,
+        projectId: 31,
+        recruitmentType: 'doctor',
+        positionDesc: '',
+        positionRequire: '',
+      },
+    ];
+    const adapter = createOppoCampusAdapter();
+    const config = oppoInternConfigSchema.parse({ pageSize: 2 });
+    const ctx = context(config, campusBody);
+    const [valid, empty] = await discoveredJobs(adapter, ctx);
+    expect(valid?.skip).toBeUndefined();
+    expect(empty?.skip).toMatchObject({
+      reason: 'missing_official_body',
+      recruitmentCategory: 'campus',
+    });
+    if (!valid) return;
+    await expect(
+      adapter.normalize({ discovered: valid, detail: null }, ctx),
+    ).resolves.toMatchObject({ job: { description: first.positionDesc } });
+    await expect(collectDiscovery(adapter.discover(ctx))).resolves.toMatchObject({
+      completion: { diagnostics: { absenceReliable: false } },
     });
   });
 

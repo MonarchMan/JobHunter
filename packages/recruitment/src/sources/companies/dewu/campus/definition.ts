@@ -21,7 +21,19 @@ function socialDefinition(): ScriptedAdapterDefinition {
     hosts: ['poizon.jobs.feishu.cn'],
     recordSchema: dewuCampusJobSchema,
     transport: 'browser',
-    browser: { listEndpointPath: '/api/v1/search/job/posts', responseShape: 'ats-job-posts' },
+    browser: {
+      listEndpointPath: '/api/v1/search/job/posts',
+      responseShape: 'ats-job-posts',
+      skipRecord(record) {
+        // 社招与校园门户同样存在官网空正文记录；只跳过内容处理，不能让整渠道失败。
+        const description =
+          typeof record.description === 'string' && record.description.trim() ? true : false;
+        const requirement =
+          typeof record.requirement === 'string' && record.requirement.trim() ? true : false;
+        if (description || requirement) return undefined;
+        return { reason: 'missing_official_body', recruitmentCategory: 'social' };
+      },
+    },
     requiresRuntimeToken: 'signature',
     request: ({ config, page, requestId, signal, timeoutMs }) => {
       const offset = (page - 1) * config.pageSize;
