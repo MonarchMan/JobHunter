@@ -100,7 +100,8 @@ export function JobsTable({
 }>): ReactElement {
   const dateSort = sort === 'updated_desc' ? 'updated_desc' : 'published_desc';
   const dateLabel = dateSort === 'updated_desc' ? '更新时间' : '发布时间';
-  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  // 首次勾选后才独立布局选择列。清空时保留空集合，避免屏外复选框再次影响正文查找。
+  const [selected, setSelected] = useState<ReadonlySet<string>>();
   const search = useSearchParams().toString();
   /** 表头切换保留筛选条件，并从新排序的第一页开始。 */
   const sortHeading = (field: WebJobQuery['sort'], label: string): TableColumn => {
@@ -124,8 +125,8 @@ export function JobsTable({
   const detailQuery = new URLSearchParams({ returnTo: search ? `/jobs?${search}` : '/jobs' });
   if (profileVersionId) detailQuery.set('profile', profileVersionId);
   const suffix = detailQuery.toString();
-  const allSelected = jobs.length > 0 && jobs.every((job) => selected.has(job.id));
-  const selectedIds = jobs.filter((job) => selected.has(job.id)).map((job) => job.id);
+  const selectedIds = jobs.filter((job) => selected?.has(job.id)).map((job) => job.id);
+  const allSelected = jobs.length > 0 && selectedIds.length === jobs.length;
 
   const toggleAll = (): void => {
     setSelected(allSelected ? new Set() : new Set(jobs.map((job) => job.id)));
@@ -162,6 +163,7 @@ export function JobsTable({
         loading={false}
         label="可投递职位列表"
         onBodyClick={openLinkedRow}
+        tableClassName={selected ? styles.selectionStarted : undefined}
         scrollClassName={styles.tableScroll}
         pagination={pagination}
         columns={[
@@ -193,7 +195,7 @@ export function JobsTable({
             <JobRow
               key={job.id}
               {...job}
-              selected={selected.has(job.id)}
+              selected={selected?.has(job.id) ?? false}
               toggle={toggle}
               profileVersionId={profileVersionId}
               dateLabel={dateLabel}

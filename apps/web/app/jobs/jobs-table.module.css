@@ -12,11 +12,6 @@
   font-weight: 700;
 }
 
-.tableScroll table {
-  min-width: 62rem;
-  table-layout: fixed;
-}
-
 .tableScroll tbody td {
   vertical-align: middle;
 }
@@ -26,42 +21,50 @@
   font-weight: var(--font-weight-strong);
 }
 
-.tableScroll th:nth-child(1) {
-  width: 3.25rem;
-}
+@media (width > 900px) {
+  /* 原生表格布局需要遍历所有行。按行独立布局时，表头和正文共用同一组列宽。 */
+  .tableScroll table,
+  .tableScroll thead,
+  .tableScroll tbody {
+    display: block;
+  }
 
-.tableScroll th:nth-child(2) {
-  width: 14rem;
-}
+  .tableScroll table {
+    min-width: 62rem;
+  }
 
-.tableScroll th:nth-child(3) {
-  width: 8rem;
-}
+  .tableScroll tr {
+    display: grid;
+    grid-template-columns: 3.25fr 14fr 8fr 9fr minmax(7.5rem, 7.5fr) minmax(7.5rem, 7fr) minmax(
+        15rem,
+        12fr
+      );
+  }
 
-.tableScroll th:nth-child(4) {
-  width: 9rem;
-}
+  .tableScroll td,
+  .tableScroll th {
+    min-width: 0;
+    align-content: center;
+  }
 
-.tableScroll th:nth-child(5) {
-  width: 7.5rem;
-}
+  .tableScroll thead th {
+    padding-inline-end: 0.25rem;
+  }
 
-.tableScroll th:nth-child(6) {
-  width: 7rem;
-}
+  .tableScroll tbody td {
+    padding-block: 0;
+  }
 
-.tableScroll th:nth-child(7) {
-  width: 12rem;
-}
+  /* 桌面标题和状态各占一行。按字号保留原行高，避免滚动或缩放时沿用旧的屏外测量值。 */
+  .linkedRow {
+    block-size: calc(5.35rem + 1px);
+  }
 
-.tableScroll td:nth-child(2),
-.tableScroll td:nth-child(3),
-.tableScroll td:nth-child(4),
-.tableScroll td:nth-child(5),
-.tableScroll td:nth-child(6),
-.tableScroll td:nth-child(7) {
-  min-width: 0;
-  overflow: visible;
+  /* 首次勾选后只跳过屏外正文，复选框仍参与布局，避免状态变化干扰浏览器页内查找。 */
+  table:not(.selectionStarted) .linkedRow:nth-child(n + 21),
+  .selectionStarted .linkedRow:nth-child(n + 21) > td:not(.selectionCell) {
+    content-visibility: auto;
+  }
 }
 
 .staleRow {
@@ -151,8 +154,7 @@
 
 .tableScroll td.selectionCell,
 .tableScroll th.selectionCell {
-  width: 3.25rem;
-  min-width: 3.25rem;
+  min-width: 0;
   padding-right: 0.25rem;
 }
 
@@ -177,7 +179,7 @@
   flex: 0 0 auto;
 }
 
-.applyLink {
+.rowActions .applyLink {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;

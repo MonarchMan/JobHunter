@@ -3,7 +3,7 @@
   min-width: 0;
 }
 
-.trigger {
+button.trigger {
   display: inline-flex;
   align-items: center;
   justify-content: center;

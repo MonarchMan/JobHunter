@@ -1,5 +1,54 @@
 import { expect, test } from '@playwright/test';
 
+test('职位表滚动和调整字号时列对齐，屏外操作可聚焦且不改变表高', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 360 });
+  await page.goto('/jobs?source=platform&provider=boss&sort=updated_desc&direction=asc');
+  const table = page.getByRole('table', { name: '可投递职位列表' });
+  const rows = table.locator('tbody tr');
+  // 仅扩充布局样本，保留首尾的真实控件，不改变其他分页用例共享的职位数据。
+  await rows.first().evaluate((first) => {
+    const count = first.parentElement?.childElementCount ?? 0;
+    first.after(...Array.from({ length: 100 - count }, () => first.cloneNode(true)));
+  });
+  await expect(rows).toHaveCount(100);
+  await expect(rows.last()).not.toBeInViewport();
+
+  // 末行从未进入视口时，切换全选也不能让浏览器第一次查找漏掉它。
+  const all = table.getByRole('checkbox', { name: '选择当前页全部职位' });
+  await all.check();
+  await all.uncheck();
+  const found = await page.evaluate(() => {
+    const browser = window as Window & { find?(text: string): boolean };
+    return browser.find?.('BOSS 平台工程师 11');
+  });
+  expect(found).toBe(true);
+  await expect(rows.last()).toBeInViewport();
+
+  // 先访问末行，再缩小字号返回首行，覆盖浏览器保留离屏尺寸的情况。
+  for (const [size, row] of [
+    ['18px', rows.last()],
+    ['14px', rows.first()],
+  ] as const) {
+    await page.evaluate((fontSize) => {
+      document.documentElement.style.fontSize = fontSize;
+    }, size);
+    const height = await table.evaluate((element) => element.clientHeight);
+    const score = row.getByRole('button', { name: '评分', exact: true });
+    await score.focus();
+    await expect(score).toBeFocused();
+    await expect(score).toBeInViewport({ ratio: 1 });
+    await expect(table).toHaveJSProperty('clientHeight', height);
+    const columns = await table
+      .locator('th')
+      .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().left));
+    expect(
+      await row
+        .locator('td')
+        .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().left)),
+    ).toEqual(columns);
+  }
+});
+
 for (const route of ['/jobs', '/tasks']) {
   test(`table uses page vertical scrolling on ${route}`, async ({ page }) => {
     // 1、使用桌面表格仍可见的窄视口，覆盖横向溢出和页面纵向滚动。
