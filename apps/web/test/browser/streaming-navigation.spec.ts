@@ -16,6 +16,9 @@ test.describe('导航脚本未执行', () => {
     ]);
     expect(response.ok()).toBe(true);
     await expect(page).toHaveURL(/\/jobs$/);
+    // 即使没有执行替换占位的脚本，就绪的列表也应随首份文档显示。
+    await expect(page.getByRole('table', { name: '可投递职位列表' })).toBeVisible();
+    await expect(page.getByRole('link', { name: '查看职位详情：AI 产品实习生' })).toBeVisible();
   });
 });
 

@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Suspense, type ReactElement, type ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { NavigationLink } from './components/layout/navigation-pending.js';
 import { SidebarToggle } from './components/layout/sidebar-toggle.js';
 import { SiteNav } from './components/layout/site-nav.js';
@@ -8,7 +8,6 @@ import styles from './app-shell.module.css';
 import { ToastProvider } from './components/toast-provider.js';
 import { PluginMediaProvider } from './components/plugin-media.js';
 import { getPluginImageUrls, getWebPluginMedia } from '../src/server/plugin-media.js';
-import DefaultLoading from './loading.js';
 import { TextTooltipHost } from './components/lists/truncated-text.js';
 
 // 导航与 favicon 使用同一小图，避免切页更新站点图标时解码展示用原图。
@@ -31,19 +30,12 @@ export const metadata: Metadata = {
   icons: { icon: { url: shellBrandIcon, sizes: '96x96', type: 'image/png' } },
 };
 
-/** 只让页面正文等待插件图片摘要；主导航不依赖媒体或通知上下文。 */
-async function PageMedia({ children }: Readonly<{ children: ReactNode }>): Promise<ReactElement> {
+/** 图片地址随页面并行准备，导航和列表无需等待文件读取。 */
+export default async function RootLayout({
+  children,
+}: Readonly<{ children: ReactNode }>): Promise<ReactElement> {
   const media = await getWebPluginMedia();
-  const urls = await getPluginImageUrls(media);
-  return (
-    <PluginMediaProvider links={{ companyLogos: media.companyLogos, urls }}>
-      {children}
-    </PluginMediaProvider>
-  );
-}
-
-/** 先输出可原生访问的导航，再独立流出正文与它依赖的媒体。 */
-export default function RootLayout({ children }: Readonly<{ children: ReactNode }>): ReactElement {
+  const urls = getPluginImageUrls(media);
   return (
     <html lang="zh-CN" suppressHydrationWarning>
       <head>
@@ -68,12 +60,12 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
           <SidebarToggle preferenceKey={sidebarPreferenceKey} />
           <SiteNav />
         </header>
-        <Suspense fallback={<DefaultLoading />}>
-          <ToastProvider>
-            <TextTooltipHost />
-            <PageMedia>{children}</PageMedia>
-          </ToastProvider>
-        </Suspense>
+        <ToastProvider>
+          <TextTooltipHost />
+          <PluginMediaProvider links={{ companyLogos: media.companyLogos, urls }}>
+            {children}
+          </PluginMediaProvider>
+        </ToastProvider>
       </body>
     </html>
   );

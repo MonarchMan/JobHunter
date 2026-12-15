@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { SectionLoading } from './components/layout/section-loading.js';
 
-/** 没有专用加载页的路由共用此占位；主导航仍由根布局保留。 */
+/** 各路由按需复用默认占位，避免在专用加载页外再包一层。 */
 export default function Loading(): ReactElement {
   return (
     <main id="main-content" tabIndex={-1}>

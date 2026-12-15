@@ -1,4 +1,5 @@
-import { cache, Suspense, type ReactElement } from 'react';
+import { cache, type ReactElement } from 'react';
+import { renderSection } from '../components/layout/render-section.js';
 import { SectionLoading } from '../components/layout/section-loading.js';
 import { browserTestRenderDelay } from '../../src/server/browser-test-render-delay.js';
 import { DashboardNextAction } from '../_dashboard/dashboard-next-action.js';
@@ -25,7 +26,7 @@ const readDashboard = cache(async () => {
 });
 
 /** 单独加载日历，使用当前本地日期与既定查询范围。 */
-async function CalendarSection(): Promise<ReactElement> {
+async function renderCalendar(): Promise<ReactElement> {
   await browserTestRenderDelay('dashboard-calendar');
   const container = await getWebContainer();
   const calendarTimezone = 'Asia/Shanghai';
@@ -50,13 +51,13 @@ async function CalendarSection(): Promise<ReactElement> {
 }
 
 /** 单独读取行动提示，保持其在日历之前的阅读顺序。 */
-async function ActionSection(): Promise<ReactElement | null> {
+async function renderAction(): Promise<ReactElement | null> {
   const { nextAction } = await readDashboard();
   return nextAction ? <DashboardNextAction action={nextAction} /> : null;
 }
 
 /** 核心指标、精选职位与初始化步骤来自同一份快照。 */
-async function OverviewSection(): Promise<ReactElement> {
+async function renderOverview(): Promise<ReactElement> {
   const dashboard = await readDashboard();
   return (
     <>
@@ -115,15 +116,9 @@ async function OverviewSection(): Promise<ReactElement> {
 export default function DashboardPage(): ReactElement {
   return (
     <>
-      <Suspense fallback={null}>
-        <ActionSection />
-      </Suspense>
-      <Suspense fallback={<SectionLoading label="正在加载日程" />}>
-        <CalendarSection />
-      </Suspense>
-      <Suspense fallback={<SectionLoading label="正在加载工作台概览" />}>
-        <OverviewSection />
-      </Suspense>
+      {renderSection(renderAction(), null)}
+      {renderSection(renderCalendar(), <SectionLoading label="正在加载日程" />)}
+      {renderSection(renderOverview(), <SectionLoading label="正在加载工作台概览" />)}
       <DashboardResources />
     </>
   );

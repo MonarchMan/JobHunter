@@ -1,12 +1,15 @@
+import type { ReactElement } from 'react';
+import { getWebQueries } from '../../src/server/web-queries.js';
 import { EmptyStateIcon } from '../components/empty-state-icon.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { listPageSize } from '../../src/server/job-query.js';
 import { canonicalJobSubfamilies } from '@jobhunter/recruitment/domain';
 import type { Metadata } from 'next';
-import type { ReactElement } from 'react';
 import { JobsPagination } from './jobs-pagination.js';
 import { JobsRefresh } from './jobs-refresh.js';
 import { PageHeader } from '../components/layout/page-header.js';
+import { renderSection } from '../components/layout/render-section.js';
+import { SectionLoading } from '../components/layout/section-loading.js';
 import { JobsTable } from './jobs-table.js';
 import { browserTestRenderDelay } from '../../src/server/browser-test-render-delay.js';
 import {
@@ -35,17 +38,26 @@ function fieldValue(source: SearchParameterSource, name: string): string {
   return firstSearchParameter(source, name) ?? '';
 }
 
-/** 标题与慢查询反馈由路由加载页提供；正文只渲染一次完整的职位快照。 */
+/** 先解析路由参数，仅在职位读取仍未完成时展示标题与加载提示。 */
 export default async function JobsPage({
   searchParams,
 }: JobsPageProperties): Promise<ReactElement> {
+  return renderSection(
+    renderJobs(await searchParams),
+    <main id="main-content" tabIndex={-1}>
+      <PageHeader title="职位列表" />
+      <SectionLoading label="正在加载职位列表" />
+    </main>,
+  );
+}
+
+/** 将同一份筛选与结果快照交给列表。 */
+async function renderJobs(parameters: SearchParameterSource): Promise<ReactElement> {
   await browserTestRenderDelay('jobs');
-  const parameters = await searchParams;
   const hasFilters =
     ['q', 'company', 'location', 'subfamily', 'status', 'sort', 'minScore', 'profile'].some(
       (name) => Boolean(firstSearchParameter(parameters, name)),
     ) || Boolean(firstSearchParameter(parameters, 'category'));
-  const { getWebQueries } = await import('../../src/server/web-queries.js');
   const queries = await getWebQueries();
   const jobListPreferences = queries.settings.get().jobListPreferences;
   const effectiveParameters =
