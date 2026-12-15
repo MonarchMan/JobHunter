@@ -4,6 +4,7 @@ import type { WebJobListItem, WebJobQuery } from '@jobhunter/matching/contracts/
 import type { MouseEvent, ReactElement } from 'react';
 import { createContext, memo, useCallback, useContext, useState } from 'react';
 import { useSearchParams } from 'next/navigation.js';
+import { startupControl } from '../../src/client/startup-clicks.js';
 import { JobScoreAction } from './job-score-action.js';
 import { JobStatus } from './job-status.js';
 import { Icon } from '../components/ui-icon.js';
@@ -136,6 +137,7 @@ export function JobsTable({
         <label className={styles.mobileSelectAll}>
           <input
             type="checkbox"
+            {...startupControl}
             checked={allSelected}
             onChange={toggleAll}
             aria-label="选择当前页全部职位"
@@ -165,6 +167,7 @@ export function JobsTable({
                 <span className="sr-only">选择职位</span>
                 <input
                   type="checkbox"
+                  {...startupControl}
                   checked={allSelected}
                   onChange={toggleAll}
                   aria-label="选择当前页全部职位"
@@ -220,6 +223,7 @@ const JobRow = memo(function JobRow({
       <td role="cell" className={styles.selectionCell} data-row-navigation-ignore>
         <input
           type="checkbox"
+          {...startupControl}
           checked={selected}
           onChange={() => {
             toggle(job.id);

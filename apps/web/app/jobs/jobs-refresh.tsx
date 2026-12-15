@@ -1,7 +1,8 @@
 'use client';
 
-import { useTableRouter } from '../components/lists/table-request.js';
 import { useTransition, type ReactElement } from 'react';
+import { startupControl } from '../../src/client/startup-clicks.js';
+import { useTableRouter } from '../components/lists/table-request.js';
 
 export function JobsRefresh(): ReactElement {
   const router = useTableRouter();
@@ -9,6 +10,7 @@ export function JobsRefresh(): ReactElement {
   return (
     <div className="jobs-refresh">
       <button
+        {...startupControl}
         type="button"
         className="button-muted"
         disabled={pending}

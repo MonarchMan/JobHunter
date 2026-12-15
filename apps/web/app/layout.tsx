@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import type { ReactElement, ReactNode } from 'react';
+import { ClientStartup } from './components/layout/client-startup.js';
 import { NavigationLink } from './components/layout/navigation-pending.js';
 import { SidebarToggle } from './components/layout/sidebar-toggle.js';
 import { SiteNav } from './components/layout/site-nav.js';
@@ -40,6 +41,7 @@ export default async function RootLayout({
     <html lang="zh-CN" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: restoreSidebar }} />
+        <ClientStartup />
       </head>
       <body className={styles.body}>
         <a className="skip-link" href="#main-content">

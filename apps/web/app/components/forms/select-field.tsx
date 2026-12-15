@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react';
+import { startupTrigger } from '../../../src/client/startup-clicks.js';
 import { Icon } from '../ui-icon.js';
 import type { SelectFieldProperties } from './select-field-types.js';
 import type * as SelectInteractionModule from './select-field-interaction.js';
@@ -109,7 +110,7 @@ export function SelectField({
         />
       ) : (
         <button
-          ref={trigger}
+          {...startupTrigger(trigger)}
           type="button"
           role="combobox"
           aria-label={props.label}

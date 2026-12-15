@@ -363,6 +363,18 @@ describe('SqliteJobQueryRepository', () => {
       }).items,
     ).toEqual(filtered.items);
 
+    // 两条职位标题都命中，分类搜索只能统计当前类别，部门中的通配符仍按原文匹配。
+    handle.client.exec(`
+      UPDATE jobs SET recruitment_category = CASE status WHEN 'active' THEN 'internship' ELSE 'social' END;
+      UPDATE jobs SET department = '平台 50%_!' WHERE status = 'closed';
+    `);
+    expect(
+      repository.query({ recruitmentCategory: 'internship', search: '工程师', page: 2 }),
+    ).toMatchObject({ total: 1, page: 1, items: [{ title: 'Agent 开发工程师' }] });
+    expect(
+      repository.query({ recruitmentCategory: 'social', search: '50%_!', page: 1 }),
+    ).toMatchObject({ total: 1, items: [{ title: '推荐算法工程师' }] });
+
     const firstPage = repository.query({ limit: 1 });
     expect(firstPage.items[0]?.id).toBe('018f0000-0000-7000-8000-000000000040');
     expect(firstPage.nextCursor).not.toBeNull();

@@ -150,14 +150,23 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       innerParameters.push(filter.providerKey);
     }
 
-    if (filter.search) {
+    const byCategory =
+      filter.recruitmentCategory && !filter.companyIds?.length && !filter.companySelectors?.length;
+    const paged = filter.page !== undefined && !filter.cursor;
+    const sharedSearch = paged && Boolean(filter.search);
+    if (filter.recruitmentCategory) {
+      // 关键词计数无需按日期取前几行，优化器容易改扫含长描述的整表。
+      // 先从覆盖索引取该类别的行号，再按行读取候选职位；不依赖具体索引名。
       innerConditions.push(
-        `(j.title LIKE ? ESCAPE '!'
-          OR COALESCE(j.department, '') LIKE ? ESCAPE '!'
-          OR j.description LIKE ? ESCAPE '!')`,
+        byCategory && sharedSearch && !filter.providerKey
+          ? 'j.rowid IN (SELECT rowid FROM jobs WHERE recruitment_category = ?)'
+          : 'j.recruitment_category = ?',
       );
-      const pattern = likePattern(filter.search);
-      innerParameters.push(pattern, pattern, pattern);
+      innerParameters.push(filter.recruitmentCategory);
+    }
+    if (filter.statuses && filter.statuses.length > 0) {
+      innerConditions.push(`j.status IN (${placeholders(filter.statuses.length)})`);
+      innerParameters.push(...filter.statuses);
     }
     if (filter.companyIds && filter.companyIds.length > 0) {
       innerConditions.push(`j.company_id IN (${placeholders(filter.companyIds.length)})`);
@@ -170,10 +179,6 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       );
       for (const selector of filter.companySelectors)
         innerParameters.push(selector, selector, selector, selector);
-    }
-    if (filter.statuses && filter.statuses.length > 0) {
-      innerConditions.push(`j.status IN (${placeholders(filter.statuses.length)})`);
-      innerParameters.push(...filter.statuses);
     }
     if (filter.locations && filter.locations.length > 0) {
       innerConditions.push(
@@ -194,9 +199,15 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       );
       innerParameters.push(...filter.jobSubfamilies.map((value) => value.toLowerCase()));
     }
-    if (filter.recruitmentCategory) {
-      innerConditions.push('j.recruitment_category = ?');
-      innerParameters.push(filter.recruitmentCategory);
+    // 1.b、先排除结构化条件不符的职位，避免为无关行读取长描述及其溢出页。
+    if (filter.search) {
+      innerConditions.push(
+        `(j.title LIKE ? ESCAPE '!'
+          OR COALESCE(j.department, '') LIKE ? ESCAPE '!'
+          OR j.description LIKE ? ESCAPE '!')`,
+      );
+      const pattern = likePattern(filter.search);
+      innerParameters.push(pattern, pattern, pattern);
     }
 
     const sort = filter.sort;
@@ -219,14 +230,9 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       outerParameters.push(cursor.sortValue, cursor.sortValue, cursor.id);
     }
 
-    // 分类列表按发布日期翻页时让 SQLite 先读职位索引，避免逐公司扫描后再全量排序。
-    // 指定公司时保留优化器选择公司索引的能力。两条路径均按公司主键等值连接。
+    // 分类列表按发布日期翻页时先读职位索引，避免逐公司扫描后再全量排序。
     const companyJoin =
-      filter.recruitmentCategory &&
-      sort === 'published_desc' &&
-      filter.direction === 'desc' &&
-      !filter.companyIds?.length &&
-      !filter.companySelectors?.length
+      byCategory && sort === 'published_desc' && filter.direction === 'desc'
         ? 'CROSS JOIN'
         : 'JOIN';
     const columns = `j.id, j.company_id, company.name AS company_name, j.content_id, j.title, j.department,
@@ -243,10 +249,8 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
         ${innerConditions.length > 0 ? `WHERE ${innerConditions.join(' AND ')}` : ''}
       ) query
       ${outerConditions.length > 0 ? `WHERE ${outerConditions.join(' AND ')}` : ''}`;
-    const paged = filter.page !== undefined && !filter.cursor;
     const requestedPage = filter.page ?? 1;
     const pageSize = filter.pageSize ?? filter.limit;
-    const sharedSearch = paged && Boolean(filter.search);
     let total =
       paged && !sharedSearch
         ? (this.#client

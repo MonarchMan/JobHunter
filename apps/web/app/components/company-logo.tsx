@@ -22,7 +22,13 @@ export function CompanyLogo({
       data-company-logo
     >
       {source ? (
-        <PluginMediaImage src={source} alt="" width={32} height={32} />
+        <PluginMediaImage
+          src={source}
+          alt=""
+          width={32}
+          height={32}
+          fetchPriority={size === 'small' ? 'low' : 'auto'}
+        />
       ) : (
         <span>{name.slice(0, 1)}</span>
       )}

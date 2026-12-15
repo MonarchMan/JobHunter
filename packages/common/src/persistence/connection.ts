@@ -157,6 +157,8 @@ export function openSqliteDatabase(options: OpenDatabaseOptions): SqliteDatabase
     ) {
       assertDatabaseIntegrity(client);
     }
+    // 4、按需映射已校验的主库页。256 MiB 是文件映射上限，不为每个任务连接预分配缓存。
+    client.pragma('mmap_size = 268435456');
     installSqliteMaintenanceGate(client);
     installTaskExecutionGate(client);
     registerConnection(databasePath);

@@ -35,10 +35,10 @@
 
   .tableScroll tr {
     display: grid;
-    grid-template-columns: 3.25fr 14fr 8fr 9fr minmax(7.5rem, 7.5fr) minmax(7.5rem, 7fr) minmax(
-        15rem,
-        12fr
-      );
+    /* 前四列只分配剩余空间，长标题和公司名不参与网格的最小列宽测量。 */
+    grid-template-columns:
+      minmax(0, 3.25fr) minmax(0, 14fr) minmax(0, 8fr) minmax(0, 9fr)
+      minmax(7.5rem, 7.5fr) minmax(7.5rem, 7fr) minmax(15rem, 12fr);
   }
 
   .tableScroll td,

@@ -1,5 +1,40 @@
 import { expect, test } from '@playwright/test';
 
+test('启动期间的侧栏和勾选操作只生效一次，水合后直接处理新点击', async ({ page }) => {
+  // 阻塞根布局的客户端代码，保留可见的服务端正文，不依赖固定的加载时长。
+  const release = Promise.withResolvers<undefined>();
+  let held = false;
+  await page.route('**/_next/static/chunks/*.js', async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    if (body.includes('function ClientStartup(')) {
+      held = true;
+      await release.promise;
+    }
+    await route.fulfill({ response, body });
+  });
+  const toggle = page.locator('button[aria-controls="main-navigation"]');
+  const row = page.locator('tbody input[type="checkbox"]').first();
+  try {
+    await page.goto('/jobs', { waitUntil: 'commit' });
+    await expect.poll(() => held).toBe(true);
+    await page.waitForFunction(
+      () => performance.getEntriesByName('jobhunter:react-dom-loaded').length === 1,
+    );
+    await toggle.click();
+    await row.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(row).not.toBeChecked();
+  } finally {
+    release.resolve(undefined);
+  }
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(row).toBeChecked();
+  await expect(page.getByText('已选择 1 项', { exact: true })).toBeVisible();
+  await row.click();
+  await expect(page.getByText('已选择 0 项', { exact: true })).toBeVisible();
+});
+
 test('桌面侧栏折叠后扩展正文，保留菜单行高、键盘名称和刷新偏好', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/extensions');

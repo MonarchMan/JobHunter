@@ -1,6 +1,7 @@
 'use client';
 
 import { useSyncExternalStore, useState, type ReactElement } from 'react';
+import { startupControl } from '../../src/client/startup-clicks.js';
 import { Icon } from '../components/ui-icon.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import panelStyles from '../dashboard-panel.module.css';
@@ -69,6 +70,7 @@ export function DashboardSteps({
           <button
             type="button"
             className={styles.toggle}
+            {...startupControl}
             aria-label={expanded ? '收起引导' : '展开引导'}
             title={expanded ? '收起引导' : '展开引导'}
             aria-expanded={expanded}

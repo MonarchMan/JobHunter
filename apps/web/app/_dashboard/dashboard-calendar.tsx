@@ -3,6 +3,7 @@
 import type { WebCalendarItem } from '@jobhunter/recruitment/contracts/web';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { startupControl, startupTrigger } from '../../src/client/startup-clicks.js';
 import { Icon } from '../components/ui-icon.js';
 import {
   addMonths,
@@ -149,7 +150,7 @@ export function DashboardCalendar({
           <p>面试、笔试和测评安排</p>
         </div>
         <button
-          ref={triggerReference}
+          {...startupTrigger(triggerReference)}
           type="button"
           className={styles.expandButton}
           aria-label="展开招聘日程"
@@ -172,6 +173,7 @@ export function DashboardCalendar({
               return (
                 <button
                   key={date}
+                  {...startupControl}
                   type="button"
                   className={[
                     styles.miniDay,
@@ -211,6 +213,7 @@ export function DashboardCalendar({
               {upcomingItems.map((item) => (
                 <li key={item.id}>
                   <button
+                    {...startupControl}
                     type="button"
                     onClick={() => {
                       openCalendar(calendarItemDateRange(item, timezone)?.start ?? today);

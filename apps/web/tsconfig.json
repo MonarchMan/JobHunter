@@ -18,6 +18,7 @@
     "next-env.d.ts",
     "next.config.ts",
     "instrumentation.ts",
+    "instrumentation-client.ts",
     "app/**/*.ts",
     "app/**/*.tsx",
     "src/**/*.ts",

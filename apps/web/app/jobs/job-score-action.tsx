@@ -4,6 +4,7 @@ import type { ReactElement, RefObject } from 'react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { mutationHeaders } from '../../src/client/csrf.js';
+import { startupTrigger } from '../../src/client/startup-clicks.js';
 import { Icon } from '../components/ui-icon.js';
 import styles from './job-score-action.module.css';
 import { useToast } from '../components/toast-provider.js';
@@ -74,7 +75,7 @@ export function JobScoreAction({
   ) : (
     <>
       <button
-        ref={triggerReference}
+        {...startupTrigger(triggerReference)}
         type="button"
         className={['button-secondary', styles.trigger, busy ? 'is-busy' : undefined]
           .filter(Boolean)

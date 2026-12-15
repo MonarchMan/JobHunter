@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactElement } from 'react';
+import { startupControl } from '../../../src/client/startup-clicks.js';
 import styles from '../../app-shell.module.css';
 import { Icon } from '../ui-icon.js';
 
@@ -27,6 +28,7 @@ export function SidebarToggle({
   return (
     <button
       className={styles.sidebarToggle}
+      {...startupControl}
       type="button"
       aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
       aria-controls="main-navigation"
