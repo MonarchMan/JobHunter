@@ -30,6 +30,8 @@ export const dynamic = 'force-dynamic';
 export const unstable_dynamicStaleTime = 5;
 export const metadata: Metadata = { title: '职位' };
 
+const jobDateFormatter = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai' });
+
 interface JobsPageProperties {
   readonly searchParams: Promise<SearchParameterSource>;
 }
@@ -181,18 +183,23 @@ async function renderJobs(parameters: SearchParameterSource): Promise<ReactEleme
         ) : (
           <JobsTable
             pagination={pagination}
-            jobs={page.items.map((job) => ({
-              id: job.id,
-              title: job.title,
-              companyName: job.companyName,
-              department: job.department ?? job.jobSubfamily,
-              location: job.locations.join('、') || '地点未注明',
-              status: job.status,
-              score: job.score,
-              detailUrl: job.detailUrl,
-              applyUrl: job.applyUrl,
-              date: query.sort === 'updated_desc' ? job.updatedAt : job.publishedAt,
-            }))}
+            jobs={page.items.map((job) => {
+              // 列表日期仅随查询结果变化。服务端生成上海日期，原时间戳保留给 time 元素。
+              const date = query.sort === 'updated_desc' ? job.updatedAt : job.publishedAt;
+              return {
+                id: job.id,
+                title: job.title,
+                companyName: job.companyName,
+                department: job.department ?? job.jobSubfamily,
+                location: job.locations.join('、') || '地点未注明',
+                status: job.status,
+                score: job.score,
+                detailUrl: job.detailUrl,
+                applyUrl: job.applyUrl,
+                date,
+                dateText: date === null ? '未提供' : jobDateFormatter.format(new Date(date)),
+              };
+            })}
             profileVersionId={query.profileVersionId}
             sort={query.sort}
             direction={query.direction ?? 'desc'}

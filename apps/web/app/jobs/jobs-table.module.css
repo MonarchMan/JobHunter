@@ -189,7 +189,7 @@
   white-space: nowrap;
 }
 
-.company {
+.companyCell {
   display: flex;
   align-items: center;
   gap: 0.6rem;
@@ -197,6 +197,10 @@
 }
 
 .jobLink {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--primary-hover);
   font-weight: var(--font-weight-strong);
 }
@@ -309,9 +313,6 @@
 
   .companyCell {
     grid-area: company;
-  }
-
-  .company {
     gap: 0.35rem;
   }
 
@@ -348,6 +349,7 @@
     text-align: right;
   }
 
+  .jobLink,
   .cardText > span:first-child {
     white-space: normal;
     overflow-wrap: anywhere;

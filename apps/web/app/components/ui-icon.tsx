@@ -113,10 +113,7 @@ const paths: Readonly<Record<IconName, ReactElement>> = {
     </>
   ),
   external: (
-    <>
-      <path d="M14 4h6v6M20 4l-9 9" />
-      <path d="M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6" />
-    </>
+    <path d="M14 4h6v6M20 4l-9 9M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6" />
   ),
   score: (
     <>
@@ -229,18 +226,7 @@ export function Icon({
   size = 18,
 }: Readonly<{ name: IconName; size?: number }>): ReactElement {
   return (
-    <svg
-      className={styles.icon}
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
+    <svg className={styles.icon} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
       {paths[name]}
     </svg>
   );

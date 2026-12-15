@@ -36,7 +36,7 @@
   margin: 0;
   color: var(--text-secondary);
   font-size: 1rem;
-  font-weight: 300;
+  font-weight: var(--font-weight-regular);
   line-height: 1.75;
 }
 
@@ -147,7 +147,7 @@
   margin: 0.5rem 0 0;
   color: var(--text-secondary);
   font-size: 0.82rem;
-  font-weight: 300;
+  font-weight: var(--font-weight-regular);
   line-height: 1.6;
 }
 

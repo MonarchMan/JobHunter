@@ -8,20 +8,18 @@ import styles from './truncated-text.module.css';
 export function TruncatedText({
   value,
   className = '',
-  focusable = true,
   tooltip = value,
 }: Readonly<{
   value: string;
   className?: string;
-  focusable?: boolean;
   tooltip?: string;
 }>): ReactElement {
   return (
     <span
       className={[styles.root, className].filter(Boolean).join(' ')}
-      tabIndex={focusable ? 0 : undefined}
+      tabIndex={0}
       role="group"
-      data-truncated-text={focusable ? 'self' : 'link'}
+      data-truncated-text
       data-tooltip={tooltip === value ? undefined : tooltip}
       aria-label={tooltip === value ? value : `${value}，${tooltip}`}
     >
@@ -32,15 +30,9 @@ export function TruncatedText({
   );
 }
 
-/** 鼠标对应文本本身，键盘还可通过外层链接触发提示。 */
-function trigger(target: EventTarget | null, keyboard = false): HTMLElement | null {
-  if (!(target instanceof Element)) return null;
-  return (
-    target.closest<HTMLElement>('[data-truncated-text]') ??
-    (keyboard && target.matches('a, button')
-      ? target.querySelector<HTMLElement>('[data-truncated-text="link"]')
-      : null)
-  );
+/** 文本和原生链接直接标记在焦点元素上，鼠标与键盘共用查找路径。 */
+function trigger(target: EventTarget | null): HTMLElement | null {
+  return target instanceof Element ? target.closest<HTMLElement>('[data-truncated-text]') : null;
 }
 
 /** 各表共用一个提示，监听器和定时器数量不随行数增长。 */
@@ -91,7 +83,7 @@ export function TextTooltipHost(): ReactElement | null {
     function focus(): void {
       const target = document.activeElement;
       if (!target?.matches(':focus-visible')) return;
-      focused = trigger(target, true);
+      focused = trigger(target);
       if (focused) show(focused);
     }
     function blur(): void {

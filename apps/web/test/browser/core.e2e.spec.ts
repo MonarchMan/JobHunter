@@ -197,7 +197,9 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(page.getByRole('heading', { name: '项目模拟面试' })).toBeVisible();
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('请开始面试');
     await page.getByRole('button', { name: '发送', exact: true }).click();
-    await expect(page.getByText('请开始面试', { exact: true })).toBeVisible();
+    // 输入框也包含相同文本，等消息回读后再检查窄屏布局，避免提前关闭页面中断发送。
+    const messages = page.getByRole('list', { name: '对话消息' });
+    await expect(messages.getByText('请开始面试', { exact: true })).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect
       .poll(() =>

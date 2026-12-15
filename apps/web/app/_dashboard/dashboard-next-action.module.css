@@ -26,7 +26,7 @@
   flex: 0 0 auto;
   color: var(--action);
   font-size: 2rem;
-  font-weight: 900;
+  font-weight: var(--font-weight-strong);
   line-height: 1;
 }
 

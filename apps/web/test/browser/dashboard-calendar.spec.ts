@@ -8,6 +8,9 @@ test('shows the compact calendar above overview and expands into an accessible d
   const calendar = page.getByRole('region', { name: '日程' });
   const overview = page.getByRole('heading', { name: '工作台概览' });
   await expect(calendar).toBeVisible();
+  const days = calendar.getByRole('button', { name: /项日程$/u });
+  await expect(days.first()).toHaveAccessibleName(/^\d+月\d+日星期一，\d+ 项日程$/u);
+  await expect(days.nth(6)).toHaveAccessibleName(/^\d+月\d+日星期日，\d+ 项日程$/u);
   await expect(calendar.getByText('未来科技')).toBeVisible();
   const calendarBox = await calendar.boundingBox();
   const overviewBox = await overview.boundingBox();

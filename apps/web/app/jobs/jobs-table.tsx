@@ -14,13 +14,11 @@ import { DataTable, type TableColumn } from '../components/lists/data-table.js';
 import styles from './jobs-table.module.css';
 import { scoreBand } from './score-band.js';
 
-const jobDateFormatter = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai' });
-
 /** 只传输表格实际使用的标量，使相同职位跨查询仍能按展示值复用。 */
 export type JobRowData = Pick<
   WebJobListItem,
   'id' | 'title' | 'companyName' | 'department' | 'status' | 'score' | 'detailUrl' | 'applyUrl'
-> & { location: string; date: string | null };
+> & { location: string; date: string | null; dateText: string };
 
 /** 筛选条件变化时只需刷新详情链接的返回地址。 */
 const DetailQuery = createContext('');
@@ -50,14 +48,6 @@ function JobScoreLink({
       {score === null ? '无' : `${score.toFixed(1)} 分`}
     </NavigationLink>
   );
-}
-
-/** 统一格式化职位记录日期，空值显示为未提供。 */
-function JobDate({ value }: Readonly<{ value: string | null }>): ReactElement {
-  // 1、没有来源日期时明确展示缺失，不生成虚假的 time 元素。
-  if (value === null) return <span>未提供</span>;
-  // 2、沿用中文日期格式，固定时区使服务端与浏览器展示一致。
-  return <time dateTime={value}>{jobDateFormatter.format(new Date(value))}</time>;
 }
 
 /** 表格行与移动记录卡的指针增强；真正的链接仍负责键盘和路由语义。 */
@@ -258,15 +248,13 @@ const JobCells = memo(function JobCells({
       <td role="cell" className={styles.titleCell}>
         <a
           className={styles.jobLink}
+          data-truncated-text
+          aria-label={job.title}
           href={job.detailUrl}
           target="_blank"
           rel="noopener noreferrer"
         >
-          <TruncatedText
-            value={job.title}
-            className={['job-title-truncate', styles.cardText].join(' ')}
-            focusable={false}
-          />
+          {job.title}
         </a>
         <span className={styles.jobMeta}>
           {job.department ? (
@@ -278,10 +266,8 @@ const JobCells = memo(function JobCells({
         </span>
       </td>
       <td role="cell" className={styles.companyCell}>
-        <span className={styles.company}>
-          <CompanyLogo name={job.companyName} size="small" />
-          <TruncatedText value={job.companyName} className={styles.cardText ?? ''} />
-        </span>
+        <CompanyLogo name={job.companyName} size="small" />
+        <TruncatedText value={job.companyName} className={styles.cardText ?? ''} />
       </td>
       <td role="cell" className={styles.locationCell}>
         <TruncatedText
@@ -294,7 +280,11 @@ const JobCells = memo(function JobCells({
       </td>
       <td role="cell" className={styles.dateCell}>
         <span className={[styles.mobileDateLabel, 'sr-only'].join(' ')}>{dateLabel}：</span>
-        <JobDate value={job.date} />
+        {job.date === null ? (
+          <span>{job.dateText}</span>
+        ) : (
+          <time dateTime={job.date}>{job.dateText}</time>
+        )}
       </td>
       <td role="cell" className={styles.actionsCell}>
         <div className={styles.rowActions} data-row-navigation-ignore>

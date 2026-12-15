@@ -166,7 +166,7 @@ export function DashboardCalendar({
           <strong>{formatMonth(initialMonth)}</strong>
           <CalendarWeekHeader compact />
           <div className={styles.miniGrid}>
-            {miniGrid.dates.map((date) => {
+            {miniGrid.dates.map((date, index) => {
               const dayItems = miniDays.get(date) ?? [];
               const inMonth = date.startsWith(initialMonth.slice(0, 7));
               return (
@@ -180,7 +180,7 @@ export function DashboardCalendar({
                   ]
                     .filter(Boolean)
                     .join(' ')}
-                  aria-label={`${formatDateLabel(date)}，${String(dayItems.length)} 项日程`}
+                  aria-label={formatDateLabel(date, index, dayItems.length)}
                   onClick={() => {
                     openCalendar(date);
                   }}
@@ -421,7 +421,7 @@ function CalendarDialog({
         <div className={styles.fullCalendar}>
           <CalendarWeekHeader />
           <div className={styles.fullGrid}>
-            {grid.dates.map((date) => {
+            {grid.dates.map((date, index) => {
               const dayItems = days.get(date) ?? [];
               const inMonth = date.startsWith(visibleMonth.slice(0, 7));
               return (
@@ -436,7 +436,7 @@ function CalendarDialog({
                   ]
                     .filter(Boolean)
                     .join(' ')}
-                  aria-label={`${formatDateLabel(date)}，${String(dayItems.length)} 项日程`}
+                  aria-label={formatDateLabel(date, index, dayItems.length)}
                   aria-pressed={date === selectedDate}
                   onClick={() => {
                     if (!inMonth) onMonthChange(monthStart(date));
@@ -572,29 +572,19 @@ function formatMonth(value: string): string {
   return `${String(year)} 年 ${String(month)} 月`;
 }
 
-const dayLabel = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'UTC',
-  month: 'long',
-  day: 'numeric',
-  weekday: 'long',
-});
-
-function formatDateLabel(value: string): string {
-  return dayLabel.format(new Date(`${value}T00:00:00.000Z`));
+/** 月历从周一开始，直接按所在列生成星期，避免逐格解析日期。 */
+function formatDateLabel(value: string, index: number, count: number): string {
+  return `${formatSelectedDate(value)}${formatWeekday(value, index)}，${String(count)} 项日程`;
 }
 
-function formatWeekday(value: string): string {
-  return new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', weekday: 'long' }).format(
-    new Date(`${value}T00:00:00.000Z`),
-  );
+/** 非网格日期按 UTC 获取星期，再从周日起始转换为周一起始。 */
+function formatWeekday(value: string, index = new Date(value).getUTCDay() + 6): string {
+  return `星期${calendarWeekdays[index % calendarWeekdays.length] ?? ''}`;
 }
 
+/** 仅日期事实已有固定的 YYYY-MM-DD 形式，直接读取月日，避免宿主时区改变日期。 */
 function formatSelectedDate(value: string): string {
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'UTC',
-    month: 'long',
-    day: 'numeric',
-  }).format(new Date(`${value}T00:00:00.000Z`));
+  return `${String(Number(value.slice(5, 7)))}月${String(Number(value.slice(8, 10)))}日`;
 }
 
 /** 根据精确时间、截止时间或仅日期事实生成人类可读时间。 */

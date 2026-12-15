@@ -26,6 +26,13 @@ for (const width of [1280, 768, 390]) {
       await expect(page.locator('tbody input:checked')).toHaveCount(await rows.count());
       await all.uncheck();
       await expect(page.locator('tbody input:checked')).toHaveCount(0);
+      // 标题链接本身既是唯一的键盘焦点，也负责显示全文提示。
+      const title = record.getByRole('link', { name: '大模型应用实习生', exact: true });
+      await record.getByRole('checkbox').press('Tab');
+      await expect(title).toBeFocused();
+      await expect(title.getByRole('tooltip')).toHaveText('大模型应用实习生');
+      await page.keyboard.press('Escape');
+      await expect(title.getByRole('tooltip')).toHaveCount(0);
     }
     await record.getByRole('checkbox').check();
     await expect(record.getByRole('checkbox')).toBeChecked();
