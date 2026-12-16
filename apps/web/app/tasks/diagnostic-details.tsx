@@ -19,6 +19,7 @@ import { Icon } from '../components/ui-icon.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { TaskActions } from './task-actions.js';
 import { TruncatedText } from '../components/lists/truncated-text.js';
+import { selectionClick, tableRowClick } from '../components/lists/table-row-activation.js';
 import dataTableStyles from '../components/lists/data-table.module.css';
 import styles from './diagnostic-details.module.css';
 import { AgentBillingDetails } from './agent-billing-details.js';
@@ -32,11 +33,7 @@ export function DiagnosticRecord({ children }: Readonly<{ children: ReactNode }>
       role="row"
       className={styles.record}
       onClick={(event) => {
-        if (
-          !(event.target instanceof Element) ||
-          event.target.closest('button, a, input, select, textarea, dialog')
-        )
-          return;
+        if (!tableRowClick(event)) return;
         event.currentTarget.querySelector<HTMLButtonElement>('[data-record-details]')?.click();
       }}
     >
@@ -168,8 +165,8 @@ export function TaskDetailsDialog({
         className={styles.trigger}
         data-record-details
         aria-haspopup="dialog"
-        onClick={() => {
-          setOpen(true);
+        onClick={(event) => {
+          if (!selectionClick(event)) setOpen(true);
         }}
       >
         {displayName}
@@ -472,8 +469,8 @@ export function AgentRunDetailsDialog({
         className={styles.trigger}
         data-record-details
         aria-haspopup="dialog"
-        onClick={() => {
-          setOpen(true);
+        onClick={(event) => {
+          if (!selectionClick(event)) setOpen(true);
         }}
       >
         {labelAgentKey(run.agentKey)}

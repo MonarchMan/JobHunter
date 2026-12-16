@@ -1212,7 +1212,12 @@ test.describe('校招实习管理台核心流程', () => {
 
     await expect(taskTitle).toHaveCSS('text-decoration-line', 'none');
     expect(taskDetailsRequests).toHaveLength(0);
-    await taskTable.getByRole('row').filter({ has: taskTitle }).getByRole('cell').nth(1).click();
+    await taskTable
+      .getByRole('row')
+      .filter({ has: taskTitle })
+      .getByRole('cell')
+      .nth(1)
+      .click({ position: { x: 4, y: 4 } });
     const taskDetail = page.getByRole('dialog', { name: '任务详情' });
     await expect(taskDetail.getByText('创建时间', { exact: true })).toBeVisible({
       timeout: 30_000,
@@ -1226,7 +1231,12 @@ test.describe('校招实习管理台核心流程', () => {
     await page.keyboard.press('Escape');
     const agentTitle = page.getByRole('button', { name: '职位分析' });
     await expect(agentTitle).toHaveCSS('text-decoration-line', 'none');
-    await page.getByRole('row').filter({ has: agentTitle }).getByRole('cell').nth(1).click();
+    await page
+      .getByRole('row')
+      .filter({ has: agentTitle })
+      .getByRole('cell')
+      .nth(1)
+      .click({ position: { x: 4, y: 4 } });
     await expect(page.getByRole('heading', { name: 'Agent 运行详情' })).toBeVisible();
     const toolTable = page.getByRole('table', { name: '工具调用' });
     // 首次展开会按需请求详情，开发 fixture 还需冷编译该 API。

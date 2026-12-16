@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
+import { observeTableTextSelection } from './table-text-selection.js';
 import styles from './truncated-text.module.css';
 
 /** 文本通过公共悬停提示展示全文或补充信息，不设置 title，避免叠加原生提示。 */
@@ -63,7 +64,7 @@ export function TextTooltipHost(): ReactElement | null {
       setPanel(null);
     }
     function enter(event: PointerEvent): void {
-      if (event.pointerType === 'touch') return;
+      if (event.pointerType === 'touch' || event.buttons !== 0) return;
       const next = trigger(event.target);
       if (!next || next === hovered) return;
       hovered = next;
@@ -96,6 +97,15 @@ export function TextTooltipHost(): ReactElement | null {
       if (focused && focused === active && hovered !== active) show(null);
       focused = null;
     }
+    function pointerDown(event: PointerEvent): void {
+      // 用户从单元格开始选字时，清除等待中的提示。提示内的文字可以继续选择。
+      if (
+        event.target instanceof Element &&
+        event.target.closest('td, th') &&
+        !event.target.closest('[role="tooltip"]')
+      )
+        show(null);
+    }
     function escape(event: KeyboardEvent): void {
       if (event.key !== 'Escape' || !active?.isConnected) return;
       // 在详情弹窗前处理 Escape，先关闭提示。
@@ -104,15 +114,19 @@ export function TextTooltipHost(): ReactElement | null {
       show(null);
     }
     focus();
+    const stopTableSelection = observeTableTextSelection(document);
     document.addEventListener('pointerover', enter, true);
     document.addEventListener('pointerout', leave, true);
+    document.addEventListener('pointerdown', pointerDown, true);
     document.addEventListener('focusin', focus, true);
     document.addEventListener('focusout', blur, true);
     document.addEventListener('keydown', escape, true);
     return () => {
+      stopTableSelection();
       window.clearTimeout(timer);
       document.removeEventListener('pointerover', enter, true);
       document.removeEventListener('pointerout', leave, true);
+      document.removeEventListener('pointerdown', pointerDown, true);
       document.removeEventListener('focusin', focus, true);
       document.removeEventListener('focusout', blur, true);
       document.removeEventListener('keydown', escape, true);

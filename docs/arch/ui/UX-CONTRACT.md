@@ -127,6 +127,7 @@
 - Sidebar/drawer/bottom-sheet transformation: 桌面侧边导航；窄屏顶部紧凑导航；长详情用抽屉而非底部表单。
 - Responsive table strategy: 职位与任务在窄屏使用记录卡；需要横向比较的表格保留明确滚动区域。
 - Truncation/full-value access: 表格长文本单行省略，鼠标悬浮或键盘聚焦显示完整值；技术 ID 可截短并在详情提供完整值。
+- 表格正文和截断提示内的文字支持原生选区。单元格文字周围留出 6px 的起选范围并显示文本光标，拖选期间暂停打开新的悬停提示。可打开详情的行在起选范围外的留白显示手形光标，点击留白或详情入口打开详情。
 - Focus restoration and sticky-obstruction policy: 弹层关闭回到触发控件，固定导航不得遮住聚焦内容。
 
 ## Overlays and feedback

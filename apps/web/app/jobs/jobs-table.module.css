@@ -90,7 +90,8 @@
   flex: 0 0 auto;
 }
 
-.linkedRow {
+.linkedRow,
+.linkedRow > td {
   cursor: pointer;
 }
 

@@ -41,8 +41,7 @@
 
 .taskTable > tbody > tr > td:first-child > strong > button {
   display: inline-block;
-  width: 10em;
-  max-width: 100%;
+  max-width: min(100%, calc(10em + 1rem));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

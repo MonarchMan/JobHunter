@@ -38,6 +38,24 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
   const usageRow = page.getByRole('row').filter({
     has: page.getByRole('cell', { name: 'deepseek-fixture-model', exact: true }),
   });
+  // 普通 HTML 表格也可以从文字旁开始拖选。
+  const model = usageRow.getByRole('cell', { name: 'deepseek-fixture-model', exact: true });
+  await model.scrollIntoViewIfNeeded();
+  const textBounds = await model.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const { left, right, top } = range.getBoundingClientRect();
+    return { left, right, y: top - 3 };
+  });
+  await page.mouse.move(textBounds.right + 4, textBounds.y);
+  await expect(model).toHaveCSS('cursor', 'text');
+  await page.mouse.down();
+  await page.mouse.move(textBounds.left - 1, textBounds.y, { steps: 8 });
+  await page.mouse.up();
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString().trim()))
+    .toBe('deepseek-fixture-model');
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
   await expect(usageRow.getByRole('cell', { name: '职位分析', exact: true })).toBeVisible();
   // 网关转发 DeepSeek 模型时，供应商仍是实际请求的网关。
   await expect(usageRow.getByRole('cell', { name: 'api.example.test', exact: true })).toBeVisible();

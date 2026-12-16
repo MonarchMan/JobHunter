@@ -13,6 +13,7 @@ import { TruncatedText } from '../components/lists/truncated-text.js';
 import { CompanyLogo } from '../components/company-logo.js';
 import navigation from '../components/layout/navigation-pending.module.css';
 import { DataTable, type TableColumn } from '../components/lists/data-table.js';
+import { selectionClick, tableRowClick } from '../components/lists/table-row-activation.js';
 import styles from './jobs-table.module.css';
 import { scoreBand } from './score-band.js';
 
@@ -38,7 +39,12 @@ function JobScoreLink({
     <a
       className={[styles.detailLink, navigation.link].join(' ')}
       href={href}
+      draggable={false}
       onClick={(event) => {
+        if (selectionClick(event)) {
+          event.preventDefault();
+          return;
+        }
         // 行链接不预取，只为实际点击的详情启动路由事务。修饰键与新标签继续交给浏览器。
         if (
           !plainClick(event) ||
@@ -77,19 +83,9 @@ function plainClick(event: MouseEvent<HTMLElement>): boolean {
 
 /** 表格行与移动记录卡的指针增强；真正的链接仍负责键盘和路由语义。 */
 function openLinkedRow(event: MouseEvent<HTMLElement>): void {
-  // 1、保留子控件、portal、文本选择及浏览器修饰键操作，不吞掉原有行为。
   const target = event.target;
-  if (
-    !plainClick(event) ||
-    !(target instanceof Element) ||
-    !event.currentTarget.contains(target) ||
-    target.closest(
-      'a, button, input, label, select, textarea, summary, [role="button"], [role="link"], [contenteditable], [data-row-navigation-ignore]',
-    ) ||
-    event.currentTarget.ownerDocument.getSelection()?.isCollapsed === false
-  )
-    return;
-  // 2、点击同一行的原生链接而非另造导航；其冒泡会被上面的 a 检查终止。
+  if (!(target instanceof Element) || !tableRowClick(event)) return;
+  // 复用原生链接，其冒泡由公共行点击条件拦截。
   const row = target.closest('tr');
   if (row?.parentElement === event.currentTarget)
     row.querySelector<HTMLAnchorElement>('a[data-row-detail-link]')?.click();
@@ -275,6 +271,10 @@ const JobCells = memo(function JobCells({
           data-truncated-text
           aria-label={job.title}
           href={job.detailUrl}
+          draggable={false}
+          onClick={(event) => {
+            if (selectionClick(event)) event.preventDefault();
+          }}
           target="_blank"
           rel="noopener noreferrer"
         >

@@ -33,6 +33,22 @@ for (const width of [1280, 768, 390]) {
       await expect(title.getByRole('tooltip')).toHaveText('大模型应用实习生');
       await page.keyboard.press('Escape');
       await expect(title.getByRole('tooltip')).toHaveCount(0);
+      // 从链接文字内部开始拖选，浏览器不能把手势当成拖动链接。
+      const bounds = await title.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const { left, right, top, height } = range.getBoundingClientRect();
+        return { left, right, y: top + height / 2 };
+      });
+      await page.mouse.move(bounds.right - 2, bounds.y);
+      await page.mouse.down();
+      await page.mouse.move(bounds.left - 1, bounds.y, { steps: 8 });
+      await page.mouse.up();
+      await expect
+        .poll(() => page.evaluate(() => window.getSelection()?.toString().trim()))
+        .toBe('大模型应用实习生');
+      expect(page.url()).toBe(listUrl);
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
     }
     await record.getByRole('checkbox').check();
     await expect(record.getByRole('checkbox')).toBeChecked();
@@ -96,7 +112,7 @@ for (const width of [1280, 768, 390]) {
       fullPage: true,
     });
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-    await body.click();
+    await (width > 900 ? body : record).click({ position: { x: 4, y: 4 } });
     await expect(page).toHaveURL(new URL(href, listUrl).href, { timeout: 45_000 });
     await expect(page.getByRole('heading', { name: '匹配与建议' })).toBeVisible();
     await expect(page.getByRole('heading', { name: '修订时间线' })).toHaveCount(0);

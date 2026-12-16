@@ -7,6 +7,23 @@ a {
   color: inherit;
 }
 
+:where(th, td) {
+  user-select: text;
+}
+
+:is(th, td)[data-table-text-cursor]:hover,
+:is(th, td)[data-table-text-cursor] :hover {
+  cursor: text;
+}
+
+:where(th, td) :where(a, [data-record-details]) {
+  user-select: text;
+}
+
+:where(th, td) a {
+  -webkit-user-drag: none;
+}
+
 :focus-visible {
   outline: 3px solid var(--action);
   outline-offset: 3px;

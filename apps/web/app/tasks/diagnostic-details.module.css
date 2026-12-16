@@ -1,10 +1,12 @@
-.record {
+.record,
+.record > td {
   cursor: pointer;
 }
 
 .trigger {
   min-height: auto;
-  padding: 0;
+  max-width: 100%;
+  padding: 0.25rem 0.5rem;
   color: var(--primary-hover);
   text-align: left;
   border: 0;
