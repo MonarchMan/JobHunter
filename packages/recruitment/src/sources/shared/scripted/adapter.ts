@@ -13,7 +13,9 @@ import {
   type JobSourceAdapter,
   type SourceHealth,
   type SourceHttpRequest,
+  type SourcePageCollectionRequest,
   type SourcePageCollectionResponseShape,
+  type SourceRequestContext,
 } from '@jobhunter/recruitment/source-contracts';
 import { ZodError } from 'zod';
 import { scriptedConfigSchema, type ScriptedConfig } from './schemas.js';
@@ -56,7 +58,7 @@ export interface ScriptedAdapterDefinition {
   };
   readonly jobUrl?: (record: RecordValue, externalJobId: string) => string;
   readonly request: (context: {
-    readonly config: ScriptedConfig;
+    readonly config: ScriptedConfig & { readonly pageSize: number };
     readonly page: number;
     readonly requestId: string;
     readonly signal: AbortSignal;
@@ -200,27 +202,12 @@ function publishedAt(job: RecordValue): number | null {
   return null;
 }
 
-/** 执行来源数据的解析、转换、请求或分页逻辑。 */
+/** 固定容量优先于显式配置；两者都没有时保留官网会话的真实页长。 */
 function browserRequest(
   definition: ScriptedAdapterDefinition,
-  context: {
-    readonly requestId: string;
-    readonly signal: AbortSignal;
-    readonly timeoutMs: number;
-  },
-): {
-  readonly sourceKey: string;
-  readonly requestId: string;
-  readonly url: string;
-  readonly allowedHosts: readonly string[];
-  readonly signal: AbortSignal;
-  readonly timeoutMs: number;
-  readonly operationTimeoutMs: number;
-  readonly maximumPages: number;
-  readonly maximumResponseBytes: number;
-  readonly listEndpointPath: string;
-  readonly responseShape: SourcePageCollectionResponseShape;
-} {
+  context: SourceRequestContext<ScriptedConfig>,
+): SourcePageCollectionRequest {
+  const pageSize = definition.browser?.pageSize ?? context.config.pageSize;
   return {
     sourceKey: definition.key,
     requestId: context.requestId,
@@ -234,8 +221,7 @@ function browserRequest(
     operationTimeoutMs: definition.browser?.operationTimeoutMs ?? 3600000,
     maximumPages: 1_000,
     maximumResponseBytes: 2 * 1024 * 1024,
-    ...(definition.browser?.pageSize ? { pageSize: definition.browser.pageSize } : {}),
-
+    ...(pageSize !== undefined ? { pageSize } : {}),
     ...(definition.browser?.minimumRequestIntervalMs
       ? { minimumRequestIntervalMs: definition.browser.minimumRequestIntervalMs }
       : {}),
@@ -410,6 +396,7 @@ export function createScriptedAdapter(
         return;
       }
       checkRuntimeToken(context.config);
+      const config = { ...context.config, pageSize: context.config.pageSize ?? 10 };
       const seen = new Set<string>();
       let page = 1;
       let total = 0;
@@ -432,7 +419,7 @@ export function createScriptedAdapter(
           throw new SourceError('temporary', 'Scripted source discovery was aborted.');
         const response = await context.http.request({
           ...request({
-            config: context.config,
+            config,
             page,
             requestId: context.requestId,
             signal: context.signal,
@@ -456,7 +443,7 @@ export function createScriptedAdapter(
         totalChanged ||= parsed.total !== total;
         if (
           parsed.page !== page ||
-          parsed.pageSize !== context.config.pageSize ||
+          parsed.pageSize !== config.pageSize ||
           parsed.items.length > parsed.pageSize
         ) {
           paginationIssue = 'pagination_page_mismatch';
@@ -529,7 +516,7 @@ export function createScriptedAdapter(
           reason: paginationIssue,
           retryable: false,
           expectedCount: total,
-          expectedPages: Math.max(1, Math.ceil(total / context.config.pageSize)),
+          expectedPages: Math.max(1, Math.ceil(total / config.pageSize)),
           fetchedPages: pageCounts.length,
           discoveredCount,
           totalChanged,

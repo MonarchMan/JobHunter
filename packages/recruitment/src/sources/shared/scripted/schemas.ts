@@ -8,7 +8,8 @@ import { z } from 'zod';
 /** 脚本化来源适配器配置，排除持久化密钥和浏览器会话状态。 */
 export const scriptedConfigSchema = z
   .object({
-    pageSize: z.number().int().min(1).max(100).default(10),
+    // 未配置时浏览器沿用官网容量，只有直接构造 HTTP 请求时才需要默认值。
+    pageSize: z.number().int().min(1).max(100).optional(),
     keyword: z.string().default(''),
     batchId: z.number().int().positive().default(100000560002),
     channel: z.string().default('campus_group_official_site'),

@@ -33,6 +33,8 @@ export interface SourcePageCollectionRequest {
   readonly sourceKey: string;
   /** 复合入口的注册键用于限流，驱动仍用原始协议键核对站点。 */
   readonly rateLimitKey?: string;
+  /** 由宿主从当前物理来源的内置目录注入，只额外授权该官网落地页及其同源列表。 */
+  readonly catalogOrigin?: string;
   /** 同一会话内主动发出的每次翻页与详情请求共用宿主限流。 */
   readonly beforeRequest?: (signal: AbortSignal) => Promise<void>;
   /** 流式驱动等待本页处理完成再翻页，已交付页不再放进返回集合。 */

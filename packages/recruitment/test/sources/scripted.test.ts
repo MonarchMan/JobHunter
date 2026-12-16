@@ -92,20 +92,34 @@ describe('script-reference source adapters', () => {
     });
   });
 
-  it('allows a five-minute Alibaba social browser collection budget', async () => {
+  it('阿里社招保留控股集团范围、配置容量和五分钟预算，使用当前官网详情链接', async () => {
     const collection = await collectionFixture('alibaba');
     const collect = vi.fn().mockResolvedValue(collection);
     const page: SourcePageClient = {
       snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
       collect,
     };
-    const config = scriptedConfigSchema.parse({});
-    for await (const _event of createAlibabaSocialAdapter().discover(
-      context({ request: () => Promise.reject(new Error('Unexpected HTTP')) }, config, page),
-    )) {
-      void _event;
+    const adapter = createAlibabaSocialAdapter();
+    const ctx = context(
+      { request: () => Promise.reject(new Error('Unexpected HTTP')) },
+      adapter.configSchema.parse({ pageSize: 100 }),
+      page,
+    );
+    const jobs = [];
+    for await (const event of adapter.discover(ctx)) {
+      if (event.type === 'job') jobs.push(event.job.sourceUrl);
     }
-    expect(collect).toHaveBeenCalledWith(expect.objectContaining({ operationTimeoutMs: 300_000 }));
+    expect(jobs).toEqual([
+      'https://talent.alibaba.com/off-campus/position-detail?positionId=ali-fixture-1',
+    ]);
+    expect(collect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://talent.alibaba.com/off-campus/position-list?circleCodes=60000',
+        allowedHosts: ['talent.alibaba.com'],
+        pageSize: 100,
+        operationTimeoutMs: 300_000,
+      }),
+    );
   });
 
   it('collects Huawei campus records and normalizes internship fields', async () => {
@@ -163,7 +177,10 @@ describe('script-reference source adapters', () => {
     const collection = await collectionFixture('bytedance');
     const page: SourcePageClient = {
       snapshot: () => Promise.reject(new Error('snapshot is not used by browser transport')),
-      collect: () => Promise.resolve(collection),
+      collect: (request) => {
+        expect(request.pageSize).toBeUndefined();
+        return Promise.resolve(collection);
+      },
     };
     const adapter = createByteDanceAdapter();
     const config = scriptedConfigSchema.parse({});
@@ -256,14 +273,17 @@ describe('script-reference source adapters', () => {
     const collection = await collectionFixture('dewu', 'duplicate-collection.json');
     const page: SourcePageClient = {
       snapshot: () => Promise.reject(new Error('snapshot is not used by browser transport')),
-      collect: () => Promise.resolve(collection),
+      collect: (request) => {
+        expect(request.pageSize).toBe(100);
+        return Promise.resolve(collection);
+      },
     };
     const adapter = createDewuAdapter();
     const events = [];
     for await (const event of adapter.discover(
       context(
         { request: () => Promise.reject(new Error('HTTP is not used by browser transport.')) },
-        scriptedConfigSchema.parse({}),
+        scriptedConfigSchema.parse({ pageSize: 20 }),
         page,
       ),
     )) {

@@ -1,6 +1,6 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import type { Page } from 'playwright';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { collectJsonPages } from '@jobhunter/recruitment/tasks/browser-source';
 import { SourcePageStream } from '@jobhunter/recruitment/source-contracts';
 import type {
@@ -12,6 +12,9 @@ import type {
 function fixture(
   options: {
     sampled?: boolean;
+    landing?: string;
+    allowedHosts?: string[];
+    responseError?: Error;
     onClose?: (aborted: boolean) => void;
     status?: number;
     replayStatus?: number;
@@ -79,20 +82,22 @@ function fixture(
   }
   const page = {
     goto: () => Promise.resolve(undefined),
-    url: () => url,
+    url: () => options.landing ?? url,
     waitForResponse: () =>
-      Promise.resolve({
-        url: () => url,
-        status: () => options.status ?? 200,
-        headers: () => ({ 'retry-after': '5' }),
-        request: () => ({
-          method: () => (options.netease ? 'POST' : 'GET'),
-          headers: () => ({}),
-          postData: () => null,
-          postDataJSON: () => ({ currentPage: 1, pageSize: 2 }),
-        }),
-        json: () => Promise.resolve(response(1)),
-      }),
+      options.responseError
+        ? Promise.reject(options.responseError)
+        : Promise.resolve({
+            url: () => url,
+            status: () => options.status ?? 200,
+            headers: () => ({ 'retry-after': '5' }),
+            request: () => ({
+              method: () => (options.netease ? 'POST' : 'GET'),
+              headers: () => ({}),
+              postData: () => null,
+              postDataJSON: () => ({ currentPage: 1, pageSize: 2 }),
+            }),
+            json: () => Promise.resolve(response(1)),
+          }),
     evaluate: (
       _fn: unknown,
       input: { target: { url: string; body: { currentPage?: number } } },
@@ -112,7 +117,7 @@ function fixture(
     sourceKey: options.netease ? 'netease.mixed' : 'xiaomi.intern',
     requestId: 'fixture',
     url,
-    allowedHosts: [new URL(url).hostname],
+    allowedHosts: options.allowedHosts ?? [new URL(url).hostname],
     signal: new AbortController().signal,
     timeoutMs: 1000,
     maximumPages: options.maximumPages ?? 40,
@@ -149,6 +154,81 @@ function fixture(
 }
 
 describe('浏览器分页交付', () => {
+  it('官网跳转后复用实际接口，校验阿里控股范围并按配置重读首页', async () => {
+    const catalogOrigin = 'https://new.example.com';
+    const input: SourcePageCollectionRequest = {
+      sourceKey: 'alibaba.social',
+      requestId: 'test',
+      url: 'https://old.example.com/list?circleCodes=60000',
+      allowedHosts: ['old.example.com', 'api.example.com'],
+      catalogOrigin,
+      signal: new AbortController().signal,
+      timeoutMs: 1000,
+      maximumPages: 2,
+      maximumResponseBytes: 10000,
+      pageSize: 100,
+      responseShape: 'alibaba-campus',
+      listEndpointPath: '/position/search',
+    };
+    const list = { success: true, content: { totalCount: 1, datas: [{ id: 'sample' }] } };
+    const body = { pageIndex: 1, pageSize: 10, circleCodes: ['60000'] };
+    const api = `${catalogOrigin}/position/search`;
+    const response = {
+      url: () => api,
+      status: () => 200,
+      headers: () => ({}),
+      json: () => Promise.resolve(list),
+      request: () => ({ method: () => 'POST', headers: () => ({}), postDataJSON: () => body }),
+    };
+    const page = {
+      goto: () => Promise.resolve(),
+      url: () => `${catalogOrigin}/list`,
+      waitForResponse: vi.fn().mockResolvedValue(response),
+      evaluate: vi.fn().mockResolvedValue({ url: api, status: 200, body: list }),
+    };
+    const run = (): Promise<SourcePageCollection> =>
+      collectJsonPages(page as unknown as Page, input, {});
+    await expect(run()).resolves.toMatchObject({
+      coverage: 'complete',
+      diagnostics: { discoveredCount: 1 },
+    });
+    expect(page.evaluate).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({
+        target: { url: api, method: 'POST', body: { ...body, pageSize: 100 } },
+      }),
+    );
+    body.circleCodes = [];
+    await expect(run()).rejects.toThrow('业务集团');
+    expect(page.evaluate).toHaveBeenCalledTimes(1);
+  });
+
+  it('未授权域名与等待超时分别诊断，已声明的跨域接口可正常采集', async () => {
+    await expect(
+      fixture({
+        landing: 'https://new.example.com',
+        allowedHosts: ['new.example.com', 'hr.xiaomi.com'],
+      }).run(),
+    ).resolves.toMatchObject({ coverage: 'complete' });
+    const other = 'https://unknown.example.com/list?token=private';
+    await expect(fixture({ landing: other }).run()).rejects.toMatchObject({
+      category: 'parse_changed',
+      safeDiagnostic: '官网跳转使用了未授权的域名：unknown.example.com。',
+    });
+    await expect(
+      fixture({ landing: 'https://new.example.com', allowedHosts: ['new.example.com'] }).run(),
+    ).rejects.toMatchObject({
+      category: 'parse_changed',
+      safeDiagnostic: '职位列表接口使用了未授权的域名：hr.xiaomi.com。',
+    });
+    const cause = Object.assign(new Error('fixture'), { name: 'TimeoutError' });
+    await expect(fixture({ responseError: cause }).run()).rejects.toMatchObject({
+      category: 'temporary',
+      cause,
+      safeDiagnostic: '等待官网职位列表响应超时。',
+    });
+  });
+
   it('消费当前页之后才翻页，不缓存已交付的页面，覆盖证据与整批采集一致', async () => {
     const h = fixture();
     const ids: string[] = [];

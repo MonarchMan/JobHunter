@@ -223,10 +223,16 @@ export function readListResponse(
       offset = queryOffset;
       currentPage = Math.floor(offset / limit) + 1;
       break;
-    case 'alibaba-campus':
+    case 'alibaba-campus': {
+      // 仅接收入口指定集团的列表，防止官网丢失筛选后将全集团职位视作本来源。
+      const circle = new URL(request.url).searchParams.get('circleCodes');
+      const circles = requestBody.circleCodes;
+      if (circle && (!Array.isArray(circles) || circles.length !== 1 || circles[0] !== circle))
+        throw new SourceError('parse_changed', '阿里社招列表的业务集团筛选与入口不符。');
       limit = Number(requestBody.pageSize);
       currentPage = Number(requestBody.pageIndex);
       break;
+    }
     case 'meituan-jobs':
       if (!isRecord(requestBody.page)) {
         throw new SourceError('parse_changed', 'Meituan list request has no page object.');

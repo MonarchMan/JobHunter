@@ -6,6 +6,7 @@ import {
   type ScriptedAdapterDefinition,
 } from '../../../shared/scripted/adapter.js';
 import type { ScriptedConfig } from '../../../shared/scripted/schemas.js';
+import { alibabaSocialBaseUrl } from '../catalog.js';
 import { alibabaCampusJobSchema } from './schemas.js';
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
@@ -13,8 +14,8 @@ function definition(options: {
   readonly key: 'alibaba.campus' | 'alibaba.social';
   readonly recruitmentType: 'campus' | 'social';
   readonly entryUrl: string;
-  readonly host: string;
 }): ScriptedAdapterDefinition {
+  const entry = new URL(options.entryUrl);
   return {
     key: options.key,
     company: { slug: 'alibaba', name: '阿里巴巴' },
@@ -23,12 +24,12 @@ function definition(options: {
       ? { fixedRecruitmentCategory: 'social' as const }
       : {}),
     entryUrl: options.entryUrl,
-    hosts: [options.host],
+    hosts: [entry.hostname],
     recordSchema: alibabaCampusJobSchema,
     jobUrl: (_record, id) =>
       options.recruitmentType === 'social'
-        ? `https://talent-holding.alibaba.com/off-campus/position-detail?positionId=${encodeURIComponent(id)}`
-        : `https://campus-talent.alibaba.com/campus/position/${encodeURIComponent(id)}`,
+        ? `${entry.origin}/off-campus/position-detail?positionId=${encodeURIComponent(id)}`
+        : `${entry.origin}/campus/position/${encodeURIComponent(id)}`,
     transport: 'browser',
     browser: {
       listEndpointPath: '/position/search',
@@ -40,10 +41,10 @@ function definition(options: {
       jsonRequest({
         sourceKey: options.key,
         requestId,
-        url: appendQuery(`https://${options.host}/position/search`, {
+        url: appendQuery(`${entry.origin}/position/search`, {
           _csrf: config.csrfToken ?? undefined,
         }),
-        hosts: [options.host],
+        hosts: [entry.hostname],
         signal,
         body: {
           batchId: options.recruitmentType === 'social' ? '' : config.batchId,
@@ -52,6 +53,7 @@ function definition(options: {
           ...(options.recruitmentType === 'social'
             ? {
                 categories: '',
+                circleCodes: entry.searchParams.getAll('circleCodes'),
                 deptCodes: [],
                 key: config.keyword,
                 regions: '',
@@ -65,7 +67,7 @@ function definition(options: {
           language: config.language,
         },
         headers: {
-          origin: `https://${options.host}`,
+          origin: entry.origin,
           referer: options.entryUrl,
         },
         timeoutMs,
@@ -78,15 +80,14 @@ export const alibabaDefinition = definition({
   key: 'alibaba.campus',
   recruitmentType: 'campus',
   entryUrl: 'https://campus-talent.alibaba.com/campus/position?batchId=100000560002',
-  host: 'campus-talent.alibaba.com',
 });
 
 /** 来源适配器使用的稳定配置或常量。 */
 export const alibabaSocialDefinition = definition({
   key: 'alibaba.social',
   recruitmentType: 'social',
-  entryUrl: 'https://talent-holding.alibaba.com/off-campus/position-list',
-  host: 'talent-holding.alibaba.com',
+  // 原控股招聘站跳转时指定此集团，省略后会混入其他集团职位。
+  entryUrl: appendQuery(alibabaSocialBaseUrl, { circleCodes: '60000' }),
 });
 
 /** 招聘来源适配器实例。 */

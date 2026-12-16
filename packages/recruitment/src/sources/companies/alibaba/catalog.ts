@@ -1,5 +1,8 @@
 import type { CompanySourceMember } from '../../catalog/industry-package.js';
 
+/** 招聘目录与社招采集共用的官网入口，业务集团筛选由适配器指定。 */
+export const alibabaSocialBaseUrl = 'https://talent.alibaba.com/off-campus/position-list';
+
 /** 阿里巴巴的纯目录：稳定身份与来源配置在此集中维护。 */
 const company = {
   id: '018f0000-0000-7000-8000-000000000102',
@@ -85,7 +88,7 @@ export const companySourceMember: CompanySourceMember = {
             slug: 'alibaba-social',
             adapterKey: 'alibaba.social',
             recruitmentType: 'social',
-            baseUrl: 'https://talent.alibaba.com/off-campus/position-list',
+            baseUrl: alibabaSocialBaseUrl,
             config: {
               pageSize: 100,
             },

@@ -127,7 +127,24 @@ async function browserListResponse(
   };
 }
 
-/** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
+/** 仅接受来源授权的主机。目录另行登记的新入口只能为自己的落地页提供同源接口。 */
+function checkBrowserUrl(
+  value: string,
+  request: SourcePageCollectionRequest,
+  pageUrl?: string,
+): URL {
+  const url = new URL(value);
+  const catalogSite =
+    url.origin === request.catalogOrigin &&
+    (pageUrl === undefined || url.origin === new URL(pageUrl).origin);
+  if (!catalogSite && !request.allowedHosts.includes(url.hostname)) {
+    const target = pageUrl === undefined ? '官网跳转' : '职位列表接口';
+    throw new SourceError('parse_changed', `${target}使用了未授权的域名：${url.hostname}。`);
+  }
+  return validateOfficialUrl(value, catalogSite ? [url.hostname] : request.allowedHosts);
+}
+
+/** 等待官网首次列表请求，区分接口域名变化和真正的响应超时。 */
 async function waitForListResponse(
   page: Page,
   request: SourcePageCollectionRequest,
@@ -136,14 +153,21 @@ async function waitForListResponse(
   timeoutMs: number,
 ): Promise<BrowserCapturedPage> {
   browserDebug('waiting response', request.listEndpointPath, expectedPage, expectedOffset);
-  const response = await page.waitForResponse(
-    (candidate) =>
-      new URL(candidate.url()).pathname === request.listEndpointPath &&
-      request.allowedHosts.includes(new URL(candidate.url()).hostname) &&
-      candidate.request().method() === browserListMethod(request.responseShape) &&
-      (candidate.status() === 200 || candidate.status() >= 400),
-    { timeout: timeoutMs },
-  );
+  const response = await page
+    .waitForResponse(
+      (candidate) =>
+        new URL(candidate.url()).pathname === request.listEndpointPath &&
+        candidate.request().method() === browserListMethod(request.responseShape) &&
+        (candidate.status() === 200 || candidate.status() >= 400),
+      { timeout: timeoutMs },
+    )
+    .catch((error: unknown) => {
+      if (!(error instanceof Error) || error.name !== 'TimeoutError') throw error;
+      // 前端路由可能在文档就绪后再次跳转。
+      if (page.url() !== 'about:blank') checkBrowserUrl(page.url(), request);
+      throw new SourceError('temporary', '等待官网职位列表响应超时。', { cause: error });
+    });
+  checkBrowserUrl(response.url(), request, page.url());
   browserDebug('matched response', response.status(), request.listEndpointPath);
   if (response.status() >= 400) classifyStatus(response.status(), new Headers(response.headers()));
   if (Number(response.headers()['content-length']) > request.maximumResponseBytes)
@@ -173,6 +197,8 @@ async function requestJsonPage(
   }
   await request.beforeRequest?.(request.signal);
   // 2、在当前匿名会话中更新页码和容量，不导出会话凭据。
+  checkBrowserUrl(page.url(), request);
+  checkBrowserUrl(template.url, request, page.url());
   const target = buildBrowserPageRequest(
     template,
     request.responseShape,
@@ -232,11 +258,11 @@ async function requestJsonPage(
     ),
   );
   browserDebug('replayed JSON response', targetPage, response.status);
+  checkBrowserUrl(response.url, request, page.url());
   classifyStatus(
     response.status,
     new Headers(response.retryAfter ? { 'retry-after': response.retryAfter } : {}),
   );
-  validateOfficialUrl(response.url, request.allowedHosts);
   if (response.oversized)
     throw new SourceError('parse_changed', 'Browser list exceeds size limit.');
   return readListResponse(
@@ -258,14 +284,27 @@ export async function collectJsonPages(
   request: SourcePageCollectionRequest,
   options: BrowserSourceOptions,
 ): Promise<SourcePageCollection> {
+  // 1、先监听列表再导航，校验最终页面，日志只保留主机名，不记录查询参数。
   const [firstCapture] = await Promise.all([
     waitForListResponse(page, request, 1, 0, request.timeoutMs),
-    page.goto(request.url, {
-      waitUntil: 'domcontentloaded',
-      timeout: options.navigationTimeoutMs ?? request.timeoutMs,
-    }),
+    page
+      .goto(request.url, {
+        waitUntil: 'domcontentloaded',
+        timeout: options.navigationTimeoutMs ?? request.timeoutMs,
+      })
+      .then(() => {
+        const fromHost = new URL(request.url).hostname;
+        const toHost = checkBrowserUrl(page.url(), request).hostname;
+        if (fromHost !== toHost)
+          logDiagnostic('info', 'browser.source.redirect', {
+            sourceKey: request.sourceKey,
+            fromHost,
+            toHost,
+          });
+      }),
   ]);
-  // Worker 只提供当前会话的传输，分页和覆盖判定归来源协议。
+  // 2、异步跳转发生在文档加载和首个列表响应之间时同样需要验证。
+  checkBrowserUrl(page.url(), request);
   return collectBrowserList(
     {
       ...request,

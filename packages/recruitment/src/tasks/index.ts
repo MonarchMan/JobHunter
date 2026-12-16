@@ -58,6 +58,7 @@ import {
   type SourceRateLimitPolicy,
 } from '@jobhunter/recruitment/source-contracts';
 import type { SourceComposition } from '../sources/catalog/runtime.js';
+import { physicalSourceCatalog } from '../sources/catalog/industry-package.js';
 import {
   assertSourceCatalogAvailable,
   seedSourceCatalog,
@@ -74,8 +75,16 @@ function limitSourcePage(
   client: SourcePageClient,
   semaphore: AsyncSemaphore,
   policyFor: (key: string) => SourceRateLimitPolicy,
+  catalog: SourceComposition['catalog'],
 ): SourcePageClient {
   const collect = client.collect?.bind(client);
+  // 使用静态目录中的物理来源键，不能把同企业其他渠道或网页自报的域名一并授权。
+  const origins = new Map(
+    physicalSourceCatalog(catalog).map(({ source }) => [
+      source.adapterKey,
+      new URL(source.baseUrl).origin,
+    ]),
+  );
   return {
     async snapshot(request) {
       try {
@@ -96,12 +105,18 @@ function limitSourcePage(
             try {
               const key = request.rateLimitKey ?? request.sourceKey;
               const policy = policyFor(key);
+              const catalogOrigin = origins.get(key);
               // 整个浏览器会话共用一个名额，后续翻页仅申请来源额度。
               const beforeRequest = (signal: AbortSignal): Promise<void> =>
                 semaphore.beforeSourceRequest(key, policy, signal);
               return await semaphore.run(
                 request.signal,
-                () => collect({ ...request, beforeRequest }),
+                () =>
+                  collect({
+                    ...request,
+                    beforeRequest,
+                    ...(catalogOrigin ? { catalogOrigin } : {}),
+                  }),
                 { ...policy, key },
               );
             } catch (error) {
@@ -182,7 +197,7 @@ export function createRecruitmentTasks(
       networkSemaphore.run(signal, send, { ...policyFor(key), key }),
   });
   const sourcePage = input.pageClient
-    ? limitSourcePage(input.pageClient, networkSemaphore, policyFor)
+    ? limitSourcePage(input.pageClient, networkSemaphore, policyFor, catalog)
     : undefined;
   const sync = new JobSyncService({
     uow,
