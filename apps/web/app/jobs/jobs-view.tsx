@@ -65,20 +65,23 @@ export function JobsView({ initial }: { initial: JobsPageData }): ReactElement {
     const links = (): HTMLAnchorElement[] =>
       Array.from(document.querySelectorAll<HTMLAnchorElement>('a[data-row-detail-link]'));
     if (saved?.key === data.search) {
-      const row = links().find((link) => link.href === saved.href);
-      window.scrollTo(
-        0,
-        row ? window.scrollY + row.getBoundingClientRect().top - saved.offset : saved.top,
-      );
+      const row = saved.href ? links().find((link) => link.href === saved.href) : undefined;
+      const target = row
+        ? window.scrollY + row.getBoundingClientRect().top - saved.offset
+        : saved.top;
+      if (target !== window.scrollY) window.scrollTo(0, target);
     }
     return () => {
-      const row = links().find((link) => link.getBoundingClientRect().bottom > 0);
-      position.current = {
-        key: data.search,
-        top: window.scrollY,
-        ...(row ? { href: row.href } : {}),
-        offset: row?.getBoundingClientRect().top ?? 0,
-      };
+      // 页首离开时无需测量表格。只有滚动过的列表才保存首个可见职位作为锚点。
+      const top = window.scrollY;
+      position.current = { key: data.search, top, offset: 0 };
+      if (top <= 0) return;
+      for (const link of links()) {
+        const rect = link.getBoundingClientRect();
+        if (rect.bottom <= 0) continue;
+        position.current = { key: data.search, top, href: link.href, offset: rect.top };
+        break;
+      }
     };
   }, [data.search]);
   if (result.isError && !result.data)

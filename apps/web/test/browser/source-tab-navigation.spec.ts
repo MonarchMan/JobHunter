@@ -44,6 +44,8 @@ test('记录预热后双向切换的首字节与面板可见时间', async ({ pa
   await page.goto('/sources');
   await expect(cards).toBeVisible();
 
+  // 本项专测服务端首字节，先使已访问的官网页过期。短期复用由菜单切换用例覆盖。
+  await page.clock.setFixedTime(new Date(Date.now() + 6_000));
   const samples: { direction: string; firstByteMs: number; panelVisibleMs: number }[] = [];
   for (const [direction, target, panel] of [
     ['官网 → 平台', /统一招聘平台/, platformPicker],

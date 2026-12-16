@@ -3,7 +3,6 @@ import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import type {
   DashboardJobDisplay,
-  DashboardJobSnapshot,
   RecruitmentDashboardReader,
   RecruitmentDashboardSnapshot,
 } from '../contracts/dashboard.js';
@@ -38,35 +37,10 @@ export class SqliteRecruitmentDashboardReader implements RecruitmentDashboardRea
         : null,
     };
   }
-  /** 有评分的修订全部参与计数；未评分职位分数相同，只需读取最新的有限候选。 */
-  public candidates(
-    revisions: readonly string[],
-    cutoff: number,
-    limit: number,
-  ): DashboardJobSnapshot[] {
-    // 1、排除过期修订，并按原始行顺序交付，以维持同分同时间时的稳定顺序。
-    const rows = this.client
-      .prepare(
-        `WITH scored(id) AS (SELECT value FROM json_each(@ids)),
-      fallback AS (SELECT rowid FROM jobs WHERE status='active' AND content_id IS NOT NULL
-        AND (first_seen_at >= @cutoff OR updated_at >= @cutoff) AND content_id NOT IN scored
-        ORDER BY first_seen_at DESC, updated_at DESC, rowid LIMIT @limit)
-      SELECT id, content_id AS latestRevisionId, status, first_seen_at AS firstSeenAt, updated_at AS updatedAt
-      FROM jobs WHERE content_id IN scored OR rowid IN fallback ORDER BY rowid`,
-      )
-      .all({ ids: JSON.stringify(revisions), cutoff, limit });
-    return z
-      .array(
-        z.object({
-          id: z.string(),
-          latestRevisionId: z.string(),
-          status: z.string(),
-          firstSeenAt: z.number(),
-          updatedAt: z.number(),
-        }),
-      )
-      .parse(rows);
-  }
+
+  /** 仅公开排名和计数所需的字段。rowid 用于分数与时间相同的稳定排序。 */
+  public readonly jobFactsSql = `SELECT id, content_id, status, first_seen_at, updated_at, rowid AS position
+    FROM jobs WHERE content_id IS NOT NULL`;
 
   /** 对入选卡片批量补齐展示字段，避免逐职位读取公司或解析地点。 */
   public displayJobs(ids: readonly string[]): DashboardJobDisplay[] {

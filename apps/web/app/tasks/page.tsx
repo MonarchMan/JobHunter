@@ -20,6 +20,8 @@ import { readDiagnostics } from '../../src/server/task-list-page.js';
 import { DiagnosticTables } from './diagnostic-tables.js';
 
 export const dynamic = 'force-dynamic';
+// 仅复用同一地址的短期导航结果，任务列表和用量仍按各自的刷新机制读取。
+export const unstable_dynamicStaleTime = 5;
 export const metadata: Metadata = { title: '任务与 Agent 运行' };
 
 interface TasksPageProperties {

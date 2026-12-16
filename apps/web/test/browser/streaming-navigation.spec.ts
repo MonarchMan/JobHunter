@@ -35,33 +35,34 @@ test('主导航保留原生地址，修饰键在新标签打开职位而不替�
   await tab.close();
 });
 
-test('快速返回扩展目录复用浏览器结果，到期后重新读取', async ({ page }) => {
+test('常用菜单快速返回复用页面结果，到期后重新读取', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/jobs');
   const now = new Date();
   // 固定浏览器时钟，让开发环境的首次编译不消耗测试中的缓存有效期。
   await page.clock.setFixedTime(now);
   const mainNav = page.getByRole('navigation', { name: '主导航' });
-  const extensions = mainNav.getByRole('link', { name: '扩展', exact: true });
-  const jobs = mainNav.getByRole('link', { name: '职位', exact: true });
-  const list = page.getByRole('list', { name: '已安装扩展' });
-  let requests = 0;
+  const targets = [
+    ['/', page.locator('#snapshot-title')],
+    ['/sources', page.locator('[data-source-list]')],
+    ['/tasks', page.locator('[data-task-table]')],
+    ['/extensions', page.getByRole('list', { name: '已安装扩展' })],
+  ] as const;
+  const requests = new Map<string, number>();
   page.on('request', (request) => {
-    if (request.headers().rsc === '1' && new URL(request.url()).pathname === '/extensions')
-      requests++;
+    if (request.headers().rsc !== '1') return;
+    const path = new URL(request.url()).pathname;
+    requests.set(path, (requests.get(path) ?? 0) + 1);
   });
-  await extensions.click();
-  await expect(list).toBeVisible();
-  const initial = requests;
-  expect(initial).toBeGreaterThan(0);
-  for (const expired of [false, true]) {
-    await jobs.click();
-    await expect(page.getByRole('table', { name: '可投递职位列表' })).toBeVisible();
-    if (expired) await page.clock.setFixedTime(new Date(now.getTime() + 6_000));
-    await extensions.click();
-    await expect(list).toBeVisible();
-    if (expired) expect(requests).toBeGreaterThan(initial);
-    else expect(requests).toBe(initial);
+  for (const visit of ['first', 'return', 'expired']) {
+    if (visit === 'expired') await page.clock.setFixedTime(new Date(now.getTime() + 6_000));
+    for (const [path, content] of targets) {
+      const before = requests.get(path) ?? 0;
+      await mainNav.locator(`a[href="${path}"]:visible`).click();
+      await expect(content).toBeVisible();
+      if (visit === 'return') expect(requests.get(path)).toBe(before);
+      else expect(requests.get(path)).toBeGreaterThan(before);
+    }
   }
 });
 

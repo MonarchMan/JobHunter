@@ -140,32 +140,27 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       : '';
     const selectParameters = scoreRelation?.parameters ?? [];
 
-    // 1、来源范围进入共同查询基表，确保列表、计数和分页不会串入其他渠道。
+    // 1、先定位符合条件的来源，计数和关键词搜索不必为每个职位重复读取来源记录。
+    const sourceFilters: string[] = [];
     if (filter.sourceKind) {
-      innerConditions.push('source.source_kind = ?');
+      sourceFilters.push('source_kind = ?');
       innerParameters.push(filter.sourceKind);
     }
     if (filter.providerKey) {
-      innerConditions.push('source.provider_key = ?');
+      sourceFilters.push('provider_key = ?');
       innerParameters.push(filter.providerKey);
     }
-
     const byCategory =
       filter.recruitmentCategory && !filter.companyIds?.length && !filter.companySelectors?.length;
     const paged = filter.page !== undefined && !filter.cursor;
     const sharedSearch = paged && Boolean(filter.search);
+    const scopeConditions: string[] = [];
     if (filter.recruitmentCategory) {
-      // 关键词计数无需按日期取前几行，优化器容易改扫含长描述的整表。
-      // 先从覆盖索引取该类别的行号，再按行读取候选职位；不依赖具体索引名。
-      innerConditions.push(
-        byCategory && sharedSearch && !filter.providerKey
-          ? 'j.rowid IN (SELECT rowid FROM jobs WHERE recruitment_category = ?)'
-          : 'j.recruitment_category = ?',
-      );
+      scopeConditions.push('j.recruitment_category = ?');
       innerParameters.push(filter.recruitmentCategory);
     }
     if (filter.statuses && filter.statuses.length > 0) {
-      innerConditions.push(`j.status IN (${placeholders(filter.statuses.length)})`);
+      scopeConditions.push(`j.status IN (${placeholders(filter.statuses.length)})`);
       innerParameters.push(...filter.statuses);
     }
     if (filter.companyIds && filter.companyIds.length > 0) {
@@ -231,30 +226,50 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
     }
 
     // 分类列表按发布日期翻页时先读职位索引，避免逐公司扫描后再全量排序。
-    const companyJoin =
-      byCategory && sort === 'published_desc' && filter.direction === 'desc'
-        ? 'CROSS JOIN'
-        : 'JOIN';
+    const publishedPage = byCategory && sort === 'published_desc' && filter.direction === 'desc';
+    const companyJoin = publishedPage ? 'CROSS JOIN' : 'JOIN';
     const columns = `j.id, j.company_id, company.name AS company_name, j.content_id, j.title, j.department,
                j.job_family, j.job_subfamily, j.recruitment_category, j.locations_json,
                j.status, j.detail_url, j.apply_url, j.published_at, j.updated_at`;
-    const baseSql = `
+    // 2、公司外键保证记录存在。只在按公司名称过滤或展示当前页时查询公司。
+    const baseSql = (display: boolean): string => {
+      const scope = [...scopeConditions];
+      if (sourceFilters.length) {
+        // 取发布时间页时顺着日期逐条核对来源，凑齐一页即停止。计数和搜索可按来源批量扫描。
+        const source = sourceFilters.join(' AND ');
+        scope.unshift(
+          display && publishedPage
+            ? `EXISTS (SELECT 1 FROM job_sources WHERE id=j.source_id AND ${source})`
+            : `j.source_id IN (SELECT id FROM job_sources WHERE ${source})`,
+        );
+      }
+      // 多个来源的职位交错存储。先从索引取行号，再按行号顺序读正文，减少随机读取。
+      const conditions =
+        byCategory && sharedSearch
+          ? [
+              `j.rowid IN (SELECT j.rowid FROM jobs j WHERE ${scope.join(' AND ')})`,
+              ...innerConditions,
+            ]
+          : [...scope, ...innerConditions];
+      return `
       FROM (
-        SELECT ${columns},
+        SELECT ${display ? columns : 'j.id, j.published_at, j.updated_at'},
                ${scoresAffectPage ? 'scores.score' : 'NULL'} AS score
         FROM jobs j
-        ${companyJoin} companies company ON company.id = j.company_id
-        JOIN job_sources source ON source.id = j.source_id
+        ${display || filter.companySelectors?.length ? `${companyJoin} companies company ON company.id = j.company_id` : ''}
         ${scoreJoin}
-        ${innerConditions.length > 0 ? `WHERE ${innerConditions.join(' AND ')}` : ''}
+        ${conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''}
       ) query
       ${outerConditions.length > 0 ? `WHERE ${outerConditions.join(' AND ')}` : ''}`;
+    };
     const requestedPage = filter.page ?? 1;
     const pageSize = filter.pageSize ?? filter.limit;
     let total =
       paged && !sharedSearch
         ? (this.#client
-            .prepare<unknown[], { readonly total: number }>(`SELECT COUNT(*) AS total ${baseSql}`)
+            .prepare<unknown[], { readonly total: number }>(
+              `SELECT COUNT(*) AS total ${baseSql(false)}`,
+            )
             .get(...selectParameters, ...innerParameters, ...outerParameters)?.total ?? 0)
         : undefined;
     let page =
@@ -263,7 +278,7 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
         : requestedPage;
     const sql = `
       SELECT query.*, ${sortExpression} AS sort_value
-      ${baseSql}
+      ${baseSql(true)}
       ORDER BY sort_value DESC, id ASC
       LIMIT ?${paged ? ' OFFSET ?' : ''}`;
     const limit = pageSize;
@@ -285,7 +300,7 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
         .prepare<unknown[], (JobQueryRow & { total: number }) | { id: null; total: number }>(
           `
         WITH matched AS MATERIALIZED (
-          SELECT query.id, query.score, ${sortExpression} AS sort_value ${baseSql}
+          SELECT query.id, query.score, ${sortExpression} AS sort_value ${baseSql(false)}
         ), totals AS (SELECT COUNT(*) AS total FROM matched),
         page_rows AS (
           SELECT * FROM matched ORDER BY sort_value DESC, id ASC LIMIT ?

@@ -5,6 +5,11 @@ test('职位表滚动和调整字号时列对齐，屏外操作可聚焦且不�
   await page.goto('/jobs?source=platform&provider=boss&sort=updated_desc&direction=asc');
   const table = page.getByRole('table', { name: '可投递职位列表' });
   const rows = table.locator('tbody tr');
+  // 等待真实表格接管选择状态，避免在 React 水合时插入额外行，导致整表重新渲染。
+  const all = table.getByRole('checkbox', { name: '选择当前页全部职位' });
+  await all.click();
+  await expect(rows.last().getByRole('checkbox')).toBeChecked();
+  await all.uncheck();
   // 仅扩充布局样本，保留首尾的真实控件，不改变其他分页用例共享的职位数据。
   await rows.first().evaluate((first) => {
     const count = first.parentElement?.childElementCount ?? 0;
@@ -14,7 +19,6 @@ test('职位表滚动和调整字号时列对齐，屏外操作可聚焦且不�
   await expect(rows.last()).not.toBeInViewport();
 
   // 末行从未进入视口时，切换全选也不能让浏览器第一次查找漏掉它。
-  const all = table.getByRole('checkbox', { name: '选择当前页全部职位' });
   await all.check();
   await all.uncheck();
   const found = await page.evaluate(() => {

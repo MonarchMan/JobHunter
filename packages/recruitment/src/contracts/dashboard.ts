@@ -1,12 +1,3 @@
-/** 首页排序所需的招聘事实，仅包含当前内容身份、状态与时间。 */
-export interface DashboardJobSnapshot {
-  readonly id: string;
-  readonly status: string;
-  readonly latestRevisionId: string;
-  readonly updatedAt: number;
-  readonly firstSeenAt: number;
-}
-
 /** 招聘模块拥有的首页计数与来源状态。 */
 export interface RecruitmentDashboardSnapshot {
   readonly activeJobs: number;
@@ -30,8 +21,8 @@ export interface DashboardJobDisplay {
 /** 所有者边界内统一读取招聘快照，供入口聚合展示。 */
 export interface RecruitmentDashboardReader {
   snapshot(): RecruitmentDashboardSnapshot;
-  /** 返回有匹配的当前职位及最多 limit 个近期未评分候选，供匹配模块统一排序。 */
-  candidates(revisions: readonly string[], cutoff: number, limit: number): DashboardJobSnapshot[];
+  /** 供同库匹配投影只读关联的固定职位关系，包含当前内容身份、状态、时间及稳定顺序。 */
+  readonly jobFactsSql: string;
   /** 仅加载最终入选职位的公司、标题、地点与发布时间。 */
   displayJobs(ids: readonly string[]): DashboardJobDisplay[];
 }

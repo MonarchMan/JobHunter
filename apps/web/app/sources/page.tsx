@@ -17,6 +17,8 @@ import { OfficialSources } from './official-sources.js';
 import { readOfficialSources } from '../../src/server/official-sources.js';
 
 export const dynamic = 'force-dynamic';
+// 仅复用同一地址的短期导航结果，官网列表和平台状态仍按各自的刷新机制读取。
+export const unstable_dynamicStaleTime = 5;
 export const metadata: Metadata = { title: '招聘来源' };
 
 interface SourcesPageProperties {

@@ -15,78 +15,92 @@ export class SqliteMatchingDashboardReader {
   ) {}
 
   public snapshot(
-    recruitment: Pick<RecruitmentDashboardReader, 'candidates' | 'displayJobs'>,
+    recruitment: Pick<RecruitmentDashboardReader, 'jobFactsSql' | 'displayJobs'>,
   ): MatchingDashboardSnapshot {
-    // 1、读取当前画像身份和匹配记录，以输入修订身份判断结果是否仍然有效。
+    // 1、在同一个只读快照内关联当前内容与当前画像。历史匹配只参与计数，不向 JS 传输明细。
     const profileIds = this.profiles.currentVersionIds();
-    const rows = z
+    const cutoff = this.now() - 7 * 24 * 60 * 60 * 1000;
+    const parameters = { profiles: JSON.stringify(profileIds), cutoff };
+    // 单画像可沿分数索引直接读取高分段，多个画像仍需全局比较。
+    const profileFilter =
+      profileIds.length === 1
+        ? "= json_extract(@profiles, '$[0]')"
+        : 'IN (SELECT value FROM json_each(@profiles))';
+    const matched = `FROM ${matchMetadataSql} m
+      JOIN (${recruitment.jobFactsSql}) j ON j.content_id=m.job_revision_id
+      WHERE m.profile_version_id ${profileFilter}
+        AND m.filter_status <> 'excluded'`;
+    const recent = "j.status='active' AND j.first_seen_at>=@cutoff AND m.total_score>=80";
+    const counts = z.object({ currentMatches: z.number(), recentHighScoreCount: z.number() }).parse(
+      this.client
+        .prepare(
+          `SELECT COUNT(*) AS currentMatches,
+        COUNT(*) FILTER (WHERE ${recent}) AS recentHighScoreCount ${matched}`,
+        )
+        .get(parameters),
+    );
+    // 1.a、行动提示只考虑新发现的高分职位，不能从还包含近期更新职位的卡片反推。
+    const top = counts.recentHighScoreCount
+      ? z.object({ id: z.string(), score: z.number() }).parse(
+          this.client
+            .prepare(
+              `SELECT j.id, m.total_score AS score ${matched} AND ${recent}
+            ORDER BY score DESC, j.first_seen_at DESC, j.position LIMIT 1`,
+            )
+            .get(parameters),
+        )
+      : null;
+
+    // 2、按画像独立排除，保留没有评分的候选。无画像时沿近期职位索引直接取前五条。
+    // JSON 表达式没有列亲和性，+ 去掉内容列的 TEXT 亲和性，允许使用复合索引的第二列。
+    const candidates = z
       .array(
         z.object({
           id: z.string(),
           revisionId: z.string(),
-          profileId: z.string(),
-          filterStatus: z.string(),
-          score: z.number(),
-          createdAt: z.number(),
+          firstSeenAt: z.number(),
+          updatedAt: z.number(),
+          score: z.number().nullable(),
         }),
       )
       .parse(
-        this.client
-          .prepare(
-            `SELECT id, job_revision_id AS revisionId, profile_version_id AS profileId, filter_status AS filterStatus, total_score AS score, created_at AS createdAt FROM ${matchMetadataSql} WHERE profile_version_id IN (SELECT value FROM json_each(?))`,
-          )
-          .all(JSON.stringify(profileIds)),
+        !profileIds.length
+          ? this.client
+              .prepare(
+                `
+      SELECT id, content_id AS revisionId, first_seen_at AS firstSeenAt, updated_at AS updatedAt,
+        NULL AS score FROM (${recruitment.jobFactsSql})
+      WHERE status='active' AND (first_seen_at>=@cutoff OR updated_at>=@cutoff)
+      ORDER BY firstSeenAt DESC, updatedAt DESC, position LIMIT 5`,
+              )
+              .all({ cutoff })
+          : this.client
+              .prepare(
+                `
+      SELECT j.id, j.content_id AS revisionId, j.first_seen_at AS firstSeenAt,
+        j.updated_at AS updatedAt, json_extract(m.value,'$.total_score') AS score
+      FROM (${recruitment.jobFactsSql}) j
+      CROSS JOIN json_each(@profiles) p
+      LEFT JOIN job_metadata m INDEXED BY job_metadata_profile_content_idx
+        ON m.name='match_result' AND json_extract(m.value,'$.profile_version_id')=p.value
+          AND json_extract(m.value,'$.content_id')=+j.content_id
+      WHERE j.status='active' AND (j.first_seen_at>=@cutoff OR j.updated_at>=@cutoff)
+        AND json_extract(m.value,'$.filter_status') IS NOT 'excluded'
+      ORDER BY COALESCE(score,0) DESC, firstSeenAt DESC, updatedAt DESC, j.position, p.key
+      LIMIT 5`,
+              )
+              .all(parameters),
       );
-    const cutoff = this.now() - 7 * 24 * 60 * 60 * 1000;
-    // 1.a、用修订身份索引当前画像的评分，同一修订保留所有画像及排除记录。
-    const byRevision = new Map<string, typeof rows>();
-    for (const row of rows) {
-      const group = byRevision.get(row.revisionId);
-      if (group) group.push(row);
-      else byRevision.set(row.revisionId, [row]);
-    }
-    const limit = 5;
-    const jobs = recruitment.candidates([...byRevision.keys()], cutoff, limit);
-    const current = jobs.flatMap((job) =>
-      (byRevision.get(job.latestRevisionId) ?? [])
-        .filter((row) => row.filterStatus !== 'excluded')
-        .map((match) => ({ job, match })),
-    );
-    const recent = current
-      .filter(
-        ({ job, match }) =>
-          job.status === 'active' && job.firstSeenAt >= cutoff && match.score >= 80,
-      )
-      .sort((a, b) => b.match.score - a.match.score || b.job.firstSeenAt - a.job.firstSeenAt);
-    // 2、保留原首页的画像与结果关联语义；无当前画像或无匹配记录也可展示新职位。
-    const candidates = jobs
-      .filter(
-        (job) => job.status === 'active' && (job.firstSeenAt >= cutoff || job.updatedAt >= cutoff),
-      )
-      .flatMap((job) =>
-        (profileIds.length ? profileIds : [null]).flatMap((profileId) => {
-          const matches = (byRevision.get(job.latestRevisionId) ?? []).filter(
-            (row) => row.profileId === profileId,
-          );
-          return (matches.length ? matches : [null])
-            .filter((match) => match?.filterStatus !== 'excluded')
-            .map((match) => ({ job, match }));
-        }),
-      )
-      .sort(
-        (a, b) =>
-          (b.match?.score ?? 0) - (a.match?.score ?? 0) ||
-          b.job.firstSeenAt - a.job.firstSeenAt ||
-          b.job.updatedAt - a.job.updatedAt,
-      )
-      .slice(0, limit);
-    // 2.a、卡片与行动提示共用一次展示查询，评分解释只读取入选职位的最佳记录。
-    const top = recent[0];
-    const ids = new Set(candidates.map(({ job }) => job.id));
-    if (top) ids.add(top.job.id);
+    const ids = new Set(candidates.map((job) => job.id));
+    if (top) ids.add(top.id);
     const details = new Map(recruitment.displayJobs([...ids]).map((job) => [job.id, job]));
     const readComponents = this.client
-      .prepare(`SELECT components_json FROM ${matchMetadataSql} WHERE id=?`)
+      .prepare(
+        `SELECT components_json FROM ${matchMetadataSql}
+        WHERE job_revision_id=? AND profile_version_id IN (SELECT value FROM json_each(?))
+          AND filter_status <> 'excluded'
+        ORDER BY total_score DESC, created_at DESC, id DESC LIMIT 1`,
+      )
       .pluck();
     const labels: Record<string, string> = {
       experience: '经验匹配',
@@ -96,25 +110,25 @@ export class SqliteMatchingDashboardReader {
       role: '岗位匹配',
     };
     // 3、将已校验评分转换为有限展示原因；损坏的历史原因继续按空列表展示。
-    const highlightJobs = candidates.map(({ job, match }) => {
-      const best = (byRevision.get(job.latestRevisionId) ?? [])
-        .filter((row) => row.filterStatus !== 'excluded')
-        .sort(
-          (a, b) => b.score - a.score || b.createdAt - a.createdAt || b.id.localeCompare(a.id),
-        )[0];
+    const highlightJobs = candidates.map((job) => {
       const detail = details.get(job.id);
       if (!detail) throw new Error('工作台快照缺少入选职位');
-      const parsed = best
-        ? z
-            .array(scoreComponentSchema)
-            .safeParse(JSON.parse(z.string().parse(readComponents.get(best.id))) as unknown)
-        : null;
+      const components =
+        job.score === null && profileIds.length <= 1
+          ? undefined
+          : readComponents.get(job.revisionId, parameters.profiles);
+      const parsed =
+        components === undefined
+          ? null
+          : z
+              .array(scoreComponentSchema)
+              .safeParse(JSON.parse(z.string().parse(components)) as unknown);
       return {
         id: job.id,
         companyName: detail.companyName,
         title: detail.title,
         locations: [...detail.locations],
-        score: match?.score ?? null,
+        score: job.score,
         matchReasons: parsed?.success
           ? parsed.data
               .filter((component) => component.score > 0)
@@ -127,17 +141,16 @@ export class SqliteMatchingDashboardReader {
         isNew: job.firstSeenAt >= cutoff,
       };
     });
-    const topDetail = top && details.get(top.job.id);
+    const topDetail = top && details.get(top.id);
     return {
-      currentMatches: current.length,
-      recentHighScoreCount: recent.length,
+      ...counts,
       topJob:
         top && topDetail
           ? {
-              id: top.job.id,
+              id: top.id,
               companyName: topDetail.companyName,
               title: topDetail.title,
-              score: top.match.score,
+              score: top.score,
             }
           : null,
       highlightJobs,

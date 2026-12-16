@@ -139,6 +139,28 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
         'job-6',
         'job-5',
       ]);
+      // 4、行动提示只计近期新增。早期职位即便最近更新并以更高分入选，也不顶替新职位。
+      handle.client
+        .prepare(`UPDATE jobs SET first_seen_at=1,updated_at=? WHERE id='job-1'`)
+        .run(now);
+      handle.client.exec(`
+        UPDATE tasks SET status='succeeded' WHERE id='task-2';
+        UPDATE job_metadata SET value=json_set(value,'$.total_score',99) WHERE id='match-2';
+        INSERT INTO job_metadata SELECT 'new-match','job-2',name,
+          json_set(value,'$.content_id','unscored-2','$.total_score',85),created_at,updated_at
+          FROM job_metadata WHERE id='match-2';
+        INSERT INTO job_metadata SELECT 'outdated','job-3',name,
+          json_set(value,'$.content_id','old-revision'),created_at,updated_at
+          FROM job_metadata WHERE id='match-2';
+      `);
+      const scored = createDashboardReadModel(handle.client).snapshot();
+      expect(scored.currentMatches).toBe(2);
+      expect(scored.highlightJobs[0]).toMatchObject({ id: 'job-1', score: 99, isNew: false });
+      expect(scored.nextAction).toMatchObject({
+        type: 'review_matches',
+        count: 1,
+        topJob: { id: 'job-2', score: 85 },
+      });
     } finally {
       handle.close();
       await root.cleanup();

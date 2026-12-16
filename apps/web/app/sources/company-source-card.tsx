@@ -1,7 +1,7 @@
 'use client';
 
 import type { WebSource, WebSourceChannel } from '@jobhunter/recruitment/contracts/web';
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Icon } from '../components/ui-icon.js';
 import { SourceScheduleEditor } from './source-schedule-editor.js';
 import { scheduleLabel } from './schedule-label.js';
@@ -386,7 +386,8 @@ function CompanyOverview({
   );
 }
 
-export function CompanySourceCard({
+/** 局部刷新保留未变渠道的引用，其他公司的进度变化无需重建本卡片。 */
+export const CompanySourceCard = memo(function CompanySourceCard({
   channels,
   syncReady,
   activeSyncChannel,
@@ -555,4 +556,4 @@ export function CompanySourceCard({
       </div>
     </article>
   );
-}
+});

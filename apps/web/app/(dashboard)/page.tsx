@@ -15,6 +15,8 @@ import { getWebContainer } from '../../src/server/container.js';
 import { DashboardSnapshot } from '../_dashboard/dashboard-snapshot.js';
 
 export const dynamic = 'force-dynamic';
+// 仅复用同一地址的短期导航结果，概览和日历仍按各自的刷新机制读取。
+export const unstable_dynamicStaleTime = 5;
 
 /** 同一请求中的行动提示与概览共用一次查询。 */
 const readDashboard = cache(async () => {
