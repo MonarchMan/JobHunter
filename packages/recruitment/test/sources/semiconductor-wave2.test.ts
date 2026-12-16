@@ -115,8 +115,8 @@ describe('semiconductor wave two public contracts (SEM-007..010)', () => {
     });
     expect(events.at(-1)).toMatchObject({
       discoveredCount: 2,
-      coverage: 'partial',
-      diagnostics: { reason: 'missing_official_body', absenceReliable: false },
+      coverage: 'complete',
+      diagnostics: { reason: null, absenceReliable: true },
     });
   });
   it('classifies Moka by official commitment/project/hireMode rather than title and strips internal fields', () => {

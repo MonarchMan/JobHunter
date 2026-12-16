@@ -73,9 +73,13 @@ export function createHikrobotSocialAdapter(
     entryUrl: `https://${socialHost}/society/index?recruitType=${channel === 'social' ? '1' : '3'}`,
     pageSize: 20,
     detailUrl,
-    async readPage(context, page) {
+    async readPage(context, page, pageSize) {
       const data = parsePublic(
         z.object({
+          pageNum: z.literal(page),
+          pageSize: z.literal(pageSize),
+          hasNextPage: z.boolean(),
+          isLastPage: z.boolean(),
           total: z.number().int().nonnegative(),
           list: z.array(z.object({ postSecureId: idSchema })),
         }),
@@ -84,11 +88,15 @@ export function createHikrobotSocialAdapter(
           key,
           socialHost,
           '/api/ats/official/officialPostPosition/getPostInfoForSys',
-          { pageNum: page, pageSize: 20, companyId, recruitType: channel === 'social' ? '1' : '3' },
+          { pageNum: page, pageSize, companyId, recruitType: channel === 'social' ? '1' : '3' },
         ),
       );
+      // 越过末页时官网会重复返回最后一页，满页也要按官网的明确结束标识停下。
+      if (data.list.length && data.hasNextPage === data.isLastPage)
+        throw new SourceError('parse_changed', 'Hikrobot pagination flags disagree.');
       return {
         total: data.total,
+        hasNext: data.hasNextPage,
         records: data.list.map((row) => ({ id: row.postSecureId, category })),
       };
     },

@@ -158,12 +158,16 @@ function fixtureAdapter(
             if (scenario.detailFailure) {
               return Promise.reject(new SourceError('temporary', 'Fixture detail failed.'));
             }
+            const { description } = job.raw as FixtureJob;
             return Promise.resolve({
               description:
-                (job.raw as FixtureJob).description === '暂无'
-                  ? '暂无'
+                description === '暂无' || description === ''
+                  ? description
                   : `Detailed ${job.externalJobId}.`,
             });
+          },
+          hasMissingOfficialBody(detail) {
+            return detail.description === '';
           },
         }
       : {}),
@@ -1316,7 +1320,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     });
   });
 
-  it('retains the previous content when only the verified detail reveals a placeholder', async () => {
+  it('retains the previous content when verified details are empty or placeholders', async () => {
     const fixture = await setup({ requiredDetails: true });
     await run(fixture);
     const read = fixture.handle.client.prepare(
@@ -1324,7 +1328,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     );
     fixture.clock.advance();
     fixture.scenario.jobs = [
-      { id: 'job-1', title: '已入库的职位', description: '暂无' },
+      { id: 'job-1', title: '已入库的职位', description: '' },
       { id: 'job-new', title: '新增职位', description: '暂无' },
     ];
     const observedAt = fixture.clock.now();

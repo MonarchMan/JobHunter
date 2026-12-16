@@ -107,7 +107,14 @@ describe('smart manufacturing public source contracts (MFG-001..007)', () => {
               companyId: '581c0c7064c04f2cb02aae8ede1881d1',
               recruitType: channel === 'intern' ? '3' : '1',
             });
-            return hik({ total: 1, list: [{ postSecureId: f.hikSocial.adIdStr }] });
+            return hik({
+              pageNum: 1,
+              pageSize: 20,
+              hasNextPage: false,
+              isLastPage: true,
+              total: 1,
+              list: [{ postSecureId: f.hikSocial.adIdStr }],
+            });
           }
           return hik({ ad: f.hikSocial });
         }
@@ -208,6 +215,32 @@ describe('smart manufacturing public source contracts (MFG-001..007)', () => {
       locations: ['杭州市'],
     });
     expect(JSON.stringify(detail)).not.toMatch(/其他主体正文|关闭分支正文/);
+  });
+
+  it('stops on a full Hikrobot last page and rejects an incorrect page echo', async () => {
+    const key = 'hikrobot.social';
+    const last = {
+      pageNum: 1,
+      pageSize: 20,
+      total: 20,
+      hasNextPage: false,
+      isLastPage: true,
+      list: Array.from({ length: 20 }, (_, i) => ({ postSecureId: String(i).padStart(32, '0') })),
+    };
+    const reply = vi.fn(() => hik(last));
+    const result = await discover(key, context(key, reply));
+    expect(reply).toHaveBeenCalledTimes(1);
+    expect(result.complete).toMatchObject({
+      coverage: 'complete',
+      discoveredCount: 20,
+      diagnostics: { reason: null, absenceReliable: true },
+    });
+    await expect(
+      discover(
+        key,
+        context(key, () => hik({ ...last, pageNum: 2 })),
+      ),
+    ).rejects.toMatchObject({ category: 'parse_changed' });
   });
 
   it('keeps both Unitree social identities and consumes every Beisen page without title-based classification', async () => {

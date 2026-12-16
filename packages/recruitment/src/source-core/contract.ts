@@ -271,6 +271,8 @@ export interface JobSourceAdapter<TConfig = unknown, TDetail = unknown> {
   readonly configSchema: z.ZodType<TConfig>;
   discover(context: DiscoverContext<TConfig>): AsyncIterable<DiscoveryEvent>;
   fetchDetail?: (job: DiscoveredJob, context: SourceRequestContext<TConfig>) => Promise<TDetail>;
+  /** 必需详情已校验身份与结构，但官网未提供正文时仅登记已见，不构造占位职位。 */
+  hasMissingOfficialBody?(detail: TDetail): boolean;
   normalize(
     input: RawJobInput<TDetail>,
     context: Pick<SourceRequestContext<TConfig>, 'sourceId' | 'companyId' | 'config'>,

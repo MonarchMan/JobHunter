@@ -78,7 +78,7 @@ export const companySourceMember: CompanySourceMember = {
           config: {},
           enabledByDefault: true,
           supportStatus: 'supported',
-          supportNote: '官网核实缺正文的岗位保留 ID 并跳过，报告 missing_official_body 警告。',
+          supportNote: '官网未提供正文的职位只记录已发现，跳过入库。',
           coverageRole: 'required',
           defaultRateLimit: { requestsPerMinute: 60, burst: 1 },
         },

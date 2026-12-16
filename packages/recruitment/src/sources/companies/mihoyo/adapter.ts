@@ -133,6 +133,9 @@ export function createMihoyoAdapter(key: MihoyoKey): JobSourceAdapter<MihoyoConf
         listed.id,
       );
     },
+    hasMissingOfficialBody(detail) {
+      return !detail.description && !detail.jobRequire;
+    },
     normalize(input, context) {
       // 1、重新校验详情身份与正文；2、保留实际段落，合写时不追加空标题。
       const job = parseMihoyoDetail(

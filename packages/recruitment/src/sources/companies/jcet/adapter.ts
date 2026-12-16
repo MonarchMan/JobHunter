@@ -82,7 +82,6 @@ export function createJcetSocialAdapter(): JobSourceAdapter<Record<string, never
         responseShape: 'jcet-sap',
       });
       const seen = new Set<string>();
-      let missingBody = false;
       // 1、完整列表先核实；2、逐条公开详情网络访问在事务外；3、已确认空正文保留已见 ID。
       for (const page of collection.pages) {
         for (const raw of page.records) {
@@ -102,7 +101,6 @@ export function createJcetSocialAdapter(): JobSourceAdapter<Record<string, never
           if (typeof response.body !== 'string')
             throw new SourceError('parse_changed', 'JCET SAP detail is not HTML.');
           const description = parseJcetSapBody(response.body, job.id);
-          missingBody ||= !description;
           const fields: InlineJobFields = {
             externalJobId: job.id,
             title: job.title,
@@ -138,19 +136,11 @@ export function createJcetSocialAdapter(): JobSourceAdapter<Record<string, never
       }
       yield {
         type: 'complete' as const,
-        coverage:
-          missingBody && collection.coverage === 'complete'
-            ? ('partial' as const)
-            : collection.coverage,
+        coverage: collection.coverage,
         cursor: null,
         pages: collection.pages.length,
         discoveredCount: seen.size,
-        diagnostics: {
-          ...collection.diagnostics,
-          reason: collection.diagnostics?.reason ?? (missingBody ? 'missing_official_body' : null),
-          retryable: collection.diagnostics?.retryable ?? false,
-          absenceReliable: !missingBody && collection.diagnostics?.absenceReliable === true,
-        },
+        ...(collection.diagnostics ? { diagnostics: collection.diagnostics } : {}),
       };
     },
   };

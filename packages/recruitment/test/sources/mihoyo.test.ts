@@ -201,7 +201,7 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
     for (const overrides of [
       { hireType: 1 },
       { id: '999' },
-      { description: '', jobRequire: ' \n ' },
+      { description: undefined, jobRequire: '' },
       { jobRequire: null },
       { status: 0 },
     ])
@@ -215,6 +215,16 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
     expect(() => mihoyoUrl('mihoyo.social', '../x')).toThrow();
     expect(() => mihoyoConfigSchema.parse({ pageSize: 100 })).toThrow();
   });
+  it('skips only verified open details with both body fields blank', () => {
+    const key = 'mihoyo.social';
+    const blank = { ...fixture.social, description: '', jobRequire: ' \n ' };
+    const detail = parseMihoyoDetail(envelope(blank), key, blank.id);
+    expect(createMihoyoAdapter(key).hasMissingOfficialBody?.(detail)).toBe(true);
+    expect(() => parseMihoyoDetail(envelope(blank), key, '999')).toThrow('identity');
+    expect(() => parseMihoyoDetail(envelope({ ...blank, status: 0 }), key, blank.id)).toThrow(
+      'not open',
+    );
+  });
   it('preserves the only published body without adding an empty heading', async () => {
     const key = 'mihoyo.intern';
     const job = parseMihoyoJob(fixture.intern, key);
@@ -225,6 +235,7 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
       { description: '', jobRequire: body },
     ]) {
       const detail = parseMihoyoDetail(envelope({ ...fixture.intern, ...fields }), key, job.id);
+      expect(createMihoyoAdapter(key).hasMissingOfficialBody?.(detail)).toBe(false);
       await expect(
         createMihoyoAdapter(key).normalize({ discovered, detail }, context(key)),
       ).resolves.toMatchObject({

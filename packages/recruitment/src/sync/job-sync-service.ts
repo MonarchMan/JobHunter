@@ -245,8 +245,9 @@ export class JobSyncService {
       observedAt - cachedDetail.fetchedAt < 6 * 60 * 60_000;
     let detail: unknown = cachedDetail?.detail ?? null;
 
-    let normalized: NormalizedSourceJob;
+    let normalized: NormalizedSourceJob | null = null;
     let fetchingDetail = false;
+    let missingBody = false;
     try {
       // 1、必需详情在事务外获取。传输故障中断本轮，单条内容错误在下方隔离。
       if (input.adapter.metadata.capabilities.detail === 'required') {
@@ -265,29 +266,32 @@ export class JobSyncService {
           });
           input.signal.throwIfAborted();
           fetchingDetail = false;
+          missingBody = input.adapter.hasMissingOfficialBody?.(detail) ?? false;
         }
       }
-      // 2、正文与身份验证通过后才允许后续归一化、过滤及短事务写入。
-      const normalizedSourceJob = await input.adapter.normalize(
-        { discovered: job, detail },
-        { sourceId: input.source.id, companyId: input.source.companyId, config: input.config },
-      );
-      input.signal.throwIfAborted();
-      const taxonomy = canonicalizeJobTaxonomy(normalizedSourceJob.job);
-      normalized = {
-        ...normalizedSourceJob,
-        job: {
-          ...normalizedSourceJob.job,
-          jobFamily: taxonomy.jobFamily,
-          jobSubfamily: taxonomy.jobSubfamily,
-        },
-      };
-      if (
-        normalized.job.sourceId !== input.source.id ||
-        normalized.job.companyId !== input.source.companyId ||
-        normalized.job.externalJobId !== job.externalJobId
-      ) {
-        throw new SourceError('parse_changed', 'Adapter normalization changed source identity.');
+      // 2、已核验的空详情无法构成规范职位。观察写入放在解析异常处理之外，避免隔离存储故障。
+      if (!missingBody) {
+        const normalizedSourceJob = await input.adapter.normalize(
+          { discovered: job, detail },
+          { sourceId: input.source.id, companyId: input.source.companyId, config: input.config },
+        );
+        input.signal.throwIfAborted();
+        const taxonomy = canonicalizeJobTaxonomy(normalizedSourceJob.job);
+        normalized = {
+          ...normalizedSourceJob,
+          job: {
+            ...normalizedSourceJob.job,
+            jobFamily: taxonomy.jobFamily,
+            jobSubfamily: taxonomy.jobSubfamily,
+          },
+        };
+        if (
+          normalized.job.sourceId !== input.source.id ||
+          normalized.job.companyId !== input.source.companyId ||
+          normalized.job.externalJobId !== job.externalJobId
+        ) {
+          throw new SourceError('parse_changed', 'Adapter normalization changed source identity.');
+        }
       }
     } catch (error) {
       // 2.a、取消属于运行中断，不伪装成解析失败或污染条目隔离统计。
@@ -326,7 +330,7 @@ export class JobSyncService {
       return;
     }
 
-    if (normalized.missingOfficialBody) {
+    if (!normalized || normalized.missingOfficialBody) {
       observeWithoutContent();
       input.stats.skippedMissingOfficialBody += 1;
       return;

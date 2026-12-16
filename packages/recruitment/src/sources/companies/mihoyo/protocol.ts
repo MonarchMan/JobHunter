@@ -100,15 +100,13 @@ export function parseMihoyoPage(
 }
 /** required 详情必须匹配稳定 ID、招聘分区并仍在开放，职责与要求可合写。 */
 export function parseMihoyoDetail(value: unknown, key: MihoyoKey, id: string): MihoyoDetail {
-  // 1、解析真实详情；2、确认归属与身份；3、只接受有正文的开放岗位。
+  // 1、正文两字段必须存在且为字符串；2、确认归属与身份；3、仅开放岗位可判定为空正文。
   const result = parse(detailSchema, data(value));
   parseMihoyoJob(result, key);
   if (result.id !== id || result.hireType !== mihoyoSites[key].hireType)
     throw new SourceError('parse_changed', 'Mihoyo detail identity or hire type differs.');
   if (result.status !== 1)
     throw new SourceError('not_found', 'Mihoyo job is not open.', { closedJobId: id });
-  if (!result.description && !result.jobRequire)
-    throw new SourceError('parse_changed', 'Mihoyo detail has no official body.');
   return result;
 }
 /** 官网 hash 路由保留岗位级深链，拒绝路径注入。 */
