@@ -18,6 +18,8 @@ it('独立入口首次查询仍完成初始化，随后完整容器复用连接�
   try {
     const queries = await getWebQueries();
     container = await getWebContainer();
+    expect(queries.dashboard).toBe(container.services.dashboard);
+    expect(queries.calendar).toBe(container.services.calendar);
     expect(queries.webJobs).toBe(container.services.webJobs);
     expect(queries.webSources.companyNames().length).toBeGreaterThan(0);
     const energyEnabled = (): boolean | undefined =>

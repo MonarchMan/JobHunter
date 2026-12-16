@@ -1,4 +1,5 @@
 import type { AppConfig } from '@jobhunter/common/config/index';
+import { fileURLToPath } from 'node:url';
 import { createConfiguredTaskHost } from '@jobhunter/common/task-host';
 import { createSourcePageClient } from '@jobhunter/recruitment/tasks/browser-source';
 import {
@@ -127,6 +128,13 @@ export function createConfiguredTaskApplication(
       (options) => {
         const application = createProductionTaskApplication({
           ...options,
+          // 打包后连接代码与宿主同目录，迁移文件仍由 common 提供。
+          migrationsFolder: fileURLToPath(
+            new URL(
+              '../../migrations/legacy',
+              import.meta.resolve('@jobhunter/common/persistence/connection'),
+            ),
+          ),
           ...runtimeOptions,
           pageClient,
           platformRequestIntervalMs: config.platforms.requestIntervalMs.value,

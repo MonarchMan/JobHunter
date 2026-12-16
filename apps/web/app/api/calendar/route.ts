@@ -1,7 +1,7 @@
 import { webCalendarQuerySchema } from '@jobhunter/recruitment/contracts/web';
 import { ZodError } from 'zod';
 import { badRequestResponse, dataResponse, errorResponse } from '../../../src/server/http.js';
-import { getWebContainer } from '../../../src/server/container.js';
+import { getWebQueries } from '../../../src/server/web-queries.js';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,8 +15,8 @@ export async function GET(request: Request): Promise<Response> {
       dateTo: search.get('dateTo'),
       ...(search.get('timezone') ? { timezone: search.get('timezone') } : {}),
     });
-    const container = await getWebContainer();
-    return dataResponse(container.services.calendar.list(query));
+    const queries = await getWebQueries();
+    return dataResponse(queries.calendar.list(query));
   } catch (error) {
     if (error instanceof ZodError || error instanceof TypeError) {
       return badRequestResponse('日历日期范围或时区无效。');

@@ -36,12 +36,10 @@ import {
 import type { WebProfileService } from '@jobhunter/user/profile/web-profile-service';
 import { WebResumeDeletionService } from '@jobhunter/user/profile/web-resume-deletion-service';
 import { ResumePolishService } from '@jobhunter/user/profile/resume-polish-service';
-import { CalendarQueryService } from '@jobhunter/recruitment/calendar/calendar-query-service';
-import { WebCalendarQueryService } from '@jobhunter/recruitment/calendar/web-calendar-query-service';
+import type { WebCalendarQueryService } from '@jobhunter/recruitment/calendar/web-calendar-query-service';
 import { ApplicationProgressQueryService } from '@jobhunter/recruitment/applications/application-progress-service';
 import { WebApplicationProgressService } from '@jobhunter/recruitment/applications/web-application-progress-service';
-import { DashboardQueryService } from './dashboard/query-service.js';
-import { createDashboardReadModel } from './dashboard/runtime.js';
+import type { DashboardQueryService } from './dashboard/query-service.js';
 import type { JobQueryService } from '@jobhunter/recruitment/jobs/job-query-service';
 import { WebJobDetailService } from '@jobhunter/matching/application/web-job-detail-service';
 import type { WebJobQueryService } from '@jobhunter/matching/application/web-job-query-service';
@@ -88,7 +86,6 @@ import { SqliteInterviewExperienceRepository } from '@jobhunter/user/persistence
 import { SqliteInterviewResearchRepository } from '@jobhunter/user/persistence/interview-research-repository';
 import { SqliteInterviewTaskRetryCoordinator } from '@jobhunter/user/persistence/interview-task-retry-coordinator';
 import { SqliteInterviewTaskPublisher } from '@jobhunter/user/persistence/interview-task-publisher';
-import { SqliteRecruitmentMailRepository } from '@jobhunter/recruitment/persistence/sqlite-recruitment-mail-repository';
 import { SqlitePlatformActivityRepository } from '@jobhunter/recruitment/persistence/platform-activity-repository';
 import { SqlitePlatformRepository } from '@jobhunter/recruitment/persistence/platform-repository';
 import {
@@ -195,6 +192,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     options,
     database,
     preferences,
+    recruitmentMailRepository,
     ids,
     clock,
     jobs,
@@ -241,7 +239,6 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
       }),
     );
   const artifacts = new SqliteArtifactStore(database.client, config.bootstrap.dataRoot.value);
-  const recruitmentMailRepository = new SqliteRecruitmentMailRepository(database.client);
   const interviewResearchRepository = new SqliteInterviewResearchRepository(database.client);
   const resumeDeletion = new ResumeDeletionService({
     repository: new SqliteResumeDeletionRepository(
@@ -372,7 +369,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     platformActivity: new PlatformActivityService(
       new SqlitePlatformActivityRepository(database.client),
     ),
-    dashboard: new DashboardQueryService(createDashboardReadModel(database.client)),
+    dashboard: base.services.dashboard,
     jobs,
     webJobs,
     webJobDetails: new WebJobDetailService({
@@ -435,7 +432,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     }),
     settings,
     mailboxes,
-    calendar: new WebCalendarQueryService(new CalendarQueryService(recruitmentMailRepository)),
+    calendar: base.services.calendar,
     applications: new WebApplicationProgressService(
       new ApplicationProgressQueryService(recruitmentMailRepository),
     ),

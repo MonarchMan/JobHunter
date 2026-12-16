@@ -124,7 +124,7 @@ describe('workspace development exports', () => {
     ).href;
     const script = `
       import { registerHooks } from 'node:module';
-      const lazy = new Set(['playwright', 'imapflow', 'mailparser', 'mammoth', '@modelcontextprotocol/server', '@modelcontextprotocol/node']);
+      const lazy = new Set(['playwright', 'imapflow', 'mailparser', 'mammoth', 'tesseract.js', '@tesseract.js-data/chi_sim', '@tesseract.js-data/eng', '@modelcontextprotocol/server', '@modelcontextprotocol/node']);
       registerHooks({
         resolve(specifier, context, nextResolve) {
           if (lazy.has(specifier)) throw new Error('Task dependency loaded on startup: ' + specifier);

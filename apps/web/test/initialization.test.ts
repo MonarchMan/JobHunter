@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { processSingleton } from '../src/server/process-singleton.js';
 import { register } from '../instrumentation.js';
 
-const mocked = vi.hoisted(() => ({ getWebContainer: vi.fn(), warmDevelopmentRoutes: vi.fn() }));
-vi.mock('../src/server/container.js', () => mocked);
+const mocked = vi.hoisted(() => ({ getWebQueries: vi.fn(), warmDevelopmentRoutes: vi.fn() }));
+vi.mock('../src/server/web-queries.js', () => mocked);
 vi.mock('../src/server/dev-route-warmup.js', () => mocked);
 
 /** 释放每个合成样本独立使用的夹具状态。 */
@@ -36,7 +36,7 @@ describe('production Web initialization', () => {
     productionEnvironment();
     vi.stubEnv(name, value);
     await register();
-    expect(mocked.getWebContainer).not.toHaveBeenCalled();
+    expect(mocked.getWebQueries).not.toHaveBeenCalled();
     expect(mocked.warmDevelopmentRoutes).not.toHaveBeenCalled();
   });
 
@@ -47,27 +47,27 @@ describe('production Web initialization', () => {
     mocked.warmDevelopmentRoutes.mockReturnValueOnce(compilation.promise);
     await register();
     expect(mocked.warmDevelopmentRoutes).toHaveBeenCalledOnce();
-    expect(mocked.getWebContainer).not.toHaveBeenCalled();
+    expect(mocked.getWebQueries).not.toHaveBeenCalled();
     compilation.resolve(undefined);
   });
 
   it('waits for readiness and propagates initialization failure', async () => {
     productionEnvironment();
     let resolve!: () => void;
-    mocked.getWebContainer.mockReturnValue(new Promise<void>((done) => (resolve = done)));
+    mocked.getWebQueries.mockReturnValue(new Promise<void>((done) => (resolve = done)));
     let ready = false;
     const waiting = register().then(() => {
       ready = true;
     });
     await vi.waitFor(() => {
-      expect(mocked.getWebContainer).toHaveBeenCalledOnce();
+      expect(mocked.getWebQueries).toHaveBeenCalledOnce();
     });
     expect(ready).toBe(false);
     resolve();
     await waiting;
     expect(ready).toBe(true);
     expect(mocked.warmDevelopmentRoutes).not.toHaveBeenCalled();
-    mocked.getWebContainer.mockRejectedValueOnce(new Error('database unavailable'));
+    mocked.getWebQueries.mockRejectedValueOnce(new Error('database unavailable'));
     await expect(register()).rejects.toThrow('database unavailable');
   });
 

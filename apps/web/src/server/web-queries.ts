@@ -1,5 +1,5 @@
-import { loadQueryRuntime, type WebQueries } from './query-runtime.js';
-import { connectRevisions } from './revisions.js';
+import type { WebQueries } from './query-runtime.js';
+import type { connectRevisions } from './revisions.js';
 import type { WebApplicationContainer } from './write-runtime.js';
 import { processSingleton } from './process-singleton.js';
 import { createRetryableSingleton } from './retryable-singleton.js';
@@ -19,6 +19,11 @@ export function getSharedWebRuntime(): Promise<SharedWebRuntime> {
   const slot =
     process.env.NODE_ENV === 'production' ? (runtime.__jobhunterWebRuntime ??= {}) : localSlot;
   return processSingleton(slot, async () => {
+    // 启动钩子和页面由 Next 分别打包。仅首次创建实例的入口加载数据库和业务模块。
+    const [{ loadQueryRuntime }, { connectRevisions }] = await Promise.all([
+      import('./query-runtime.js'),
+      import('./revisions.js'),
+    ]);
     const base = await loadQueryRuntime();
     const complete = createRetryableSingleton(async () => {
       // 只加载基于现有连接的装配函数，避免重新进入容器入口。

@@ -16,7 +16,7 @@ const config = resolveWebServerConfig({
   ...process.env,
   ...(process.argv.includes('--production') ? { NODE_ENV: 'production' } : {}),
 });
-// 生产入口位于 dist/src/server，开发入口位于 src/server。两者共享配置和进程回收脚本。
+// 生产入口位于 dist/host/server，开发入口位于 src/server。两者共享配置和进程回收脚本。
 const sourceEntry = import.meta.url.endsWith('.ts');
 const webDirectory = path.resolve(import.meta.dirname, sourceEntry ? '../..' : '../../..');
 const workspaceRoot = path.resolve(webDirectory, '../..');

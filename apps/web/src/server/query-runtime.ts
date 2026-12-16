@@ -13,6 +13,8 @@ import { SqliteAgentRunStore } from '@jobhunter/common/persistence/agent-runs';
 import { WebJobQueryService } from '@jobhunter/matching/application/web-job-query-service';
 import { SqliteJobScoreReader } from '@jobhunter/matching/persistence/job-score-reader';
 import { SqliteProfileDerivedDataManager } from '@jobhunter/matching/persistence/profile-derived-data-manager';
+import { CalendarQueryService } from '@jobhunter/recruitment/calendar/calendar-query-service';
+import { WebCalendarQueryService } from '@jobhunter/recruitment/calendar/web-calendar-query-service';
 import {
   composeIndustryCatalog,
   firstPartyIndustryPackages,
@@ -27,6 +29,7 @@ import {
   SqliteJobQueryRepository,
 } from '@jobhunter/recruitment/persistence/job-query-repository';
 import { SqliteSettingsStore } from '@jobhunter/recruitment/persistence/settings';
+import { SqliteRecruitmentMailRepository } from '@jobhunter/recruitment/persistence/sqlite-recruitment-mail-repository';
 import {
   assertSourceCatalogAvailable,
   seedSourceCatalog,
@@ -39,6 +42,8 @@ import { ProfileInspectionService } from '@jobhunter/user/profile/profile-inspec
 import { ProfileManagementService } from '@jobhunter/user/profile/resume-profile-workflow';
 import { WebProfileService } from '@jobhunter/user/profile/web-profile-service';
 import { browserFixtureIdentity } from './browser-test-isolation.js';
+import { DashboardQueryService } from './dashboard/query-service.js';
+import { createDashboardReadModel } from './dashboard/runtime.js';
 import { getWebSourcePackages } from './plugin-media.js';
 
 /** 直接装配默认负责初始化来源；正式启动器仅在确认同一数据目录时接管。 */
@@ -55,6 +60,8 @@ export function createWebQueryRuntime(
 ): WebQueryRuntime {
   const database = openSqliteDatabase({
     dataRoot: config.bootstrap.dataRoot.value,
+    // 同一数据目录的任务宿主已完成迁移。独立入口和夹具仍检查全部迁移文件。
+    runMigrations: !options.sourcesInitializedByHost,
     ...(options.migrationsFolder ? { migrationsFolder: options.migrationsFolder } : {}),
   });
   try {
@@ -100,7 +107,10 @@ export function createWebQueryRuntime(
       inspection,
       management: profiles,
     });
+    const recruitmentMailRepository = new SqliteRecruitmentMailRepository(client);
     const services = {
+      dashboard: new DashboardQueryService(createDashboardReadModel(client)),
+      calendar: new WebCalendarQueryService(new CalendarQueryService(recruitmentMailRepository)),
       settings,
       extensions,
       webSources,
@@ -114,6 +124,7 @@ export function createWebQueryRuntime(
       ids,
       clock,
       preferences,
+      recruitmentMailRepository,
       jobs,
       profileRepository,
       candidateProfiles,
@@ -142,6 +153,8 @@ export async function loadQueryRuntime(): Promise<WebQueryRuntime> {
 
 /** 查询入口不暴露装配对象上的写方法。 */
 export interface WebQueries {
+  dashboard: Pick<DashboardQueryService, 'get'>;
+  calendar: Pick<WebCalendarQueryService, 'list'>;
   settings: Pick<SystemSettingsService, 'get'>;
   extensions: Pick<ExtensionService, 'list'>;
   webSources: Pick<SqliteWebSourceRepository, 'companyNames'>;
@@ -157,11 +170,14 @@ export interface WebQueryRuntime {
   readonly clock: Clock;
   readonly ids: SystemIdGenerator;
   readonly preferences: SqliteExtensionPreferences;
+  readonly recruitmentMailRepository: SqliteRecruitmentMailRepository;
   readonly jobs: JobQueryService;
   readonly profileRepository: SqliteCandidateProfileRepository;
   readonly candidateProfiles: CandidateProfileService;
   readonly profiles: ProfileManagementService;
   readonly services: {
+    readonly dashboard: DashboardQueryService;
+    readonly calendar: WebCalendarQueryService;
     readonly settings: SystemSettingsService;
     readonly extensions: ExtensionService;
     readonly webSources: SqliteWebSourceRepository;

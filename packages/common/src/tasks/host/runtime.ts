@@ -67,6 +67,7 @@ export interface TaskRuntimeContext {
 
 /** 宿主创建任务运行时所需的通用配置，业务选项由模块自行声明。 */
 export interface TaskRuntimeOptions {
+  readonly migrationsFolder?: string;
   readonly onChanges?: (scopes: RevisionScope[]) => void;
   readonly periodicEnabled?: boolean;
   readonly rootTaskIds?: () => readonly string[] | undefined;
@@ -136,6 +137,7 @@ export function createTaskRuntime(
   // 1、先建立所有工厂共享的连接、队列、时钟和模型运行能力。
   const database = openSqliteDatabase({
     dataRoot: input.dataRoot,
+    ...(input.migrationsFolder ? { migrationsFolder: input.migrationsFolder } : {}),
     runMigrations: !input.executionOnly,
   });
   if (input.onChanges) observeCommittedChanges(database.client, input.onChanges);

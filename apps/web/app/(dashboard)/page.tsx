@@ -10,7 +10,7 @@ import {
   dateInTimezone,
   monthStart,
 } from '../_dashboard/dashboard-calendar-date.js';
-import { getWebContainer } from '../../src/server/container.js';
+import { getWebQueries } from '../../src/server/web-queries.js';
 
 import { DashboardSnapshot } from '../_dashboard/dashboard-snapshot.js';
 
@@ -21,19 +21,19 @@ export const unstable_dynamicStaleTime = 5;
 /** 同一请求中的行动提示与概览共用一次查询。 */
 const readDashboard = cache(async () => {
   await browserTestRenderDelay('dashboard-overview');
-  return { initial: (await getWebContainer()).services.dashboard.get(), at: Date.now() };
+  return { initial: (await getWebQueries()).dashboard.get(), at: Date.now() };
 });
 
 /** 单独加载日历，使用当前本地日期与既定查询范围。 */
 async function renderCalendar(): Promise<ReactElement> {
   await browserTestRenderDelay('dashboard-calendar');
-  const container = await getWebContainer();
+  const queries = await getWebQueries();
   const calendarTimezone = 'Asia/Shanghai';
   const today = dateInTimezone(Date.now(), calendarTimezone);
   const initialMonth = monthStart(today);
   const calendarStart = calendarGrid(initialMonth).dateFrom;
   const calendarEnd = addDays(today, 90);
-  const calendar = container.services.calendar.list({
+  const calendar = queries.calendar.list({
     dateFrom: calendarStart,
     dateTo: calendarEnd,
     timezone: calendarTimezone,

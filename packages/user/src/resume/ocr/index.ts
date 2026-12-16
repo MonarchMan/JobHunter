@@ -1,8 +1,6 @@
 import { copyFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import chiSimData from '@tesseract.js-data/chi_sim';
-import engData from '@tesseract.js-data/eng';
-import { createWorker, OEM } from 'tesseract.js';
+import type { Worker } from 'tesseract.js';
 import type { ResumeMediaType } from '../import/media.js';
 import { normalizeResumeText } from '../parsers/index.js';
 import {
@@ -14,15 +12,18 @@ import {
 
 export * from './contracts.js';
 
-const languages = [chiSimData, engData];
-
 /** 在准备语言包、启动引擎和识别前检查取消状态。 */
 function ensureNotAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw new DOMException('Resume OCR was aborted.', 'AbortError');
 }
 
 /** 将内置中英文语言包复制到本地数据目录，并允许并发初始化竞态。 */
-async function stageLanguageData(target: string): Promise<void> {
+async function stageLanguageData(target: string): Promise<string[]> {
+  const [{ default: chinese }, { default: english }] = await Promise.all([
+    import('@tesseract.js-data/chi_sim'),
+    import('@tesseract.js-data/eng'),
+  ]);
+  const languages = [chinese, english];
   await mkdir(target, { recursive: true });
   await Promise.all(
     languages.map(async (language) => {
@@ -34,6 +35,7 @@ async function stageLanguageData(target: string): Promise<void> {
       }
     }),
   );
+  return languages.map((language) => language.code);
 }
 
 /** 基于 Tesseract.js 的本地中英文简历 OCR 实现。 */
@@ -64,23 +66,23 @@ export class TesseractResumeOcrEngine implements ResumeOcrEngine {
 
     // 2、准备语言数据并创建可被取消的 Tesseract Worker。
     const languageRoot = path.join(this.#dataRoot, 'ocr', 'languages');
-    let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
+    let worker: Worker | null = null;
     const abort = (): void => {
       if (worker) void worker.terminate();
     };
     options.signal?.addEventListener('abort', abort, { once: true });
     try {
-      await stageLanguageData(languageRoot);
+      // 仅实际识别图片时加载引擎和语言包，宿主和其他任务线程无需初始化 OCR。
+      const [{ createWorker, OEM }, languages] = await Promise.all([
+        import('tesseract.js'),
+        stageLanguageData(languageRoot),
+      ]);
       ensureNotAborted(options.signal);
-      worker = await createWorker(
-        languages.map((language) => language.code),
-        OEM.LSTM_ONLY,
-        {
-          langPath: languageRoot,
-          cachePath: path.join(this.#dataRoot, 'ocr', 'cache'),
-          gzip: true,
-        },
-      );
+      worker = await createWorker(languages, OEM.LSTM_ONLY, {
+        langPath: languageRoot,
+        cachePath: path.join(this.#dataRoot, 'ocr', 'cache'),
+        gzip: true,
+      });
       ensureNotAborted(options.signal);
       // 3、执行识别、统一文本格式，并在返回前执行大小和可读性门禁。
       const result = await worker.recognize(Buffer.from(bytes));
