@@ -244,6 +244,20 @@ export class SqliteSyncRepository implements SyncRepository {
       .get(sourceId, externalJobId, hash);
   }
 
+  /** 下架已得到确认，旧的临时错误不再适用于当前职位。 */
+  public clearJobDetailFailure(
+    sourceId: JobSourceId,
+    externalJobId: string,
+    hash: ContentHash,
+  ): void {
+    this.#client
+      .prepare(
+        `DELETE FROM source_job_details WHERE source_id=? AND external_job_id=?
+         AND list_content_hash=? AND status='failed'`,
+      )
+      .run(sourceId, externalJobId, hash);
+  }
+
   /** 缓存必须同时命中职位、列表输入和适配器版本。 */
   public getCachedJobDetail(
     sourceId: JobSourceId,

@@ -126,6 +126,8 @@ export interface SyncRepository {
   recordProgress(runId: SyncRunId, stats: SyncRunStats): void;
   /** 延后详情只接受当前活跃且未缺失的职位所对应的列表输入。 */
   isCurrentDetailInput(sourceId: JobSourceId, externalJobId: string, hash: ContentHash): boolean;
+  /** 关闭职位时只清除同一列表输入的失败诊断，保留已有成功详情。 */
+  clearJobDetailFailure(sourceId: JobSourceId, externalJobId: string, hash: ContentHash): void;
   getCachedJobDetail(
     sourceId: JobSourceId,
     externalJobId: string,

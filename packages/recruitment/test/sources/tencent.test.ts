@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { parseId } from '@jobhunter/common/domain';
 import {
+  FetchSourceHttpClient,
   SourceError,
   collectDiscovery,
   defineSourceContractSuite,
@@ -109,6 +110,42 @@ describe('Tencent source adapter contract', () => {
       fixtureText: JSON.stringify({ listPage1, listPage2, detailResponse }),
     });
     for (const contractCase of cases) await contractCase.run();
+  });
+
+  it('只有详情 500 + E1005 且官网复查能证实下架时才返回职位关闭证据', async () => {
+    const listed = firstRaw();
+    if (!listed) throw new Error('Missing Tencent fixture');
+    const raw = { ...listed, RecruitPostName: '小游戏-AI审核' };
+    const job = { externalJobId: raw.PostId, sourceUrl: raw.PostURL, raw };
+    const other = { ...raw, PostId: '123', RecruitPostName: '小游戏-研发' };
+    for (const [data, count, posts, closed] of [
+      ['E1005', 1, [other], true],
+      ['E1005', 1, [{ ...raw, IsValid: false }], true],
+      ['E1005', 1, [raw], false],
+      ['E1005', 2, [other], false],
+      ['E1005', 0, [], false],
+      ['E1005', 2, [other, other], false],
+      ['E1006', 1, [other], false],
+    ] as const) {
+      const requests: string[] = [];
+      const http = new FetchSourceHttpClient({
+        fetchImplementation: (input) => {
+          const url = new URL(input instanceof Request ? input.url : input);
+          requests.push(url.searchParams.get('keyword') ?? 'detail');
+          return Promise.resolve(
+            url.pathname.endsWith('/ByPostId')
+              ? Response.json({ Code: 500, Data: data }, { status: 500 })
+              : Response.json({ Code: 200, Data: { Count: count, Posts: posts } }),
+          );
+        },
+      });
+      await expect(adapter.fetchDetail?.(job, context(http))).rejects.toMatchObject(
+        closed
+          ? { category: 'not_found', closedJobId: raw.PostId }
+          : { category: 'temporary', closedJobId: null },
+      );
+      expect(requests).toEqual(data === 'E1005' ? ['detail', '小游戏'] : ['detail']);
+    }
   });
 
   it('fetches a matching detail and builds official stable URLs', async () => {

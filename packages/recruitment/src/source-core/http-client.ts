@@ -20,6 +20,8 @@ export interface SourceHttpRequest {
   readonly timeoutMs?: number;
   readonly maximumResponseBytes?: number;
   readonly responseType: 'json' | 'text';
+  /** 仅在适配器识别特定服务端错误时读取小型 JSON，未命中时仍按 HTTP 状态分类。 */
+  readonly acceptServerError?: (status: number, body: unknown) => boolean;
 }
 
 /** 来源适配器使用的数据结构或契约。 */
@@ -189,6 +191,17 @@ export class FetchSourceHttpClient implements SourceHttpClient {
             }),
           );
           if (response.status >= 300) {
+            // 只让明确登记的业务错误进入适配器。大响应、非 JSON 和未知错误保留原分类。
+            if (
+              response.status >= 500 &&
+              request.responseType === 'json' &&
+              request.acceptServerError
+            ) {
+              const bytes = await withAbort(signal, () =>
+                readLimited(response, Math.min(maximumBytes, 4096)),
+              ).catch(() => null);
+              if (bytes) return { response, bytes };
+            }
             // 释放重定向和错误响应的未读正文，清理失败不覆盖官网状态及重试时间。
             await response.body?.cancel().catch(() => undefined);
             classifyStatus(response.status, response.headers);
@@ -216,6 +229,7 @@ export class FetchSourceHttpClient implements SourceHttpClient {
           try {
             body = JSON.parse(text) as unknown;
           } catch (error) {
+            if (response.status >= 500) classifyStatus(response.status, response.headers);
             if (containsAccessChallenge(text)) {
               throw new SourceError(
                 'access_blocked',
@@ -226,6 +240,8 @@ export class FetchSourceHttpClient implements SourceHttpClient {
               cause: error,
             });
           }
+          if (response.status >= 500 && !request.acceptServerError?.(response.status, body))
+            classifyStatus(response.status, response.headers);
           // 结构化响应仅检查顶层消息，职位正文可能包含“安全验证”等业务用语。
           const message =
             typeof body === 'object' && body !== null && 'message' in body ? body.message : body;

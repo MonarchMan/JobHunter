@@ -4,13 +4,16 @@ import { normalizeJobTaxonomy } from '../../../shared/normalization/job-taxonomy
 import { normalizeRecruitmentCategory } from '../../../shared/normalization/recruitment-category.js';
 import {
   SourceError,
+  classifyStatus,
   discoverNumberedPages,
   canonicalizeOfficialUrl,
   type DiscoveryEvent,
+  type DiscoveredJob,
+  type SourceRequestContext,
   type JobSourceAdapter,
   type SourceHealth,
 } from '@jobhunter/recruitment/source-contracts';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import {
   tencentConfigSchema,
   tencentDetailResponseSchema,
@@ -32,6 +35,12 @@ const hosts = ['careers.tencent.com'] as const;
 const entryUrl = 'https://careers.tencent.com/search.html';
 const listEndpoint = 'https://careers.tencent.com/tencentcareer/api/post/Query';
 const detailEndpoint = 'https://careers.tencent.com/tencentcareer/api/post/ByPostId';
+const unavailableDetail = z.object({ Code: z.literal(500), Data: z.literal('E1005') });
+
+/** E1005 只能触发复核，不能单独证明职位下架。 */
+function isUnavailableDetail(status: number, body: unknown): boolean {
+  return status === 500 && unavailableDetail.safeParse(body).success;
+}
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
 function parseSource<T>(parse: () => T, diagnostic: string): T {
@@ -44,7 +53,7 @@ function parseSource<T>(parse: () => T, diagnostic: string): T {
 }
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
-function listUrl(config: TencentConfig, page: number): string {
+function listUrl(config: TencentConfig, page: number, keyword = ''): string {
   const url = new URL(listEndpoint);
   for (const [key, value] of Object.entries({
     countryId: '',
@@ -54,7 +63,7 @@ function listUrl(config: TencentConfig, page: number): string {
     categoryId: '',
     parentCategoryId: '',
     attrId: '',
-    keyword: '',
+    keyword,
     pageIndex: String(page),
     pageSize: String(config.pageSize),
     language: config.language,
@@ -63,6 +72,36 @@ function listUrl(config: TencentConfig, page: number): string {
     url.searchParams.set(key, value);
   }
   return url.toString();
+}
+
+/** 仅用同一职位的失效标记或可验证的完整搜索结果确认下架。 */
+async function confirmClosure(
+  job: DiscoveredJob,
+  context: SourceRequestContext<TencentConfig>,
+): Promise<boolean> {
+  // 1、按原职位的业务名称宽查，避免完整标题的标点或后缀导致假缺失。
+  const listed = tencentListJobSchema.safeParse(job.raw);
+  if (!listed.success || listed.data.PostId !== job.externalJobId) return false;
+  const keyword = listed.data.RecruitPostName.split(/[-－—]/u, 1)[0]?.trim();
+  if (!keyword) return false;
+  const check = await context.http.request({
+    sourceKey: 'tencent.social',
+    requestId: `${context.requestId}:verify`,
+    url: listUrl(context.config, 1, keyword),
+    allowedHosts: hosts,
+    signal: context.signal,
+    responseType: 'json',
+    timeoutMs: context.timeoutMs,
+    headers: { referer: entryUrl },
+  });
+  const result = tencentListResponseSchema.safeParse(check.body);
+  if (check.status !== 200 || !result.success) return false;
+  // 2、空页、截断页、重复 ID 或无关结果都不足以证明缺失。
+  const { Posts, Count } = result.data.Data;
+  if (new Set(Posts.map((post) => post.PostId)).size !== Posts.length) return false;
+  const current = Posts.find((post) => post.PostId === job.externalJobId);
+  if (current) return current.IsValid === false;
+  return Posts.length === Count && Posts.some((post) => post.RecruitPostName.includes(keyword));
 }
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
@@ -161,7 +200,17 @@ export function createTencentAdapter(): JobSourceAdapter<TencentConfig, TencentD
         responseType: 'json',
         timeoutMs: context.timeoutMs,
         headers: { referer: job.sourceUrl },
+        acceptServerError: isUnavailableDetail,
       });
+      if (
+        isUnavailableDetail(response.status, response.body) &&
+        (await confirmClosure(job, context))
+      ) {
+        throw new SourceError('not_found', '腾讯招聘已确认该职位下架。', {
+          closedJobId: job.externalJobId,
+        });
+      }
+      classifyStatus(response.status, response.headers);
       const parsed = parseSource(
         () => tencentDetailResponseSchema.parse(response.body),
         'Tencent detail response no longer matches the verified schema.',

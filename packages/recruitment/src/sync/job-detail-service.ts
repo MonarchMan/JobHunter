@@ -1,4 +1,8 @@
-import { canonicalizeJobTaxonomy, decideJobMerge } from '@jobhunter/recruitment/domain';
+import {
+  canonicalizeJobTaxonomy,
+  decideExplicitClosure,
+  decideJobMerge,
+} from '@jobhunter/recruitment/domain';
 import {
   contentHash,
   type Clock,
@@ -88,6 +92,8 @@ export class JobDetailService {
     const isCurrent = (sync: SyncRepository): boolean =>
       sync.isCurrentDetailInput(source.id, discovered.externalJobId, command.listContentHash);
     if (!this.#uow.run(({ sync }) => isCurrent(sync))) return;
+    const requestedAt = this.#clock.now();
+    let fetchingDetail = true;
     let writing = false;
     try {
       const detail = await registered.adapter.fetchDetail(discovered, {
@@ -99,6 +105,7 @@ export class JobDetailService {
         timeoutMs: source.syncPolicy.requestTimeoutMs,
         ...sourceTransport(source.adapterKey, this.#http, this.#page),
       });
+      fetchingDetail = false;
       signal.throwIfAborted();
       const normalizedSourceJob = await registered.adapter.normalize(
         { discovered, detail },
@@ -157,8 +164,34 @@ export class JobDetailService {
       if (signal.aborted || writing) throw error;
       const occurredAt = this.#clock.now();
       // 3、迟到的失败也不能覆盖新输入的诊断或触发旧任务重试。
-      const recorded = this.#uow.run(({ sync }) => {
+      const recorded = this.#uow.run(({ jobs, sync }) => {
         if (!isCurrent(sync)) return false;
+        // 3.a、仅详情适配器已核实的同一职位可以关闭。保留列表正文与观察时间，批次继续下一项。
+        if (
+          fetchingDetail &&
+          isSourceError(error) &&
+          error.closedJobId === discovered.externalJobId
+        ) {
+          const current = jobs.findCurrent({
+            sourceId: source.id,
+            externalJobId: discovered.externalJobId,
+          });
+          if (!current || current.lifecycle.lastSeenAt > requestedAt) return false;
+          const transition = decideExplicitClosure(current.lifecycle, occurredAt);
+          jobs.setSourcePayloadHash(current.jobId, null);
+          jobs.persistStatus({
+            jobId: current.jobId,
+            lifecycle: transition.next,
+            syncRunId: command.runId,
+            eventId: this.#ids.generate(),
+            fromStatus: current.lifecycle.status,
+            reason: transition.event?.reason ?? null,
+            occurredAt,
+            evidence: { policyVersion: source.syncPolicyVersion, sourceUrl: discovered.sourceUrl },
+          });
+          sync.clearJobDetailFailure(source.id, discovered.externalJobId, command.listContentHash);
+          return false;
+        }
         sync.recordJobDetailFailure({
           sourceId: source.id,
           externalJobId: discovered.externalJobId,

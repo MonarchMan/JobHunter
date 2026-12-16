@@ -1367,6 +1367,36 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
         .pluck()
         .get(),
     ).toBe(1);
+
+    // 2、重试取得同一职位的关闭证据，清理临时失败且不改写上次观察。其他 ID 不得误关。
+    const target = command(1);
+    fixture.scenario.detailError = () =>
+      new SourceError('not_found', '下架', { closedJobId: 'other' });
+    await expect(details.run(target, new AbortController().signal)).rejects.toMatchObject({
+      category: 'not_found',
+    });
+    fixture.scenario.detailError = (closedJobId) =>
+      new SourceError('not_found', '下架', { closedJobId });
+    await details.run(target, new AbortController().signal);
+    const db = fixture.handle.client;
+    expect(
+      db
+        .prepare(
+          'SELECT status, last_seen_at, source_payload_hash FROM jobs WHERE external_job_id=?',
+        )
+        .get(target.discovered.externalJobId),
+    ).toEqual({ status: 'closed', last_seen_at: 1_000, source_payload_hash: null });
+    expect(
+      db.prepare("SELECT count(*) FROM source_job_details WHERE status='failed'").pluck().get(),
+    ).toBe(0);
+    expect(
+      db
+        .prepare(
+          "SELECT count(*) FROM events WHERE event_type='job.status.changed' AND json_extract(payload_json,'$.reasonCode')='explicitly_closed'",
+        )
+        .pluck()
+        .get(),
+    ).toBe(1);
   });
 
   it('replaces current content and preserves the last successful detail cache', async () => {
