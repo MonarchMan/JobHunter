@@ -619,6 +619,10 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
         expect(all.taskPagination.total).toBe(3);
         expect(all.tasks).toHaveLength(3);
         expect(all.tasks.filter((task) => task.taskType === 'source.job-detail')).toHaveLength(2);
+        // 普通任务与批次混排时，只展开本页的批次，页码越界仍按总数回落。
+        const last = container.services.diagnostics.list({ taskPage: 99, taskPageSize: 1 });
+        expect(last.taskPagination).toMatchObject({ current: 3, total: 3 });
+        expect(last.tasks).toEqual(all.tasks.slice(-1));
 
         const details = container.services.diagnostics.list({ taskType: 'source.job-detail' });
         expect(details.taskPagination.total).toBe(2);

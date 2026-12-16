@@ -19,17 +19,19 @@ await serveTaskThread({
       throw new TaskExecutionError('permanent', 'Sync pipeline failed.', { cause });
     }
     if (task.taskType === 'fixture.crash') process.exit(7);
-    if (task.taskType === 'fixture.throttle')
-      await network.beforeSourceRequest(
-        'fixture-source',
-        { requestsPerMinute: 600, burst: 1 },
-        signal,
-      );
-    return network.run(signal, async () => {
-      const started = Date.now();
-      await setTimeout(30, undefined, { signal });
-      return { started, finished: Date.now(), pid: process.pid, threadId, payload: task.payload };
-    });
+    const source =
+      task.taskType === 'fixture.throttle'
+        ? { key: 'fixture-source', requestsPerMinute: 600, burst: 1 }
+        : undefined;
+    return network.run(
+      signal,
+      async () => {
+        const started = Date.now();
+        await setTimeout(30, undefined, { signal });
+        return { started, finished: Date.now(), pid: process.pid, threadId, payload: task.payload };
+      },
+      source,
+    );
   },
   close() {
     network.close();

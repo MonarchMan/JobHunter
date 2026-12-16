@@ -317,7 +317,16 @@ function fetchReturning(response: Response): typeof fetch {
 describe('FetchSourceHttpClient', () => {
   it('子站及其重定向均按注册来源限流', async () => {
     const keys: string[] = [];
+    const permits: string[] = [];
     const client = new FetchSourceHttpClient({
+      async runRequest(key, _signal, send) {
+        permits.push(key);
+        try {
+          return await send();
+        } finally {
+          permits.push('released');
+        }
+      },
       rateLimitGate: {
         beforeRequest: ({ sourceKey }) => {
           keys.push(sourceKey);
@@ -340,6 +349,7 @@ describe('FetchSourceHttpClient', () => {
       responseType: 'json',
     });
     expect(keys).toEqual(['registered', 'registered']);
+    expect(permits).toEqual(['registered', 'released', 'registered', 'released']);
   });
   it('首屏探活只豁免主动截断，其他分页异常仍失败', () => {
     const pages = [
@@ -397,14 +407,12 @@ describe('FetchSourceHttpClient', () => {
   });
 
   it('preserves Retry-After and refuses verification pages or oversized bodies', async () => {
-    const limited = new FetchSourceHttpClient({
-      fetchImplementation: fetchReturning(
-        new Response('', { status: 429, headers: { 'retry-after': '60' } }),
-      ),
-    });
+    const response = new Response('busy', { status: 429, headers: { 'retry-after': '60' } });
+    const limited = new FetchSourceHttpClient({ fetchImplementation: fetchReturning(response) });
     const rateLimitError: unknown = await request(limited).catch((error: unknown) => error);
     expect(rateLimitError).toBeInstanceOf(SourceError);
     expect(rateLimitError).toMatchObject({ category: 'rate_limited' });
+    expect(response.bodyUsed).toBe(true);
     if (rateLimitError instanceof SourceError) {
       expect(rateLimitError.retryAfterAt).not.toBeNull();
     }
@@ -427,6 +435,11 @@ describe('FetchSourceHttpClient', () => {
       fetchImplementation: fetchReturning(new Response('x'.repeat(100), { status: 200 })),
     });
     await expect(request(oversized)).rejects.toMatchObject({ category: 'parse_changed' });
+    const declared = new Response('too large', { headers: { 'content-length': '100' } });
+    await expect(
+      request(new FetchSourceHttpClient({ fetchImplementation: fetchReturning(declared) })),
+    ).rejects.toMatchObject({ category: 'parse_changed' });
+    expect(declared.bodyUsed).toBe(true);
   });
 
   it('does not mistake verification terms in JSON job descriptions for access challenges', async () => {

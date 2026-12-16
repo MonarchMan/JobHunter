@@ -53,9 +53,11 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
         .prepare(
           `INSERT INTO tasks
            (id, task_type, private_state, status, priority, idempotency_key, attempt_count,
-            available_at, created_at)
-           VALUES ('task-1', 'source.sync', '{}', 'pending', 0, 'pending-1', 0, 1, 1),
-                  ('task-2', 'source.sync', '{}', 'failed', 0, 'failed-1', 3, 1, 1)`,
+            available_at, created_at, parent_task_id)
+           VALUES ('task-1', 'source.sync', '{}', 'pending', 0, 'pending-1', 0, 1, 1, NULL),
+                  ('task-2', 'source.sync', '{}', 'failed', 0, 'failed-1', 3, 1, 1, NULL),
+                  ('task-3', 'source.job-detail', '{}', 'pending', 0, 'child-1', 0, 1, 1, 'task-1'),
+                  ('task-4', 'source.job-detail', '{}', 'failed', 0, 'child-2', 3, 1, 1, 'task-2')`,
         )
         .run();
 

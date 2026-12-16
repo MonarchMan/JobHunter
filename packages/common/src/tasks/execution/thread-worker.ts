@@ -2,7 +2,7 @@ import { redactLogValue } from '../../logging/index.js';
 import { performance, monitorEventLoopDelay } from 'node:perf_hooks';
 import { parentPort, type MessagePort } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
-import { AsyncSemaphore } from '../concurrency/async-semaphore.js';
+import { AsyncSemaphore, type NetworkSource } from '../concurrency/async-semaphore.js';
 import { TaskExecutionError, classifyTaskError } from '../scheduling/retry-policy.js';
 import { toThreadSchema, checkThreadMessageSize } from './thread-protocol.js';
 import { threadStorageFailure } from './thread-storage-error.js';
@@ -28,17 +28,21 @@ export class ThreadNetworkSemaphore extends AsyncSemaphore {
     sourceKey: string,
     policy: { requestsPerMinute: number; burst: number },
     signal: AbortSignal,
-  ): Promise<boolean> {
+  ): Promise<void> {
     await this.#request(signal, () => Promise.resolve(), { key: sourceKey, ...policy });
-    return true;
   }
-  override async run<T>(signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
-    return this.#request(signal, operation);
+  /** 一次申请两种许可，由宿主按真正的发放时间统一计量。 */
+  override async run<T>(
+    signal: AbortSignal,
+    operation: () => Promise<T>,
+    source?: NetworkSource,
+  ): Promise<T> {
+    return this.#request(signal, operation, source ? { ...source, network: true } : undefined);
   }
   async #request<T>(
     signal: AbortSignal,
     operation: () => Promise<T>,
-    source?: { key: string; requestsPerMinute: number; burst: number },
+    source?: NetworkSource & { network?: boolean },
   ): Promise<T> {
     signal.throwIfAborted();
     const id = randomUUID();

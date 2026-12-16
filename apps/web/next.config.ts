@@ -21,9 +21,9 @@ const config: NextConfig = {
   },
 };
 
-/** 只在开发服务端复用 Node 安装的校验库，保留客户端打包、业务热更新与生产构建。 */
+/** 开发服务端复用校验库，生产服务按需加载路由，避免全量预载与首个请求争用主线程。 */
 export default function webConfig(phase: string): NextConfig {
   return phase === PHASE_DEVELOPMENT_SERVER
     ? { ...config, serverExternalPackages: ['zod'] }
-    : config;
+    : { ...config, experimental: { preloadEntriesOnStart: false } };
 }

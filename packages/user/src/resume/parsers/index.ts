@@ -1,4 +1,3 @@
-import mammoth from 'mammoth';
 import type { ResumeMediaType } from '../import/media.js';
 
 /** 模块使用的类型约束。 */
@@ -97,6 +96,9 @@ async function extract(
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   }
   if (mediaType === 'application/pdf') return parsePdf(bytes, signal);
+  // 仅 DOCX 需要加载解压与文档解析依赖。
+  const { default: mammoth } = await import('mammoth');
+  ensureNotAborted(signal);
   const result = await mammoth.extractRawText({ buffer: Buffer.from(bytes) });
   ensureNotAborted(signal);
   return result.value;

@@ -1,4 +1,3 @@
-import { TokenBucketSourceRateLimitGate } from '../concurrency/source-token-bucket.js';
 import type { Worker } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import type { AsyncSemaphore } from '../concurrency/async-semaphore.js';
@@ -32,10 +31,6 @@ interface ThreadSlot {
 /** 主线程拥有的动态执行池；线程只接受已领取任务，网络额度全局共享。 */
 export class ThreadTaskExecutor implements TaskExecutionPort {
   readonly options: ThreadPoolOptions;
-  readonly #sourceRates = new Map<
-    string,
-    { policy: string; gate: TokenBucketSourceRateLimitGate }
-  >();
   readonly #slots = new Set<ThreadSlot>();
   readonly #affinities = new Map<string, ThreadSlot>();
   readonly #pending = new Map<
@@ -105,11 +100,7 @@ export class ThreadTaskExecutor implements TaskExecutionPort {
       .sort((a, b) => a.active - b.active || a.affinities.size - b.affinities.size)[0];
     if (!slot) {
       // 1、外部请求已饱和时增加线程无法增加吞吐；只在本地容量不足时扩容。
-      if (
-        !this.network.saturated &&
-        ![...this.#sourceRates.values()].some((rate) => rate.gate.queuedCount() > 0)
-      )
-        this.#scaleUp();
+      if (!this.network.saturated) this.#scaleUp();
       return undefined;
     }
     const selected = slot;
@@ -375,32 +366,26 @@ export class ThreadTaskExecutor implements TaskExecutionPort {
           permit.release = resolve;
           slot.worker.postMessage({ kind: 'permit', id: data.id });
         });
-      let operation: Promise<void>;
-      if (data.source) {
-        const policy = JSON.stringify({
-          requestsPerMinute: data.source.requestsPerMinute,
-          burst: data.source.burst,
-        });
-        let rate = this.#sourceRates.get(data.source.key);
-        if (rate && rate.policy !== policy) {
-          void this.#terminate(slot, new Error('Conflicting source rate policy'));
-          return;
+      const { signal } = permit.abort;
+      const acquire = async (): Promise<void> => {
+        if (data.source && !data.source.network) {
+          // 浏览器翻页已在会话许可内，只等待来源令牌。
+          await this.network.beforeSourceRequest(data.source.key, data.source, signal);
+          signal.throwIfAborted();
+          return grant();
         }
-        if (!rate) {
-          rate = {
-            policy,
-            gate: new TokenBucketSourceRateLimitGate(new Map([[data.source.key, data.source]])),
-          };
-          this.#sourceRates.set(data.source.key, rate);
-        }
-        operation = rate.gate
-          .beforeRequest({ sourceKey: data.source.key, signal: permit.abort.signal })
-          .then(() => {
-            permit.abort.signal.throwIfAborted();
-            return grant();
-          });
-      } else operation = this.network.run(permit.abort.signal, grant);
-      void operation.catch(() => undefined).finally(() => this.#permits.delete(data.id));
+        return this.network.run(signal, grant, data.source);
+      };
+      void acquire()
+        .catch((error: unknown) => {
+          // 正常取消已由线程发出 release，其他错误不能让线程永久等待许可。
+          if (!signal.aborted)
+            void this.#terminate(
+              slot,
+              error instanceof Error ? error : new Error('Invalid network permit'),
+            );
+        })
+        .finally(() => this.#permits.delete(data.id));
       return;
     }
     if (data.kind === 'release') {

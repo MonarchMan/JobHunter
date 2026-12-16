@@ -15,13 +15,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { normalizePublicResearchUrl } from '@jobhunter/user/domain';
-import {
-  localhostHostValidation,
-  localhostOriginValidation,
-  toNodeHandler,
-} from '@modelcontextprotocol/node';
-import { createMcpHandler, McpServer, type CallToolResult } from '@modelcontextprotocol/server';
-import { chromium, type BrowserContext, type Page } from 'playwright';
+import type { CallToolResult, McpHttpHandler, McpServer } from '@modelcontextprotocol/server';
+import type { BrowserContext, BrowserType, Page } from 'playwright';
 import { z } from 'zod';
 import { resolveBrowserExecutablePath } from '@jobhunter/common/browser/executable';
 
@@ -1254,9 +1249,9 @@ function cleanReadableText(value: string): string {
     .trim();
 }
 
-/** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
-function createMcpServer(tools: ResearchBrowserTools): McpServer {
-  const server = new McpServer({ name: 'jobhunter-research-browser', version: '1.0.0' });
+/** 为当前研究任务注册浏览器工具，网关按请求创建服务实例。 */
+function createMcpServer(tools: ResearchBrowserTools, Server: typeof McpServer): McpServer {
+  const server = new Server({ name: 'jobhunter-research-browser', version: '1.0.0' });
   const annotations = {
     readOnlyHint: true,
     destructiveHint: false,
@@ -1831,13 +1826,21 @@ export async function startResearchBrowserGateway(
     controller.abort();
     throw error;
   }
-  let mcpHandler: ReturnType<typeof createMcpHandler> | null = null;
+  let mcpHandler: McpHttpHandler | null = null;
   let server: HttpServer | null = null;
   let closePromise: Promise<void> | null = null;
   try {
+    // 只有启动研究网关时才加载 MCP，加载失败也要释放已创建的浏览器。
+    const [
+      { createMcpHandler, McpServer },
+      { toNodeHandler, localhostHostValidation, localhostOriginValidation },
+    ] = await Promise.all([
+      import('@modelcontextprotocol/server'),
+      import('@modelcontextprotocol/node'),
+    ]);
     assertActive(controller.signal);
     const tools = new ResearchBrowserTools({ driver, policy, limits, signal: controller.signal });
-    mcpHandler = createMcpHandler(() => createMcpServer(tools));
+    mcpHandler = createMcpHandler(() => createMcpServer(tools, McpServer));
     const nodeHandler = toNodeHandler(mcpHandler) as unknown as (
       request: IncomingMessage,
       response: ServerResponse,
@@ -2543,8 +2546,9 @@ function matchesResearchPageRelevance(
   );
 }
 
-/** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
+/** 从本次实际使用的浏览器读取版本，确保临时实例与持久上下文使用同一驱动。 */
 async function researchBrowserUserAgent(
+  chromium: BrowserType,
   executablePath: string | undefined,
   timeoutMs: number,
 ): Promise<string> {
@@ -2579,6 +2583,8 @@ export async function createPlaywrightResearchBrowserDriver(
   input: ResearchBrowserDriverFactoryInput,
 ): Promise<ResearchBrowserDriver> {
   assertActive(input.signal);
+  const { chromium } = await import('playwright');
+  assertActive(input.signal);
   const profileDirectory = await mkdtemp(path.join(tmpdir(), 'jobhunter-research-browser-'));
   let context: BrowserContext | null = null;
   let networkProxy: PinnedPublicNetworkProxy | null = null;
@@ -2592,6 +2598,7 @@ export async function createPlaywrightResearchBrowserDriver(
     assertActive(input.signal);
     const executablePath = resolveBrowserExecutablePath();
     const userAgent = await researchBrowserUserAgent(
+      chromium,
       executablePath,
       input.limits.navigationTimeoutMs,
     );

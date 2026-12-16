@@ -1,6 +1,5 @@
-import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from 'imapflow';
+import type { ImapFlow, FetchMessageObject, MessageStructureObject } from 'imapflow';
 import { createHash } from 'node:crypto';
-import { simpleParser } from 'mailparser';
 import { z } from 'zod';
 import {
   MailConnectorError,
@@ -274,6 +273,8 @@ export class ImapConnector implements MailboxConnector {
       (await credentialValue(context, this.#credentials))) as ImapCredentials;
     if (!values.host || !values.user || !values.password)
       throw new MailConnectorError('invalid_config', 'IMAP host, user and password are required.');
+    // 连接器注册与配置校验都不需要加载 IMAP 协议实现。
+    const { ImapFlow } = await import('imapflow');
     const client = new ImapFlow({
       host: values.host,
       port: Number(values.port ?? 993),
@@ -356,6 +357,7 @@ async function parseSelectedBodies(
   parts: readonly SelectedBodyPart[],
   values: ReadonlyMap<string, Buffer>,
 ): Promise<{ readonly text: string; readonly html: string | null }> {
+  const { simpleParser } = await import('mailparser');
   let text = '';
   let html: string | null = null;
   for (const part of parts) {

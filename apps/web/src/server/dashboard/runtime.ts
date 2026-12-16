@@ -1,5 +1,4 @@
 import type { SqliteDatabaseHandle } from '@jobhunter/common/persistence/connection';
-import { utcInstant } from '@jobhunter/common/domain';
 import { SqliteRecruitmentDashboardReader } from '@jobhunter/recruitment/persistence/dashboard-reader';
 import { SqliteMatchingDashboardReader } from '@jobhunter/matching/persistence/dashboard-reader';
 import { SqliteProfileIdentityReader } from '@jobhunter/user/persistence/profile-identity-reader';
@@ -17,7 +16,7 @@ export function createDashboardReadModel(
     new SqliteRecruitmentDashboardReader(client),
     new SqliteMatchingDashboardReader(client, profiles),
     profiles,
-    { summary: () => tasks.summary(utcInstant(Date.now())) },
+    () => tasks.dashboardCounts(),
   );
   // 1、计数、排序和补齐卡片读取同一 SQLite 快照，避免后台同步期间混用两轮数据。
   const read = client.transaction(() => reader.snapshot());

@@ -8,7 +8,7 @@
     "dev:typecheck": "pnpm --workspace-root typecheck:watch",
     "build": "tsc -b --pretty false && next build",
     "test:browser": "playwright test",
-    "start": "tsx src/server/main.ts --production",
+    "start": "node dist/src/server/main.js --production",
     "typecheck": "tsc -b --pretty false"
   },
   "dependencies": {

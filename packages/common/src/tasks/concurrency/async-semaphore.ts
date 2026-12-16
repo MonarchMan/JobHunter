@@ -1,3 +1,11 @@
+import {
+  TokenBucketSourceRateLimitGate,
+  type SourceRateLimitPolicy,
+} from './source-token-bucket.js';
+
+/** 同一个来源的所有线程共享请求速率和突发额度。 */
+export type NetworkSource = SourceRateLimitPolicy & { readonly key: string };
+
 /** 应用层数据结构或端口契约。 */
 interface QueuedPermit {
   readonly signal: AbortSignal;
@@ -18,6 +26,10 @@ export class AsyncSemaphoreCancelledError extends Error {
 export class AsyncSemaphore {
   readonly #capacity: number;
   readonly #queue: QueuedPermit[] = [];
+  readonly #sources = new Map<
+    string,
+    { policy: SourceRateLimitPolicy; gate: TokenBucketSourceRateLimitGate }
+  >();
   #active = 0;
 
   public constructor(capacity: number) {
@@ -27,21 +39,36 @@ export class AsyncSemaphore {
     this.#capacity = capacity;
   }
 
-  /** 来源节流扩展端口；普通本地执行返回 false，由业务模块使用本地令牌桶。 */
+  /** 在持有网络名额的浏览器会话内翻页，只消耗来源令牌。 */
   public beforeSourceRequest(
     sourceKey: string,
-    policy: { requestsPerMinute: number; burst: number },
+    policy: SourceRateLimitPolicy,
     signal: AbortSignal,
-  ): Promise<boolean> {
-    void sourceKey;
-    void policy;
-    signal.throwIfAborted();
-    return Promise.resolve(false);
+  ): Promise<void> {
+    return this.#sourceGate(sourceKey, policy).beforeRequest({ sourceKey, signal });
+  }
+
+  /** 相同键不能以不同速率重复注册，避免跨线程放大来源额度。 */
+  #sourceGate(key: string, policy: SourceRateLimitPolicy): TokenBucketSourceRateLimitGate {
+    const current = this.#sources.get(key);
+    if (current) {
+      if (
+        current.policy.requestsPerMinute !== policy.requestsPerMinute ||
+        current.policy.burst !== policy.burst
+      )
+        throw new Error('Conflicting source rate policy');
+      return current.gate;
+    }
+    const gate = new TokenBucketSourceRateLimitGate(new Map([[key, policy]]));
+    this.#sources.set(key, { policy, gate });
+    return gate;
   }
 
   /** 池扩容判断使用饱和状态，不能通过新增线程放大外部请求预算。 */
   public get saturated(): boolean {
-    return this.#active >= this.#capacity;
+    if (this.#active >= this.#capacity) return true;
+    for (const [key, { gate }] of this.#sources) if (gate.queuedCount(key) > 0) return true;
+    return false;
   }
 
   public get activeCount(): number {
@@ -53,14 +80,29 @@ export class AsyncSemaphore {
   }
 
   /** 获取许可后执行操作，并在成功、失败或取消时释放许可。 */
-  public async run<T>(signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
-    // 1、等待许可；2. 执行操作；3. 无论结果如何释放许可。
-    const release = await this.#acquire(signal);
+  public async run<T>(
+    signal: AbortSignal,
+    operation: () => Promise<T>,
+    source?: NetworkSource,
+  ): Promise<T> {
+    let release: (() => void) | undefined;
     try {
+      // 1、来源等待不能挤占其他来源的网络名额。无来源限制的操作直接进入全局队列。
+      if (source) {
+        await this.#sourceGate(source.key, source).beforeRequest({
+          sourceKey: source.key,
+          signal,
+          reserve: async () => {
+            release = await this.#acquire(signal);
+            return release;
+          },
+        });
+      } else release = await this.#acquire(signal);
+      // 2、许可交接期间可能取消，调用前再核对一次。
       if (signal.aborted) throw new AsyncSemaphoreCancelledError();
       return await operation();
     } finally {
-      release();
+      release?.();
     }
   }
 

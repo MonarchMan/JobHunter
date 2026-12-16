@@ -1,6 +1,6 @@
 import { logDiagnostic } from '@jobhunter/common/logging';
 import { resolveBrowserExecutablePath } from '@jobhunter/common/browser/executable';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import type { Browser, BrowserContext, Page } from 'playwright';
 import {
   BrowserPool,
   type BrowserSession,
@@ -51,8 +51,9 @@ function browserDebug(...values: unknown[]): void {
   if (browserDebugEnabled) logDiagnostic('debug', 'browser.source', { details: values });
 }
 
-/** 执行 Worker 任务、浏览器访问或进程管理辅助逻辑。 */
+/** 浏览器池首次请求会话时才加载 Playwright，宿主注册来源时无需初始化浏览器依赖。 */
 async function launchBrowser(options: BrowserSourceOptions): Promise<Browser> {
+  const { chromium } = await import('playwright');
   const executablePath = resolveBrowserExecutablePath(options);
   return chromium.launch({
     headless: options.headless ?? true,

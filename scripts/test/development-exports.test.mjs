@@ -114,7 +114,7 @@ describe('workspace development exports', () => {
     expect(root.scripts['typecheck:watch']).toContain('tsc -b --watch');
   });
 
-  it('loads the complete Web and Worker module graphs while rejecting workspace dist', () => {
+  it('loads Web and task entry points without build artifacts or unused task clients', () => {
     const rootUrl = pathToFileURL(`${repositoryRoot}${path.sep}`).href;
     const webUrl = pathToFileURL(
       path.join(repositoryRoot, 'apps/web/src/server/container.ts'),
@@ -124,8 +124,10 @@ describe('workspace development exports', () => {
     ).href;
     const script = `
       import { registerHooks } from 'node:module';
+      const lazy = new Set(['playwright', 'imapflow', 'mailparser', 'mammoth', '@modelcontextprotocol/server', '@modelcontextprotocol/node']);
       registerHooks({
         resolve(specifier, context, nextResolve) {
+          if (lazy.has(specifier)) throw new Error('Task dependency loaded on startup: ' + specifier);
           const resolved = nextResolve(specifier, context);
           if (resolved.url.startsWith(${JSON.stringify(rootUrl)}) &&
               /\\/(?:apps\\/[^/]+|packages\\/(?:mail\\/)?[^/]+)\\/dist\\//u.test(resolved.url)) {

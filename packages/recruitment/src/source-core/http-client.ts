@@ -39,6 +39,12 @@ export interface SourceHttpClient {
 export interface FetchSourceHttpClientOptions {
   readonly fetchImplementation?: typeof fetch;
   readonly rateLimitGate?: SourceRateLimitGate;
+  /** 宿主在每一跳实际传输期间统一分配来源和网络额度。 */
+  readonly runRequest?: <T>(
+    sourceKey: string,
+    signal: AbortSignal,
+    send: () => Promise<T>,
+  ) => Promise<T>;
   readonly userAgent?: string;
   readonly defaultTimeoutMs?: number;
   readonly defaultMaximumResponseBytes?: number;
@@ -87,6 +93,7 @@ export function classifyStatus(status: number, headers: Headers = new Headers())
 async function readLimited(response: Response, maximumBytes: number): Promise<Uint8Array> {
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > maximumBytes) {
+    await response.body?.cancel().catch(() => undefined);
     throw new SourceError('parse_changed', 'Source response exceeded the configured size limit.');
   }
   const stream = response.body;
@@ -99,7 +106,7 @@ async function readLimited(response: Response, maximumBytes: number): Promise<Ui
     if (result.done) break;
     total += result.value.byteLength;
     if (total > maximumBytes) {
-      await reader.cancel();
+      await reader.cancel().catch(() => undefined);
       throw new SourceError('parse_changed', 'Source response exceeded the configured size limit.');
     }
     chunks.push(result.value);
@@ -123,6 +130,7 @@ function containsAccessChallenge(text: string): boolean {
 export class FetchSourceHttpClient implements SourceHttpClient {
   readonly #fetch: typeof fetch;
   readonly #gate: SourceRateLimitGate | null;
+  readonly #runRequest: NonNullable<FetchSourceHttpClientOptions['runRequest']>;
   readonly #userAgent: string;
   readonly #defaultTimeoutMs: number;
   readonly #defaultMaximumResponseBytes: number;
@@ -132,6 +140,7 @@ export class FetchSourceHttpClient implements SourceHttpClient {
   public constructor(options: FetchSourceHttpClientOptions = {}) {
     this.#fetch = options.fetchImplementation ?? fetch;
     this.#gate = options.rateLimitGate ?? null;
+    this.#runRequest = options.runRequest ?? ((_key, _signal, send) => send());
     this.#userAgent = options.userAgent ?? 'JobHunter/0.1 (+local-personal-use)';
     this.#defaultTimeoutMs = options.defaultTimeoutMs ?? 15_000;
     this.#defaultMaximumResponseBytes = options.defaultMaximumResponseBytes ?? 2 * 1024 * 1024;
@@ -156,29 +165,41 @@ export class FetchSourceHttpClient implements SourceHttpClient {
     }
 
     let current = validateOfficialUrl(request.url, request.allowedHosts);
-    await this.#gate?.beforeRequest({ sourceKey: request.sourceKey, signal: request.signal });
-    const timeout = AbortSignal.timeout(timeoutMs);
-    const signal = AbortSignal.any([request.signal, timeout]);
+    let signal = request.signal;
     try {
       for (let redirects = 0; redirects <= this.#maximumRedirects; redirects += 1) {
-        if (redirects > 0)
-          await this.#gate?.beforeRequest({ sourceKey: request.sourceKey, signal });
-        const response = await withAbort(signal, () =>
-          this.#fetch(current, {
-            method: request.method ?? 'GET',
-            ...(request.body === undefined ? {} : { body: request.body }),
-            headers: {
-              accept: request.responseType === 'json' ? 'application/json' : 'text/html,*/*;q=0.8',
-              'user-agent': this.#userAgent,
-              'x-jobhunter-request-id': request.requestId,
-              ...request.headers,
-            },
-            redirect: 'manual',
-            signal,
-          }),
-        );
-        if (response.status >= 300 && response.status < 400) {
-          await response.body?.cancel();
+        await this.#gate?.beforeRequest({ sourceKey: request.sourceKey, signal });
+        const { response, bytes } = await this.#runRequest(request.sourceKey, signal, async () => {
+          // 首次排队不消耗传输预算。跳转重新申请名额，仍沿用第一次发送时开始的超时。
+          if (redirects === 0)
+            signal = AbortSignal.any([request.signal, AbortSignal.timeout(timeoutMs)]);
+          const response = await withAbort(signal, () =>
+            this.#fetch(current, {
+              method: request.method ?? 'GET',
+              ...(request.body === undefined ? {} : { body: request.body }),
+              headers: {
+                accept:
+                  request.responseType === 'json' ? 'application/json' : 'text/html,*/*;q=0.8',
+                'user-agent': this.#userAgent,
+                'x-jobhunter-request-id': request.requestId,
+                ...request.headers,
+              },
+              redirect: 'manual',
+              signal,
+            }),
+          );
+          if (response.status >= 300) {
+            // 释放重定向和错误响应的未读正文，清理失败不覆盖官网状态及重试时间。
+            await response.body?.cancel().catch(() => undefined);
+            classifyStatus(response.status, response.headers);
+            return { response, bytes: null };
+          }
+          return {
+            response,
+            bytes: await withAbort(signal, () => readLimited(response, maximumBytes)),
+          };
+        });
+        if (bytes === null) {
           const location = response.headers.get('location');
           if (!location || redirects === this.#maximumRedirects) {
             throw new SourceError('parse_changed', 'Source returned an invalid redirect chain.');
@@ -189,8 +210,6 @@ export class FetchSourceHttpClient implements SourceHttpClient {
           );
           continue;
         }
-        classifyStatus(response.status, response.headers);
-        const bytes = await withAbort(signal, () => readLimited(response, maximumBytes));
         const text = new TextDecoder().decode(bytes);
         let body: unknown = text;
         if (request.responseType === 'json') {

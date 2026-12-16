@@ -1,7 +1,6 @@
 import type { RecruitmentDashboardReader } from '@jobhunter/recruitment/contracts/dashboard';
 import type { ProfileIdentityReader } from '@jobhunter/user/contracts';
 import type { SqliteMatchingDashboardReader } from '@jobhunter/matching/persistence/dashboard-reader';
-import type { TaskService } from '@jobhunter/common/tasks';
 import type { DashboardReadModel } from './query-service.js';
 import type { WebDashboard, WebDashboardNextAction } from '../../shared/dashboard-contracts.js';
 
@@ -11,14 +10,14 @@ export class DashboardSnapshotReader implements DashboardReadModel {
     private readonly recruitment: RecruitmentDashboardReader,
     private readonly matching: Pick<SqliteMatchingDashboardReader, 'snapshot'>,
     private readonly profiles: ProfileIdentityReader,
-    private readonly tasks: Pick<TaskService, 'summary'>,
+    private readonly readTaskCounts: () => WebDashboard['tasks'],
   ) {}
 
   public snapshot(): WebDashboard {
     // 1、分别取得所有者快照，再将招聘事实交给匹配投影进行关联。
     const recruitment = this.recruitment.snapshot();
     const matching = this.matching.snapshot(this.recruitment);
-    const tasks = this.tasks.summary();
+    const tasks = this.readTaskCounts();
     // 2、按首次配置、来源、失败任务、新匹配的既定优先级生成行动提示。
     let nextAction: WebDashboardNextAction | null = null;
     const hasProfile = this.profiles.hasProfiles();
@@ -48,7 +47,7 @@ export class DashboardSnapshotReader implements DashboardReadModel {
       activeJobs: recruitment.activeJobs,
       currentMatches: matching.currentMatches,
       sources: recruitment.sources,
-      tasks: { pending: tasks.pending, failed: tasks.failed },
+      tasks,
       latestSync: recruitment.latestSync,
       nextAction,
       highlightJobs: matching.highlightJobs,

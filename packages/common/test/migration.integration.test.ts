@@ -44,6 +44,22 @@ it('upgrades the job publication access path without changing business records',
       .prepare("SELECT name FROM sqlite_master WHERE name='jobs_category_published_page_idx'")
       .get(),
   ).toEqual({ name: 'jobs_category_published_page_idx' });
+  expect(
+    upgraded.client
+      .prepare(
+        `SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN (
+      'jobs_dashboard_recent_idx', 'tasks_scan_latest_idx', 'tasks_root_status_idx', 'tasks_created_type_idx'
+    )`,
+      )
+      .pluck()
+      .get(),
+  ).toBe(4);
+  expect(
+    upgraded.client
+      .prepare("SELECT name FROM pragma_index_info('tasks_detail_batch_idx') ORDER BY seqno")
+      .pluck()
+      .all(),
+  ).toEqual(['source_run_id', 'source_id', 'created_at']);
   expect(upgraded.client.prepare('SELECT * FROM candidate_profiles').all()).toEqual([
     { id: 'index-profile', name: '保留的档案', created_at: 1, updated_at: 1 },
   ]);
@@ -1699,7 +1715,8 @@ describe('SQLite migrations and capabilities', () => {
       handle.client
         .prepare(
           `SELECT count(*) FROM sqlite_master
-           WHERE name LIKE 'jobs_fts%' OR name LIKE 'jobs_a%' OR name LIKE 'jobs_d%'`,
+           WHERE name LIKE 'jobs_fts%' OR
+             (type = 'trigger' AND (name LIKE 'jobs_a%' OR name LIKE 'jobs_d%'))`,
         )
         .pluck()
         .get(),

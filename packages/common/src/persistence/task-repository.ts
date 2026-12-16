@@ -408,7 +408,20 @@ export class SqliteTaskRepository implements TaskQueue {
     return row.total;
   }
 
-  /** 执行数据库组件对外暴露的操作。 */
+  /** 工作台只统计待处理和失败的根任务，保持与队列完整摘要相同的父子任务口径。 */
+  public dashboardCounts(): Pick<TaskQueueSummary, 'pending' | 'failed'> {
+    // 与根任务局部索引保持同一谓词，避免为两个计数读取已结束的补采历史。
+    return this.#client
+      .prepare(
+        `SELECT COUNT(*) FILTER (WHERE status = 'pending') AS pending,
+                COUNT(*) FILTER (WHERE status = 'failed') AS failed
+         FROM tasks
+         WHERE status IN ('pending', 'failed') AND parent_task_id IS NULL`,
+      )
+      .get() as Pick<TaskQueueSummary, 'pending' | 'failed'>;
+  }
+
+  /** 汇总所有根任务状态、过期租约和最长等待时间。 */
   public summary(now: UtcInstant): TaskQueueSummary {
     const row = this.#client
       .prepare(

@@ -15,6 +15,66 @@ import { createSourceJobDetailTaskHandler } from '@jobhunter/recruitment/sync/jo
 import { createSourceSyncTaskHandler } from '@jobhunter/recruitment/sync/job-sync-handler';
 
 describe('AsyncSemaphore', () => {
+  it('同一来源等待期间允许其他来源发送，拥堵解除后仍按实际发送时间限流', async () => {
+    vi.useFakeTimers();
+    try {
+      const network = new AsyncSemaphore(1);
+      const signal = new AbortController().signal;
+      const source = { key: 'a', requestsPerMinute: 60, burst: 1 };
+      const release = Promise.withResolvers<undefined>();
+      const busy = network.run(signal, () => release.promise);
+      const order: string[] = [];
+      const send = (key: string): Promise<number> =>
+        network.run(signal, () => Promise.resolve(order.push(key)), { ...source, key });
+      const first = send('a');
+      const second = send('a');
+      await vi.advanceTimersByTimeAsync(2_000);
+      release.resolve(undefined);
+      await Promise.all([busy, first]);
+      await send('b');
+      await vi.advanceTimersByTimeAsync(999);
+      expect(order).toEqual(['a', 'b']);
+      expect(network.activeCount).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await second;
+      expect(order).toEqual(['a', 'b', 'a']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('满载时同源浏览器可以翻页，排队的 HTTP 请求不会抢用翻页额度', async () => {
+    vi.useFakeTimers();
+    try {
+      const network = new AsyncSemaphore(1);
+      const signal = new AbortController().signal;
+      const source = { key: 'a', requestsPerMinute: 60, burst: 1 };
+      const turn = Promise.withResolvers<undefined>();
+      const order: string[] = [];
+      const browser = network.run(
+        signal,
+        async () => {
+          await turn.promise;
+          await network.beforeSourceRequest(source.key, source, signal);
+          order.push('page');
+        },
+        source,
+      );
+      const http = network.run(signal, () => Promise.resolve(order.push('http')), source);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(network.queuedCount).toBe(1);
+      turn.resolve(undefined);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(order).toEqual(['page']);
+      expect(network.activeCount).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await Promise.all([browser, http]);
+      expect(order).toEqual(['page', 'http']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('enforces a FIFO global limit without blocking and releases permits', async () => {
     const semaphore = new AsyncSemaphore(2);
     const started: number[] = [];
@@ -58,7 +118,8 @@ describe('AsyncSemaphore', () => {
         }),
     );
     const waiting = new AbortController();
-    const second = semaphore.run(waiting.signal, () => Promise.resolve());
+    const source = { key: 'test', requestsPerMinute: 60, burst: 1 };
+    const second = semaphore.run(waiting.signal, () => Promise.resolve(), source);
     await vi.waitFor(() => {
       expect(semaphore.queuedCount).toBe(1);
     });
@@ -69,6 +130,8 @@ describe('AsyncSemaphore', () => {
     expect(semaphore.activeCount).toBe(1);
     releaseFirst?.();
     await first;
+    // 排队时取消不消耗令牌，下一条请求仍能正常发出。
+    await semaphore.run(new AbortController().signal, () => Promise.resolve(), source);
     expect(semaphore.activeCount).toBe(0);
   });
 });

@@ -16,7 +16,10 @@ const config = resolveWebServerConfig({
   ...process.env,
   ...(process.argv.includes('--production') ? { NODE_ENV: 'production' } : {}),
 });
-const workspaceRoot = path.resolve(import.meta.dirname, '../../../..');
+// 生产入口位于 dist/src/server，开发入口位于 src/server。两者共享配置和进程回收脚本。
+const sourceEntry = import.meta.url.endsWith('.ts');
+const webDirectory = path.resolve(import.meta.dirname, sourceEntry ? '../..' : '../../..');
+const workspaceRoot = path.resolve(webDirectory, '../..');
 const runtimeConfig = await loadRuntimeAppConfig({ workspaceRoot, platformProviderKeys });
 // 1.a、Web 外层持锁直到 Next 进程树和任务线程全部退出，桥关闭不能提前释放写入所有权。
 const releaseHost = acquireTaskServiceLock(runtimeConfig.bootstrap.dataRoot.value, 'web');
@@ -30,7 +33,11 @@ if (!releaseHost) {
 try {
   await withTaskServiceOwnership(runtimeConfig.bootstrap.dataRoot.value, async () => {
     const taskHost = await startConfiguredTaskHost(runtimeConfig, {
-      entry: new URL('./task-thread-main.ts', import.meta.url),
+      // 线程与主进程使用同一套模块，生产启动无需再次转译源码。
+      entry: new URL(
+        sourceEntry ? './task-thread-main.ts' : './task-thread-main.js',
+        import.meta.url,
+      ),
       mode: 'web',
     });
     const abort = new AbortController();
@@ -38,7 +45,7 @@ try {
     const next = spawn(
       process.execPath,
       [
-        path.join(import.meta.dirname, 'parent-lifetime.cjs'),
+        path.join(webDirectory, 'src/server/parent-lifetime.cjs'),
         require.resolve('next/dist/bin/next'),
         config.development ? 'dev' : 'start',
         '--hostname',

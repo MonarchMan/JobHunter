@@ -16,7 +16,7 @@ import {
   type KuaishouParsedPage,
   type KuaishouKey,
 } from '@jobhunter/recruitment';
-import { errors, type Page } from 'playwright';
+import type { Page } from 'playwright';
 import type { BrowserSourceOptions } from './browser-source.js';
 
 /** Worker 持有浏览器生命周期，来源包只提供无浏览器依赖的官网协议函数。 */
@@ -89,7 +89,8 @@ export async function collectKuaishouPages(
     // 2、仅等待超时或生命周期中断允许重试；脚本错误须显式失败，避免掩盖确定性缺陷。
     await page
       .waitForFunction(kuaishouRuntimeReady, undefined, { timeout: request.timeoutMs })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
+        const { errors } = await import('playwright');
         if (error instanceof errors.TimeoutError || signal.aborted || page.isClosed())
           throw new SourceError('temporary', 'Kuaishou official runtime did not become ready.');
         throw new SourceError('parse_changed', 'Kuaishou official runtime readiness check failed.');

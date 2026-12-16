@@ -84,32 +84,76 @@ interface TaskEntryRow {
   readonly result_total: number;
 }
 
-/** 列表聚合全部批次；按运行 ID 读取时先限制子任务范围。 */
-const taskEntriesCte = (singleBatch: boolean): string => `
-  WITH detail_tasks AS (
-    SELECT task.id, task.status, task.created_at, task.started_at, task.finished_at,
+/** 复用诊断查询端口的过滤和分页参数。 */
+type TaskListQuery = Parameters<WebDiagnosticsRepository['listTaskEntries']>[0];
+
+const batchSourceJoins = `
+    JOIN job_sources source ON source.id = detail.source_id
+    JOIN companies company ON company.id = source.company_id
+    JOIN source_channels channel ON channel.id = source.channel_id`;
+const ordinaryTasks = "task.task_type NOT IN ('source.job-detail', 'source.scan')";
+const pageOrder = 'ORDER BY created_at DESC, id ASC LIMIT @limit OFFSET @offset';
+
+/** 全部历史仅按键和时间分页。来源关联与最终投影保持一致，防止缺失来源的批次挤占页内位置。 */
+const historyKeys = `
+  entry_keys AS MATERIALIZED (
+    SELECT task.id, NULL AS source_id, task.created_at
+    FROM tasks task INDEXED BY tasks_created_type_idx WHERE ${ordinaryTasks}
+    UNION ALL
+    SELECT detail.run_id, detail.source_id, detail.created_at
+    FROM (
+      SELECT source_run_id AS run_id, source_id, MIN(created_at) AS created_at
+      FROM tasks INDEXED BY tasks_detail_batch_idx
+      WHERE task_type = 'source.job-detail' AND source_run_id IS NOT NULL AND source_id IS NOT NULL
+      GROUP BY source_run_id, source_id
+    ) detail ${batchSourceJoins}
+  ),
+  page_keys AS MATERIALIZED (SELECT * FROM entry_keys ${pageOrder}),`;
+
+/** 先按任务类型和日期收窄候选范围，再汇总完整批次。筛选值均通过命名参数传入。 */
+function taskEntriesCte(input: TaskListQuery, timeFilter: string, pageByKey: boolean): string {
+  const { taskType, status } = input;
+  const singleBatch = input.batchRunId !== undefined;
+  // 详情批次只汇总子任务状态，警告来自普通任务诊断或其关联的扫描。
+  const includeDetails = status !== 'warning' && (!taskType || taskType === 'source.job-detail');
+  const onlyDetails = singleBatch || taskType === 'source.job-detail';
+  // 只按时间裁剪子任务会改变跨日批次的首条时间、状态和数量，先定位可能入选的批次。
+  const batchWindow =
+    timeFilter && !singleBatch
+      ? `AND (task.source_run_id, task.source_id) IN (
+         SELECT source_run_id, source_id FROM tasks
+         WHERE task_type = 'source.job-detail' AND ${timeFilter}
+       )`
+      : '';
+  // 按运行和来源回查候选批次，避免查询规划器改从领取索引扫描所有历史子任务。
+  return `
+  WITH ${pageByKey ? historyKeys : ''}
+  detail_tasks AS (
+    SELECT task.status, task.created_at, task.started_at, task.finished_at,
            task.cancel_requested_at, task.attempt_count,
            task.source_run_id AS run_id,
            task.source_id
-    FROM tasks task
+    FROM tasks task INDEXED BY tasks_detail_batch_idx
     WHERE task.task_type = 'source.job-detail'
-      AND task.source_run_id ${singleBatch ? '= ?' : 'IS NOT NULL'}
+      AND task.source_run_id ${singleBatch ? '= @batch' : 'IS NOT NULL'}
       AND task.source_id IS NOT NULL
+      ${pageByKey ? 'AND (task.source_run_id, task.source_id) IN (SELECT id, source_id FROM page_keys WHERE source_id IS NOT NULL)' : ''}
+      ${batchWindow}
   ),
   detail_groups AS (
     SELECT task.run_id, task.source_id,
            MIN(task.created_at) AS created_at,
            MIN(task.started_at) AS started_at,
-           CASE WHEN SUM(CASE WHEN task.status IN ('pending', 'running') THEN 1 ELSE 0 END) = 0
+           CASE WHEN COUNT(*) FILTER (WHERE task.status IN ('pending', 'running')) = 0
                 THEN MAX(task.finished_at) ELSE NULL END AS finished_at,
-           MAX(CASE WHEN task.cancel_requested_at IS NOT NULL THEN 1 ELSE 0 END) AS cancel_requested,
+           MAX(task.cancel_requested_at) IS NOT NULL AS cancel_requested,
            MAX(task.attempt_count) AS attempt_count,
            COUNT(*) AS total,
-           SUM(CASE WHEN task.status = 'pending' THEN 1 ELSE 0 END) AS pending,
-           SUM(CASE WHEN task.status = 'running' THEN 1 ELSE 0 END) AS running,
-           SUM(CASE WHEN task.status = 'succeeded' THEN 1 ELSE 0 END) AS succeeded,
-           SUM(CASE WHEN task.status = 'failed' THEN 1 ELSE 0 END) AS failed,
-           SUM(CASE WHEN task.status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled
+           COUNT(*) FILTER (WHERE task.status = 'pending') AS pending,
+           COUNT(*) FILTER (WHERE task.status = 'running') AS running,
+           COUNT(*) FILTER (WHERE task.status = 'succeeded') AS succeeded,
+           COUNT(*) FILTER (WHERE task.status = 'failed') AS failed,
+           COUNT(*) FILTER (WHERE task.status = 'cancelled') AS cancelled
     FROM detail_tasks task
     GROUP BY run_id, source_id
   ),
@@ -119,17 +163,13 @@ const taskEntriesCte = (singleBatch: boolean): string => `
            CASE WHEN detail.running > 0 THEN 'running'
                 WHEN detail.pending > 0 THEN 'pending'
                 WHEN detail.failed > 0 THEN 'failed'
-                WHEN detail.cancelled = detail.total THEN 'cancelled'
                 WHEN detail.cancelled > 0 THEN 'cancelled'
                 ELSE 'succeeded' END AS status,
            detail.created_at, detail.started_at, detail.finished_at, detail.cancel_requested,
            company.name AS company_name, channel.channel, source.slug AS source_slug,
            detail.total, detail.pending, detail.running, detail.succeeded,
            detail.failed, detail.cancelled, detail.attempt_count, 0 AS has_task_diagnostic
-    FROM detail_groups detail
-    JOIN job_sources source ON source.id = detail.source_id
-    JOIN companies company ON company.id = source.company_id
-    JOIN source_channels channel ON channel.id = source.channel_id
+    FROM detail_groups detail ${batchSourceJoins}
   ),
   task_entries AS (
     SELECT 'task' AS kind, task.id, task.task_type, task.status, task.created_at,
@@ -139,10 +179,14 @@ const taskEntriesCte = (singleBatch: boolean): string => `
            NULL AS total, NULL AS pending, NULL AS running, NULL AS succeeded,
            NULL AS failed, NULL AS cancelled, task.attempt_count,
            (COALESCE(task.error_category, '') <> '' OR COALESCE(task.error_summary, '') <> '') AS has_task_diagnostic
-    FROM tasks task WHERE ${singleBatch ? 'FALSE' : "task.task_type NOT IN ('source.job-detail', 'source.scan')"}
-    UNION ALL
-    SELECT * FROM batch_entries
+    FROM tasks task
+    WHERE ${onlyDetails ? 'FALSE' : ordinaryTasks}
+      ${pageByKey ? 'AND task.id IN (SELECT id FROM page_keys WHERE source_id IS NULL)' : ''}
+      ${taskType ? 'AND task.task_type = @taskType' : ''}
+      ${timeFilter ? `AND ${timeFilter}` : ''}
+    ${includeDetails ? 'UNION ALL SELECT * FROM batch_entries' : ''}
   )`;
+}
 
 /** 执行数据库结果的解析、转换或持久化辅助逻辑。 */
 function summary(
@@ -329,33 +373,28 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
     });
   }
 
-  /** 执行数据库组件对外暴露的操作。 */
-  public listTaskEntries(input: {
-    readonly batchRunId?: string;
-    readonly since?: number;
-    readonly before?: number;
-    readonly status?: 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'warning';
-    readonly taskType?: string;
-    readonly limit: number;
-    readonly offset: number;
-  }): { readonly items: readonly WebTaskListEntry[]; readonly total: number } {
+  /** 在同一个读快照内计算筛选总数和当前页，空页也保留总数供应用层回落。 */
+  public listTaskEntries(input: TaskListQuery): {
+    readonly items: readonly WebTaskListEntry[];
+    readonly total: number;
+  } {
     const conditions: string[] = [];
-    const parameters: unknown[] = [];
+    const parameters: Record<string, string | number> = {};
     if (input.batchRunId !== undefined) {
-      conditions.push("kind = 'source_job_detail_batch' AND id = ?");
-      parameters.push(input.batchRunId);
+      parameters.batch = input.batchRunId;
     }
     if (input.since !== undefined) {
-      conditions.push('created_at >= ?');
-      parameters.push(input.since);
+      conditions.push('created_at >= @since');
+      parameters.since = input.since;
     }
     if (input.before !== undefined) {
-      conditions.push('created_at < ?');
-      parameters.push(input.before);
+      conditions.push('created_at < @before');
+      parameters.before = input.before;
     }
+    const timeFilter = conditions.join(' AND ');
     if (input.status) {
-      conditions.push('status = ?');
-      parameters.push(input.status === 'warning' ? 'succeeded' : input.status);
+      conditions.push('status = @status');
+      parameters.status = input.status === 'warning' ? 'succeeded' : input.status;
       // 与详情使用同一来源范围和最新扫描顺序，旧尝试的失败不影响本次状态。
       if (input.status === 'warning' || input.status === 'succeeded') {
         conditions.push(`
@@ -380,25 +419,22 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
         `);
       }
     }
-    if (input.taskType) {
-      conditions.push('task_type = ?');
-      parameters.push(input.taskType);
-    }
+    if (input.taskType) parameters.taskType = input.taskType;
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    // 1、物化筛选结果，避免总数和当前页分别重算详情任务的重试链与批次。
-    // 2、从同一物化结果读取总数和分页；左连接保证空页仍返回总数供应用层回落。
+    // 仅无筛选的历史列表能先按键分页，其他查询必须在筛选后计算总数和偏移。
+    const pageByKey = !where && !input.taskType && input.batchRunId === undefined;
     const rows = this.#client
       .prepare(
-        `${taskEntriesCte(input.batchRunId !== undefined)}
+        `${taskEntriesCte(input, timeFilter, pageByKey)}
          , filtered_entries AS MATERIALIZED (
            SELECT * FROM task_entries ${where}
          ),
          entry_count AS (
-           SELECT COUNT(*) AS result_total FROM filtered_entries
+           SELECT COUNT(*) AS result_total FROM ${pageByKey ? 'entry_keys' : 'filtered_entries'}
          ),
          page_entries AS (
            SELECT * FROM filtered_entries
-           ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?
+           ${pageByKey ? '' : pageOrder}
          )
          SELECT page.kind, page.id, page.status, page.created_at, page.started_at,
                 page.finished_at, page.cancel_requested, page.company_name, page.channel,
@@ -408,12 +444,7 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
          LEFT JOIN page_entries page ON TRUE
          ORDER BY page.created_at DESC, page.id ASC`,
       )
-      .all(
-        ...(input.batchRunId === undefined ? [] : [input.batchRunId]),
-        ...parameters,
-        input.limit,
-        input.offset,
-      ) as TaskEntryRow[];
+      .all({ ...parameters, limit: input.limit, offset: input.offset }) as TaskEntryRow[];
     const total = rows[0]?.result_total ?? 0;
     return {
       total,

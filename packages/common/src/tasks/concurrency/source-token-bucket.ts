@@ -16,8 +16,9 @@ export interface SourceRateLimitPolicy {
 
 interface Waiter {
   readonly signal: AbortSignal;
+  readonly reserve: (() => Promise<() => void>) | undefined;
   readonly resolve: () => void;
-  readonly reject: (error: SourceError) => void;
+  readonly reject: (error: unknown) => void;
   readonly cancel: () => void;
 }
 
@@ -25,11 +26,11 @@ interface Waiter {
 interface BucketState {
   tokens: number;
   updatedAt: number;
+  reserving: boolean;
   readonly queue: Waiter[];
   timer: ReturnType<typeof setTimeout> | null;
 }
 
-/** Per-source token buckets with FIFO, cancellation-aware wait queues. */
 /** 带 FIFO 排队和取消支持的来源令牌桶限流器。 */
 export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
   readonly #policies: ReadonlyMap<string, SourceRateLimitPolicy>;
@@ -57,9 +58,11 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
   public beforeRequest(input: {
     readonly sourceKey: string;
     readonly signal: AbortSignal;
+    /** 仅队首令牌可用后申请网络名额，返回归还名额的函数。 */
+    readonly reserve?: () => Promise<() => void>;
   }): Promise<void> {
     const policy = this.#policies.get(input.sourceKey);
-    if (!policy) return Promise.resolve();
+    if (!policy) return input.reserve?.().then(() => undefined) ?? Promise.resolve();
     if (input.signal.aborted) {
       return Promise.reject(
         new SourceError('temporary', 'Source request was cancelled while rate limited.'),
@@ -68,7 +71,7 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
 
     const state = this.#state(input.sourceKey, policy);
     this.#refill(state, policy);
-    if (state.queue.length === 0 && state.tokens >= 1) {
+    if (!input.reserve && !state.reserving && state.queue.length === 0 && state.tokens >= 1) {
       state.tokens -= 1;
       return Promise.resolve();
     }
@@ -76,6 +79,7 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
     return new Promise<void>((resolve, reject) => {
       const waiter: Waiter = {
         signal: input.signal,
+        reserve: input.reserve,
         resolve,
         reject,
         cancel: () => {
@@ -105,6 +109,7 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
     const created: BucketState = {
       tokens: policy.burst,
       updatedAt: this.#now(),
+      reserving: false,
       queue: [],
       timer: null,
     };
@@ -123,7 +128,7 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
     state.updatedAt = now;
   }
 
-  /** 处理来源类内部的辅助逻辑。 */
+  /** 同一来源只有一个请求申请网络名额，已持有名额的翻页请求不能被它阻塞。 */
   #schedule(sourceKey: string, state: BucketState, policy: SourceRateLimitPolicy): void {
     if (state.timer) {
       clearTimeout(state.timer);
@@ -131,9 +136,41 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
     }
     this.#refill(state, policy);
     while (state.tokens >= 1) {
-      const waiter = state.queue.shift();
+      const index = state.reserving ? state.queue.findIndex((item) => !item.reserve) : 0;
+      if (index < 0) return;
+      const [waiter] = state.queue.splice(index, 1);
       if (!waiter) return;
       waiter.signal.removeEventListener('abort', waiter.cancel);
+      if (waiter.reserve) {
+        state.reserving = true;
+        // 全局队列可能阻塞多个间隔，必须在真正获准发送时扣减令牌。
+        void waiter
+          .reserve()
+          .then((release) => {
+            if (waiter.signal.aborted) {
+              release();
+              waiter.reject(
+                new SourceError('temporary', 'Source request was cancelled while rate limited.'),
+              );
+              return;
+            }
+            this.#refill(state, policy);
+            // 会话翻页可能已用掉该令牌。归还名额，保留原队首顺序等待下一个令牌。
+            if (state.tokens < 1) {
+              release();
+              state.queue.unshift(waiter);
+              waiter.signal.addEventListener('abort', waiter.cancel, { once: true });
+              return;
+            }
+            state.tokens -= 1;
+            waiter.resolve();
+          }, waiter.reject)
+          .finally(() => {
+            state.reserving = false;
+            this.#schedule(sourceKey, state, policy);
+          });
+        continue;
+      }
       state.tokens -= 1;
       waiter.resolve();
     }
