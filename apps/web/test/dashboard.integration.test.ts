@@ -161,6 +161,24 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
         count: 1,
         topJob: { id: 'job-2', score: 85 },
       });
+      // 5、同分按首次发现时间倒序。最高分被排除，近期更新的旧职位仍可入选。
+      handle.client.exec(`
+        INSERT INTO job_metadata
+        SELECT 'score-' || j.id, j.id, 'match_result',
+          json_set(m.value, '$.content_id', j.content_id,
+            '$.total_score', CASE WHEN j.id='job-8' THEN 100 ELSE 85 END,
+            '$.filter_status', CASE WHEN j.id='job-8' THEN 'excluded' ELSE 'eligible' END),
+          m.created_at, m.updated_at
+        FROM jobs j CROSS JOIN job_metadata m
+        WHERE m.id='match-2' AND j.id NOT IN ('job-1','job-2','job-3')`);
+      const ranked = createDashboardReadModel(handle.client).snapshot();
+      expect(ranked.highlightJobs.map((job) => job.id)).toEqual([
+        'job-1',
+        'job-7',
+        'job-6',
+        'job-5',
+        'job-4',
+      ]);
     } finally {
       handle.close();
       await root.cleanup();

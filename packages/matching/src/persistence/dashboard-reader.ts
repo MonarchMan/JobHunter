@@ -26,10 +26,10 @@ export class SqliteMatchingDashboardReader {
       profileIds.length === 1
         ? "= json_extract(@profiles, '$[0]')"
         : 'IN (SELECT value FROM json_each(@profiles))';
-    const matched = `FROM ${matchMetadataSql} m
+    const currentScores = `FROM ${matchMetadataSql} m
       JOIN (${recruitment.jobFactsSql}) j ON j.content_id=m.job_revision_id
-      WHERE m.profile_version_id ${profileFilter}
-        AND m.filter_status <> 'excluded'`;
+      WHERE m.profile_version_id ${profileFilter}`;
+    const matched = `${currentScores} AND m.filter_status <> 'excluded'`;
     const recent = "j.status='active' AND j.first_seen_at>=@cutoff AND m.total_score>=80";
     const counts = z.object({ currentMatches: z.number(), recentHighScoreCount: z.number() }).parse(
       this.client
@@ -51,7 +51,20 @@ export class SqliteMatchingDashboardReader {
         )
       : null;
 
-    // 2、按画像独立排除，保留没有评分的候选。无画像时沿近期职位索引直接取前五条。
+    // 2、单画像先从已有评分取前五名。正分已满时，零分和未评分职位都不可能入选。
+    const ranked =
+      profileIds.length === 1 && counts.currentMatches >= 5
+        ? this.client
+            .prepare(
+              `SELECT j.id, j.content_id AS revisionId, j.first_seen_at AS firstSeenAt,
+                j.updated_at AS updatedAt, m.total_score AS score ${currentScores}
+              AND m.filter_status IS NOT 'excluded' AND m.total_score > 0
+              AND j.status='active' AND (j.first_seen_at>=@cutoff OR j.updated_at>=@cutoff)
+              ORDER BY score DESC, firstSeenAt DESC, updatedAt DESC, j.position LIMIT 5`,
+            )
+            .all(parameters)
+        : [];
+    // 2.a、不足五条时按原顺序混排零分和未评分职位，多画像仍逐画像排除。
     // JSON 表达式没有列亲和性，+ 去掉内容列的 TEXT 亲和性，允许使用复合索引的第二列。
     const candidates = z
       .array(
@@ -64,19 +77,21 @@ export class SqliteMatchingDashboardReader {
         }),
       )
       .parse(
-        !profileIds.length
-          ? this.client
-              .prepare(
-                `
+        ranked.length === 5
+          ? ranked
+          : !profileIds.length
+            ? this.client
+                .prepare(
+                  `
       SELECT id, content_id AS revisionId, first_seen_at AS firstSeenAt, updated_at AS updatedAt,
         NULL AS score FROM (${recruitment.jobFactsSql})
       WHERE status='active' AND (first_seen_at>=@cutoff OR updated_at>=@cutoff)
       ORDER BY firstSeenAt DESC, updatedAt DESC, position LIMIT 5`,
-              )
-              .all({ cutoff })
-          : this.client
-              .prepare(
-                `
+                )
+                .all({ cutoff })
+            : this.client
+                .prepare(
+                  `
       SELECT j.id, j.content_id AS revisionId, j.first_seen_at AS firstSeenAt,
         j.updated_at AS updatedAt, json_extract(m.value,'$.total_score') AS score
       FROM (${recruitment.jobFactsSql}) j
@@ -88,8 +103,8 @@ export class SqliteMatchingDashboardReader {
         AND json_extract(m.value,'$.filter_status') IS NOT 'excluded'
       ORDER BY COALESCE(score,0) DESC, firstSeenAt DESC, updatedAt DESC, j.position, p.key
       LIMIT 5`,
-              )
-              .all(parameters),
+                )
+                .all(parameters),
       );
     const ids = new Set(candidates.map((job) => job.id));
     if (top) ids.add(top.id);

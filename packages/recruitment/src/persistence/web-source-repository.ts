@@ -46,7 +46,16 @@ interface SourceRow {
   readonly next_run_at: number | null;
 }
 
+// 同一计划可能覆盖多个物理来源。每条查询只展开一次成员，避免按来源重复解析计划 JSON。
 const selection = `
+  WITH plans AS MATERIALIZED (
+    SELECT id, payload_json, cron_expression, timezone, enabled, next_run_at
+    FROM ${periodicConfigProjection} WHERE task_type='source.sync'
+  ), members AS (
+    SELECT member.value AS source_id, min(plan.id) AS plan_id
+    FROM plans plan JOIN json_each(plan.payload_json,'$.sourceIds') member
+    WHERE plan.enabled=1 GROUP BY member.value
+  )
   SELECT source.id, source.company_id, source.channel_id, company.name AS company_name, source.base_url,
          source.slug, source.adapter_key, source.coverage_role, channel.channel,
          source.enabled, company.enabled AS company_enabled,
@@ -60,10 +69,8 @@ const selection = `
   JOIN companies company ON company.id = source.company_id
   JOIN source_channels channel ON channel.id = source.channel_id
   LEFT JOIN ${latestSourceScans} run ON run.source_id=source.id AND run.position=1
-  LEFT JOIN ${periodicConfigProjection} schedule ON schedule.id=coalesce((
-    SELECT plan.id FROM ${periodicConfigProjection} plan JOIN json_each(plan.payload_json,'$.sourceIds') member
-    WHERE plan.task_type='source.sync' AND plan.enabled=1 AND member.value=source.id LIMIT 1
-  ),source.id) AND schedule.task_type='source.sync'`;
+  LEFT JOIN members ON members.source_id=source.id
+  LEFT JOIN plans schedule ON schedule.id=coalesce(members.plan_id,source.id)`;
 
 /** 数据库查询结果对应的行结构。 */
 function instant(value: number | null): string | null {
