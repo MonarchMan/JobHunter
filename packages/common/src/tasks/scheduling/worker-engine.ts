@@ -337,31 +337,33 @@ export class WorkerEngine implements TaskCancellationNotifier {
           : handler.lateCancellationPolicy;
       const completionWinsLateCancellation = lateCancellationPolicy === 'complete';
       committing = true;
-      if (controller.signal.reason === 'cancelled' && !completionWinsLateCancellation) {
-        this.#queue.markCancelled(task.id, executionOwner(task), this.#clock.now());
-      } else if (
-        !controller.signal.aborted ||
-        (controller.signal.reason === 'cancelled' && completionWinsLateCancellation)
-      ) {
-        const completed = this.#queue.complete(
-          task.id,
-          executionOwner(task),
-          this.#clock.now(),
-          output,
-          { allowRequestedCancellation: completionWinsLateCancellation },
-        );
-        if (completed) {
-          this.#logger.info('task.finished', {
-            taskId: task.id,
-            taskType: task.taskType,
-            attempt: task.attemptCount,
-            durationMs: this.#clock.now() - startedAt,
-            result: 'succeeded',
-          });
-        } else {
-          this.#finalizeRequestedCancellation(task);
+      await this.#commitWithRetry(() => {
+        if (controller.signal.reason === 'cancelled' && !completionWinsLateCancellation) {
+          this.#queue.markCancelled(task.id, executionOwner(task), this.#clock.now());
+        } else if (
+          !controller.signal.aborted ||
+          (controller.signal.reason === 'cancelled' && completionWinsLateCancellation)
+        ) {
+          const completed = this.#queue.complete(
+            task.id,
+            executionOwner(task),
+            this.#clock.now(),
+            output,
+            { allowRequestedCancellation: completionWinsLateCancellation },
+          );
+          if (completed) {
+            this.#logger.info('task.finished', {
+              taskId: task.id,
+              taskType: task.taskType,
+              attempt: task.attemptCount,
+              durationMs: this.#clock.now() - startedAt,
+              result: 'succeeded',
+            });
+          } else {
+            this.#finalizeRequestedCancellation(task);
+          }
         }
-      }
+      });
     } catch (error) {
       // 2、失败路径统一交给分类、退避和最终失败处理。
       try {
@@ -369,7 +371,11 @@ export class WorkerEngine implements TaskCancellationNotifier {
           // 2.a、数据库提交不可用时停止续租，由既有租约恢复处理，不能误报业务失败。
           controller.abort('lease_lost' satisfies AbortReason);
           this.#logger.warn('worker.queue_busy', { phase: 'completion', taskId: task.id });
-        } else this.#handleFailure(task, controller, error);
+        } else {
+          await this.#commitWithRetry(() => {
+            this.#handleFailure(task, controller, error);
+          });
+        }
       } catch (failureError) {
         if (!this.#isQueueBusy(failureError)) throw failureError;
         this.#logger.warn('worker.queue_busy', { phase: 'failure_commit', taskId: task.id });
@@ -379,6 +385,29 @@ export class WorkerEngine implements TaskCancellationNotifier {
       controller.abort('finished');
       await heartbeat;
       if (this.#controllers.get(task.id) === controller) this.#controllers.delete(task.id);
+    }
+  }
+
+  /** 短暂写锁冲突只重提队列状态。每次提交重新判断取消和执行权，耗尽预算后交给租约恢复。 */
+  async #commitWithRetry(commit: () => void): Promise<void> {
+    const deadline = performance.now() + 500;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        commit();
+        return;
+      } catch (error) {
+        // 调度连接的锁等待很短。已在业务连接上长时间等待的写入不能再叠加多轮超时。
+        const backoff = 25 * 2 ** attempt;
+        if (!this.#isQueueBusy(error) || attempt >= 2 || performance.now() + backoff > deadline)
+          throw error;
+        const signal = this.#lifecycle.signal;
+        if (signal.aborted) throw error;
+        try {
+          await this.#delay.wait(backoff, signal);
+        } catch {
+          throw error;
+        }
+      }
     }
   }
 

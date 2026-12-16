@@ -220,12 +220,11 @@ describe('candidate profile versioning', () => {
       },
     });
     // 两字段独立往返 SQLite；人工意向不需要额外锁定即可跨重新提取保留。
-    expect(
-      new SqliteCandidateProfileRepository(
-        handle.client,
-        new SqliteProfileDerivedDataManager(handle.client),
-      ).getCurrentVersion(candidate.id),
-    ).toMatchObject({
+    const repository = new SqliteCandidateProfileRepository(
+      handle.client,
+      new SqliteProfileDerivedDataManager(handle.client),
+    );
+    expect(repository.getCurrentVersion(candidate.id)).toMatchObject({
       effective: { targetRoles: ['研发'], intendedRoles: ['算法工程师', 'Agent 开发工程师'] },
     });
     const refreshed = service.applyExtraction({
@@ -251,6 +250,8 @@ describe('candidate profile versioning', () => {
     expect(refreshed.effective.preferences.locations).toEqual(['深圳']);
     expect(service.getCurrent(candidate.id)?.id).toBe(corrected.id);
     expect(refreshed.isCandidate).toBe(true);
+    // 同步只读当前目标，忽略历史版本、待确认画像及人工意向岗位。
+    expect(repository.currentTargetRoles()).toEqual(['研发']);
     expect(refreshed.effective.targetRoles).toEqual(['大模型算法']);
     expect(refreshed.effective.skills.map((skill) => skill.name)).toEqual(['TypeScript', 'Python']);
     expect(service.history(candidate.id).map((version) => version.versionNo)).toEqual([3, 2, 1]);

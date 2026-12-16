@@ -5,27 +5,22 @@ import {
   type NormalizedJob,
 } from '@jobhunter/recruitment/contracts/domain';
 import type { JobIntakePolicy } from '@jobhunter/recruitment/contracts/job-intake';
-import type { CandidateProfileReader } from '@jobhunter/user/contracts';
+import type { TargetRoleReader } from '@jobhunter/user/contracts';
 
-/** 应用层数据结构或端口契约。 */
 /** 根据候选人目标岗位族筛选同步职位。 */
 export class ProfileJobIntakePolicy implements JobIntakePolicy {
-  readonly #profiles: CandidateProfileReader;
+  readonly #profiles: TargetRoleReader;
 
-  public constructor(profiles: CandidateProfileReader) {
+  public constructor(profiles: TargetRoleReader) {
     this.#profiles = profiles;
   }
 
   /** 执行应用组件对外暴露的操作。 */
   public allowedJobFamilies(): readonly CanonicalJobFamily[] {
     const families = new Set<CanonicalJobFamily>();
-    for (const profile of this.#profiles.listProfiles()) {
-      const version = this.#profiles.getCurrentVersion(profile.id);
-      if (!version) continue;
-      for (const targetRole of version.effective.targetRoles) {
-        const family = normalizeJobTaxonomy(targetRole).jobFamily;
-        if (family !== '其他') families.add(family);
-      }
+    for (const targetRole of this.#profiles.currentTargetRoles()) {
+      const family = normalizeJobTaxonomy(targetRole).jobFamily;
+      if (family !== '其他') families.add(family);
     }
     return canonicalJobFamilies.filter((family) => families.has(family));
   }

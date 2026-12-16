@@ -18,6 +18,11 @@ export interface MatchingProfileIdentityReader {
   }): readonly ProfileVersionId[];
 }
 
+/** 同步范围只依赖当前画像明确填写的目标岗位。 */
+export interface TargetRoleReader {
+  currentTargetRoles(): readonly string[];
+}
+
 /** 匹配侧只读用户画像快照；实现者不得通过此接口写入画像或版本。 */
 export interface CandidateProfileReader {
   listProfiles(): readonly CandidateProfileRecord[];

@@ -408,12 +408,27 @@ describe('persistent task queue', () => {
     });
     const { tasks } = services(input, registry);
     const task = enqueueSync(tasks, 'failure-commit-lock').task;
-    const fail = vi.spyOn(input.queue, 'fail').mockImplementationOnce(() => {
+    const fail = vi.spyOn(input.queue, 'fail').mockImplementation(() => {
       throw Object.assign(new Error('queue locked'), { code: 'SQLITE_BUSY' });
     });
     expect(await engine(input, registry).runOnce()).toBe(true);
-    expect(fail).toHaveBeenCalledOnce();
+    expect(fail).toHaveBeenCalledTimes(3);
     expect(tasks.get(task.id)).toMatchObject({ status: 'running', errorCategory: null });
+  });
+
+  it('短暂写锁冲突只重提完成状态，业务执行和任务尝试均只有一次', async () => {
+    const input = await setup();
+    const execute = vi.fn();
+    const registry = registryWith({ execute });
+    const { tasks } = services(input, registry);
+    const task = enqueueSync(tasks, 'completion-retry').task;
+    const complete = vi.spyOn(input.queue, 'complete').mockImplementationOnce(() => {
+      throw Object.assign(new Error('locked'), { code: 'SQLITE_BUSY' });
+    });
+    expect(await engine(input, registry).runOnce()).toBe(true);
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(tasks.get(task.id)).toMatchObject({ status: 'succeeded', attemptCount: 1 });
   });
 
   it('leaves a busy completion for lease recovery rather than marking business failure', async () => {
@@ -421,7 +436,7 @@ describe('persistent task queue', () => {
     const registry = registryWith({ execute: () => undefined });
     const { tasks } = services(input, registry);
     const task = enqueueSync(tasks, 'completion-lock').task;
-    vi.spyOn(input.queue, 'complete').mockImplementationOnce(() => {
+    vi.spyOn(input.queue, 'complete').mockImplementation(() => {
       throw Object.assign(new Error('locked'), { code: 'SQLITE_BUSY' });
     });
     expect(await engine(input, registry).runOnce()).toBe(true);

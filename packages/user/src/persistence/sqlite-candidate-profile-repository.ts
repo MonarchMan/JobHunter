@@ -7,6 +7,8 @@ import type {
 import { profileColumns, readProfileColumns, writeProfileColumns } from './profile-columns.js';
 import { parseContentHash, parseId, type CandidateProfileId } from '@jobhunter/common/domain';
 import type Database from 'better-sqlite3';
+import { z } from 'zod';
+import type { TargetRoleReader } from '../contracts/index.js';
 import type { ProfileDerivedDataManager } from '../contracts/profile-dependencies.js';
 
 /** 数据库查询结果对应的行结构。 */
@@ -67,14 +69,28 @@ function versionRecord(row: VersionRow): ProfileVersionRecord {
 }
 
 /** 持久化候选人简历档案、版本及当前版本指针。 */
-export class SqliteCandidateProfileRepository implements CandidateProfileRepository {
+export class SqliteCandidateProfileRepository
+  implements CandidateProfileRepository, TargetRoleReader
+{
   readonly #client: Database.Database;
+  readonly #targetRoles: Database.Statement<[], string>;
 
   public constructor(
     client: Database.Database,
     private readonly derivedData: ProfileDerivedDataManager,
   ) {
     this.#client = client;
+    this.#targetRoles = client
+      .prepare<[], string>(
+        `SELECT DISTINCT role.value FROM profile_versions v, json_each(v.target_roles_json) role
+       WHERE v.is_current=1`,
+      )
+      .pluck();
+  }
+
+  /** 逐条接收职位时只读目标岗位，画像变更在下一次判断时生效。 */
+  public currentTargetRoles(): readonly string[] {
+    return z.array(z.string()).parse(this.#targetRoles.all());
   }
 
   /** 执行数据库组件对外暴露的操作。 */

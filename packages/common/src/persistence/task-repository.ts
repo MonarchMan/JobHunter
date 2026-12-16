@@ -164,6 +164,7 @@ export class SqliteTaskRepository implements TaskQueue {
   readonly #client: Database.Database;
   readonly #connectionId = randomUUID();
   readonly #expired: Database.Statement<[number]>;
+  readonly #saveProgress: Database.Statement<[string, string, string, number, number]>;
   readonly #readyTypes: Database.Statement<[string, number, string | null, string | null]>;
   readonly #maxAttemptsFor: (taskType: string) => number;
   readonly #claimTransaction: (input: {
@@ -199,6 +200,11 @@ export class SqliteTaskRepository implements TaskQueue {
   ) {
     this.#client = client;
     this.#maxAttemptsFor = maxAttemptsFor;
+    // 大批量同步与评分逐条持久化检查点。复用编译结果，每次写入仍完整核验当前分派。
+    this.#saveProgress = client.prepare(
+      `UPDATE tasks SET public_state = ? WHERE id = ? AND status = 'running' AND lease_owner = ?
+         AND attempt_count = ? AND lease_expires_at > ? AND cancel_requested_at IS NULL`,
+    );
     // 只复用语句，不缓存任务状态。按类型走领取索引，找到一条到期记录即停止。
     this.#expired = client.prepare(
       "SELECT 1 FROM tasks WHERE status = 'running' AND lease_expires_at <= ? LIMIT 1",
@@ -685,11 +691,7 @@ export class SqliteTaskRepository implements TaskQueue {
     result: unknown,
   ): boolean {
     return (
-      this.#client
-        .prepare(
-          `UPDATE tasks SET public_state = ? WHERE id = ? AND status = 'running' AND lease_owner = ? AND attempt_count = ? AND lease_expires_at > ? AND cancel_requested_at IS NULL`,
-        )
-        .run(JSON.stringify(result), taskId, workerId, attempt, now).changes === 1
+      this.#saveProgress.run(JSON.stringify(result), taskId, workerId, attempt, now).changes === 1
     );
   }
 

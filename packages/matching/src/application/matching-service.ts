@@ -18,6 +18,9 @@ import type {
   MatchRulesetRecord,
 } from '../ports/matching.js';
 
+// 进程内规则常量不随职位变化，同一批评分共用相同的定义摘要。
+const rulesetHash = contentHash(currentMatchRuleset);
+
 /** 匹配输入不满足约束。 */
 export class MatchingInputError extends Error {
   public constructor(message: string) {
@@ -49,7 +52,7 @@ export class DeterministicMatchingService {
     return {
       id: defaultMatchRulesetId,
       definition: currentMatchRuleset,
-      definitionHash: contentHash(currentMatchRuleset),
+      definitionHash: rulesetHash,
       active: true,
       createdAt: this.#clock.now(),
     };
