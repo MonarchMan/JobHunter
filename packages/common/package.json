@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./data-revisions": {
+      "development": "./src/data-revisions.ts",
+      "types": "./dist/data-revisions.d.ts",
+      "import": "./dist/data-revisions.js"
+    },
     "./persistence/model-request-repository": {
       "development": "./src/persistence/model-request-repository.ts",
       "types": "./dist/persistence/model-request-repository.d.ts",

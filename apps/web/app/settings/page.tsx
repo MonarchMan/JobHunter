@@ -3,6 +3,7 @@ import { Suspense, type ReactElement } from 'react';
 import { getWebContainer } from '../../src/server/container.js';
 import { browserTestRenderDelay } from '../../src/server/browser-test-render-delay.js';
 import { SectionLoading } from '../components/layout/section-loading.js';
+import { renderSection } from '../components/layout/render-section.js';
 import { SettingsForm } from './settings-form.js';
 import { MailboxSettings } from './mailbox-settings.js';
 import { settingsOverview } from '../../src/server/settings-runtime.js';
@@ -27,9 +28,7 @@ export default function SettingsPage(): ReactElement {
             工作流偏好
           </h2>
         </div>
-        <Suspense fallback={<SectionLoading label="正在加载工作流偏好" />}>
-          <WorkflowSettings />
-        </Suspense>
+        {renderSection(renderWorkflowSettings(), <SectionLoading label="正在加载工作流偏好" />)}
       </section>
       <section
         id="settings-mailbox"
@@ -79,7 +78,7 @@ async function RuntimeSection(): Promise<ReactElement> {
 }
 
 /** 工作流偏好不等待邮箱状态。 */
-async function WorkflowSettings(): Promise<ReactElement> {
+async function renderWorkflowSettings(): Promise<ReactElement> {
   const container = await getWebContainer();
   return <SettingsForm settings={container.services.settings.get()} />;
 }

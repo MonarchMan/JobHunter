@@ -126,12 +126,11 @@ test('shows per-request usage and cost with one value per cell', async ({ page }
   await expect(first.nth(3)).toHaveText('100');
   await expect(first.nth(4)).toHaveText('$0.000210');
   const error = first.nth(5).getByRole('group', { name: /输出校验未通过/ });
-  const preview = error.locator('[aria-hidden="true"]');
   // 弹窗布局会移动到原鼠标位置；先移出表格再断言未悬停状态，避免误触日期提示。
   await page.mouse.move(0, 0);
   await expect(section.locator('[role="tooltip"]')).toHaveCount(0);
-  await expect(preview).toHaveCSS('text-overflow', 'ellipsis');
-  expect(await preview.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+  await expect(error).toHaveCSS('text-overflow', 'ellipsis');
+  expect(await error.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
   const requestTime = first.nth(0).getByRole('group');
   await page.keyboard.press('Shift');
   await requestTime.focus();

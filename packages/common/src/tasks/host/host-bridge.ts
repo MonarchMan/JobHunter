@@ -1,4 +1,5 @@
 import { createServer, type Socket } from 'node:net';
+import { parseScopes, RevisionRegistry } from '../../data-revisions.js';
 import { chmod, rm, mkdir } from 'node:fs/promises';
 import {
   acquireTaskServiceLock,
@@ -15,7 +16,10 @@ import {
 /** 组合根注入实际队列和生命周期；common 不导入招聘、画像或匹配业务。 */
 export interface TaskHostRuntime {
   run(signal: AbortSignal): Promise<void>;
-  request(method: Exclude<TaskServiceRequest['method'], 'ping'>, input: unknown): unknown;
+  request(
+    method: Exclude<TaskServiceRequest['method'], 'ping' | 'invalidate' | 'revisions'>,
+    input: unknown,
+  ): unknown;
   close(): Promise<void>;
 }
 
@@ -25,6 +29,7 @@ export async function startTaskHostBridge(input: {
   readonly configuration: string;
   readonly token?: string;
   readonly ownerKind?: 'web' | 'cli';
+  readonly revisions?: RevisionRegistry;
   readonly createRuntime: () => TaskHostRuntime | Promise<TaskHostRuntime>;
 }): Promise<{ readonly finished: Promise<void>; close(): Promise<void> } | null> {
   const address = await taskServiceAddress(input.dataRoot);
@@ -34,6 +39,7 @@ export async function startTaskHostBridge(input: {
   if (!release) return null;
   const releaseLock = release;
   const sockets = new Set<Socket>();
+  const revisions = input.revisions ?? new RevisionRegistry();
   const abort = new AbortController();
   let runtime: TaskHostRuntime | undefined;
   let closing: Promise<void> | undefined;
@@ -74,10 +80,19 @@ export async function startTaskHostBridge(input: {
           return;
         }
         try {
-          const value =
-            request.method === 'ping'
-              ? { pid: process.pid }
-              : await requireRuntime().request(request.method, request.input);
+          let value: unknown;
+          if (request.method === 'revisions') {
+            // 同一连接仅等待一次变化或心跳。客户端离开时立即移除等待者。
+            socket.setTimeout(25_000);
+            const listener = new AbortController();
+            socket.once('close', () => {
+              listener.abort();
+            });
+            value = await revisions.wait(request.input, listener.signal);
+          } else if (request.method === 'invalidate') {
+            revisions.invalidate(parseScopes(request.input));
+          } else if (request.method === 'ping') value = { pid: process.pid };
+          else value = await requireRuntime().request(request.method, request.input);
           const response = JSON.stringify({ id: request.id, ok: true, value }) + '\n';
           if (Buffer.byteLength(response) > taskServiceMaximumMessageBytes)
             throw new Error('Response too large');

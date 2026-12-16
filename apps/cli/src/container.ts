@@ -92,6 +92,8 @@ import {
   allowConfiguredTask,
   finishConfiguredTaskHost,
   notifyConfiguredTaskCancellation,
+  notifyLocalChanges,
+  observeCommittedChanges,
 } from '@jobhunter/common/task-host-runtime';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -209,6 +211,9 @@ export function createLocalCliContainer(
     }
     database = openSqliteDatabase({ dataRoot: config.bootstrap.dataRoot.value });
     try {
+      observeCommittedChanges(database.client, (scopes) => {
+        notifyLocalChanges(config.bootstrap.dataRoot.value, scopes);
+      });
       assertSourceCatalogAvailable(database.client, sourceCatalog);
     } catch (error) {
       database.close();

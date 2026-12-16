@@ -1,10 +1,12 @@
 import { loadQueryRuntime, type WebQueries } from './query-runtime.js';
+import { connectRevisions } from './revisions.js';
 import type { WebApplicationContainer } from './write-runtime.js';
 import { processSingleton } from './process-singleton.js';
 import { createRetryableSingleton } from './retryable-singleton.js';
 
 /** 进程内只发布一个基础装配；写运行时始终从它扩展，不再打开第二条连接。 */
 interface SharedWebRuntime {
+  readonly revisions: ReturnType<typeof connectRevisions>;
   readonly queries: WebQueries;
   complete(): Promise<WebApplicationContainer>;
 }
@@ -26,7 +28,7 @@ export function getSharedWebRuntime(): Promise<SharedWebRuntime> {
     try {
       // 夹具和独立页面需要先初始化来源计划。不要在等待期间再次进入外层单例。
       if (!base.options.sourcesInitializedByHost) await complete();
-      return { queries: base.services, complete };
+      return { queries: base.services, complete, revisions: connectRevisions(base) };
     } catch (error) {
       base.database.close();
       throw error;

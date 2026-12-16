@@ -9,7 +9,7 @@ for (const width of [1280, 390]) {
       .getByRole('table', { name: '后台任务列表' })
       .getByRole('row')
       .filter({ hasText: '数据库空间整理' });
-    await expect(record).toContainText('系统自动维护');
+    await expect(record.getByRole('cell').last()).toBeEmpty();
     await expect(record.getByRole('button', { name: /重试任务|取消任务/ })).toHaveCount(0);
     const trigger = record.getByRole('button', { name: '数据库空间整理' });
     await trigger.hover();

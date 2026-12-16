@@ -23,6 +23,10 @@ export function createConfiguredTaskApplication(
         leaseDurationMs: 120_000,
         async execute({ signal }) {
           // 1、记录真实执行身份，证明调度宿主和业务执行共享进程、分属线程。
+          // 仅执行线程写入，用于验证提交能通知持锁的调度宿主。
+          context.database.client.exec(
+            "INSERT INTO candidate_profiles VALUES('thread','线程样本',1,1)",
+          );
           await writeFile(
             path.join(context.dataRoot, 'executor.json'),
             JSON.stringify({ pid: process.pid, threadId, isMainThread }),

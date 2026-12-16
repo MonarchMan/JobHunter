@@ -15,23 +15,32 @@ import { NavigationLink } from '../layout/navigation-pending.js';
 /** 发起请求的控件只订阅稳定的 start，等待状态变化只通知按钮和结果区。 */
 const StartContext = createContext<((action: () => void) => void) | null>(null);
 const PendingContext = createContext(false);
+type TableRouter = Pick<ReturnType<typeof useRouter>, 'push' | 'replace' | 'refresh'>;
+const LocalRouter = createContext<TableRouter | null>(null);
 
 /** 共享一组筛选控件与结果的请求生命周期；子表继承外层刷新而不影响兄弟表。 */
 export function TableRequestScope({
   children,
   loading = false,
+  navigation,
 }: {
   children: ReactNode;
   loading?: boolean;
+  navigation?: TableRouter;
 }): ReactElement {
   const parent = useContext(PendingContext);
   const [local, start] = useTransition();
-  return (
+  const scope = (
     <StartContext.Provider value={start}>
       <PendingContext.Provider value={loading || local || parent}>
         {children}
       </PendingContext.Provider>
     </StartContext.Provider>
+  );
+  return navigation ? (
+    <LocalRouter.Provider value={navigation}>{scope}</LocalRouter.Provider>
+  ) : (
+    scope
   );
 }
 
@@ -45,7 +54,8 @@ export function useTableRouter(): Pick<
   ReturnType<typeof useRouter>,
   'push' | 'replace' | 'refresh'
 > {
-  const router = useRouter();
+  const next = useRouter();
+  const router = useContext(LocalRouter) ?? next;
   const start = useContext(StartContext);
   return useMemo(
     () =>

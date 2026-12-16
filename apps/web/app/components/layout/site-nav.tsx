@@ -50,7 +50,8 @@ const MenuLink = memo(function MenuLink({
         .filter(Boolean)
         .join(' ')}
       href={link.href}
-      prefetch={current ? false : null}
+      // 面试页保留可继续切换的导航外壳，其他入口随内容按需加载。
+      prefetch={!current && link.href === '/interview' ? null : false}
       aria-current={current ? 'page' : undefined}
     >
       <Icon name={link.icon} />
@@ -109,7 +110,6 @@ export function SiteNav(): ReactElement {
                   .filter(Boolean)
                   .join(' ')}
                 href={link.href}
-                prefetch={current ? false : null}
                 aria-current={current ? 'page' : undefined}
                 key={link.href}
                 onClick={() => moreNavigationReference.current?.removeAttribute('open')}

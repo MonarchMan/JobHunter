@@ -2,11 +2,12 @@
 
 import { useTransition, type ReactElement } from 'react';
 import { startupControl } from '../../src/client/startup-clicks.js';
-import { useTableRouter } from '../components/lists/table-request.js';
+import { useTablePending, useTableRouter } from '../components/lists/table-request.js';
 
 export function JobsRefresh(): ReactElement {
   const router = useTableRouter();
-  const [pending, startTransition] = useTransition();
+  const [local, startTransition] = useTransition();
+  const pending = useTablePending() || local;
   return (
     <div className="jobs-refresh">
       <button

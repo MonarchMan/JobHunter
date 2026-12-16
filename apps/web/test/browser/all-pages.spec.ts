@@ -9,12 +9,15 @@ async function routes(directory: string, prefix = ''): Promise<string[]> {
   const result: string[] = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     if (entry.isDirectory()) {
-      // Next 路由组仅组织源文件，不构成 URL；组内页面仍逐一纳入验收。
-      const routePrefix = /^\(.+\)$/.test(entry.name) ? prefix : `${prefix}/${entry.name}`;
+      // 路由组和并行插槽共用实际访问路径，同一地址只验收一次。
+      const routePrefix =
+        entry.name.startsWith('@') || /^\(.+\)$/.test(entry.name)
+          ? prefix
+          : `${prefix}/${entry.name}`;
       result.push(...(await routes(path.join(directory, entry.name), routePrefix)));
     } else if (entry.name === 'page.tsx') result.push(prefix || '/');
   }
-  return result.sort();
+  return [...new Set(result)].sort();
 }
 
 // 1、逐路由独立计时与报告，避免所有页面首次编译共用一个总超时而漏验后半部分。

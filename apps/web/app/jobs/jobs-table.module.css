@@ -166,20 +166,20 @@
   cursor: pointer;
 }
 
-.rowActions {
+.actionsCell {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
   gap: 0.45rem;
-  min-width: 13rem;
   white-space: nowrap;
+  cursor: default;
 }
 
-.rowActions > :last-child {
+.actionsCell > :last-child {
   flex: 0 0 auto;
 }
 
-.rowActions .applyLink {
+.actionsCell .applyLink {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
@@ -336,6 +336,7 @@
   .actionsCell {
     grid-area: actions;
     margin-top: 0.2rem;
+    flex-wrap: wrap;
   }
 
   .locationCell,
@@ -350,7 +351,7 @@
   }
 
   .jobLink,
-  .cardText > span:first-child {
+  .tableScroll .cardText {
     white-space: normal;
     overflow-wrap: anywhere;
   }
@@ -359,10 +360,5 @@
     padding: 0.15rem 0.4rem;
     border-radius: 0.35rem;
     background: var(--score-background);
-  }
-
-  .rowActions {
-    min-width: 0;
-    flex-wrap: wrap;
   }
 }

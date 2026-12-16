@@ -1,3 +1,4 @@
+import type { RevisionSnapshot } from '../../src/data-revisions.js';
 import { taskServiceRequestSchema } from '../../src/tasks/host/host-bridge-protocol.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm, symlink } from 'node:fs/promises';
@@ -85,6 +86,28 @@ async function fixture(): Promise<{
 }
 
 describe('host command bridge lifecycle', () => {
+  it('唤醒相同游标的订阅，取消等待后宿主继续服务', async () => {
+    const f = await fixture();
+    await f.start();
+    const read = { ...f.input, method: 'revisions' as const };
+    const first = (await requestTaskService(read)) as RevisionSnapshot;
+    const waiting = requestTaskService({ ...read, value: first.instanceId + '.0' });
+    await requestTaskService({ ...f.input, method: 'invalidate', value: ['jobs', 'jobs'] });
+    await expect(waiting).resolves.toMatchObject({ serial: 1, revisions: { jobs: 1, usage: 0 } });
+    const controller = new AbortController();
+    const cancelled = requestTaskService({
+      ...read,
+      value: first.instanceId + '.1',
+      signal: controller.signal,
+    });
+    await delay(20);
+    controller.abort();
+    await expect(cancelled).rejects.toThrow();
+    await expect(
+      requestTaskService({ ...f.input, method: 'invalidate', value: ['unknown'] }),
+    ).rejects.toThrow();
+    await expect(requestTaskService(read)).resolves.toMatchObject({ serial: 1 });
+  });
   it('allows explicit configuration replacement only after executor cleanup releases ownership', async () => {
     const f = await fixture();
     let releaseCleanup: () => void = () => undefined;

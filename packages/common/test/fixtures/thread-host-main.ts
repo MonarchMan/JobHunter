@@ -12,9 +12,9 @@ const host = await startConfiguredTaskHost(config, {
   mode: 'web',
 });
 process.on('message', (message) => {
+  if (message === 'revision') process.send?.(host.revisions.snapshot());
   if (message === 'shutdown') void host.close();
 });
-process.send?.('ready');
 try {
   await host.finished;
 } finally {

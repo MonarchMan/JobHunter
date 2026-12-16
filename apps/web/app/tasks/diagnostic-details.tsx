@@ -16,6 +16,7 @@ import {
   taskStatusLabels,
 } from '../components/status-labels.js';
 import { Icon } from '../components/ui-icon.js';
+import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { TaskActions } from './task-actions.js';
 import { TruncatedText } from '../components/lists/truncated-text.js';
 import dataTableStyles from '../components/lists/data-table.module.css';
@@ -237,6 +238,21 @@ export function TaskDetailsDialog({
                       {time(task.startedAt)} - {time(task.finishedAt)}
                     </dd>
                   </div>
+                  {task.kind === 'task' && !task.queueManaged ? (
+                    <div>
+                      <dt>管理方式</dt>
+                      <dd>
+                        {task.managementHref ? (
+                          <NavigationLink href={task.managementHref}>查看流程</NavigationLink>
+                        ) : task.taskType === 'maintenance.sqlite' ||
+                          task.taskType === 'resume.export.cleanup@v1' ? (
+                          '系统自动维护'
+                        ) : (
+                          '由外部流程管理'
+                        )}
+                      </dd>
+                    </div>
+                  ) : null}
                 </dl>
                 {task.jobDetailBatch ? (
                   <section className={styles.batchDetail} aria-label="职位详情同步统计">

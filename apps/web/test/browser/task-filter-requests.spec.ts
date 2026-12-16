@@ -106,7 +106,10 @@ for (const { scenario, refreshFirst, clear } of [
   });
 }
 
-test('定时探测在空闲时退避，暂停时不请求，变化时刷新一次', async ({ page }) => {
+test('无事件流时定时探测在空闲时退避，暂停时不请求，变化时刷新一次', async ({ page }) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(window, 'EventSource');
+  });
   await page.goto('/tasks?range=all');
   const pause = page.getByRole('button', { name: '暂停自动刷新' });
   await pause.click();

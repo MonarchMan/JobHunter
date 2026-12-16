@@ -98,21 +98,7 @@ export function firstPageHref(source: SearchParameterSource): string {
   return query ? `/jobs?${query}` : '/jobs';
 }
 
-/** 生成指定页码并保留当前筛选条件的链接。 */
-export function pageHref(
-  source: SearchParameterSource,
-  pageParameter: string,
-  page: number,
-): string {
-  const parameters = new URLSearchParams();
-  for (const [key, raw] of Object.entries(source)) {
-    const value = typeof raw === 'string' || raw === undefined ? raw : raw[0];
-    if (value && key !== 'cursor' && key !== pageParameter) parameters.set(key, value);
-  }
-  if (page > 1) parameters.set(pageParameter, String(page));
-  const query = parameters.toString();
-  return query ? `?${query}` : '';
-}
+export { pageHref } from '../shared/page-href.js';
 
 /** 每页数量限定为公开选项，非法或缺失值回退到列表默认值。 */
 export function listPageSize(

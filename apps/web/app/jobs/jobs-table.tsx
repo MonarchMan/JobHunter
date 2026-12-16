@@ -1,25 +1,20 @@
 'use client';
 
-import type { WebJobListItem, WebJobQuery } from '@jobhunter/matching/contracts/web';
+import type { JobRowData } from '../../src/shared/jobs-list.js';
+import type { WebJobQuery } from '@jobhunter/matching/contracts/web';
 import type { MouseEvent, ReactElement } from 'react';
-import { createContext, memo, useCallback, useContext, useState } from 'react';
-import { useSearchParams } from 'next/navigation.js';
+import { createContext, memo, useCallback, useContext, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation.js';
 import { startupControl } from '../../src/client/startup-clicks.js';
 import { JobScoreAction } from './job-score-action.js';
 import { JobStatus } from './job-status.js';
 import { Icon } from '../components/ui-icon.js';
 import { TruncatedText } from '../components/lists/truncated-text.js';
 import { CompanyLogo } from '../components/company-logo.js';
-import { NavigationLink } from '../components/layout/navigation-pending.js';
+import navigation from '../components/layout/navigation-pending.module.css';
 import { DataTable, type TableColumn } from '../components/lists/data-table.js';
 import styles from './jobs-table.module.css';
 import { scoreBand } from './score-band.js';
-
-/** 只传输表格实际使用的标量，使相同职位跨查询仍能按展示值复用。 */
-export type JobRowData = Pick<
-  WebJobListItem,
-  'id' | 'title' | 'companyName' | 'department' | 'status' | 'score' | 'detailUrl' | 'applyUrl'
-> & { location: string; date: string | null; dateText: string };
 
 /** 筛选条件变化时只需刷新详情链接的返回地址。 */
 const DetailQuery = createContext('');
@@ -36,10 +31,26 @@ function JobScoreLink({
 }>): ReactElement {
   const suffix = useContext(DetailQuery);
   const band = scoreBand(score);
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const href = `/jobs/${encodeURIComponent(jobId)}?${suffix}`;
   return (
-    <NavigationLink
-      className={styles.detailLink}
-      href={`/jobs/${encodeURIComponent(jobId)}?${suffix}`}
+    <a
+      className={[styles.detailLink, navigation.link].join(' ')}
+      href={href}
+      onClick={(event) => {
+        // 行链接不预取，只为实际点击的详情启动路由事务。修饰键与新标签继续交给浏览器。
+        if (
+          !plainClick(event) ||
+          event.currentTarget.target ||
+          event.currentTarget.hasAttribute('download')
+        )
+          return;
+        event.preventDefault();
+        start(() => {
+          router.push(href);
+        });
+      }}
       data-row-detail-link
       data-score-band={band.key}
       aria-label={`查看职位详情：${jobTitle}`}
@@ -47,7 +58,20 @@ function JobScoreLink({
       title={band.label}
     >
       {score === null ? '无' : `${score.toFixed(1)} 分`}
-    </NavigationLink>
+      {pending ? <span className={navigation.pending} data-navigation-pending hidden /> : null}
+    </a>
+  );
+}
+
+/** 只有未被其他控件处理的普通激活才在当前文档导航。 */
+function plainClick(event: MouseEvent<HTMLElement>): boolean {
+  return (
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey
   );
 }
 
@@ -56,12 +80,7 @@ function openLinkedRow(event: MouseEvent<HTMLElement>): void {
   // 1、保留子控件、portal、文本选择及浏览器修饰键操作，不吞掉原有行为。
   const target = event.target;
   if (
-    event.defaultPrevented ||
-    event.button !== 0 ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.shiftKey ||
-    event.altKey ||
+    !plainClick(event) ||
     !(target instanceof Element) ||
     !event.currentTarget.contains(target) ||
     target.closest(
@@ -78,12 +97,14 @@ function openLinkedRow(event: MouseEvent<HTMLElement>): void {
 
 export function JobsTable({
   jobs,
+  search,
   profileVersionId,
   sort,
   direction,
   pagination,
 }: Readonly<{
   jobs: readonly JobRowData[];
+  search: string;
   profileVersionId: string | undefined;
   sort: WebJobQuery['sort'];
   direction: 'asc' | 'desc';
@@ -93,7 +114,6 @@ export function JobsTable({
   const dateLabel = dateSort === 'updated_desc' ? '更新时间' : '发布时间';
   // 首次勾选后才独立布局选择列。清空时保留空集合，避免屏外复选框再次影响正文查找。
   const [selected, setSelected] = useState<ReadonlySet<string>>();
-  const search = useSearchParams().toString();
   /** 表头切换保留筛选条件，并从新排序的第一页开始。 */
   const sortHeading = (field: WebJobQuery['sort'], label: string): TableColumn => {
     const active = field === sort;
@@ -290,19 +310,17 @@ const JobCells = memo(function JobCells({
           <time dateTime={job.date}>{job.dateText}</time>
         )}
       </td>
-      <td role="cell" className={styles.actionsCell}>
-        <div className={styles.rowActions} data-row-navigation-ignore>
-          <a
-            className={['button-secondary', styles.applyLink].filter(Boolean).join(' ')}
-            href={job.applyUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Icon name="external" />
-            官网投递
-          </a>
-          <JobScoreAction jobIds={[job.id]} profileVersionId={profileVersionId} />
-        </div>
+      <td role="cell" className={styles.actionsCell} data-row-navigation-ignore>
+        <a
+          className={['button-secondary', styles.applyLink].filter(Boolean).join(' ')}
+          href={job.applyUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <Icon name="external" />
+          官网投递
+        </a>
+        <JobScoreAction jobIds={[job.id]} profileVersionId={profileVersionId} />
       </td>
     </>
   );

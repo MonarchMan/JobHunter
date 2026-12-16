@@ -2,11 +2,7 @@ import { cache, type ReactElement } from 'react';
 import { renderSection } from '../components/layout/render-section.js';
 import { SectionLoading } from '../components/layout/section-loading.js';
 import { browserTestRenderDelay } from '../../src/server/browser-test-render-delay.js';
-import { DashboardNextAction } from '../_dashboard/dashboard-next-action.js';
-import { DashboardHighlightJobs } from '../_dashboard/dashboard-highlight-jobs.js';
-import { DashboardSteps } from '../_dashboard/dashboard-steps.js';
 import { DashboardResources } from '../_dashboard/dashboard-resources.js';
-import { MetricCard } from '../_dashboard/metric-card.js';
 import { DashboardCalendar } from '../_dashboard/dashboard-calendar.js';
 import {
   addDays,
@@ -15,14 +11,15 @@ import {
   monthStart,
 } from '../_dashboard/dashboard-calendar-date.js';
 import { getWebContainer } from '../../src/server/container.js';
-import styles from '../page.module.css';
+
+import { DashboardSnapshot } from '../_dashboard/dashboard-snapshot.js';
 
 export const dynamic = 'force-dynamic';
 
 /** 同一请求中的行动提示与概览共用一次查询。 */
 const readDashboard = cache(async () => {
   await browserTestRenderDelay('dashboard-overview');
-  return (await getWebContainer()).services.dashboard.get();
+  return { initial: (await getWebContainer()).services.dashboard.get(), at: Date.now() };
 });
 
 /** 单独加载日历，使用当前本地日期与既定查询范围。 */
@@ -43,6 +40,7 @@ async function renderCalendar(): Promise<ReactElement> {
   return (
     <DashboardCalendar
       initialItems={calendar.items}
+      at={Date.now()}
       initialMonth={initialMonth}
       today={today}
       timezone={calendarTimezone}
@@ -52,64 +50,12 @@ async function renderCalendar(): Promise<ReactElement> {
 
 /** 单独读取行动提示，保持其在日历之前的阅读顺序。 */
 async function renderAction(): Promise<ReactElement | null> {
-  const { nextAction } = await readDashboard();
-  return nextAction ? <DashboardNextAction action={nextAction} /> : null;
+  return <DashboardSnapshot part="action" {...await readDashboard()} />;
 }
 
-/** 核心指标、精选职位与初始化步骤来自同一份快照。 */
+/** 概览与行动提示保持同一读取时点。 */
 async function renderOverview(): Promise<ReactElement> {
-  const dashboard = await readDashboard();
-  return (
-    <>
-      <section className={styles.overview} aria-labelledby="snapshot-title">
-        <div className="section-heading">
-          <div>
-            <h2 id="snapshot-title">工作台概览</h2>
-          </div>
-        </div>
-        <div className={styles.metrics} aria-label="核心指标">
-          <MetricCard
-            label="在招职位"
-            value={dashboard.activeJobs}
-            detail="当前可申请职位"
-            href="/jobs"
-            tone="primary"
-          />
-          <MetricCard
-            label="当前匹配"
-            value={dashboard.currentMatches}
-            detail="排除项之外"
-            href="/jobs?sort=score_desc"
-            tone="violet"
-          />
-          <MetricCard
-            label="来源健康"
-            value={`${String(dashboard.sources.healthy)}/${String(dashboard.sources.total)}`}
-            detail="已启用官网来源"
-            href="/sources"
-            tone="blue"
-          />
-          <MetricCard
-            label="待办任务"
-            value={dashboard.tasks.pending}
-            detail={`${String(dashboard.tasks.failed)} 个失败任务`}
-            href="/tasks"
-            tone="amber"
-          />
-        </div>
-      </section>
-
-      <DashboardHighlightJobs jobs={dashboard.highlightJobs} />
-
-      <div className={styles.setup}>
-        <DashboardSteps
-          hasProfile={dashboard.hasProfile}
-          hasSources={dashboard.sources.total > 0}
-          hasJobs={dashboard.activeJobs > 0}
-        />
-      </div>
-    </>
-  );
+  return <DashboardSnapshot part="overview" {...await readDashboard()} />;
 }
 
 /** 先返回可操作的工作台外框，各数据区就绪后独立显示。 */

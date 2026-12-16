@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import type { ReactElement, ReactNode } from 'react';
 import { ClientStartup } from './components/layout/client-startup.js';
+import { PageQueries } from './components/query-provider.js';
+import { PersistentJobs } from './components/layout/persistent-jobs.js';
 import { NavigationLink } from './components/layout/navigation-pending.js';
 import { SidebarToggle } from './components/layout/sidebar-toggle.js';
 import { SiteNav } from './components/layout/site-nav.js';
@@ -34,7 +36,8 @@ export const metadata: Metadata = {
 /** 图片地址随页面并行准备，导航和列表无需等待文件读取。 */
 export default async function RootLayout({
   children,
-}: Readonly<{ children: ReactNode }>): Promise<ReactElement> {
+  jobList,
+}: Readonly<{ children: ReactNode; jobList: ReactNode }>): Promise<ReactElement> {
   const media = await getWebPluginMedia();
   const urls = getPluginImageUrls(media);
   return (
@@ -65,7 +68,10 @@ export default async function RootLayout({
         <ToastProvider>
           <TextTooltipHost />
           <PluginMediaProvider links={{ companyLogos: media.companyLogos, urls }}>
-            {children}
+            <PageQueries>
+              {children}
+              <PersistentJobs>{jobList}</PersistentJobs>
+            </PageQueries>
           </PluginMediaProvider>
         </ToastProvider>
       </body>

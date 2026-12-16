@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +47,11 @@ for (const mode of ['graceful', 'forced'] as const) {
       const duplicate = acquireTaskServiceLock(root.path);
       duplicate?.();
       expect(duplicate).toBeNull();
+      const snapshot = once(child, 'message', { signal: AbortSignal.timeout(3000) });
+      child.send('revision');
+      await expect(snapshot.then(([value]) => value as unknown)).resolves.toMatchObject({
+        revisions: { profiles: 1 },
+      });
       if (mode === 'graceful') child.send('shutdown');
       else child.kill('SIGKILL');
       await exited;

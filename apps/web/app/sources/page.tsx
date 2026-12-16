@@ -3,25 +3,18 @@ import {
   type PlatformProviderKey,
 } from '@jobhunter/recruitment/contracts/platform';
 import type { Metadata } from 'next';
-import { EmptyStateIcon } from '../components/empty-state-icon.js';
 import type { ReactElement } from 'react';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { NavigationPanel } from '../components/layout/navigation-panel.js';
 import { getWebContainer } from '../../src/server/container.js';
 import { browserTestRenderDelay } from '../../src/server/browser-test-render-delay.js';
-import {
-  firstSearchParameter,
-  listPageSize,
-  type SearchParameterSource,
-} from '../../src/server/job-query.js';
+import { firstSearchParameter, type SearchParameterSource } from '../../src/server/job-query.js';
 import { SourceTabs, type SourceChannel } from './source-tabs.js';
-import { Pagination } from '../components/lists/pagination.js';
-import { webPagination } from '@jobhunter/common/web-contracts';
-import type { WebSourceChannel } from '@jobhunter/recruitment/contracts/web';
-import { CompanySourceCard } from './company-source-card.js';
-import { SourceChannelSyncAction } from './source-actions.js';
 import styles from './page.module.css';
 import { PlatformBrowser } from './platform-browser.js';
+
+import { OfficialSources } from './official-sources.js';
+import { readOfficialSources } from '../../src/server/official-sources.js';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: '招聘来源' };
@@ -61,22 +54,16 @@ export default async function SourcesPage({
         loadingLabel={channel === 'official' ? '正在加载官网来源' : '正在加载统一招聘平台'}
         fallbackClassName={styles.panel}
       >
-        {channel === 'official' ? (
-          <OfficialSources services={services} total={officialCount} parameters={parameters} />
-        ) : (
-          <PlatformSources
-            services={services}
-            provider={provider}
-            enabledProviders={enabledProviders}
-          />
-        )}
+        {channel === 'official'
+          ? renderOfficialSources({ services, total: officialCount, parameters })
+          : renderPlatformSources({ services, provider, enabledProviders })}
       </NavigationPanel>
     </main>
   );
 }
 
 /** 先按公司分页，再加载当前页卡片；全部同步单独读取全目录的可执行渠道 ID。 */
-async function OfficialSources({
+async function renderOfficialSources({
   services,
   total,
   parameters,
@@ -86,88 +73,13 @@ async function OfficialSources({
   parameters: SearchParameterSource;
 }>): Promise<ReactElement> {
   await browserTestRenderDelay('sources-official');
-  const requestedPage = Number(firstSearchParameter(parameters, 'page') ?? '1');
-  const pageNumber = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
-  const sourcePage = webPagination(total, pageNumber, listPageSize(parameters, 'pageSize', 10));
-  const syncReady = services.sources.isSyncReady();
-  const activeSyncChannel = services.sources.activeChannel();
-  const companies = new Map<string, WebSourceChannel[]>();
-  for (const channel of services.webSources.listCompanyChannels(
-    (sourcePage.current - 1) * sourcePage.pageSize,
-    sourcePage.pageSize,
-  )) {
-    const channels = companies.get(channel.companyId) ?? [];
-    channels.push(channel);
-    companies.set(channel.companyId, channels);
-  }
   return (
-    <>
-      {total > 0 ? (
-        <div className={styles.syncAll}>
-          <SourceChannelSyncAction
-            channelIds={services.webSources.listSyncableChannelIds()}
-            contextLabel="全部官网来源"
-            actionLabel="全部同步"
-            syncReady={syncReady}
-          />
-        </div>
-      ) : null}
-      <div className={styles.panel}>
-        {!syncReady ? (
-          <section
-            id="source-sync-prerequisite"
-            className={styles.prerequisite}
-            aria-labelledby="source-sync-prerequisite-title"
-          >
-            <div>
-              <h2 id="source-sync-prerequisite-title">确认目标岗位后再同步</h2>
-              <p>请先在个人资料中填写并保存目标岗位，系统确认职位大类后才会开始同步。</p>
-            </div>
-            <NavigationLink className="button-primary" href="/my?tab=profile#resume-intention">
-              去确认目标岗位
-            </NavigationLink>
-          </section>
-        ) : null}
-        {companies.size === 0 ? (
-          <section className="empty-state page-empty-state" aria-labelledby="sources-empty-title">
-            <EmptyStateIcon name="sources" />
-            <h2 id="sources-empty-title">还没有招聘来源</h2>
-            <p>先用 CLI 初始化或导入招聘来源，回来后就能在这里管理同步和健康检查。</p>
-            <NavigationLink className="button-primary" href="/">
-              返回工作台
-            </NavigationLink>
-          </section>
-        ) : (
-          <>
-            <div className={styles.list} data-source-list>
-              {Array.from(companies, ([companyId, channels]) => (
-                <CompanySourceCard
-                  key={companyId}
-                  channels={channels}
-                  syncReady={syncReady}
-                  activeSyncChannel={activeSyncChannel}
-                />
-              ))}
-            </div>
-            <Pagination
-              total={sourcePage.total}
-              pageSize={sourcePage.pageSize}
-              currentPage={sourcePage.current}
-              totalPages={sourcePage.totalPages}
-              label="招聘来源分页"
-              createHref={(page) =>
-                `/sources?${new URLSearchParams({ page: String(page), pageSize: String(sourcePage.pageSize) }).toString()}`
-              }
-            />
-          </>
-        )}
-      </div>
-    </>
+    <OfficialSources initial={readOfficialSources(services, parameters, total)} at={Date.now()} />
   );
 }
 
 /** 平台面板只读取所选且已启用的平台快照，不查询官网运行和调度。 */
-async function PlatformSources({
+async function renderPlatformSources({
   services,
   provider,
   enabledProviders,

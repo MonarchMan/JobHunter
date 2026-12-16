@@ -127,7 +127,7 @@ for (const action of ['搜索职位', '刷新职位', '手动刷新用量', '首
   test(`${action}使用公共列表遮罩`, async ({ page }) => {
     const pricing = action === '首次读取定价';
     const usage = action === '手动刷新用量';
-    const path = usage || pricing ? '/tasks' : '/jobs';
+    const path = usage || pricing ? '/tasks' : '/api/jobs/list';
     const url = pricing
       ? '/tasks?tab=pricing'
       : usage

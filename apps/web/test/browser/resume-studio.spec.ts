@@ -1,5 +1,17 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { AxeBuilder } from '@axe-core/playwright';
+
+/** 在 iframe 的指定列表项行首测试退格，避免 Home 在不同系统上滚动页面或跳到整个编辑器开头。 */
+async function placeCaretAtStart(item: Locator): Promise<void> {
+  await item.evaluate((element) => {
+    const selection = element.ownerDocument.getSelection();
+    const range = element.ownerDocument.createRange();
+    range.selectNodeContents(element);
+    range.collapse(true);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  });
+}
 
 // 简历制作独占画像，避免核心流程的偏好修改污染初始草稿。
 const profileId = '018f0000-0000-7000-8000-000000000621';
@@ -32,7 +44,7 @@ async function restoreStudioTargetRoles(page: Page): Promise<void> {
 test.describe('多模板简历制作', () => {
   test('keeps project paragraphs and bullets in one editor and supports multiline columns', async ({
     page,
-  }) => {
+  }, testInfo) => {
     await page.goto(`/profile?profile=${profileId}`);
     await restoreStudioTargetRoles(page);
     const entry = page.locator('[data-resume-template-entry]');
@@ -42,7 +54,9 @@ test.describe('多模板简历制作', () => {
     await page.waitForURL(/\/resume-studio\//u);
     const canvas = page.locator('iframe').contentFrame();
     const saveStatus = page.locator('[data-resume-save-state]');
-    await page.getByRole('button', { name: '新增项目经历', exact: true }).click();
+    // 重复运行时服务会恢复同一模板草稿，已有的章节直接追加一项。
+    const addProjects = page.getByRole('button', { name: '新增项目经历', exact: true });
+    if (await addProjects.isEnabled()) await addProjects.click();
     await page.getByRole('button', { name: '项目经历', exact: true }).click();
     await page.getByRole('button', { name: '添加一项' }).click();
     const descriptionBlock = canvas
@@ -54,8 +68,10 @@ test.describe('多模板简历制作', () => {
     await expect(descriptionBlock.locator('.row-actions')).toHaveCSS('opacity', '1');
     await expect(descriptionBlock.locator('.row-actions')).toHaveCSS('position', 'absolute');
     await description.fill('项目介绍');
-    await description.press('Home');
+    await placeCaretAtStart(description.locator('li').first());
     await page.keyboard.press('Backspace');
+    await expect(description.locator('li')).toHaveCount(0);
+    await expect(description).toHaveText('项目介绍');
     await description.press('End');
     await description.press('Enter');
     await description.pressSequentially('第一条职责');
@@ -63,18 +79,7 @@ test.describe('多模板简历制作', () => {
     await description.press('Enter');
     await description.pressSequentially('第二条职责');
     await expect(description.locator('li')).toHaveCount(2);
-    await description
-      .locator('li')
-      .last()
-      .evaluate((item) => {
-        // 1、把选区精确放到第二条职责行首，避免 Home 落到整个 contenteditable 的开头。
-        const selection = item.ownerDocument.getSelection();
-        const range = item.ownerDocument.createRange();
-        range.selectNodeContents(item);
-        range.collapse(true);
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-      });
+    await placeCaretAtStart(description.locator('li').last());
     await page.keyboard.press('Backspace');
     await expect(description.locator('li')).toHaveCount(1);
     const addCertificate = page.getByRole('button', { name: '新增证书', exact: true });
@@ -88,22 +93,24 @@ test.describe('多模板简历制作', () => {
       .last()
       .click();
     const block = canvas.locator('[data-section-id="certificates"] [data-description]').last();
+    // 预览可能包含上次运行保存的段落，只校验本轮新增内容。
+    const secondParagraph = `完整章节第二段（第${String(testInfo.repeatEachIndex + 1)}轮）`;
     await block.fill('完整章节第一段');
     await block.press('End');
     await block.press('Enter');
-    await block.pressSequentially('完整章节第二段');
+    await block.pressSequentially(secondParagraph);
     await page.getByRole('button', { name: '预览', exact: true }).click();
     const preview = page
       .getByRole('dialog', { name: /导出效果预览/u })
       .locator('iframe')
       .contentFrame();
-    await expect(preview.getByText('完整章节第二段')).toBeVisible();
+    await expect(preview.getByText(secondParagraph)).toBeVisible();
     await page.getByRole('button', { name: '关闭预览' }).click();
     await expect(saveStatus).toContainText('已保存');
     await page.reload();
     await expect(description).toContainText('项目介绍');
     await expect(description.locator('li')).toHaveCount(1);
-    await expect(block).toContainText('完整章节第二段');
+    await expect(block).toContainText(secondParagraph);
     // 1、浮动操作针对文本块，删除描述不能误删项目标题。
     const headers = canvas.locator('[data-section-id="projects"] [data-block-id$=".header"]');
     const headerCount = await headers.count();

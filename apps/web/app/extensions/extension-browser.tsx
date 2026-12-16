@@ -1,5 +1,7 @@
 'use client';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { readPage } from '../../src/client/query-client.js';
 import { useRouter } from 'next/navigation.js';
 import type { ExtensionItem } from '@jobhunter/recruitment/extensions';
 import type { extensionStatesSchema } from '@jobhunter/recruitment/contracts/extensions';
@@ -100,80 +102,62 @@ function Details({ item }: { readonly item: ExtensionItem }): ReactElement {
 }
 
 /** 管理列表选择、独立启停和窄屏焦点恢复；刷新只读本地状态。 */
-export function ExtensionBrowser({ initial }: { readonly initial: ExtensionItem[] }): ReactElement {
+export function ExtensionBrowser({
+  initial,
+  at,
+}: {
+  at: number;
+  readonly initial: ExtensionItem[];
+}): ReactElement {
   const router = useRouter();
-  const [items, setItems] = useState(initial);
+  const client = useQueryClient();
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(initial[0]?.id);
   const [reading, setReading] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const revision = useRef(0);
+
   const sending = useRef(false);
   const back = useRef<HTMLButtonElement>(null);
   const names = useRef(new Map<string, HTMLButtonElement>());
+  const snapshot = useQuery({
+    queryKey: ['extensions'],
+    initialData: initial,
+    initialDataUpdatedAt: at,
+    enabled: !pending,
+    queryFn: async ({ signal }) => {
+      const data = await readPage<unknown>(
+        '/api/extensions',
+        AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+      );
+      const { extensionStatesSchema } = await import('@jobhunter/recruitment/contracts/extensions');
+      return mergeStates(extensionStatesSchema.parse(data));
+    },
+    refetchInterval: (query) => (query.state.data?.some((item) => item.stopping) ? 1500 : false),
+    refetchOnWindowFocus: true,
+  });
+  const items = at > snapshot.dataUpdatedAt ? initial : snapshot.data;
+  useEffect(() => {
+    if (at > snapshot.dataUpdatedAt)
+      client.setQueryData(['extensions'], initial, { updatedAt: at });
+  }, [client, initial, at, snapshot.dataUpdatedAt]);
   const keyword = query.trim().toLowerCase();
   const visibleItems = items.filter((item) => item.name.toLowerCase().includes(keyword));
   const current = visibleItems.find((item) => item.id === selected) ?? visibleItems[0];
-  const draining = items.some((item) => item.stopping);
 
   /** 1、仅更新状态，保留用户当前阅读的条目与正在操作的焦点。 */
-  function accept(parsed: ReturnType<typeof extensionStatesSchema.parse>): void {
+  function mergeStates(parsed: ReturnType<typeof extensionStatesSchema.parse>): ExtensionItem[] {
     const states = new Map(parsed.map((state) => [state.id, state]));
-    setItems((previous) => previous.map((item) => ({ ...item, ...states.get(item.id) })));
+    return initial.map((item) => ({ ...item, ...states.get(item.id) }));
   }
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let loading = false;
-    const cancelled = (): boolean => controller.signal.aborted;
-    const isSending = (): boolean => sending.current;
-    const refresh = async (): Promise<void> => {
-      if (loading || isSending() || document.hidden || cancelled()) return;
-      loading = true;
-      const started = revision.current;
-      try {
-        const response = await fetch('/api/extensions', {
-          cache: 'no-store',
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
-        });
-        if (!response.ok) throw new Error();
-        const result = (await response.json()) as { data: unknown };
-        const { extensionStatesSchema } =
-          await import('@jobhunter/recruitment/contracts/extensions');
-        if (!cancelled() && revision.current === started && !isSending()) {
-          accept(extensionStatesSchema.parse(result.data));
-          setError('');
-        }
-      } catch {
-        if (!cancelled() && revision.current === started)
-          setError('扩展状态读取失败，请刷新重试。');
-      } finally {
-        loading = false;
-        clearTimeout(timer);
-        if (draining && !cancelled()) timer = setTimeout(() => void refresh(), 1500);
-      }
-    };
-    const visible = (): void => {
-      if (!document.hidden) void refresh();
-    };
-    document.addEventListener('visibilitychange', visible);
-    if (draining) void refresh();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', visible);
-    };
-  }, [draining, pending]);
-
   /** 2、以服务器确认的状态更新开关，结果不明时重试相同目标值。 */
   async function toggle(item: ExtensionItem): Promise<void> {
     if (sending.current) return;
     sending.current = true;
-    revision.current++;
     setPending(true);
     setError('');
     try {
+      await client.cancelQueries({ queryKey: ['extensions'] });
       const response = await fetch('/api/extensions', {
         method: 'PATCH',
         headers: await mutationHeaders(),
@@ -183,7 +167,7 @@ export function ExtensionBrowser({ initial }: { readonly initial: ExtensionItem[
       if (!response.ok) throw new Error();
       const result = (await response.json()) as { data: unknown };
       const { extensionStatesSchema } = await import('@jobhunter/recruitment/contracts/extensions');
-      accept(extensionStatesSchema.parse(result.data));
+      client.setQueryData(['extensions'], mergeStates(extensionStatesSchema.parse(result.data)));
       // 行业和平台开关均改变来源页，返回时不能沿用旧的导航快照。
       router.refresh();
     } catch {
@@ -199,9 +183,9 @@ export function ExtensionBrowser({ initial }: { readonly initial: ExtensionItem[
 
   return (
     <>
-      {error && (
+      {(error || snapshot.isError) && (
         <p role="alert" className={styles.error}>
-          {error}
+          {error || '扩展状态读取失败，请刷新重试。'}
         </p>
       )}
       <div className={styles.work} data-reading={reading}>

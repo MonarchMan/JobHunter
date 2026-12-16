@@ -15,7 +15,7 @@ import { TableLink, useTablePending, useTableRouter } from '../components/lists/
 import { SelectField } from '../components/forms/select-field.js';
 import { NumberField } from '../components/forms/number-field.js';
 import { CompanyCombobox } from '../components/forms/company-combobox.js';
-import type { JobsFilterFields } from './jobs-filter-types.js';
+import type { JobsFilterFields } from '../../src/shared/jobs-list.js';
 import styles from './page.module.css';
 
 /** 把重复提交保护留在表单外壳，等待期间复用整组筛选控件和输入草稿。 */

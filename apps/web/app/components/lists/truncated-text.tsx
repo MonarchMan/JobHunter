@@ -14,18 +14,24 @@ export function TruncatedText({
   className?: string;
   tooltip?: string;
 }>): ReactElement {
+  // 同一段文字直接由焦点元素裁切，含补充信息时保留独立的可访问名称。
+  const simple = value === tooltip;
   return (
     <span
-      className={[styles.root, className].filter(Boolean).join(' ')}
+      className={[styles.root, simple && styles.value, className].filter(Boolean).join(' ')}
       tabIndex={0}
       role="group"
       data-truncated-text
-      data-tooltip={tooltip === value ? undefined : tooltip}
-      aria-label={tooltip === value ? value : `${value}，${tooltip}`}
+      data-tooltip={simple ? undefined : tooltip}
+      aria-label={simple ? value : `${value}，${tooltip}`}
     >
-      <span className={styles.value} aria-hidden="true">
-        {value}
-      </span>
+      {simple ? (
+        value
+      ) : (
+        <span className={styles.value} aria-hidden="true">
+          {value}
+        </span>
+      )}
     </span>
   );
 }

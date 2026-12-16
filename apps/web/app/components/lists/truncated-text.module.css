@@ -43,7 +43,7 @@
   display: block;
 }
 
-.root:focus-visible .value {
+.root:focus-visible {
   border-radius: 0.2rem;
   outline: 2px solid var(--primary);
   outline-offset: 2px;

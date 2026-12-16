@@ -6,6 +6,8 @@ const probes = vi.hoisted(() => ({
   loadFullModule: vi.fn(),
   complete: vi.fn(),
 }));
+// 这里只隔离查询与写入装配，连接通知由真实数据库集成测试覆盖。
+vi.mock('../src/server/revisions.js', () => ({ connectRevisions: vi.fn() }));
 vi.mock('../src/server/query-runtime.js', () => ({ loadQueryRuntime: probes.loadBase }));
 vi.mock('../src/server/write-runtime.js', () => {
   probes.loadFullModule();

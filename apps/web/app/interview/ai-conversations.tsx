@@ -32,37 +32,55 @@ export function AiConversations({
   const settingsToggle = useRef<HTMLButtonElement>(null);
   const selection = useRef(selected);
   const latestLoad = useRef(0);
+  const loaded = detail?.session.id === selected;
+  const pending = detail?.messages.some((message) => message.status === 'pending') ?? false;
   /** 响应只写入当前会话，旧请求和已取消的轮询不能覆盖新消息。 */
   const load = async (id: string, signal?: AbortSignal): Promise<void> => {
     const request = ++latestLoad.current;
     const response = await fetch(`/api/ai/sessions/${id}`, { signal: signal ?? null });
     const body = (await response.json()) as { data: Detail; error?: { message: string } };
     if (!response.ok) throw new Error(body.error?.message ?? '读取会话失败。');
-    if (request === latestLoad.current && selection.current === id && !signal?.aborted)
-      setDetail(body.data);
+    if (request !== latestLoad.current || selection.current !== id || signal?.aborted) return;
+    setDetail(body.data);
+    setError((previous) => (previous === '读取会话失败。' ? '' : previous));
   };
   useEffect(() => {
-    if (!selected) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // 每轮读取结束后再安排下次读取，避免慢请求堆积和响应顺序倒置。
-    const refresh = async (): Promise<void> => {
+    if (!selected || busy) return;
+    let request: AbortController | undefined;
+    let timer: number | undefined;
+    // 1、保存操作自行读取新消息，空闲会话无需持续重读整个对话。
+    const schedule = (): void => {
+      if (!document.hidden)
+        timer = window.setTimeout(() => void refresh(), !loaded || pending ? 2_000 : 30_000);
+    };
+    async function refresh(): Promise<void> {
+      if (document.hidden) return;
+      const controller = new AbortController();
+      request = controller;
       try {
         await load(selected, controller.signal);
       } catch {
         if (!controller.signal.aborted) setError('读取会话失败。');
       }
-      if (!controller.signal.aborted)
-        timer = setTimeout(() => {
-          void refresh();
-        }, 2000);
+      if (!controller.signal.aborted) schedule();
+    }
+    // 2、隐藏时只中止后台读取，回来时主动核对其他窗口的编辑与回复进度。
+    const stop = (): void => {
+      request?.abort();
+      window.clearTimeout(timer);
     };
-    void refresh();
+    const onVisibilityChange = (): void => {
+      stop();
+      if (!document.hidden) void refresh();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    if (loaded) schedule();
+    else void refresh();
     return () => {
-      controller.abort();
-      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      stop();
     };
-  }, [selected]);
+  }, [selected, loaded, pending, busy]);
   const mutate = async (url: string, method: string, value: unknown): Promise<unknown> => {
     const response = await fetch(url, {
       method,
@@ -326,14 +344,7 @@ export function AiConversations({
                   rows={2}
                 />
               </label>
-              <button
-                className="button-primary"
-                disabled={
-                  busy ||
-                  !text.trim() ||
-                  detail.messages.some((message) => message.status === 'pending')
-                }
-              >
+              <button className="button-primary" disabled={busy || !text.trim() || pending}>
                 发送
               </button>
             </form>

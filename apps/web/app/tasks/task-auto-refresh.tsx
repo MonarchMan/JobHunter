@@ -1,11 +1,36 @@
 'use client';
 
+import { hasRevisionStream } from '../components/query-provider.js';
 import { useRouter } from 'next/navigation.js';
 import type { ReactElement } from 'react';
-import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
+import {
+  createContext,
+  useContext,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useTransition,
+} from 'react';
 import styles from './task-auto-refresh.module.css';
 import { Icon } from '../components/ui-icon.js';
 import { useTableRouter } from '../components/lists/table-request.js';
+
+type PauseState = readonly [boolean, (paused: boolean) => void];
+const PauseContext = createContext<PauseState | null>(null);
+
+/** 同一页签的两张表和今日摘要共用暂停状态，筛选和手动刷新不重置。 */
+export function TaskRefreshScope({ children }: { children: ReactNode }): ReactElement {
+  const state = useState(false);
+  return <PauseContext.Provider value={state}>{children}</PauseContext.Provider>;
+}
+
+export function useTaskPause(): PauseState {
+  const state = useContext(PauseContext);
+  if (!state) throw new Error('任务视图缺少刷新作用域。');
+  return state;
+}
 
 export function TaskAutoRefresh({
   compact = false,
@@ -59,7 +84,7 @@ export function TaskRefreshControls({
   busy: boolean;
   updated: boolean;
 }): ReactElement {
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useTaskPause();
   // 独立页面与 API 可能使用不同的 SQLite 连接。记住已触发刷新的一次探测，避免重复比较不同连接的计数。
   const observed = useRef(revision);
   useEffect(() => {
@@ -76,6 +101,15 @@ export function TaskRefreshControls({
     };
     async function check(): Promise<void> {
       if (document.hidden) return;
+      if (hasRevisionStream()) {
+        if (previous !== windowKey()) {
+          previous = windowKey();
+          refresh(false);
+        }
+        delay = 60_000;
+        schedule();
+        return;
+      }
       const controller = new AbortController();
       request = controller;
       try {
@@ -145,7 +179,7 @@ export function TaskRefreshControls({
         title={paused ? '恢复自动刷新' : '暂停自动刷新'}
         aria-pressed={paused}
         onClick={() => {
-          setPaused((value) => !value);
+          setPaused(!paused);
         }}
       >
         <Icon name={paused ? 'play' : 'pause'} size={18} />

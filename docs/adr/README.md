@@ -36,6 +36,7 @@
 | 0073 | [内置扩展的启用状态](./0073-extension-activation.md) |
 | 0074 | [按业务能力划分四个模块](./0074-business-module-boundaries.md) |
 | 0075 | [按资源与业务执行边界共享逻辑任务队列](./0075-shared-logical-task-queues.md) |
+| 0076 | [有界页面缓存与宿主变更通知](./0076-web-query-cache.md) |
 
 ## 历史编号
 

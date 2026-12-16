@@ -8,7 +8,16 @@ export const taskServiceRequestSchema = z
     token: z.string().min(32).max(256).optional(),
     id: z.uuid(),
     configuration: z.string().min(1).max(256),
-    method: z.enum(['ping', 'query', 'enqueue', 'cancel', 'retry', 'workflow']),
+    method: z.enum([
+      'ping',
+      'query',
+      'enqueue',
+      'cancel',
+      'retry',
+      'workflow',
+      'revisions',
+      'invalidate',
+    ]),
     input: z.unknown().optional(),
   })
   .strict();

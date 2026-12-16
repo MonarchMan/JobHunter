@@ -33,7 +33,7 @@ test('groups mobile job card content without clipping long locations or crowding
     expect(actions.right).toBeLessThan(date.left);
 
     // 2、长地点直接换行可读；操作仍在卡片内，不撑宽页面。
-    const locationText = card.locator('.location-truncate > span').first();
+    const locationText = card.locator('.location-truncate');
     await expect(locationText).toHaveCSS('white-space', 'normal');
     expect(await locationText.evaluate((text) => text.scrollWidth)).toBeLessThanOrEqual(
       await locationText.evaluate((text) => text.clientWidth),

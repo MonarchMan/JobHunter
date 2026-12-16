@@ -1,10 +1,12 @@
 'use client';
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { usePageSnapshot } from '../../src/client/use-page-snapshot.js';
+import type { UsageSnapshot } from '../../src/server/usage-page.js';
 import { useSearchParams } from 'next/navigation.js';
 import { TableLink, useTableRouter } from '../components/lists/table-request.js';
 import { DataTableLoading } from '../components/lists/data-table-loading.js';
 import { convertUsageCost } from '@jobhunter/common/usage/currency';
-import type { UsageCall, UsageReport, UsageTotals } from '@jobhunter/common/usage';
+import type { UsageCall, UsageTotals } from '@jobhunter/common/usage';
 import { requestPriceDetail } from './request-price.js';
 import { UsageChecklist } from './usage-checklist.js';
 import { todayMetrics, type TodayMetric } from './usage-display.js';
@@ -12,29 +14,11 @@ import { Icon } from '../components/ui-icon.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { RouteSelectField } from '../components/forms/route-select-field.js';
 import { labelAgentKey } from '../components/status-labels.js';
-import { TaskAutoRefresh } from './task-auto-refresh.js';
+import { TaskAutoRefresh, useTaskPause } from './task-auto-refresh.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
-import { UsageChart, type UsageMetric, type UsageChartBucket } from './usage-chart.js';
+import { UsageChart, type UsageMetric } from './usage-chart.js';
 import { UsageProvider } from './usage-provider.js';
 import styles from './usage.module.css';
-
-/** 服务端到用量组件的报告，仅趋势桶使用精简展示投影。 */
-export type UsagePanelReport = Pick<
-  UsageReport,
-  | 'filters'
-  | 'total'
-  | 'interval'
-  | 'calls'
-  | 'providerModels'
-  | 'providerGroups'
-  | 'groups'
-  | 'logCount'
-  | 'statusCodes'
-  | 'usdToCnyRate'
-  | 'legacyRuns'
-> & {
-  buckets: UsageChartBucket[];
-};
 
 const compactNumber = new Intl.NumberFormat('en', {
   notation: 'compact',
@@ -121,14 +105,22 @@ const ranges = [
 
 /** 统计主视图：公共下拉框更新 URL，所有聚合与分页使用同一筛选集。 */
 export function UsagePanel({
-  revision,
-  report,
+  initial,
   todayItems,
 }: {
-  revision: string;
-  report: UsagePanelReport;
+  initial: UsageSnapshot;
   todayItems: TodayMetric[];
 }): ReactElement {
+  const [paused] = useTaskPause();
+  const { report, revision } =
+    usePageSnapshot(
+      'usage',
+      initial.search,
+      '/api/tasks/usage?' + initial.search,
+      initial,
+      initial.at,
+      !paused,
+    ).data ?? initial;
   const router = useTableRouter();
   const search = useSearchParams();
   const [expanded, setExpanded] = useState(false);

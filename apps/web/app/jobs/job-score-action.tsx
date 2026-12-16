@@ -1,14 +1,15 @@
 'use client';
 
-import type { ReactElement, RefObject } from 'react';
+import type { ReactElement } from 'react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { mutationHeaders } from '../../src/client/csrf.js';
-import { startupTrigger } from '../../src/client/startup-clicks.js';
+import { startupControl } from '../../src/client/startup-clicks.js';
 import { Icon } from '../components/ui-icon.js';
 import styles from './job-score-action.module.css';
 import { useToast } from '../components/toast-provider.js';
 
+/** 每个评分入口只在展开时保存定位按钮，列表初始渲染不为每行创建弹层引用。 */
 export function JobScoreAction({
   jobIds,
   profileVersionId,
@@ -20,21 +21,77 @@ export function JobScoreAction({
   label?: string;
   showHint?: boolean;
 }>): ReactElement {
-  const triggerReference = useRef<HTMLButtonElement>(null);
   const panelId = useId();
-  const [open, setOpen] = useState(false);
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const [busy, setBusy] = useState(false);
-  const { showToast } = useToast();
   const unavailableReason = !profileVersionId
     ? '请先导入或选择个人资料'
     : jobIds.length === 0
       ? '请先选择职位'
       : null;
 
+  const action = (
+    <>
+      <button
+        {...startupControl}
+        type="button"
+        className={['button-secondary', styles.trigger, busy ? 'is-busy' : undefined]
+          .filter(Boolean)
+          .join(' ')}
+        aria-expanded={trigger !== null}
+        aria-controls={trigger ? panelId : undefined}
+        aria-haspopup="dialog"
+        title={unavailableReason ?? undefined}
+        disabled={busy || Boolean(unavailableReason)}
+        onClick={(event) => {
+          const button = event.currentTarget;
+          setTrigger((current) => (current ? null : button));
+        }}
+      >
+        <Icon name="score" />
+        {busy ? '提交中…' : label}
+      </button>
+      {trigger && !unavailableReason && (
+        <ScorePanel
+          trigger={trigger}
+          setTrigger={setTrigger}
+          panelId={panelId}
+          jobIds={jobIds}
+          profileVersionId={profileVersionId}
+          setBusy={setBusy}
+        />
+      )}
+    </>
+  );
+  if (!showHint) return action;
+  return (
+    <div className={styles.action}>
+      {action}
+      {unavailableReason ? <span className={styles.hint}>{unavailableReason}</span> : null}
+    </div>
+  );
+}
+
+/** 选择方式后立即关闭浮层，提交状态由仍挂载的按钮持有。 */
+function ScorePanel({
+  trigger,
+  setTrigger,
+  panelId,
+  jobIds,
+  profileVersionId,
+  setBusy,
+}: {
+  trigger: HTMLButtonElement;
+  setTrigger: (target: null) => void;
+  panelId: string;
+  jobIds: readonly string[];
+  profileVersionId: string | undefined;
+  setBusy: (busy: boolean) => void;
+}): ReactElement {
+  const { showToast } = useToast();
   const score = async (mode: 'rules' | 'llm'): Promise<void> => {
-    if (unavailableReason) return;
     setBusy(true);
-    setOpen(false);
+    setTrigger(null);
     try {
       const bulk = jobIds.length > 1;
       const response = await fetch(
@@ -62,74 +119,10 @@ export function JobScoreAction({
     }
   };
 
-  const action = unavailableReason ? (
-    <button
-      type="button"
-      className={['button-secondary', styles.trigger].filter(Boolean).join(' ')}
-      disabled
-      title={unavailableReason}
-    >
-      <Icon name="score" />
-      {label}
-    </button>
-  ) : (
-    <>
-      <button
-        {...startupTrigger(triggerReference)}
-        type="button"
-        className={['button-secondary', styles.trigger, busy ? 'is-busy' : undefined]
-          .filter(Boolean)
-          .join(' ')}
-        aria-expanded={open}
-        aria-controls={panelId}
-        aria-haspopup="dialog"
-        disabled={busy}
-        onClick={() => {
-          setOpen((current) => !current);
-        }}
-      >
-        <Icon name="score" />
-        {busy ? '提交中…' : label}
-      </button>
-      {open && (
-        <ScorePanel
-          triggerReference={triggerReference}
-          setOpen={setOpen}
-          panelId={panelId}
-          busy={busy}
-          score={score}
-        />
-      )}
-    </>
-  );
-  if (!showHint) return action;
-  return (
-    <div className={styles.action}>
-      {action}
-      {unavailableReason ? <span className={styles.hint}>{unavailableReason}</span> : null}
-    </div>
-  );
-}
-
-/** 仅展开时挂载浮层、测量位置和监听关闭事件，表格与独立职位页共享同一实现。 */
-function ScorePanel({
-  triggerReference,
-  setOpen,
-  panelId,
-  busy,
-  score,
-}: {
-  triggerReference: RefObject<HTMLButtonElement | null>;
-  setOpen: (open: boolean) => void;
-  panelId: string;
-  busy: boolean;
-  score: (mode: 'rules' | 'llm') => Promise<void>;
-}): ReactElement {
   const panelReference = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const trigger = triggerReference.current;
     const panel = panelReference.current;
-    if (!trigger || !panel) return;
+    if (!panel) return;
     const triggerBox = trigger.getBoundingClientRect();
     const panelBox = panel.getBoundingClientRect();
     const gap = 10;
@@ -145,27 +138,27 @@ function ScorePanel({
     );
     panel.style.left = `${String(left)}px`;
     panel.style.top = `${String(top)}px`;
-  }, [triggerReference]);
+  }, [trigger]);
 
   useEffect(() => {
     const closeOnPointer = (event: PointerEvent): void => {
       const target = event.target;
       if (
         target instanceof Node &&
-        !triggerReference.current?.contains(target) &&
+        !trigger.contains(target) &&
         !panelReference.current?.contains(target)
       ) {
-        setOpen(false);
+        setTrigger(null);
       }
     };
     const closeOnKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
-        setOpen(false);
-        triggerReference.current?.focus();
+        setTrigger(null);
+        trigger.focus();
       }
     };
     const closeOnViewportChange = (): void => {
-      setOpen(false);
+      setTrigger(null);
     };
     document.addEventListener('pointerdown', closeOnPointer);
     document.addEventListener('keydown', closeOnKey);
@@ -177,7 +170,7 @@ function ScorePanel({
       window.removeEventListener('resize', closeOnViewportChange);
       window.removeEventListener('scroll', closeOnViewportChange, true);
     };
-  }, [triggerReference, setOpen]);
+  }, [trigger, setTrigger]);
 
   return createPortal(
     <div
@@ -187,14 +180,14 @@ function ScorePanel({
       role="dialog"
       aria-label="选择评分方式"
     >
-      <button type="button" onClick={() => void score('rules')} disabled={busy}>
+      <button type="button" onClick={() => void score('rules')}>
         <Icon name="rules" size={20} />
         <span>
           <strong>规则评分</strong>
           <small>快速生成可解释的确定性分数</small>
         </span>
       </button>
-      <button type="button" onClick={() => void score('llm')} disabled={busy}>
+      <button type="button" onClick={() => void score('llm')}>
         <Icon name="sparkles" size={20} />
         <span>
           <strong>LLM 深度评分</strong>

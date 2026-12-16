@@ -18,6 +18,8 @@ import {
 import { createConfiguredModelClient } from '../../models/index.js';
 import { SqliteAgentRunStore } from '../../persistence/agent-run-store.js';
 import { openSqliteDatabase, type SqliteDatabaseHandle } from '../../persistence/connection.js';
+import { observeCommittedChanges } from '../../persistence/revision-observer.js';
+import type { RevisionScope } from '../../data-revisions.js';
 import { SqliteTaskRepository } from '../../persistence/task-repository.js';
 import { isSqliteUnavailableError } from '../../persistence/busy-error.js';
 import { createSqliteMaintenanceTick } from '../maintenance/sqlite-maintenance.js';
@@ -65,6 +67,7 @@ export interface TaskRuntimeContext {
 
 /** 宿主创建任务运行时所需的通用配置，业务选项由模块自行声明。 */
 export interface TaskRuntimeOptions {
+  readonly onChanges?: (scopes: RevisionScope[]) => void;
   readonly periodicEnabled?: boolean;
   readonly rootTaskIds?: () => readonly string[] | undefined;
   readonly executor?: TaskExecutionPort;
@@ -135,6 +138,7 @@ export function createTaskRuntime(
     dataRoot: input.dataRoot,
     runMigrations: !input.executionOnly,
   });
+  if (input.onChanges) observeCommittedChanges(database.client, input.onChanges);
   const ids = new SystemIdGenerator();
   const clock: Clock = { now: () => utcInstant(Date.now()) };
   const registry = new HandlerRegistry();

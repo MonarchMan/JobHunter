@@ -3,7 +3,15 @@ import { randomUUID } from 'node:crypto';
 import { createSafeLogger, createThreadLogChannel, type SafeLogger } from '../../logging/index.js';
 import { parseId } from '../../domain/index.js';
 import { observeTaskEnqueues } from '../contracts/execution-scope.js';
-import { Worker, isMainThread, workerData } from 'node:worker_threads';
+import {
+  Worker,
+  isMainThread,
+  workerData,
+  MessageChannel,
+  type MessagePort,
+} from 'node:worker_threads';
+import { parseScopes, RevisionRegistry, type RevisionScope } from '../../data-revisions.js';
+export { observeCommittedChanges } from '../../persistence/revision-observer.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { canonicalTaskDataRoot, readTaskHostOwner } from '../../persistence/task-service-lock.js';
@@ -75,6 +83,7 @@ function serializeConfig(config: AppConfig): string {
 
 /** 单进程同目录唯一宿主，CLI 根任务集合限制领取范围。 */
 interface LocalTaskHost {
+  revisions: RevisionRegistry;
   token: string;
   roots: Set<string>;
   finished: Promise<void>;
@@ -83,6 +92,18 @@ interface LocalTaskHost {
   workflow(): readonly { id: string; status: string }[];
 }
 const hosts = new Map<string, Promise<LocalTaskHost>>();
+
+/** CLI 直接写入也归入本次持锁宿主，未启动时没有可复用的订阅。 */
+export function notifyLocalChanges(dataRoot: string, scopes: RevisionScope[]): void {
+  const host = hosts.get(canonicalTaskDataRoot(dataRoot));
+  if (host)
+    void host.then(
+      (value) => {
+        value.revisions.invalidate(scopes);
+      },
+      () => undefined,
+    );
+}
 
 /** 创建绑定入口生命周期的运行时；竞争失败绝不附着其他入口。 */
 export async function startConfiguredTaskHost(
@@ -120,7 +141,9 @@ export async function startConfiguredTaskHost(
     cleanupObserver = unobserve;
     let application: TaskApplication | undefined;
     let pool: ThreadTaskExecutor | undefined;
+    const revisions = new RevisionRegistry();
     const service = await startTaskHostBridge({
+      revisions,
       dataRoot: key,
       configuration: taskHostConfiguration(config),
       token,
@@ -130,6 +153,14 @@ export async function startConfiguredTaskHost(
         pool = new ThreadTaskExecutor(
           () => {
             const logChannel = createThreadLogChannel(logger);
+            const changes = new MessageChannel();
+            changes.port1.on('message', (value: unknown) => {
+              try {
+                revisions.invalidate(parseScopes(value));
+              } catch {
+                logger.warn('thread.invalid_revision_scopes', {});
+              }
+            });
             const worker = new Worker(
               input.entry.pathname.endsWith('.ts')
                 ? "require('tsx/esm/api').tsImport(require('node:worker_threads').workerData.entry, require('node:url').pathToFileURL(process.cwd() + '/').href).catch(error => { throw error; })"
@@ -142,9 +173,10 @@ export async function startConfiguredTaskHost(
                   entry: input.entry.href,
                   config: serializeConfig(config),
                   logPort: logChannel.port,
+                  changes: changes.port2,
                   hostRunId,
                 },
-                transferList: [logChannel.port],
+                transferList: [logChannel.port, changes.port2],
                 execArgv: input.entry.pathname.endsWith('.ts') ? ['--conditions=development'] : [],
               },
             );
@@ -153,6 +185,7 @@ export async function startConfiguredTaskHost(
               logger.error('thread.startup_failed', { error, originThreadId: worker.threadId });
             });
             worker.once('exit', () => {
+              changes.port1.close();
               logChannel.close();
             });
             worker.stdout.resume();
@@ -164,6 +197,9 @@ export async function startConfiguredTaskHost(
         );
         try {
           application = createApplication(config, {
+            onChanges: (scopes) => {
+              revisions.invalidate(scopes);
+            },
             diagnosticLogger: logger,
             executor: pool,
             networkSemaphore: network,
@@ -225,6 +261,7 @@ export async function startConfiguredTaskHost(
     void service.finished.then(closed, closed);
     return {
       token,
+      revisions,
       roots,
       finished: service.finished,
       close: () => service.close(),
@@ -314,7 +351,7 @@ export async function runTaskThreadEntry(input: {
   ) => TaskApplication;
 }): Promise<void> {
   if (isMainThread) return;
-  const data = workerData as { config: string };
+  const data = workerData as { config: string; changes?: MessagePort };
   const config = JSON.parse(data.config, (_key, value: unknown) =>
     value && typeof value === 'object' && '__taskSecret' in value
       ? new SecretString(String(value.__taskSecret))
@@ -323,9 +360,14 @@ export async function runTaskThreadEntry(input: {
   const network = new ThreadNetworkSemaphore();
   try {
     await serveTaskThread(
-      input.createApplication(config, { executionOnly: true, networkSemaphore: network }),
+      input.createApplication(config, {
+        executionOnly: true,
+        networkSemaphore: network,
+        onChanges: (scopes) => data.changes?.postMessage(scopes),
+      }),
     );
   } finally {
     network.close();
+    data.changes?.close();
   }
 }

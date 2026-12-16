@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactElement } from 'react';
 import type { JobsFilterForm } from './jobs-filter-form.js';
 import { DeferredDetails } from '../components/layout/deferred-details.js';
 import { SectionLoading } from '../components/layout/section-loading.js';
-import type { JobsFilterFields } from './jobs-filter-types.js';
+import type { JobsFilterFields } from '../../src/shared/jobs-list.js';
 import styles from './page.module.css';
 
 /** 仅在第一次展开后加载代码，模块就绪立即挂载，收起时保留已输入的条件。 */

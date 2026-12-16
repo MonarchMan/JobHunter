@@ -1,7 +1,6 @@
 'use client';
 
 import { useTableRouter } from '../components/lists/table-request.js';
-import { NavigationLink } from '../components/layout/navigation-pending.js';
 import type { ReactElement } from 'react';
 import { useRef, useState } from 'react';
 import type { WebTask } from '@jobhunter/recruitment/contracts/web';
@@ -26,16 +25,9 @@ interface TaskActionsProps {
 export function TaskActions({ task, ...props }: TaskActionsProps): ReactElement | null {
   // 只读和已结束的行不订阅路由、通知，也不创建操作令牌。
   const batch = task.kind === 'source_job_detail_batch';
-  const canRetry = batch
-    ? (task.jobDetailBatch?.counts.failed ?? 0) > 0
-    : task.queueManaged && task.status === 'failed';
+  if (!batch && !task.queueManaged) return null;
+  const canRetry = batch ? (task.jobDetailBatch?.counts.failed ?? 0) > 0 : task.status === 'failed';
 
-  if (!batch && !task.queueManaged)
-    return task.managementHref ? (
-      <NavigationLink href={task.managementHref}>查看流程</NavigationLink>
-    ) : (
-      <small>{task.taskType === 'maintenance.sqlite' ? '系统自动维护' : '由外部流程管理'}</small>
-    );
   if (!canRetry && (batch || (task.status !== 'pending' && task.status !== 'running'))) return null;
 
   const identity = [
