@@ -57,7 +57,7 @@ function JobScoreLink({
       aria-description={band.label}
       title={band.label}
     >
-      {score === null ? '无' : `${score.toFixed(1)} 分`}
+      {score === null ? '—' : `${score.toFixed(1)} 分`}
       {pending ? <span className={navigation.pending} data-navigation-pending hidden /> : null}
     </a>
   );

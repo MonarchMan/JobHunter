@@ -82,7 +82,8 @@
 
 ## Dataset navigation
 
-- Job dates: 职位桌面表格与移动卡片显示“发布时间”，只取来源 `publishedAt`；空值显示“未提供”，不以同步或入库日期兜底。官网更新日期变化时跟随，未变化则保留。日期按 zh-CN／Asia/Shanghai 格式化，发布时间排序与显示字段一致。依据 SYNC-004/005、WEB-002。
+- Job dates: 职位桌面表格与移动卡片仅使用来源 `publishedAt` 展示发布时间，空值显示「—」。官网更新日期变化时跟随，未变化则保留。日期按 zh-CN／Asia/Shanghai 格式化，发布时间排序与显示字段一致。依据 SYNC-004/005、WEB-002。
+- 职位列表缺失的匹配分数及详情缺失的经验、学历和用工类型均显示「—」。零分显示数值。依据 WEB-002、WEB-003。
 
 - Admin tables: 服务端数字分页。
 - Exploratory lists: 同样使用规格要求的数字分页，不使用无限滚动。

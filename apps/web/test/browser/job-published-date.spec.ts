@@ -71,7 +71,20 @@ for (const width of [1280, 390]) {
       await expect(records.first()).toContainText(title);
     }
     await page.goto('/jobs?source=platform&provider=boss&sort=published_desc');
-    await expect(records.first().getByText('未提供', { exact: true })).toBeVisible();
+    const record = records.first();
+    await expect(record.locator('td').nth(5).getByText('—', { exact: true })).toBeVisible();
+    const score = record.getByRole('link', { name: /^查看职位详情：/ });
+    await expect(score).toHaveText('—');
+    await score.click();
+    const description = page.getByRole('article').filter({
+      has: page.getByRole('heading', { name: '职位描述', exact: true }),
+    });
+    for (const label of ['经验', '学历', '用工类型']) {
+      const fact = description.locator('dl > div').filter({
+        has: page.getByText(label, { exact: true }),
+      });
+      await expect(fact.locator('dd')).toHaveText('—');
+    }
   });
 
   test(`job publication dates remain source-owned at ${String(width)}px`, async ({ page }) => {
@@ -92,11 +105,11 @@ for (const width of [1280, 390]) {
     await expect(records.first()).toContainText('大模型应用实习生');
     await expect(known.locator('time')).toHaveAttribute('datetime', '2026-08-01T16:30:00.000Z');
     await expect(known.locator('time')).toHaveText('2026/8/2');
-    // 2、未知来源时间明确显示未提供；同步时间不能作为兜底值。
+    // 2、未知来源时间使用空值占位符。
     const unknown = records.filter({
       has: page.getByRole('link', { name: 'AI 产品实习生', exact: true }),
     });
-    await expect(unknown.getByText('未提供', { exact: true })).toBeVisible();
+    await expect(unknown.locator('td').nth(5).getByText('—', { exact: true })).toBeVisible();
     await expect(unknown.locator('time')).toHaveCount(0);
     await expect(page.getByText(/更新于/)).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(

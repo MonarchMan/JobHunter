@@ -107,7 +107,7 @@ export async function readJobsPage(parameters: SearchParameterSource): Promise<J
         detailUrl: job.detailUrl,
         applyUrl: job.applyUrl,
         date,
-        dateText: date === null ? '未提供' : jobDateFormatter.format(new Date(date)),
+        dateText: date === null ? '—' : jobDateFormatter.format(new Date(date)),
       };
     }),
   };

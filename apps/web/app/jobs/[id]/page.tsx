@@ -158,15 +158,15 @@ async function JobDetailContent({
           <dl className="facts">
             <div>
               <dt>经验</dt>
-              <dd>{job.experienceText ?? '未注明'}</dd>
+              <dd>{job.experienceText?.trim() || '—'}</dd>
             </div>
             <div>
               <dt>学历</dt>
-              <dd>{job.educationText ?? '未注明'}</dd>
+              <dd>{job.educationText?.trim() || '—'}</dd>
             </div>
             <div>
               <dt>用工类型</dt>
-              <dd>{job.employmentType ?? '未注明'}</dd>
+              <dd>{job.employmentType?.trim() || '—'}</dd>
             </div>
             <div>
               <dt>最近确认</dt>
