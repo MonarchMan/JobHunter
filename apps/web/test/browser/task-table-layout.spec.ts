@@ -1,5 +1,35 @@
 import { expect, test } from '@playwright/test';
 
+test('任务表头切换排序并保留筛选，重置任务页码', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/tasks?range=all&type=source.job-detail&taskPage=2&taskPageSize=10&agentPage=2');
+  await page.getByRole('button', { name: '暂停自动刷新' }).click();
+  const table = page.getByRole('table', { name: '后台任务列表' });
+  const duration = table.getByRole('columnheader', { name: '耗时' });
+  const attempts = table.getByRole('columnheader', { name: '尝试次数' });
+  await expect(table.locator('[aria-sort]')).toHaveCount(0);
+  await duration.getByRole('link', { name: '按耗时降序排列' }).click();
+  await expect(duration).toHaveAttribute('aria-sort', 'descending');
+  const query = new URL(page.url()).searchParams;
+  expect(query.get('range')).toBe('all');
+  expect(query.get('type')).toBe('source.job-detail');
+  expect(query.get('taskPage')).toBeNull();
+  expect(query.get('taskPageSize')).toBe('10');
+  expect(query.get('agentPage')).toBe('2');
+  expect(query.get('taskSort')).toBe('duration');
+  expect(query.get('taskDirection')).toBe('desc');
+
+  await duration.getByRole('link', { name: '按耗时升序排列' }).click();
+  await expect(duration).toHaveAttribute('aria-sort', 'ascending');
+  await attempts.getByRole('link', { name: '按尝试次数降序排列' }).click();
+  await expect(attempts).toHaveAttribute('aria-sort', 'descending');
+  await expect(table.locator('[aria-sort]')).toHaveCount(1);
+
+  await page.getByRole('button', { name: '搜索', exact: true }).click();
+  await expect(page).toHaveURL(/taskSort=attempts&taskDirection=desc/);
+  await expect(attempts).toHaveAttribute('aria-sort', 'descending');
+});
+
 for (const width of [1440, 1000, 390]) {
   test(`task sections stack heading, records and centered pagination at ${String(width)}px`, async ({
     page,

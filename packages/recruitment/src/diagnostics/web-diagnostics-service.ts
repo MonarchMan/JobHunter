@@ -8,6 +8,7 @@ import {
   type WebDiagnostics,
   type WebTask,
   type WebTaskMutation,
+  type WebTaskOrder,
 } from '@jobhunter/recruitment/contracts/web';
 import {
   webPagination,
@@ -27,6 +28,7 @@ export interface WebDiagnosticsRepository {
     readonly before?: number;
     readonly status?: TaskRecord['status'] | 'warning';
     readonly taskType?: string;
+    readonly taskOrder?: WebTaskOrder;
     readonly limit: number;
     readonly offset: number;
   }): {
@@ -79,6 +81,7 @@ export class WebDiagnosticsService {
       readonly before?: number;
       readonly status?: TaskRecord['status'] | 'warning';
       readonly taskType?: string;
+      readonly taskOrder?: WebTaskOrder;
       readonly taskPage?: number;
       readonly agentPage?: number;
       readonly pageSize?: number;
@@ -98,6 +101,7 @@ export class WebDiagnosticsService {
       ...timeFilter,
       ...(input.status ? { status: input.status } : {}),
       ...(input.taskType ? { taskType: input.taskType } : {}),
+      ...(input.taskOrder ? { taskOrder: input.taskOrder } : {}),
     };
     let taskPageResult = this.#repository.listTaskEntries({
       ...taskFilter,

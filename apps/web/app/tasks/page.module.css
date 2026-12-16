@@ -91,6 +91,10 @@
     white-space: nowrap;
   }
 
+  .desktopTable > .taskTable > thead a {
+    display: none;
+  }
+
   .desktopTable > :is(.taskTable, .agentTable) > tbody {
     display: grid;
     gap: 0.75rem;

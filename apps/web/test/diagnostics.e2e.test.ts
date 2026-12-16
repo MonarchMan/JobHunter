@@ -108,6 +108,59 @@ function seedDiagnostics(dataRoot: string): void {
 }
 
 describe('Web diagnostics', () => {
+  it('在分页前按任务耗时和尝试次数排序，双向排序时缺失耗时置后', async () => {
+    const root = await createTemporaryDataRoot('jobhunter-task-order-');
+    try {
+      const taskId = (index: number): string =>
+        `018f0000-0000-7000-8000-${String(810 + index).padStart(12, '0')}`;
+      const database = openSqliteDatabase({ dataRoot: root.path });
+      try {
+        const insert = database.client.prepare(`INSERT INTO tasks
+          (id, task_type, private_state, status, idempotency_key, attempt_count,
+            available_at, created_at, started_at, finished_at)
+          VALUES (?, 'source.health-check', '{}', ?, ?, ?, 1, ?, ?, ?)`);
+        insert.run(taskId(0), 'failed', taskId(0), 2, 1, 1, 4_001);
+        insert.run(taskId(1), 'succeeded', taskId(1), 3, 2, 2, 1_002);
+        insert.run(taskId(2), 'succeeded', taskId(2), 1, 2, 2, 1_002);
+        insert.run(taskId(3), 'pending', taskId(3), 0, 4, null, null);
+        insert.run(taskId(4), 'running', taskId(4), 4, 5, 5, null);
+      } finally {
+        database.close();
+      }
+      const bootstrap = resolveBootstrapConfig({
+        cli: { dataRoot: root.path },
+        environment: {},
+        cwd: root.path,
+      });
+      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }));
+      try {
+        // 每页两条，跨页拼接后验证同值排序、真正的零次尝试和缺失耗时。
+        for (const [field, direction, expected] of [
+          ['duration', 'asc', [1, 2, 0, 4, 3]],
+          ['duration', 'desc', [0, 1, 2, 4, 3]],
+          ['attempts', 'asc', [3, 2, 0, 1, 4]],
+          ['attempts', 'desc', [4, 1, 0, 2, 3]],
+        ] as const) {
+          const actual = [1, 2, 3].flatMap((page) => {
+            const result = container.services.diagnostics.list({
+              taskOrder: { field, direction },
+              taskType: 'source.health-check',
+              taskPage: page,
+              taskPageSize: 2,
+            });
+            expect(result.taskPagination).toMatchObject({ current: page, total: 5, totalPages: 3 });
+            return result.tasks.map((task) => task.id);
+          });
+          expect(actual).toEqual(expected.map(taskId));
+        }
+      } finally {
+        container.close();
+      }
+    } finally {
+      await root.cleanup();
+    }
+  });
+
   it('filters both lists and pagination totals with inclusive day starts and exclusive ends', async () => {
     const root = await createTemporaryDataRoot('jobhunter-diagnostics-time-');
     try {

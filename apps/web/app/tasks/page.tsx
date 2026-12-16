@@ -136,7 +136,7 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
     taskPageSize: String(listPageSize(parameters, 'taskPageSize')),
     agentPageSize: String(listPageSize(parameters, 'agentPageSize')),
   };
-  const { diagnostics, range, status, taskType } = readDiagnostics(container.services, {
+  const { diagnostics, range, status, taskType, taskOrder } = readDiagnostics(container.services, {
     ...parameters,
     ...sizes,
   });
@@ -145,8 +145,18 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
     const value = firstSearchParameter(parameters, name);
     if (value) search.set(name, value);
   }
+  if (taskOrder) {
+    search.set('taskSort', taskOrder.field);
+    search.set('taskDirection', taskOrder.direction);
+  }
   const fields = (
     <>
+      {taskOrder ? (
+        <>
+          <input type="hidden" name="taskSort" value={taskOrder.field} />
+          <input type="hidden" name="taskDirection" value={taskOrder.direction} />
+        </>
+      ) : null}
       <label>
         时间
         <SelectField
@@ -200,6 +210,7 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
       fields={fields}
       search={search.toString()}
       parameters={parameters}
+      taskOrder={taskOrder}
       revision={revision}
       displayCurrency={displayCurrency}
       currencyHrefs={currencyHrefs}

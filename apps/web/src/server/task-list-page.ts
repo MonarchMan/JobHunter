@@ -1,4 +1,8 @@
-import type { WebDiagnostics } from '@jobhunter/recruitment/contracts/web';
+import {
+  webTaskOrderSchema,
+  type WebDiagnostics,
+  type WebTaskOrder,
+} from '@jobhunter/recruitment/contracts/web';
 import type { getWebContainer } from './container.js';
 import { firstSearchParameter, listPageSize, type SearchParameterSource } from './job-query.js';
 import { taskTimeRange } from './task-time-range.js';
@@ -16,11 +20,16 @@ export function readDiagnostics(
   range: string;
   status: string | undefined;
   taskType: string | undefined;
+  taskOrder: WebTaskOrder | undefined;
 } {
   const status = firstSearchParameter(parameters, 'status');
   const taskType = firstSearchParameter(parameters, 'type');
   const taskPage = positivePage(parameters, 'taskPage');
   const agentPage = positivePage(parameters, 'agentPage');
+  const taskOrder = webTaskOrderSchema.safeParse({
+    field: firstSearchParameter(parameters, 'taskSort'),
+    direction: firstSearchParameter(parameters, 'taskDirection'),
+  }).data;
 
   const { range, ...timeFilter } = taskTimeRange(firstSearchParameter(parameters, 'range'));
   const diagnostics = services.diagnostics.list({
@@ -34,6 +43,7 @@ export function readDiagnostics(
       ? { status }
       : {}),
     ...(taskType ? { taskType } : {}),
+    ...(taskOrder ? { taskOrder } : {}),
     taskPage,
     agentPage,
 
@@ -42,5 +52,5 @@ export function readDiagnostics(
       ? { agentPageSize: listPageSize(parameters, 'agentPageSize') }
       : {}),
   });
-  return { diagnostics, range, status, taskType };
+  return { diagnostics, range, status, taskType, taskOrder };
 }

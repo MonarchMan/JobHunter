@@ -260,19 +260,31 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
       conditions.push('task_type=@taskType');
     }
     const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
+    // 排序值与页面显示口径一致，缺失耗时置后，同值按创建时间和 ID 稳定分页。
+    const order = input.taskOrder;
+    const sortKey =
+      order?.field === 'duration'
+        ? "CASE WHEN status NOT IN ('pending', 'running') AND finished_at >= started_at THEN finished_at - started_at END"
+        : order?.field === 'attempts'
+          ? 'attempt_count'
+          : null;
+    const direction = order?.direction === 'asc' ? 'ASC' : 'DESC';
+    const orderBy = sortKey
+      ? `sort_key ${direction} NULLS LAST, created_at DESC, id`
+      : 'created_at DESC, id';
     const rows = this.#client
       .prepare(
         `
       WITH task_entries AS (
-        SELECT id,task_type,created_at,status,
+        SELECT id,task_type,created_at,status,attempt_count,started_at,finished_at,
          (COALESCE(error_category,'')<>'' OR COALESCE(error_summary,'')<>'') AS has_task_diagnostic
         FROM tasks
       ), filtered AS MATERIALIZED (
-        SELECT id,created_at FROM task_entries ${where}
+        SELECT id,created_at${sortKey ? `, ${sortKey} AS sort_key` : ''} FROM task_entries ${where}
       )
       SELECT page.id,counts.total FROM (SELECT count(*) total FROM filtered) counts
-      LEFT JOIN (SELECT * FROM filtered ORDER BY created_at DESC, id LIMIT @limit OFFSET @offset) page ON TRUE
-      ORDER BY created_at DESC, id`,
+      LEFT JOIN (SELECT * FROM filtered ORDER BY ${orderBy} LIMIT @limit OFFSET @offset) page ON TRUE
+      ORDER BY ${orderBy}`,
       )
       .all({ ...parameters, limit: input.limit, offset: input.offset }) as {
       id: string | null;

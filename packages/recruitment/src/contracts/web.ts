@@ -309,6 +309,15 @@ export const webTaskSchema = z
 /** 应用层使用的类型约束。 */
 export type WebTask = z.infer<typeof webTaskSchema>;
 
+/** 任务列表的可选排序，未指定字段时由查询按创建时间倒序排列。 */
+export const webTaskOrderSchema = z.object({
+  field: z.enum(['duration', 'attempts']),
+  direction: z.enum(['asc', 'desc']).catch('desc'),
+});
+
+/** 通过边界校验的任务排序字段与方向。 */
+export type WebTaskOrder = z.infer<typeof webTaskOrderSchema>;
+
 /** Agent 运行摘要 Schema。 */
 export const webAgentRunSummarySchema = z
   .object({

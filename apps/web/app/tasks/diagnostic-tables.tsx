@@ -1,4 +1,5 @@
 'use client';
+import type { WebTask, WebTaskOrder } from '@jobhunter/recruitment/contracts/web';
 import type { ReactElement, ReactNode } from 'react';
 import { useTaskPause } from './task-auto-refresh.js';
 import type { readDiagnostics } from '../../src/server/task-list-page.js';
@@ -8,7 +9,7 @@ import type { SearchParameterSource } from '../../src/server/job-query.js';
 import { agentRunStatusLabels, labelStatus } from '../components/status-labels.js';
 import { TableRequestScope } from '../components/lists/table-request.js';
 import { TruncatedText } from '../components/lists/truncated-text.js';
-import { DataTable } from '../components/lists/data-table.js';
+import { DataTable, type TableColumn } from '../components/lists/data-table.js';
 import { TaskActions } from './task-actions.js';
 import { taskPresentation } from './task-presentation.js';
 import { TaskFilterForm } from './task-filter-form.js';
@@ -33,8 +34,12 @@ function time(value: string | null): string {
 }
 
 /** 根据开始和完成时间显示执行耗时；时间缺失时不推算未完成任务的最终耗时。 */
-function taskDuration(startedAt: string | null, finishedAt: string | null): string {
-  if (!startedAt || !finishedAt) return '—';
+function taskDuration({
+  status,
+  startedAt,
+  finishedAt,
+}: Pick<WebTask, 'status' | 'startedAt' | 'finishedAt'>): string {
+  if (status === 'pending' || status === 'running' || !startedAt || !finishedAt) return '—';
   const milliseconds = Date.parse(finishedAt) - Date.parse(startedAt);
   if (!Number.isFinite(milliseconds) || milliseconds < 0) return '—';
   if (milliseconds < 1000) return `${String(milliseconds / 1000)} s`;
@@ -67,6 +72,7 @@ export function DiagnosticTables({
   at,
   search,
   parameters,
+  taskOrder,
   fieldsKey,
   fields,
   revision,
@@ -78,6 +84,7 @@ export function DiagnosticTables({
   at: number;
   search: string;
   parameters: SearchParameterSource;
+  taskOrder: WebTaskOrder | undefined;
   fieldsKey: string;
   fields: ReactNode;
   revision: string;
@@ -89,13 +96,31 @@ export function DiagnosticTables({
   const snapshot = usePageSnapshot('tasks', search, '/api/tasks?' + search, initial, at, !paused);
   const diagnostics = snapshot.data ?? initial;
   const diagnosticsRevision = snapshot.dataUpdatedAt;
+
+  /** 切换后台任务排序只重置任务页码，保留筛选和 Agent 的独立页码。 */
+  function sortHeading(field: WebTaskOrder['field'], label: string): TableColumn {
+    const direction = taskOrder?.field === field ? taskOrder.direction : undefined;
+    const nextDirection = direction === 'desc' ? 'asc' : 'desc';
+    const query = new URLSearchParams(pageHref(parameters, 'taskPage', 1));
+    query.set('taskSort', field);
+    query.set('taskDirection', nextDirection);
+    return { label, sort: { href: `/tasks?${query.toString()}`, direction, nextDirection } };
+  }
+
   return (
     <>
       <TaskFilterForm revision={revision} fieldsKey={fieldsKey} fields={fields}>
         <DataTable
           data-task-table
           label="后台任务列表"
-          columns={['类型', '状态', '重试', '错误', '耗时', '操作']}
+          columns={[
+            '类型',
+            '状态',
+            sortHeading('attempts', '尝试次数'),
+            '错误',
+            sortHeading('duration', '耗时'),
+            '操作',
+          ]}
           scrollClassName={styles.desktopTable}
           tableClassName={styles.taskTable}
           empty={
@@ -120,7 +145,7 @@ export function DiagnosticTables({
         >
           {diagnostics.tasks.map((task) => {
             const presentation = taskPresentation(task);
-            const duration = taskDuration(task.startedAt, task.finishedAt);
+            const duration = taskDuration(task);
             const counts = task.jobDetailBatch?.counts;
             return (
               <DiagnosticRecord key={task.id}>
