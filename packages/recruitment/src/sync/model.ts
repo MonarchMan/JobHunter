@@ -1,3 +1,4 @@
+import { contentHash } from '@jobhunter/common/domain';
 import type {
   CompanyId,
   ContentHash,
@@ -14,14 +15,21 @@ export type SyncTrigger = 'manual' | 'schedule' | 'retry';
 export type SyncRunStatus = 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
 export type SyncCoverage = 'complete' | 'partial' | 'unknown';
 
-/** 相同列表输入只需一个活动补全任务，新输入可独立入队。 */
+/** 相同来源和输入集合共享活动批次，列表变化可独立入队。 */
 export function detailConcurrencyKey(input: {
   readonly sourceId: string;
-  readonly discovered: { readonly externalJobId: string };
-  readonly listContentHash: string;
-  readonly adapterVersion: string;
+  readonly items: readonly {
+    listContentHash: string;
+    adapterVersion: string;
+    discovered: { externalJobId: string };
+  }[];
 }): string {
-  return `source-detail:${input.sourceId}:${input.discovered.externalJobId}:${input.listContentHash}:${input.adapterVersion}`;
+  const keys = input.items
+    .map((item) =>
+      JSON.stringify([item.discovered.externalJobId, item.listContentHash, item.adapterVersion]),
+    )
+    .sort();
+  return `source-detail:${input.sourceId}:${contentHash(keys)}`;
 }
 
 /** 应用层使用的类型约束。 */

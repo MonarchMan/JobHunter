@@ -822,6 +822,35 @@ describe('RetryPolicy', () => {
 });
 
 describe('source.job-detail retry diagnostics', () => {
+  it('访问受阻立即停止，取消信号也阻止下一个职位发起请求', async () => {
+    const controller = new AbortController();
+    const run = vi.fn(() => Promise.reject(new SourceError('access_blocked', '验证请求')));
+    const handler = createSourceJobDetailTaskHandler({ run });
+    const payload = handler.payloadSchema.parse({
+      sourceId: '018f0000-0000-7000-8000-000000000211',
+      runId: '01a06074-96ee-7c4e-a89a-7027d4fc9c13',
+      items: ['1', '2'].map((externalJobId) => ({
+        listContentHash: 'a'.repeat(64),
+        adapterVersion: 'fixture',
+        discovered: { externalJobId, sourceUrl: 'https://example.com', raw: {} },
+      })),
+    });
+    const context = {
+      signal: controller.signal,
+      clock: { now: () => utcInstant(1) },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      services: {},
+      checkpoint: vi.fn(),
+    };
+    await expect(handler.execute(context, payload)).rejects.toThrow('验证请求');
+    expect(context.checkpoint).toHaveBeenCalledWith({
+      completed: [],
+      failures: [{ index: 0, message: '验证请求' }],
+    });
+    controller.abort();
+    await expect(handler.execute(context, payload)).rejects.toThrow();
+    expect(run).toHaveBeenCalledTimes(1);
+  });
   it('leaves temporary network failures to the shared retry policy', async () => {
     const handler = createSourceJobDetailTaskHandler({
       run: () => Promise.reject(new SourceError('temporary', 'Tencent detail request timed out.')),
@@ -838,13 +867,17 @@ describe('source.job-detail retry diagnostics', () => {
         {
           sourceId: '018f0000-0000-7000-8000-000000000211',
           runId: '01a06074-96ee-7c4e-a89a-7027d4fc9c13',
-          listContentHash: 'a'.repeat(64),
-          adapterVersion: '1.0.0',
-          discovered: {
-            externalJobId: '1231829074692139076',
-            sourceUrl: 'https://join.qq.com/post_detail.html?postid=1231829074692139076',
-            raw: {},
-          },
+          items: [
+            {
+              listContentHash: 'a'.repeat(64),
+              adapterVersion: '1.0.0',
+              discovered: {
+                externalJobId: '1231829074692139076',
+                sourceUrl: 'https://join.qq.com/post_detail.html?postid=1231829074692139076',
+                raw: {},
+              },
+            },
+          ],
         },
       ),
     ).rejects.toMatchObject({
@@ -876,13 +909,17 @@ describe('source.job-detail retry diagnostics', () => {
         {
           sourceId: '018f0000-0000-7000-8000-000000000211',
           runId: '01a06074-96ee-7c4e-a89a-7027d4fc9c13',
-          listContentHash: 'a'.repeat(64),
-          adapterVersion: '1.0.0',
-          discovered: {
-            externalJobId: '1231829074692139076',
-            sourceUrl: 'https://join.qq.com/post_detail.html?postid=1231829074692139076',
-            raw: {},
-          },
+          items: [
+            {
+              listContentHash: 'a'.repeat(64),
+              adapterVersion: '1.0.0',
+              discovered: {
+                externalJobId: '1231829074692139076',
+                sourceUrl: 'https://join.qq.com/post_detail.html?postid=1231829074692139076',
+                raw: {},
+              },
+            },
+          ],
         },
       ),
     ).rejects.toMatchObject({

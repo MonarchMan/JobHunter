@@ -60,15 +60,12 @@ const source: WebSourceSyncTaskDetail = {
       created: 10,
       revised: 0,
       unchanged: 0,
-      skippedNonDomestic: 0,
-      skippedOutOfScope: 0,
-      skippedUnknownRegion: 0,
+      filtered: 0,
       skippedMissingOfficialBody: 0,
       isolated: 0,
       restored: 0,
       staled: 0,
       closed: 0,
-      followupEnqueued: 0,
     },
   },
 };
@@ -86,7 +83,7 @@ it('完整覆盖时仍展示单项隔离警告，正常按意向过滤的扫描�
     status: 'succeeded' as const,
     coverage: 'complete' as const,
     errorSummary: null,
-    stats: { ...source.run.stats, skippedOutOfScope: 1 },
+    stats: { ...source.run.stats, filtered: 1 },
   };
   const task = { status: 'succeeded' as const, errorSummary: null, sourceSync: { ...source, run } };
   expect(taskPresentation(task)).toMatchObject({ label: '完成', warning: false });

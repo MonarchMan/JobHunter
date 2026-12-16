@@ -255,8 +255,9 @@ async function seedFixture(dataRoot: string): Promise<void> {
       .run(ids.source);
     database.client
       .prepare(
-        `WITH scan_input (id, source_id, trigger, status, coverage, stats_json, started_at, finished_at) AS (VALUES (?, ?, 'manual', 'succeeded', 'complete', '{"discovered":3,"created":3}', 1, 2))
-INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key,attempt_count,available_at,created_at,started_at,finished_at,error_category,error_summary) SELECT id,'source.scan',json_object('sourceId',source_id,'trigger',trigger),json_object('status',status,'coverage',coverage,'stats',json(scan_input.stats_json),'coverageEvidence',json('{}')),CASE WHEN status='partial' THEN 'succeeded' ELSE status END,'source.scan:'||id,1,started_at,started_at,started_at,scan_input.finished_at,NULL,NULL FROM scan_input`,
+        `WITH scan_input (id, source_id, trigger, status, coverage, stats_json, started_at, finished_at) AS (VALUES (?, ?, 'manual', 'succeeded', 'complete', '{"discovered":3,"created":3,"revised":0,"unchanged":0,"filtered":0,"skippedMissingOfficialBody":0,"isolated":0,"restored":0,"staled":0,"closed":0}', 1, 2))
+INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key,attempt_count,available_at,created_at,started_at,finished_at)
+ SELECT id,'source.sync',json_object('sourceId',source_id,'trigger',trigger),json_object('scans',json_object(source_id,json_object('status',status,'coverage',coverage,'stats',json(stats_json)))),CASE WHEN status='partial' THEN 'succeeded' ELSE status END,'fixture:'||id,1,started_at,started_at,started_at,finished_at FROM scan_input`,
       )
       .run(ids.syncRun, ids.source);
 

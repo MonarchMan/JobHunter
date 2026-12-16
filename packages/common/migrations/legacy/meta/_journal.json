@@ -498,6 +498,20 @@
       "when": 1793836800023,
       "tag": "0070_dashboard_task_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1793836800024,
+      "tag": "0071_job_list_score_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1793836800025,
+      "tag": "0072_channel_sync",
+      "breakpoints": true
     }
   ]
 }

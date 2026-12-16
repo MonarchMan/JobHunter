@@ -642,18 +642,12 @@ describe('first-party source seed and sync', () => {
         missing_count: 0,
       });
       if (key === 'didi.intern') {
-        // 3、排除计数随覆盖证据持久化，不影响 partial 的缺失保护。
-        const evidence = handle.client
+        const row = handle.client
           .prepare(
-            `SELECT coverage_evidence_json FROM ${scanTaskProjection}
-             WHERE status = ? AND coverage = 'partial' ORDER BY rowid DESC LIMIT 1`,
+            `SELECT absence_reliable FROM ${scanTaskProjection} WHERE coverage='partial' ORDER BY rowid DESC LIMIT 1`,
           )
-          .pluck()
-          .get('partial') as string;
-        expect(JSON.parse(evidence)).toMatchObject({
-          skippedRecruitmentType: 1,
-          absenceReliable: false,
-        });
+          .get();
+        expect(row).toEqual({ absence_reliable: 0 });
       }
     },
   );
@@ -865,10 +859,15 @@ describe('first-party source seed and sync', () => {
                'https://example.com/detail', 'https://example.com/apply', 'active', 0, 'hash', 1, 1, 1, 1)`,
     ).run(ids.generate(), campus.company.id, campusId);
     db.prepare(
-      `INSERT INTO tasks (id, task_type, private_state, status, idempotency_key, available_at,
-                          created_at, started_at, finished_at)
-       VALUES (?, 'source.scan', ?, 'succeeded', 'legacy-campus-scan', 1, 1, 1, 1)`,
-    ).run(ids.generate(), JSON.stringify({ sourceId: campusId, trigger: 'manual' }));
+      `INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key,available_at,created_at,started_at,finished_at)
+       VALUES(?,'source.sync',?,?,'succeeded','legacy-campus-scan',1,1,1,1)`,
+    ).run(
+      ids.generate(),
+      JSON.stringify({ sourceId: campusId, trigger: 'manual' }),
+      JSON.stringify({
+        scans: { [campusId]: { status: 'succeeded', coverage: 'complete', stats: {} } },
+      }),
+    );
 
     // 2、重新加载目录，旧启用位和历史不变，但同步按新的支持状态判定。
     assertSourceCatalogAvailable(db, jcet);

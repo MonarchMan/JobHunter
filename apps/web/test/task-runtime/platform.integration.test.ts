@@ -104,7 +104,7 @@ it('connects, reads and saves into permanent jobs without official synchronizati
     expect(
       db.client
         .prepare(
-          'SELECT count(*) FROM job_observations WHERE sync_run_id IS NULL AND platform_task_id IS NOT NULL',
+          'SELECT count(*) FROM job_observations WHERE task_id IS NULL AND platform_task_id IS NOT NULL',
         )
         .pluck()
         .get(),

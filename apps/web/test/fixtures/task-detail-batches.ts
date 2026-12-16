@@ -25,39 +25,37 @@ export function seedTaskDetailBatches(
     (id, parent_task_id, task_type, private_state, status, idempotency_key, concurrency_key,
       attempt_count, available_at, created_at, started_at, finished_at, error_category, error_summary)
     VALUES (?, ?, 'source.job-detail', ?, ?, ?, ?, 3, 1, ?, 1, ?, ?, ?)`);
-  for (let index = 0; index < 29; index += 1) {
-    const id = detailBatchIds.child(index);
-    const status =
-      index < 2 || index >= 27
-        ? 'failed'
-        : index === 2
-          ? 'running'
-          : index === 3
-            ? 'pending'
-            : index === 4
-              ? 'cancelled'
-              : 'succeeded';
+  for (const [id, total] of [
+    [detailBatchIds.batch, 27],
+    [detailBatchIds.otherBatch, 2],
+  ] as const) {
+    const items = Array.from({ length: total }, (_, index) => ({
+      listContentHash: 'a'.repeat(64),
+      adapterVersion: 'fixture',
+      discovered: {
+        externalJobId: detailBatchIds.child(index),
+        sourceUrl: 'https://example.com/job',
+        raw: { secret: 'private-fixture-body' },
+      },
+    }));
     insert.run(
       id,
       detailBatchIds.parent,
+      JSON.stringify({ sourceId, runId: detailBatchIds.parent, items }),
+      'failed',
+      id,
+      id,
+      total,
+      100,
+      'permanent',
+      '测试详情同步失败',
+    );
+    client.prepare('UPDATE tasks SET public_state=? WHERE id=?').run(
       JSON.stringify({
-        sourceId,
-        runId: index < 27 ? detailBatchIds.batch : detailBatchIds.otherBatch,
-        listContentHash: 'a'.repeat(64),
-        adapterVersion: 'fixture',
-        discovered: {
-          externalJobId: id,
-          sourceUrl: 'https://example.com/job',
-          raw: { secret: 'private-fixture-body' },
-        },
+        completed: items.slice(2).map((_, i) => i + 2),
+        failures: [0, 1].map((index) => ({ index, message: '详情失败' })),
       }),
-      status,
-      `detail-fixture:${id}`,
-      `source-detail:${sourceId}:${id}`,
-      10 + index,
-      status === 'running' || status === 'pending' ? null : 100,
-      status === 'failed' ? 'permanent' : null,
-      status === 'failed' ? '测试详情同步失败' : null,
+      id,
     );
   }
 }

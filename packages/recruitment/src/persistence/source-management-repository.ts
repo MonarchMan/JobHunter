@@ -1,4 +1,4 @@
-import { scanTaskProjection } from './scan-task-sql.js';
+import { latestSourceScans } from './scan-task-sql.js';
 import type {
   SourceChannelOverview,
   SourceManagementRepository,
@@ -40,11 +40,7 @@ const query = `
   FROM job_sources source
   JOIN companies company ON company.id = source.company_id
   JOIN source_channels channel ON channel.id = source.channel_id
-  LEFT JOIN ${scanTaskProjection} run ON run.id = (
-    SELECT latest.id FROM ${scanTaskProjection} latest
-    WHERE latest.source_id = source.id
-    ORDER BY latest.started_at DESC, latest.id DESC LIMIT 1
-  )`;
+  LEFT JOIN ${latestSourceScans} run ON run.source_id=source.id AND run.position=1`;
 
 /** 数据库查询结果对应的行结构。 */
 function overview(row: SourceOverviewRow, blocked?: ReadonlySet<string>): SourceOverview {

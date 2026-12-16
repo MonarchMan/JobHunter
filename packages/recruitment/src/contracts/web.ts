@@ -192,15 +192,12 @@ const webSourceSyncRunDetailSchema = z
         created: z.number().int().nonnegative(),
         revised: z.number().int().nonnegative(),
         unchanged: z.number().int().nonnegative(),
-        skippedNonDomestic: z.number().int().nonnegative(),
-        skippedOutOfScope: z.number().int().nonnegative(),
-        skippedUnknownRegion: z.number().int().nonnegative(),
+        filtered: z.number().int().nonnegative(),
         skippedMissingOfficialBody: z.number().int().nonnegative().default(0),
         isolated: z.number().int().nonnegative(),
         restored: z.number().int().nonnegative(),
         staled: z.number().int().nonnegative(),
         closed: z.number().int().nonnegative(),
-        followupEnqueued: z.number().int().nonnegative(),
       })
       .strict(),
     errorCategory: z.string().nullable(),
@@ -234,6 +231,9 @@ export const webJobDetailBatchSchema = z
   .object({
     runId: z.string().trim().min(1),
     companyName: z.string().trim().min(1),
+    failures: z
+      .array(z.object({ index: z.number().int().nonnegative(), message: z.string() }))
+      .optional(),
     channel: z.enum(['intern', 'campus', 'social']),
     sourceSlug: z.string().trim().min(1),
     counts: z
@@ -283,7 +283,7 @@ export const webBatchProgressSchema = z
 /** 通用任务详情 Schema。 */
 export const webTaskSchema = z
   .object({
-    kind: z.enum(['task', 'source_job_detail_batch']),
+    kind: z.literal('task'),
     id: z.uuid(),
     taskType: z.string(),
     /** 由已注册处理器决定执行归属，不用业务类型白名单控制重试。 */
@@ -299,7 +299,7 @@ export const webTaskSchema = z
     finishedAt: z.iso.datetime().nullable(),
     sourceSync: webSourceSyncTaskDetailSchema.nullable(),
     jobDetailBatch: webJobDetailBatchSchema.nullable(),
-    /** 同步任务评分阶段进度；非同步任务或未执行评分阶段时为 null。 */
+    /** 同步任务详情中的逐项评分进度。列表及未执行评分的任务返回 null。 */
     syncScoring: webSyncScoringProgressSchema.nullable(),
     batchProgress: webBatchProgressSchema.nullable().default(null),
     diagnostic: z.object({ title: z.string(), message: z.string() }).strict().optional(),
@@ -308,12 +308,6 @@ export const webTaskSchema = z
 
 /** 应用层使用的类型约束。 */
 export type WebTask = z.infer<typeof webTaskSchema>;
-
-/** 批次子任务仅返回安全投影及分页信息。 */
-export const webTaskChildrenSchema = z
-  .object({ tasks: z.array(webTaskSchema), pagination: webPaginationSchema })
-  .strict();
-export type WebTaskChildren = z.infer<typeof webTaskChildrenSchema>;
 
 /** Agent 运行摘要 Schema。 */
 export const webAgentRunSummarySchema = z
@@ -377,13 +371,6 @@ export type WebDiagnostics = z.infer<typeof webDiagnosticsSchema>;
 /** 任务取消或重试请求 Schema。 */
 export const webTaskMutationSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('cancel'), taskId: z.uuid() }).strict(),
-  z
-    .object({
-      kind: z.literal('retry_batch'),
-      taskId: z.uuid(),
-      idempotencyToken: z.string().trim().min(8).max(200),
-    })
-    .strict(),
   z
     .object({
       kind: z.literal('retry'),

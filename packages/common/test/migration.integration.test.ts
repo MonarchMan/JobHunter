@@ -48,18 +48,19 @@ it('upgrades the job publication access path without changing business records',
     upgraded.client
       .prepare(
         `SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN (
-      'jobs_dashboard_recent_idx', 'tasks_scan_latest_idx', 'tasks_root_status_idx', 'tasks_created_type_idx'
+      'jobs_dashboard_recent_idx','tasks_sync_latest_idx','tasks_root_status_idx','tasks_created_type_idx',
+      'job_metadata_profile_content_idx', 'jobs_source_category_status_idx'
     )`,
       )
       .pluck()
       .get(),
-  ).toBe(4);
+  ).toBe(6);
   expect(
     upgraded.client
       .prepare("SELECT name FROM pragma_index_info('tasks_detail_batch_idx') ORDER BY seqno")
       .pluck()
       .all(),
-  ).toEqual(['source_run_id', 'source_id', 'created_at']);
+  ).toEqual([]);
   expect(upgraded.client.prepare('SELECT * FROM candidate_profiles').all()).toEqual([
     { id: 'index-profile', name: '保留的档案', created_at: 1, updated_at: 1 },
   ]);
@@ -279,7 +280,43 @@ it('backs up a legacy database without applying pending migrations to the source
   }
 });
 
-it('merges scans into task stages and preserves observation identity and parent cancellation', async () => {
+it('同一来源完成和失败的历史详情合为一批，保留失败位置和恢复信息', async () => {
+  const root = await createTemporaryDataRoot('jobhunter-detail-upgrade-');
+  dataRoots.push(root);
+  const folder = await migrationsBefore(root.path, 'before-detail-batch', 72);
+  const old = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
+  const insert = old.client
+    .prepare(`INSERT INTO tasks(id,task_type,private_state,status,idempotency_key,attempt_count,available_at,created_at,error_summary)
+    VALUES(?,'source.job-detail',?,?,?,1,1,1,?)`);
+  for (const id of ['one', 'two'])
+    insert.run(
+      id,
+      JSON.stringify({ sourceId: 's', runId: 'r', discovered: { externalJobId: id } }),
+      id === 'one' ? 'succeeded' : 'failed',
+      id,
+      id === 'two' ? '失败' : null,
+    );
+  old.close();
+  const upgraded = openSqliteDatabase({ dataRoot: root.path });
+  handles.push(upgraded);
+  const rows = upgraded.client
+    .prepare(
+      "SELECT id,status,private_state,public_state FROM tasks WHERE task_type='source.job-detail'",
+    )
+    .all() as { private_state: string; public_state: string }[];
+  expect(rows).toMatchObject([{ id: 'one', status: 'failed' }]);
+  expect(JSON.parse(rows[0]?.private_state ?? '{}')).toEqual({
+    sourceId: 's',
+    runId: 'r',
+    items: [{ discovered: { externalJobId: 'one' } }, { discovered: { externalJobId: 'two' } }],
+  });
+  expect(JSON.parse(rows[0]?.public_state ?? '{}')).toEqual({
+    completed: [0],
+    failures: [{ index: 1, message: '失败' }],
+  });
+});
+
+it('合并采集摘要，观察指向主任务，撤销执行权后释放来源', async () => {
   const root = await createTemporaryDataRoot('jobhunter-scan-task-upgrade-');
   dataRoots.push(root);
   const folder = await migrationsBefore(root.path, 'before-scans', 56);
@@ -309,11 +346,11 @@ it('merges scans into task stages and preserves observation identity and parent 
   expect(
     db.client
       .prepare(
-        "SELECT parent_task_id,status,json_extract(public_state,'$.status') AS scan_status,json_extract(public_state,'$.stats.discovered') AS discovered FROM tasks WHERE id='scan'",
+        "SELECT parent_task_id,status,json_extract(public_state,'$.scans.source.status') AS scan_status,json_extract(public_state,'$.scans.source.stats.discovered') AS discovered FROM tasks WHERE id='parent'",
       )
       .get(),
   ).toEqual({
-    parent_task_id: 'parent',
+    parent_task_id: null,
     status: 'succeeded',
     scan_status: 'partial',
     discovered: 2,
@@ -322,8 +359,8 @@ it('merges scans into task stages and preserves observation identity and parent 
     3,
   );
   expect(db.client.prepare('SELECT * FROM job_observations ORDER BY observed_at').all()).toEqual([
-    { job_id: 'job', sync_run_id: 'scan', observed_at: 2, platform_task_id: null },
-    { job_id: 'job', sync_run_id: null, observed_at: 3, platform_task_id: 'parent' },
+    { job_id: 'job', task_id: 'parent', observed_at: 2, platform_task_id: null },
+    { job_id: 'job', task_id: null, observed_at: 3, platform_task_id: 'parent' },
   ]);
   expect(() =>
     db.client.exec(
@@ -340,15 +377,12 @@ it('merges scans into task stages and preserves observation identity and parent 
   expect(db.client.pragma('foreign_key_check')).toEqual([]);
   db.client
     .exec(`UPDATE tasks SET status='running',lease_owner='attempt-4',lease_expires_at=100 WHERE id='parent';
-    INSERT INTO tasks(id,task_type,parent_task_id,private_state,public_state,status,idempotency_key,attempt_count,available_at,created_at)
-      VALUES('next-scan','source.scan','parent','{"sourceId":"source","trigger":"retry"}','{}','running','next-scan',1,3,3);
+    UPDATE job_sources SET active_sync_task_id='parent' WHERE id='source';
     UPDATE tasks SET status='pending',lease_owner=NULL,available_at=4 WHERE id='parent';`);
+  expect(db.client.prepare('SELECT active_sync_task_id FROM job_sources').pluck().get()).toBeNull();
   expect(
-    db.client.prepare("SELECT status,finished_at FROM tasks WHERE id='next-scan'").get(),
-  ).toEqual({ status: 'cancelled', finished_at: 4 });
-  expect(db.client.prepare("SELECT status FROM tasks WHERE id='scan'").pluck().get()).toBe(
-    'succeeded',
-  );
+    db.client.prepare("SELECT count(*) FROM tasks WHERE task_type='source.scan'").pluck().get(),
+  ).toBe(0);
   expect(db.client.pragma('integrity_check')).toEqual([{ integrity_check: 'ok' }]);
 });
 
@@ -1144,7 +1178,9 @@ describe('SQLite migrations and capabilities', () => {
     const upgraded = openSqliteDatabase({ dataRoot: dataRoot.path });
     handles.push(upgraded);
     const payload = upgraded.client
-      .prepare("SELECT json_extract(public_state,'$.stats') FROM tasks WHERE id = 'stats-run'")
+      .prepare(
+        "SELECT json_extract(public_state,'$.scans.stats-source.stats') FROM tasks WHERE id='stats-run'",
+      )
       .pluck()
       .get() as string;
     expect(JSON.parse(payload)).toEqual({
@@ -1152,18 +1188,15 @@ describe('SQLite migrations and capabilities', () => {
       created: 0,
       revised: 0,
       unchanged: 0,
-      skippedNonDomestic: 0,
-      skippedOutOfScope: 0,
-      skippedUnknownRegion: 0,
+      filtered: 0,
       isolated: 0,
       restored: 0,
       staled: 0,
       closed: 0,
-      followupEnqueued: 0,
     });
     const legacyPayload = upgraded.client
       .prepare(
-        "SELECT json_extract(public_state,'$.stats') FROM tasks WHERE id = 'stats-run-legacy'",
+        "SELECT json_extract(public_state,'$.scans.stats-source.stats') FROM tasks WHERE id='stats-run-legacy'",
       )
       .pluck()
       .get() as string;
@@ -1172,14 +1205,11 @@ describe('SQLite migrations and capabilities', () => {
       created: 1,
       revised: 0,
       unchanged: 2,
-      skippedNonDomestic: 0,
-      skippedOutOfScope: 0,
-      skippedUnknownRegion: 0,
+      filtered: 0,
       isolated: 0,
       restored: 0,
       staled: 0,
       closed: 0,
-      followupEnqueued: 0,
     });
   });
 

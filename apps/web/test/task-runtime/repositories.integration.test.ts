@@ -61,7 +61,8 @@ function seedSync(handle: SqliteDatabaseHandle): void {
        '018f0000-0000-7000-8200-000000000103', 'fixture', 'fixture',
        'https://example.com', '{}', '1', '{}', 1, 'supported', 'healthy', 1, 1);
     WITH scan_input (id, source_id, trigger, status, coverage, stats_json, started_at) AS (VALUES ('018f0000-0000-7000-8000-000000000010', '018f0000-0000-7000-8000-000000000002', 'manual', 'running', 'unknown', '{}', 1))
-INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key,attempt_count,available_at,created_at,started_at,finished_at,error_category,error_summary) SELECT id,'source.scan',json_object('sourceId',source_id,'trigger',trigger),json_object('status',status,'coverage',coverage,'stats',json(scan_input.stats_json),'coverageEvidence',json('{}')),CASE WHEN status='partial' THEN 'succeeded' ELSE status END,'source.scan:'||id,1,started_at,started_at,started_at,NULL,NULL,NULL FROM scan_input;
+INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key,attempt_count,available_at,created_at,started_at,finished_at)
+ SELECT id,'source.sync',json_object('sourceId',source_id,'trigger',trigger),json_object('scans',json_object(source_id,json_object('status',status,'coverage',coverage,'stats',json(stats_json)))),CASE WHEN status='partial' THEN 'succeeded' ELSE status END,'fixture:'||id,1,started_at,started_at,started_at,NULL FROM scan_input;
   `);
 }
 

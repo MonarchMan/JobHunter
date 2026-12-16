@@ -3,10 +3,6 @@ import {
   webAgentRunDetailSchema,
   webDiagnosticsSchema,
   webTaskMutationSchema,
-  webTaskSchema,
-  webTaskChildrenSchema,
-  type WebTaskChildren,
-  type WebJobDetailBatch,
   type WebAgentRunDetail,
   type WebAgentRunSummary,
   type WebDiagnostics,
@@ -23,22 +19,10 @@ import type { TaskService } from '@jobhunter/common/tasks';
 
 /** 应用层数据结构或端口契约。 */
 export interface WebDiagnosticsRepository {
-  /** 批量读取当前页普通任务及关联来源信息，不返回执行 payload。 */
-  getTaskDetails(ids: readonly string[]): readonly WebTask[];
-  /** 按稳定顺序读取批次成员；省略 limit 仅用于事务内批量重试。 */
-  listTaskBatchChildren(input: {
-    readonly runId: string;
-    readonly failedOnly?: boolean;
-    readonly limit?: number;
-    readonly offset?: number;
-  }): { readonly ids: readonly string[]; readonly total: number };
-  /** 批次重试复用子任务重试日志；操作成功后，同令牌不再扩展到新失败项。 */
-  hasTaskBatchRetry(runId: string, token: string): boolean;
-  /** 将批次快照、资格校验与重新入队作为一个短写事务提交。 */
-  transaction<T>(action: () => T): T;
-  /** 时间边界为 UTC 毫秒、含首不含尾；先筛选完整批次再分页计数。 */
+  /** 列表仅取展示摘要，单项详情才读取同步评分明细。 */
+  getTaskDetails(ids: readonly string[], view?: 'list' | 'detail'): readonly WebTask[];
+  /** 时间边界为 UTC 毫秒、含首不含尾；对完整筛选结果排序后分页。 */
   listTaskEntries(input: {
-    readonly batchRunId?: string;
     readonly since?: number;
     readonly before?: number;
     readonly status?: TaskRecord['status'] | 'warning';
@@ -63,60 +47,16 @@ export interface WebDiagnosticsRepository {
 }
 
 /** 应用层使用的类型约束。 */
-export type WebTaskListEntry =
-  | { readonly kind: 'task'; readonly taskId: string }
-  | {
-      readonly kind: 'source_job_detail_batch';
-      readonly attemptCount: number;
-      readonly id: string;
-      readonly status: TaskRecord['status'];
-      readonly createdAt: number;
-      readonly startedAt: number | null;
-      readonly finishedAt: number | null;
-      readonly cancelRequested: boolean;
-      readonly batch: WebJobDetailBatch;
-    };
+export interface WebTaskListEntry {
+  readonly kind: 'task';
+  readonly taskId: string;
+}
 
 /** 应用层使用的类型约束。 */
 export type WebTaskMutationResult =
   | { readonly kind: 'task'; readonly task: WebTask }
   | { readonly kind: 'accepted'; readonly task: WebTaskAccepted }
-  | { readonly kind: 'batch_accepted'; readonly retried: number; readonly deduplicated: boolean }
   | { readonly kind: 'not_found' };
-
-/** 执行应用层的解析、转换或编排辅助逻辑。 */
-function instant(value: number | null): string | null {
-  return value === null ? null : new Date(value).toISOString();
-}
-
-/** 执行应用层的解析、转换或编排辅助逻辑。 */
-function presentTaskEntry(
-  entry: WebTaskListEntry,
-  details: ReadonlyMap<string, WebTask>,
-): WebTask | null {
-  if (entry.kind === 'task') {
-    return details.get(entry.taskId) ?? null;
-  }
-  return webTaskSchema.parse({
-    kind: entry.kind,
-    id: entry.id,
-    taskType: 'source.job-detail',
-    status: entry.status,
-    attemptCount: entry.attemptCount,
-    errorCategory: entry.batch.counts.failed > 0 ? 'batch_partial_failure' : null,
-    errorSummary:
-      entry.batch.counts.failed > 0
-        ? `${String(entry.batch.counts.failed)} 个职位详情任务失败。`
-        : null,
-    cancelRequested: entry.cancelRequested,
-    createdAt: new Date(entry.createdAt).toISOString(),
-    startedAt: instant(entry.startedAt),
-    finishedAt: instant(entry.finishedAt),
-    sourceSync: null,
-    jobDetailBatch: entry.batch,
-    syncScoring: null,
-  });
-}
 
 /** Exposes operational metadata only; task payloads and Agent inputs/outputs stay private. */
 /** 执行应用层的解析、转换或编排辅助逻辑。 */
@@ -189,14 +129,15 @@ export class WebDiagnosticsService {
     const details = new Map(
       this.#repository
         .getTaskDetails(
-          taskPageResult.items.flatMap((entry) => (entry.kind === 'task' ? [entry.taskId] : [])),
+          taskPageResult.items.map((entry) => entry.taskId),
+          'list',
         )
         .map((task) => [task.id, task]),
     );
-    // 2、按原分页顺序合并普通任务与批次，统一校验安全展示契约。
+    // 2、按原分页顺序返回任务，统一校验安全展示契约。
     return webDiagnosticsSchema.parse({
       tasks: taskPageResult.items
-        .map((entry) => presentTaskEntry(entry, details))
+        .map((entry) => details.get(entry.taskId) ?? null)
         .filter((task): task is WebTask => task !== null)
         .map((task) => this.#withExecution(task)),
       taskPagination,
@@ -207,7 +148,7 @@ export class WebDiagnosticsService {
 
   /** 执行应用组件对外暴露的操作。 */
   public getTask(id: string): WebTask | null {
-    const task = this.#repository.getTaskDetails([parseId(id, 'Task')])[0];
+    const task = this.#repository.getTaskDetails([parseId(id, 'Task')], 'detail')[0];
     return task ? this.#withExecution(task) : null;
   }
 
@@ -215,66 +156,11 @@ export class WebDiagnosticsService {
   #withExecution(task: WebTask): WebTask {
     return {
       ...task,
-      queueManaged: task.kind === 'task' && this.#tasks.hasHandler(task.taskType),
+      queueManaged: this.#tasks.hasHandler(task.taskType),
       managementHref:
         task.taskType === 'interview.experience-research' ? `/interview/research/${task.id}` : null,
     };
   }
-
-  /** 按同步运行 ID 读取合成批次；不与普通任务 ID 混用。 */
-  public getTaskBatch(id: string): WebTask | null {
-    const [entry] = this.#repository.listTaskEntries({
-      batchRunId: parseId(id, 'SourceRun'),
-      limit: 1,
-      offset: 0,
-    }).items;
-    return entry?.kind === 'source_job_detail_batch' ? presentTaskEntry(entry, new Map()) : null;
-  }
-
-  /** 批次展开时才分页读取子任务；保持与列表相同的脱敏字段和状态语义。 */
-  public listTaskBatchChildren(id: string, page = 1): WebTaskChildren | null {
-    if (!Number.isSafeInteger(page) || page < 1) throw new TypeError('Invalid task page.');
-    if (!this.getTaskBatch(id)) return null;
-    const pageSize = 25;
-    const read = (current: number): ReturnType<WebDiagnosticsRepository['listTaskBatchChildren']> =>
-      this.#repository.listTaskBatchChildren({
-        runId: id,
-        limit: pageSize,
-        offset: (current - 1) * pageSize,
-      });
-    let result = read(page);
-    const pagination = webPagination(result.total, page, pageSize);
-    if (pagination.current !== page) result = read(pagination.current);
-    const details = new Map(
-      this.#repository.getTaskDetails(result.ids).map((task) => [task.id, task]),
-    );
-    return webTaskChildrenSchema.parse({
-      tasks: result.ids.flatMap((taskId) => {
-        const task = details.get(taskId);
-        return task ? [this.#withExecution(task)] : [];
-      }),
-      pagination,
-    });
-  }
-
-  /** 仅重试同一快照中的失败项，任何入队失败均回滚，避免重复请求扩大作用范围。 */
-  #retryBatch(id: string, token: string): WebTaskMutationResult {
-    return this.#repository.transaction(() => {
-      if (!this.getTaskBatch(id)) return { kind: 'not_found' };
-      const batchToken = `batch:${token}`;
-      if (this.#repository.hasTaskBatchRetry(id, batchToken))
-        return { kind: 'batch_accepted', retried: 0, deduplicated: true };
-      const { ids } = this.#repository.listTaskBatchChildren({ runId: id, failedOnly: true });
-      for (const taskId of ids) {
-        const result = this.#tasks.retryFailed(parseId(taskId, 'Task'), batchToken);
-        // 同并发键仍有其他活跃任务时不接受半批结果，调用者可稍后重试。
-        if (result.kind === 'concurrency_conflict')
-          throw new TypeError('A conflicting task is still active.');
-      }
-      return { kind: 'batch_accepted', retried: ids.length, deduplicated: false };
-    });
-  }
-
   /** 执行应用组件对外暴露的操作。 */
   public getAgentRun(id: string): WebAgentRunDetail | null {
     const run = this.#repository.getAgentRun(id);
@@ -284,8 +170,6 @@ export class WebDiagnosticsService {
   /** 执行应用组件对外暴露的操作。 */
   public mutate(input: WebTaskMutation): WebTaskMutationResult {
     const mutation = webTaskMutationSchema.parse(input);
-    if (mutation.kind === 'retry_batch')
-      return this.#retryBatch(mutation.taskId, mutation.idempotencyToken);
     const taskId = parseId(mutation.taskId, 'Task');
     const current = this.#tasks.get(taskId);
     if (!current) return { kind: 'not_found' };

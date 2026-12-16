@@ -1,4 +1,4 @@
-import { scanTaskProjection } from './scan-task-sql.js';
+import { logDiagnostic } from '@jobhunter/common/logging';
 import { currentTaskExecution } from '@jobhunter/common/tasks';
 import { currentJobContentSql } from './current-job-sql.js';
 import type {
@@ -27,7 +27,19 @@ import type Database from 'better-sqlite3';
 import { z } from 'zod';
 
 const ORPHANED_RUN_RECOVERY_MS = 15 * 60_000;
-const INITIAL_SYNC_RUN_STATS_JSON = canonicalJson({
+/** 只把页面使用的汇总值写入任务，过滤原因保留在日志。 */
+function summaryStats(stats: SyncRunStats): typeof initialStats {
+  const {
+    skippedNonDomestic,
+    skippedUnknownRegion,
+    skippedOutOfScope,
+    followupEnqueued,
+    ...counts
+  } = stats;
+  void followupEnqueued;
+  return { ...counts, filtered: skippedNonDomestic + skippedUnknownRegion + skippedOutOfScope };
+}
+const initialStats = {
   discovered: 0,
   created: 0,
   unchanged: 0,
@@ -36,12 +48,9 @@ const INITIAL_SYNC_RUN_STATS_JSON = canonicalJson({
   staled: 0,
   closed: 0,
   isolated: 0,
-  skippedNonDomestic: 0,
-  skippedUnknownRegion: 0,
-  skippedOutOfScope: 0,
+  filtered: 0,
   skippedMissingOfficialBody: 0,
-  followupEnqueued: 0,
-} satisfies SyncRunStats);
+};
 
 const syncPolicySchema: z.ZodType<SourceSyncPolicy> = z
   .object({
@@ -127,10 +136,7 @@ export class SqliteSyncRepository implements SyncRepository {
                           AND s.support_status <> 'blocked'
                      THEN 1 ELSE 0 END AS enabled,
                 s.consecutive_failures, s.health_status, s.last_success_at,
-                (SELECT r.cursor_out_json FROM ${scanTaskProjection} r
-                 WHERE r.source_id = s.id AND r.status = 'succeeded'
-                   AND r.cursor_out_json IS NOT NULL
-                 ORDER BY r.finished_at DESC LIMIT 1) AS cursor_out_json
+                s.cursor_json AS cursor_out_json
          FROM job_sources s
          JOIN companies company ON company.id = s.company_id
          JOIN source_channels channel ON channel.id = s.channel_id
@@ -157,52 +163,71 @@ export class SqliteSyncRepository implements SyncRepository {
 
   /** 执行数据库组件对外暴露的操作。 */
   public startRun(input: StartSyncRunInput): StartSyncRunResult {
-    // 1、扫描绑定当前主任务及领取次数；直接调用用于离线导入与测试。
+    // 1、直接导入创建自身的同步记录，Worker 始终复用当次任务。
     const execution = currentTaskExecution();
-    this.#client
+    const runId = execution ? parseId(execution.taskId, 'SyncRun') : input.id;
+    const active = this.#client
       .prepare(
-        `UPDATE tasks SET status='cancelled',error_category='cancelled',
-      error_summary='Previous synchronization was interrupted.',finished_at=?
-      WHERE task_type='source.scan' AND source_id=? AND status='running' AND parent_task_id IS NULL AND started_at<=?`,
+        `SELECT t.id,t.started_at,t.lease_owner FROM job_sources s JOIN tasks t ON t.id=s.active_sync_task_id WHERE s.id=?`,
       )
-      .run(input.startedAt, input.sourceId, input.startedAt - ORPHANED_RUN_RECOVERY_MS);
-    try {
+      .get(input.sourceId) as
+      { id: string; started_at: number; lease_owner: string | null } | undefined;
+    if (active) {
+      if (
+        active.lease_owner !== null ||
+        active.started_at > input.startedAt - ORPHANED_RUN_RECOVERY_MS
+      )
+        return { kind: 'conflict', runId: parseId(active.id, 'SyncRun') };
       this.#client
         .prepare(
-          `INSERT INTO tasks
-        (id,task_type,private_state,public_state,status,idempotency_key,parent_task_id,
-         attempt_count,available_at,created_at,started_at)
-        VALUES (?,'source.scan',?,?,'running',?,?,1,?,?,?)`,
+          "UPDATE tasks SET status='cancelled',error_category='cancelled',finished_at=? WHERE id=?",
+        )
+        .run(input.startedAt, active.id);
+    }
+    if (!execution)
+      this.#client
+        .prepare(
+          `INSERT INTO tasks(id,task_type,private_state,status,idempotency_key,attempt_count,available_at,created_at,started_at)
+    VALUES(?,'source.sync',?,'running',?,1,?,?,?)`,
         )
         .run(
-          input.id,
-          canonicalJson({
-            sourceId: input.sourceId,
-            trigger: input.trigger,
-            ...(execution ? { parentAttempt: execution.attempt } : {}),
-          }),
-          canonicalJson({
-            status: 'running',
-            coverage: input.coverage,
-            stats: JSON.parse(INITIAL_SYNC_RUN_STATS_JSON) as unknown,
-            coverageEvidence: {},
-          }),
-          'source.scan:' + input.id,
-          execution?.taskId ?? null,
+          runId,
+          canonicalJson({ sourceId: input.sourceId, trigger: input.trigger }),
+          'source.sync:' + runId,
           input.startedAt,
           input.startedAt,
           input.startedAt,
         );
-      return { kind: 'started', runId: input.id };
-    } catch (error) {
-      const running = this.#client
+    // 2、物理来源互斥独立于渠道分组，防止手动同步与不同周期的计划重叠。
+    if (
+      !this.#client
         .prepare(
-          "SELECT id FROM tasks WHERE task_type='source.scan' AND source_id=? AND status='running'",
+          "UPDATE job_sources SET active_sync_task_id=? WHERE id=? AND source_kind='official' AND active_sync_task_id IS NULL",
         )
-        .get(input.sourceId) as { id: string } | undefined;
-      if (running) return { kind: 'conflict', runId: parseId(running.id, 'SyncRun') };
-      throw error;
-    }
+        .run(runId, input.sourceId).changes
+    )
+      throw new Error('Unavailable official source.');
+    this.#client
+      .prepare(
+        'DELETE FROM sync_seen_jobs WHERE task_id=? AND job_id IN (SELECT id FROM jobs WHERE source_id=?)',
+      )
+      .run(runId, input.sourceId);
+    const summary = {
+      status: 'running',
+      coverage: 'unknown',
+      stats: initialStats,
+      startedAt: input.startedAt,
+    };
+    if (
+      !this.#client
+        .prepare(
+          `UPDATE tasks SET public_state=json_set(coalesce(public_state,'{}'),?,json(?))
+      WHERE id=? AND task_type='source.sync' AND status='running'`,
+        )
+        .run('$.scans.' + input.sourceId, canonicalJson(summary), runId).changes
+    )
+      throw new Error('Synchronization is not running.');
+    return { kind: 'started', runId };
   }
 
   /** 写回之前在相同事务内确认仍是当前列表内容。 */
@@ -369,7 +394,7 @@ export class SqliteSyncRepository implements SyncRepository {
           AND r.revision_no = (SELECT MAX(r2.revision_no) FROM ${currentJobContentSql} r2 WHERE r2.job_id = j.id)
          WHERE j.source_id = ?
            AND NOT EXISTS (SELECT 1 FROM sync_seen_jobs seen
-                           WHERE seen.sync_run_id = ? AND seen.job_id = j.id)
+                           WHERE seen.task_id = ? AND seen.job_id = j.id)
          ORDER BY j.id LIMIT ?`,
       )
       .all(sourceId, runId, limit) as CurrentJobRow[];
@@ -379,48 +404,66 @@ export class SqliteSyncRepository implements SyncRepository {
   /** 执行数据库组件对外暴露的操作。 */
   public markMissingProcessed(runId: SyncRunId, jobId: CurrentJobRecord['jobId']): void {
     this.#client
-      .prepare(
-        'INSERT INTO sync_seen_jobs (sync_run_id, job_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
-      )
+      .prepare('INSERT INTO sync_seen_jobs (task_id, job_id) VALUES (?, ?) ON CONFLICT DO NOTHING')
       .run(runId, jobId);
   }
 
   /** 执行数据库组件对外暴露的操作。 */
   public finishRun(input: FinishSyncRunInput): boolean {
+    const evidence = input.coverageEvidence as {
+      absenceReliable?: boolean;
+      reason?: string | null;
+    } | null;
+    const summary = {
+      status: input.status,
+      coverage: input.coverage,
+      stats: summaryStats(input.stats),
+      absenceReliable: evidence?.absenceReliable === true,
+      reason: evidence?.reason ?? null,
+      errorCategory: input.errorCategory,
+      errorSummary: input.errorSummary,
+      finishedAt: input.finishedAt,
+    };
+    const path = '$.scans.' + input.sourceId;
+    const execution = currentTaskExecution();
+    // 3、先校验执行权，再提交缺失判断、健康状态和游标。Worker 还要继续其他来源与评分。
     const updated = this.#client
       .prepare(
-        `UPDATE tasks SET status = CASE WHEN ? = 'partial' THEN 'succeeded' ELSE ? END,
-           private_state=json_set(private_state,'$.cursorOut',json(?)),
-           public_state=?, error_category = ?, error_summary = ?, finished_at = ?
-         WHERE id = ? AND source_id = ? AND task_type='source.scan' AND status = 'running'`,
+        `UPDATE tasks SET public_state=json_set(public_state,@path,json_set(json(@summary),'$.startedAt',json_extract(public_state,@path||'.startedAt'))),
+      status=CASE WHEN @direct THEN @status ELSE status END,finished_at=CASE WHEN @direct THEN @finished END,
+      error_category=CASE WHEN @direct THEN @category END,error_summary=CASE WHEN @direct THEN @error END
+      WHERE id=@task AND task_type='source.sync' AND status='running' AND EXISTS(SELECT 1 FROM job_sources WHERE id=@source AND active_sync_task_id=@task)`,
       )
-      .run(
-        input.status,
-        input.status,
-        input.status === 'succeeded' && input.cursorOut !== null
-          ? canonicalJson(input.cursorOut)
-          : null,
-        canonicalJson({
-          status: input.status,
-          coverage: input.coverage,
-          stats: input.stats,
-          coverageEvidence: input.coverageEvidence,
-        }),
-        input.errorCategory,
-        input.errorSummary,
-        input.finishedAt,
-        input.runId,
-        input.sourceId,
-      ).changes;
-    if (updated !== 1) return false;
+      .run({
+        path,
+        summary: canonicalJson(summary),
+        direct: execution ? 0 : 1,
+        status: input.status === 'partial' ? 'succeeded' : input.status,
+        finished: input.finishedAt,
+        category: input.errorCategory,
+        error: input.errorSummary,
+        task: input.runId,
+        source: input.sourceId,
+      });
+    if (!updated.changes) return false;
+    logDiagnostic('info', 'source.discovery', {
+      sourceId: input.sourceId,
+      stats: input.stats,
+      coverage: input.coverage,
+      evidence: input.coverageEvidence,
+      error: input.errorSummary,
+    });
     this.#client
       .prepare(
-        `UPDATE job_sources SET health_status = ?, consecutive_failures = ?,
+        `UPDATE job_sources SET active_sync_task_id=NULL,cursor_json=COALESCE(?,cursor_json),health_status = ?, consecutive_failures = ?,
            last_success_at = CASE WHEN ? = 'succeeded' THEN ? ELSE last_success_at END,
            last_failure_at = CASE WHEN ? IN ('failed', 'partial') THEN ? ELSE last_failure_at END,
            updated_at = ? WHERE id = ?`,
       )
       .run(
+        input.status === 'succeeded' && input.cursorOut !== null
+          ? canonicalJson(input.cursorOut)
+          : null,
         input.sourceHealth,
         input.consecutiveFailures,
         input.status,
@@ -435,15 +478,16 @@ export class SqliteSyncRepository implements SyncRepository {
 
   /** 执行数据库组件对外暴露的操作。 */
   public cleanupSeen(runId: SyncRunId): void {
-    this.#client.prepare('DELETE FROM sync_seen_jobs WHERE sync_run_id = ?').run(runId);
+    this.#client.prepare('DELETE FROM sync_seen_jobs WHERE task_id=?').run(runId);
   }
 
   /** 进度快照只更新活跃运行，避免迟到写入覆盖最终统计。 */
   public recordProgress(runId: SyncRunId, stats: SyncRunStats): void {
     this.#client
       .prepare(
-        "UPDATE tasks SET public_state=json_set(public_state,'$.stats',json(?)) WHERE id = ? AND task_type='source.scan' AND status = 'running'",
+        `UPDATE tasks SET public_state=json_set(public_state,'$.scans.'||s.id||'.stats',json(?))
+      FROM job_sources s WHERE tasks.id=? AND s.active_sync_task_id=tasks.id AND tasks.status='running'`,
       )
-      .run(canonicalJson(stats), runId);
+      .run(canonicalJson(summaryStats(stats)), runId);
   }
 }

@@ -323,15 +323,12 @@ describe('Web diagnostics', () => {
           discovered,
           created: 1,
           revised: 2,
+          filtered: 1,
           unchanged: discovered - 4,
-          skippedNonDomestic: 0,
-          skippedOutOfScope: 1,
-          skippedUnknownRegion: 0,
           isolated: 0,
           restored: 0,
           staled: 0,
           closed: 0,
-          followupEnqueued: 3,
         });
       const database = openSqliteDatabase({ dataRoot: root.path });
       try {
@@ -347,27 +344,17 @@ describe('Web diagnostics', () => {
             JSON.stringify({ sourceId, trigger: 'schedule' }),
             `source-sync:${sourceId}`,
           );
-        const insertRun = database.client.prepare(
-          `WITH scan_input (id, source_id, trigger, status, coverage, stats_json, started_at, finished_at) AS (VALUES (?, ?, 'schedule', ?, ?, ?, ?, ?))
-INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key,attempt_count,available_at,created_at,started_at,finished_at,error_category,error_summary) SELECT id,'source.scan',json_object('sourceId',source_id,'trigger',trigger),json_object('status',status,'coverage',coverage,'stats',json(scan_input.stats_json),'coverageEvidence',json('{}')),CASE WHEN status='partial' THEN 'succeeded' ELSE status END,'source.scan:'||id,1,started_at,started_at,started_at,scan_input.finished_at,NULL,NULL FROM scan_input`,
-        );
-        insertRun.run(
-          '018f0000-0000-7000-8000-000000000712',
-          sourceId,
-          'failed',
-          'unknown',
-          stats(4),
-          250,
-          300,
-        );
-        insertRun.run(
-          '018f0000-0000-7000-8000-000000000713',
-          sourceId,
-          'succeeded',
-          'complete',
-          stats(8),
-          400,
-          450,
+        database.client.prepare('UPDATE tasks SET public_state=? WHERE id=?').run(
+          JSON.stringify({
+            scans: {
+              [sourceId]: {
+                status: 'succeeded',
+                coverage: 'complete',
+                stats: JSON.parse(stats(8)) as unknown,
+              },
+            },
+          }),
+          taskId,
         );
       } finally {
         database.close();
@@ -380,10 +367,10 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
           channel: 'intern',
           trigger: 'schedule',
           run: {
-            id: '018f0000-0000-7000-8000-000000000713',
+            id: taskId,
             status: 'succeeded',
             coverage: 'complete',
-            stats: { discovered: 8, created: 1, revised: 2, followupEnqueued: 3 },
+            stats: { discovered: 8, created: 1, revised: 2, filtered: 1 },
           },
         });
         expect(
@@ -396,16 +383,27 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
         // 点击重试后父任务 ID 不变；上次已关联的失败扫描不能进入本次列表或详情。
         const handle = openSqliteDatabase({ dataRoot: root.path });
         try {
-          const oldRunId = '018f0000-0000-7000-8000-000000000712';
-          const committedRunId = '018f0000-0000-7000-8000-000000000713';
+          const committedRunId = taskId;
+          const scans = {
+            [sourceId]: {
+              status: 'succeeded',
+              coverage: 'complete',
+              stats: JSON.parse(stats(8)) as unknown,
+            },
+          };
+          // 即使当前页只有一条同步任务，列表也不复制逐项评分，详情仍能读取原始进度。
+          const scoring = {
+            items: [{ jobId: 'scored-job', status: 'succeeded', result: null, error: null }],
+            degraded: 0,
+          };
           handle.client
-            .prepare(
-              "UPDATE tasks SET parent_task_id=?, error_category='internal', error_summary='Sync pipeline failed.' WHERE id=?",
-            )
-            .run(taskId, oldRunId);
-          handle.client
-            .prepare('UPDATE tasks SET parent_task_id=? WHERE id=?')
-            .run(taskId, committedRunId);
+            .prepare('UPDATE tasks SET public_state=? WHERE id=?')
+            .run(JSON.stringify({ scans, scoring }), taskId);
+          expect(container.services.diagnostics.getTask(taskId)?.syncScoring).toEqual(scoring);
+          expect(container.services.diagnostics.list({ taskPageSize: 1 }).tasks[0]).toMatchObject({
+            id: taskId,
+            syncScoring: null,
+          });
           handle.client
             .prepare(
               "UPDATE tasks SET status='failed', error_category='internal', error_summary='Sync pipeline failed.' WHERE id=?",
@@ -439,12 +437,6 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
               "UPDATE tasks SET status='running', started_at=600, attempt_count=3 WHERE id=?",
             )
             .run(taskId);
-          // 同毫秒甚至时间回拨也不能把旧领取次数上的扫描接回去。
-          handle.client
-            .prepare(
-              "UPDATE tasks SET started_at=600, private_state=json_set(private_state, '$.parentAttempt', 2) WHERE id=?",
-            )
-            .run(oldRunId);
           expect(readBoth()).toMatchObject({
             status: 'running',
             errorSummary: null,
@@ -466,7 +458,7 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
           // 终态可以明确引用续跑确认的旧业务结果，不必为展示统计重抓官网。
           handle.client
             .prepare('UPDATE tasks SET public_state=? WHERE id=?')
-            .run(JSON.stringify({ runId: committedRunId }), taskId);
+            .run(JSON.stringify({ scans }), taskId);
           expect(readBoth()?.sourceSync?.run).toMatchObject({
             id: committedRunId,
             errorSummary: null,
@@ -496,13 +488,20 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
           handle.client.prepare('UPDATE tasks SET error_summary=NULL WHERE id=?').run(taskId);
           expectWarningFilter(false);
           // 本轮真实失败不会被隐藏；详情、列表和警告筛选使用同一选择条件。
-          handle.client
-            .prepare(
-              "UPDATE tasks SET private_state=json_set(private_state, '$.parentAttempt', 3) WHERE id=?",
-            )
-            .run(oldRunId);
+          handle.client.prepare('UPDATE tasks SET public_state=? WHERE id=?').run(
+            JSON.stringify({
+              scans: {
+                [sourceId]: {
+                  ...scans[sourceId],
+                  status: 'failed',
+                  errorSummary: 'Sync pipeline failed.',
+                },
+              },
+            }),
+            taskId,
+          );
           expect(readBoth()?.sourceSync?.run).toMatchObject({
-            id: oldRunId,
+            id: taskId,
             errorSummary: 'Sync pipeline failed.',
           });
           expect(
@@ -526,7 +525,7 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
     }
   });
 
-  it('groups job detail children into source synchronization batches', async () => {
+  it('按真实详情任务的创建时间和状态分页', async () => {
     const root = await createTemporaryDataRoot('jobhunter-web-detail-batches-');
     try {
       const bootstrap = resolveBootstrapConfig({
@@ -538,152 +537,22 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
       createLocalWebContainer(config).close();
       const database = openSqliteDatabase({ dataRoot: root.path });
       try {
-        const insert = database.client.prepare(
-          `INSERT INTO tasks
-           (id, task_type, private_state, status, priority, idempotency_key, concurrency_key,
-            attempt_count, available_at, created_at, started_at, finished_at)
-           VALUES (?, 'source.job-detail', ?, ?, 0, ?, ?, 1, 100, ?, ?, ?)`,
-        );
-        const pinduoduoRun = '018f0000-0000-7000-8000-000000000721';
-        const meituanRun = '018f0000-0000-7000-8000-000000000722';
-        const pinduoduoSource = '018f0000-0000-7000-8000-000000000205';
-        const meituanSource = '018f0000-0000-7000-8000-000000000212';
-        const detail = (
-          id: string,
-          runId: string,
-          sourceId: string,
-          status: 'succeeded' | 'failed',
-          createdAt: number,
-        ): void => {
-          insert.run(
-            id,
-            JSON.stringify({ sourceId, runId }),
-            status,
-            `detail-${id}`,
-            `source-detail:${sourceId}:${id}`,
-            createdAt,
-            createdAt + 1,
-            createdAt + 2,
-          );
-        };
-        detail(
-          '018f0000-0000-7000-8000-000000000731',
-          pinduoduoRun,
-          pinduoduoSource,
-          'succeeded',
-          200,
-        );
-        detail(
-          '018f0000-0000-7000-8000-000000000732',
-          pinduoduoRun,
-          pinduoduoSource,
-          'failed',
-          201,
-        );
-        // 原地重试只更新原任务，批次总数不随重试增加。
-        database.client
-          .prepare(
-            "UPDATE tasks SET status='succeeded', attempt_count=2, finished_at=204 WHERE id=?",
-          )
-          .run('018f0000-0000-7000-8000-000000000732');
-        detail(
-          '018f0000-0000-7000-8000-000000000738',
-          pinduoduoRun,
-          pinduoduoSource,
-          'failed',
-          205,
-        );
-        for (const [index, id] of [
-          '018f0000-0000-7000-8000-000000000733',
-          '018f0000-0000-7000-8000-000000000734',
-          '018f0000-0000-7000-8000-000000000735',
-        ].entries()) {
-          detail(id, meituanRun, meituanSource, 'succeeded', 300 + index);
-        }
-        database.client
-          .prepare(
-            `INSERT INTO tasks
-             (id, task_type, private_state, status, priority, idempotency_key,
-              attempt_count, available_at, created_at)
-             VALUES ('018f0000-0000-7000-8000-000000000736', 'source.health-check', '{}',
-                     'pending', 0, 'health-alongside-batches', 0, 100, 400)`,
-          )
-          .run();
+        const { seedTaskDetailBatches } = await import('./fixtures/task-detail-batches.js');
+        seedTaskDetailBatches(database.client, '018f0000-0000-7000-8000-000000000212');
       } finally {
         database.close();
       }
-
       const container = createLocalWebContainer(config);
       try {
-        const all = container.services.diagnostics.list();
-        expect(all.taskPagination.total).toBe(3);
-        expect(all.tasks).toHaveLength(3);
-        expect(all.tasks.filter((task) => task.taskType === 'source.job-detail')).toHaveLength(2);
-        // 普通任务与批次混排时，只展开本页的批次，页码越界仍按总数回落。
-        const last = container.services.diagnostics.list({ taskPage: 99, taskPageSize: 1 });
-        expect(last.taskPagination).toMatchObject({ current: 3, total: 3 });
-        expect(last.tasks).toEqual(all.tasks.slice(-1));
-
-        const details = container.services.diagnostics.list({ taskType: 'source.job-detail' });
-        expect(details.taskPagination.total).toBe(2);
-        const batchWindow = container.services.diagnostics.list({
-          taskType: 'source.job-detail',
-          since: 200,
-          before: 201,
-        });
-        expect(batchWindow.taskPagination.total).toBe(1);
-        expect(batchWindow.tasks[0]?.jobDetailBatch?.counts.total).toBe(3);
+        const service = container.services.diagnostics;
+        const filter = { taskType: 'source.job-detail', status: 'failed' as const };
+        expect(service.list(filter).taskPagination.total).toBe(2);
         expect(
-          container.services.diagnostics.list({
-            taskType: 'source.job-detail',
-            since: 201,
-            before: 300,
-          }).taskPagination.total,
-        ).toBe(0);
-        expect(details.tasks).toMatchObject([
-          {
-            kind: 'source_job_detail_batch',
-            status: 'succeeded',
-            jobDetailBatch: {
-              companyName: '美团',
-              counts: { total: 3, succeeded: 3, failed: 0 },
-            },
-          },
-          {
-            kind: 'source_job_detail_batch',
-            status: 'failed',
-            jobDetailBatch: {
-              companyName: '拼多多',
-              counts: { total: 3, succeeded: 2, failed: 1 },
-            },
-          },
-        ]);
-        expect(JSON.stringify(details)).not.toContain('000000000731');
-        for (const batch of details.tasks) {
-          expect(container.services.diagnostics.getTaskBatch(batch.id)).toEqual(batch);
-        }
-        expect(container.services.diagnostics.getTaskBatch(failedTaskId)).toBeNull();
-
-        const failed = container.services.diagnostics.list({
-          taskType: 'source.job-detail',
-          status: 'failed',
-        });
-        expect(failed.taskPagination.total).toBe(1);
-        expect(failed.tasks[0]?.jobDetailBatch?.companyName).toBe('拼多多');
-
-        const outOfRange = container.services.diagnostics.list({
-          taskType: 'source.job-detail',
-          taskPage: 99,
-        });
-        expect(outOfRange.taskPagination).toMatchObject({ current: 1, total: 2 });
-        expect(outOfRange.tasks).toHaveLength(2);
-
-        const empty = container.services.diagnostics.list({
-          taskType: 'source.job-detail',
-          status: 'cancelled',
-        });
-        expect(empty.taskPagination.total).toBe(0);
-        expect(empty.tasks).toHaveLength(0);
+          service
+            .list({ ...filter, since: 2, before: 27 })
+            .tasks.map((t) => t.jobDetailBatch?.counts.total),
+        ).toEqual([2]);
+        expect(service.list({ ...filter, status: 'cancelled' }).tasks).toEqual([]);
       } finally {
         container.close();
       }

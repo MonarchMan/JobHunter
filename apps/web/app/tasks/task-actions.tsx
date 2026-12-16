@@ -11,7 +11,6 @@ import { useToast } from '../components/toast-provider.js';
 
 interface ActionResponse {
   readonly error?: { readonly message?: string };
-  readonly data?: { readonly retried?: number; readonly deduplicated?: boolean };
 }
 
 /** 操作所需安全字段；业务类型不参与按钮资格判断。 */
@@ -24,11 +23,9 @@ interface TaskActionsProps {
 /** 每一轮失败使用独立令牌，失败响应重发沿用当前令牌。 */
 export function TaskActions({ task, ...props }: TaskActionsProps): ReactElement | null {
   // 只读和已结束的行不订阅路由、通知，也不创建操作令牌。
-  const batch = task.kind === 'source_job_detail_batch';
-  if (!batch && !task.queueManaged) return null;
-  const canRetry = batch ? (task.jobDetailBatch?.counts.failed ?? 0) > 0 : task.status === 'failed';
-
-  if (!canRetry && (batch || (task.status !== 'pending' && task.status !== 'running'))) return null;
+  if (!task.queueManaged) return null;
+  const canRetry = task.status === 'failed';
+  if (!canRetry && task.status !== 'pending' && task.status !== 'running') return null;
 
   const identity = [
     task.id,
@@ -40,7 +37,7 @@ export function TaskActions({ task, ...props }: TaskActionsProps): ReactElement 
   return <TaskActionButtons key={identity} task={task} canRetry={canRetry} {...props} />;
 }
 
-/** 真实任务按状态操作；聚合批次仅重试失败成员，不提供虚假的批次取消。 */
+/** 批量与普通任务使用相同的重试和取消接口。 */
 function TaskActionButtons({
   task,
   canRetry,
@@ -52,7 +49,6 @@ function TaskActionButtons({
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const { showToast } = useToast();
-  const batch = task.kind === 'source_job_detail_batch';
   const act = async (action: 'retry' | 'cancel'): Promise<void> => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -67,17 +63,9 @@ function TaskActionButtons({
       });
       const result = (await response.json()) as ActionResponse;
       if (!response.ok) throw new Error(result.error?.message ?? '任务操作失败。');
-      // 批次最大尝试次数可能不变；已确认的操作结束后换令牌，下一轮失败仍可重试。
+      // 已确认的操作结束后更换令牌，下一轮失败仍可重试。
       if (action === 'retry') setRetryToken(crypto.randomUUID());
-      showToast(
-        action === 'cancel'
-          ? '取消请求已提交。'
-          : batch
-            ? result.data?.deduplicated
-              ? '该批次重试请求已处理。'
-              : `已重新入队 ${String(result.data?.retried ?? 0)} 个失败任务。`
-            : '任务已重新入队。',
-      );
+      showToast(action === 'cancel' ? '取消请求已提交。' : '任务已重新入队。');
       onComplete?.();
       router.refresh();
     } catch (error) {
@@ -98,8 +86,8 @@ function TaskActionButtons({
         <button
           type="button"
           className="button-primary"
-          aria-label={batch ? `重试失败项 ${task.id}` : `重试任务 ${task.id}`}
-          title={batch ? '重试失败项' : '重试'}
+          aria-label={`重试任务 ${task.id}`}
+          title="重试"
           disabled={busy}
           onClick={() => {
             void act('retry');

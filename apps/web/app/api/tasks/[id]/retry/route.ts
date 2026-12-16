@@ -23,12 +23,12 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     const body = z
       .object({
         idempotencyToken: z.string(),
-        targetKind: z.enum(['task', 'source_job_detail_batch']).default('task'),
+        targetKind: z.literal('task').optional(),
       })
       .strict()
       .parse(await request.json());
     const mutation = webTaskMutationSchema.parse({
-      kind: body.targetKind === 'source_job_detail_batch' ? 'retry_batch' : 'retry',
+      kind: 'retry',
       taskId: id,
       idempotencyToken: body.idempotencyToken,
     });

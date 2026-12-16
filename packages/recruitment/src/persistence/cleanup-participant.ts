@@ -19,7 +19,7 @@ export class SqliteRecruitmentCleanupParticipant implements CleanupDataParticipa
     const observations = schema.parse(
       this.client
         .prepare(
-          'SELECT json_array(job_id,sync_run_id) AS id, observed_at AS created_at FROM job_observations WHERE observed_at<? AND sync_run_id IS NOT NULL',
+          'SELECT json_array(job_id,task_id) AS id, observed_at AS created_at FROM job_observations WHERE observed_at<? AND task_id IS NOT NULL',
         )
         .all(cutoffs.observationsBefore),
     );
@@ -55,7 +55,7 @@ export class SqliteRecruitmentCleanupParticipant implements CleanupDataParticipa
       const ids = z.tuple([z.string(), z.string()]).parse(JSON.parse(candidate.id) as unknown);
       if (candidate.kind === 'observation')
         this.client
-          .prepare('DELETE FROM job_observations WHERE job_id=? AND sync_run_id=?')
+          .prepare('DELETE FROM job_observations WHERE job_id=? AND task_id=?')
           .run(...ids);
       else
         this.client

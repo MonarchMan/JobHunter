@@ -11,11 +11,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
   try {
     const { id } = await context.params;
     const container = await getWebContainer();
-    const kind = new URL(request.url).searchParams.get('kind');
-    const task =
-      kind === 'source_job_detail_batch'
-        ? container.services.diagnostics.getTaskBatch(id)
-        : container.services.diagnostics.getTask(id);
+    const task = container.services.diagnostics.getTask(id);
     return task ? dataResponse(task) : notFoundResponse('任务不存在。');
   } catch (error) {
     if (error instanceof TypeError) return notFoundResponse('任务不存在。');

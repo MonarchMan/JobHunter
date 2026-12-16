@@ -135,11 +135,8 @@ export const syncStatLabels = {
   failed: '失败',
   revised: '修订',
   isolated: '解析隔离',
-  skippedNonDomestic: '跳过境外职位',
-  skippedUnknownRegion: '跳过地域不明',
-  skippedOutOfScope: '按求职意向跳过',
+  filtered: '已过滤',
   skippedMissingOfficialBody: '官网正文为空',
-  followupEnqueued: '后续任务',
 } as const;
 
 export function labelStatus(labels: Readonly<Record<string, string>>, value: string): string {

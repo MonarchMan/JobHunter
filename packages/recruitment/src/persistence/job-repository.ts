@@ -236,16 +236,15 @@ export class SqliteJobRepository implements JobRepository {
   }): void {
     this.#client
       .prepare(
-        `INSERT INTO job_observations (job_id, sync_run_id, observed_at, platform_task_id)
+        `INSERT INTO job_observations (job_id, task_id, observed_at, platform_task_id)
          VALUES (?, ?, ?, ?)
+         ON CONFLICT(job_id,task_id) DO UPDATE SET observed_at=max(observed_at,excluded.observed_at)
          ON CONFLICT DO NOTHING`,
       )
       .run(input.jobId, input.syncRunId, input.observedAt, input.platformTaskId ?? null);
     if (input.syncRunId === null) return;
     this.#client
-      .prepare(
-        'INSERT INTO sync_seen_jobs (sync_run_id, job_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
-      )
+      .prepare('INSERT INTO sync_seen_jobs (task_id, job_id) VALUES (?, ?) ON CONFLICT DO NOTHING')
       .run(input.syncRunId, input.jobId);
   }
 

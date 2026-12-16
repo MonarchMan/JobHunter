@@ -128,7 +128,7 @@ match.compute:{profileVersionId}:{jobRevisionId}:{jobEnrichmentIdOrNone}:{rulese
 
 目标 tasks 使用 type/status、public_state/private_state 及必要索引列。public_state 仅保存白名单阶段、进度、脱敏结果与错误；private_state 按类型校验输入引用、检查点及内部上下文，不返回客户端，大型正文仍存业务表或文件。身份、时间、幂等键、并发键和调度查询字段使用独立列；分派字段随恢复协议确定。correlation_id 仅用于追踪，不替代幂等键，不添加无明确用途的 recovery_key。
 
-sync_runs 合并至 tasks，保留覆盖判断、统计、阶段和扫描身份。从头重扫更换扫描身份，评分重试复用已完成采集；不完整采集不得触发职位缺失关闭。version/hash/cursor 不机械搬入 JSON，只保留有消费方且不可可靠重建的数据。详情批次诊断保留可索引投影与单次聚合分页。
+同步任务按物理来源保存最新摘要。重扫复用任务身份并重置已见集合，评分恢复复用已完成采集。缺失判断仅接受可靠完整覆盖。详情批次由一个处理器按冻结位置逐项推进，重试跳过成功项。
 
 分阶段任务持久化检查点；面经研究生成及导入完成后，人工审核由业务状态承接，不长期占执行槽位。具体业务表迁移另行设计。
 

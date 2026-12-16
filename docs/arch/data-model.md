@@ -21,7 +21,7 @@
 
 [ADR-0045](../adr/0045-platform-job-lifecycle-and-tasks.md) 与 [028 设计](../../specs/028-recruitment-platforms/design.md) 扩展下文官网基线约束：job_sources 新增 official/platform 类别，官网 company_id、channel_id 非空，平台两者为空且不适用 coverage_role；用 CHECK 限制分支，不放松既有官网不变量。平台招聘公司由职位解析，经 provider_key + external_company_id 的唯一身份映射关联 companies，不把平台当公司。
 
-新增 platform_connections 仅存非敏感配置、generation 和脱敏连接状态；凭据、私有游标、推荐上下文不入库。jobs 与匹配沿用正式事实模型，不建平台职位缓存表；jobs 增加核验及用户交互时间供保留策略使用。job_observations 归属为 sync_run_id 或 platform_task_id，外键与 CHECK 保证恰有一种；平台不写 sync_seen_jobs 或伪同步运行。首次职位写入在同一短事务内保存当前内容、相应观察与状态事件，已见标记只适用于官网同步。
+platform_connections 保存非敏感配置、连接代次和状态。job_observations 归属 task_id 或 platform_task_id，外键与 CHECK 保证恰有一种。只有官网同步写入 sync_seen_jobs。
 
 平台清理使用更短的可配置保留期限和独立检查频率，不以来源缺失推导下架。收藏、投递、面试准备、笔记及当前任务引用优先保护；删除前事务内重检，观察对任务的引用也须纳入清理排序。正式职位清理不是缓存淘汰，物理压缩仍遵守 ADR-0020。以下表中尚未扩展的非空及同步归属约束描述官网现有基线，平台迁移以本增量和 028 设计为准。
 
@@ -228,15 +228,11 @@ SQLite 使用 WAL、`foreign_keys = ON` 和有限 `busy_timeout`。默认事务�
 
 应用层必须校验来源公司与所属渠道公司一致。索引覆盖 `channel_id`、启用状态和健康查询。
 
-#### 3.1.4 来源扫描阶段任务
+#### 3.1.4 来源采集摘要
 
-一次物理来源扫描保存为 tasks 中的 source.scan 阶段任务，parent_task_id 关联 source.sync 主任务。没有 sync_runs 表。阶段由主任务在当前分派下执行，不参与独立领取；主任务失去执行权时原子取消未完成阶段。
+渠道任务通过 public_state.scans 按物理来源保存最新状态、覆盖度、缺失可靠性、原因、统计和起止时间。重新入队清空公开状态，已完成阶段通过 private_state.resume 恢复。详细分页证据写入日志。
 
-- private_state：sourceId、trigger，以及成功扫描得到的 cursorOut。输入游标可从上次成功扫描重建；版本号和配置哈希不重复保存。
-- public_state：status（保留 partial 业务结果）、coverage、stats、coverageEvidence；通用 status 将已完成的 partial 扫描记为 succeeded，来源健康和缺失判断仍使用 coverage。
-- 公共列：id、parent_task_id、source_id 索引投影、执行状态、错误分类/摘要与时间。
-
-保留历史扫描 ID 及观测关联；新一次全量扫描使用新 ID。只有评分恢复时复用原扫描。部分唯一索引保证每个来源最多一个 running 扫描，来源和开始时间索引支持最近扫描查询。
+job_sources.cursor_json 保存最近成功提交的游标，active_sync_task_id 在采集期间绑定同步任务，结束或回收执行权时释放。详见 [ADR-0077](../adr/0077-sync-task-granularity.md)。
 
 #### 3.1.5 `source_job_details`
 
@@ -262,10 +258,10 @@ SQLite 使用 WAL、`foreign_keys = ON` 和有限 `busy_timeout`。默认事务�
 
 | 列            | 类型 | 约束               | 说明       |
 | ------------- | ---- | ------------------ | ---------- |
-| `sync_run_id` | TEXT | FK tasks, NOT NULL | 同步运行   |
+| `task_id` | TEXT | FK tasks, NOT NULL | 官网同步任务 |
 | `job_id`      | TEXT | FK jobs, NOT NULL  | 已观察职位 |
 
-复合主键：`(sync_run_id, job_id)`。与 `job_observations` 在同一个职位写入事务中登记；运行完成或恢复清理后删除，不作为长期历史。
+复合主键为 `(task_id, job_id)`。已见集合在物理来源扫描前重置，结束或执行权回收时清除。
 
 ### 3.2 职位事实与生命周期
 
@@ -320,10 +316,10 @@ jobs 直接保存当前事实，content_id 唯一标识当前输入；内容变�
 | 列            | 类型    | 约束               | 说明     |
 | ------------- | ------- | ------------------ | -------- |
 | `job_id`      | TEXT    | FK jobs, NOT NULL  | 职位     |
-| `sync_run_id` | TEXT    | FK tasks, NOT NULL | 同步运行 |
+| `task_id` | TEXT | FK tasks, NULL | 官网同步任务 |
 | `observed_at` | INTEGER | NOT NULL           | 观察时间 |
 
-复合主键：`(job_id, sync_run_id)`。应用层必须保证 `job_revision_id` 属于同一个 `job_id`；该不变量由 Repository 和集成测试验证。
+官网观察按 `(job_id, task_id)` 唯一，重扫仅更新最近观察时间。平台观察按平台任务与职位唯一。
 
 ### 3.3 候选人、简历与画像
 
@@ -710,7 +706,7 @@ UNIQUE(job_id, name) 保证每职位每类型只保存一份当前结果；覆�
 
 | 用例           | 同一事务内必须完成                                                            | 事务外工作与失败恢复                                                      |
 | -------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| 开始同步       | 创建 `tasks(source.scan, running)`                                            | HTTP 和浏览器抓取在提交后执行                                             |
+| 开始同步 | 在同步任务中初始化来源摘要和互斥标记 | HTTP 和浏览器抓取在提交后执行 |
 | 首次发现职位   | `jobs`、`job_observations`、`sync_seen_jobs`、状态事件                        | 解析与标准化先完成并校验                                                  |
 | 职位内容变化   | 更新 `jobs` 当前内容、失效派生结果、新增观察和已见标记                        | 无原始响应落库；失败整项回滚                                              |
 | 重复观察       | 新增观察和已见标记、更新 `last_seen_at`                                       | 不创建修订                                                                |

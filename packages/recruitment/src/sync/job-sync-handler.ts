@@ -45,6 +45,7 @@ const scoringProgressSchema = z
 /** 恢复快照：已完成的发现运行、跨尝试累计的可评分职位和评分进度；仅由 retryPayload 写入。 */
 const syncResumeSchema = z
   .object({
+    scans: z.record(z.string(), z.unknown()).optional(),
     // 第一条来源尚未完成时，已提交的职位也需要恢复。
     runs: z.array(sourceSyncRunOutputSchema).max(10),
     accJobIds: z.array(z.string().trim().min(1)),
@@ -99,6 +100,7 @@ export const sourceSyncTaskOutputSchema = z.union([
 ]);
 
 /** 任务检查点形状：比最终输出多携带 accJobIds，供恢复时确定评分范围。 */
+// 来源摘要由仓储在同一提交中维护，恢复仅信任任务已确认的完成集合。
 const checkpointResultSchema = syncResumeSchema;
 
 /** 扫描的来源取消归入调度的取消状态，其余错误共用来源分类。 */
@@ -146,7 +148,8 @@ async function runDiscoveryStage(
     throw error;
   }
   if (result.kind === 'conflict') {
-    return { sourceId: input.sourceId, runId: result.runId, status: 'conflict', coverage: null };
+    // 手动与差异周期计划可能部分重叠，冲突来源不得当作本轮已完成。
+    throw new TaskExecutionError('io_temporary', '该来源正在同步，请稍后重试。');
   }
   // 分类或抛错前合并本轮已提交的变更，重试时这些职位通常已是 unchanged。
   remember(result.scorableJobIds);

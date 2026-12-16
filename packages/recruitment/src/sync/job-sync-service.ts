@@ -32,6 +32,11 @@ import { detailConcurrencyKey } from './model.js';
 import type { SyncCoverage, SyncRunStats, SyncSourceRecord, SyncTrigger } from './model.js';
 import type { JobIntakePolicy } from '../contracts/job-intake.js';
 import { classifyJobRegion } from './region-policy.js';
+/** 单轮延后补全的冻结输入。 */
+type DetailItems = Map<
+  string,
+  { listContentHash: string; adapterVersion: string; discovered: DiscoveredJob }
+>;
 
 /** 应用层数据结构或端口契约。 */
 interface MutableSyncRunStats {
@@ -194,6 +199,7 @@ export class JobSyncService {
     readonly adapter: ReturnType<AdapterRegistry['resolve']>['adapter'];
     readonly config: unknown;
     readonly eventJob: unknown;
+    readonly details: DetailItems;
     readonly signal: AbortSignal;
     readonly stats: MutableSyncRunStats;
     /** 收集本运行新增/修订的职位 ID，供提交后自动评分回调使用。 */
@@ -368,7 +374,7 @@ export class JobSyncService {
     }
 
     let changedJobId: string | undefined;
-    this.#uow.run(({ jobs, tasks }) => {
+    this.#uow.run(({ jobs }) => {
       const current = jobs.findCurrent({
         sourceId: input.source.id,
         externalJobId: job.externalJobId,
@@ -422,33 +428,19 @@ export class JobSyncService {
         });
         if (transition.event) input.stats.restored += 1;
       }
-
-      // 4、按当前列表输入安排详情补全，命中同一输入的缓存时无需再次请求。
-      if (input.adapter.metadata.capabilities.detail === 'deferred') {
-        if (detailCacheIsCurrent || job.externalJobId.startsWith('-')) return;
-        const taskId = parseId(this.#ids.generate(), 'Task');
-        const payload = {
-          sourceId: input.source.id,
-          runId: input.runId,
-          listContentHash,
-          adapterVersion: input.adapter.metadata.version,
-          discovered: job,
-        };
-        const concurrencyKey = detailConcurrencyKey(payload);
-        const enqueued = tasks.enqueue({
-          id: taskId,
-          taskType: 'source.job-detail',
-          payload,
-          priority: 0,
-          idempotencyKey: `source.job-detail:${input.runId}:${concurrencyKey}`,
-          concurrencyKey,
-          availableAt: observedAt,
-          createdAt: observedAt,
-        });
-        if (enqueued.kind === 'enqueued') input.stats.followupEnqueued += 1;
-      }
     });
-    // 事务内后续入队也可能失败，提交成功后才纳入评分。
+    // 4、职位事务成功后收集待补全项，整轮结束再原子入队。
+    if (
+      input.adapter.metadata.capabilities.detail === 'deferred' &&
+      !detailCacheIsCurrent &&
+      !job.externalJobId.startsWith('-')
+    ) {
+      input.details.set(job.externalJobId, {
+        listContentHash,
+        adapterVersion: input.adapter.metadata.version,
+        discovered: job,
+      });
+    }
     if (changedJobId !== undefined) input.onCommittedJob(changedJobId);
   }
 
@@ -508,11 +500,10 @@ export class JobSyncService {
     const source = this.#source(command.sourceId);
     if (!source?.enabled) throw new SourceError('invalid_config', 'Source is not enabled.');
     const registered = this.#registry.resolve(source.adapterKey, source.config);
-    const runId = parseId(this.#ids.generate(), 'SyncRun');
     const startedAt = this.#clock.now();
     const start = this.#uow.run(({ sync }) =>
       sync.startRun({
-        id: runId,
+        id: parseId(this.#ids.generate(), 'SyncRun'),
         sourceId: source.id,
         trigger: command.trigger,
         coverage: 'unknown',
@@ -526,7 +517,9 @@ export class JobSyncService {
     );
     if (start.kind === 'conflict') return { kind: 'conflict', runId: start.runId };
 
+    const runId = start.runId;
     const stats = emptyStats();
+    const details: DetailItems = new Map();
     const scorableJobIds: string[] = [];
     let lastProgressAt: number | null = null;
     let completion: Extract<DiscoveryEvent, { type: 'complete' }> | null = null;
@@ -558,6 +551,7 @@ export class JobSyncService {
           adapter: registered.adapter,
           config: registered.config,
           eventJob: event.job,
+          details,
           signal,
           stats,
           onCommittedJob: (id) => {
@@ -612,6 +606,7 @@ export class JobSyncService {
         source,
         runId,
         stats: finalStats,
+        details,
         completion,
         coverage,
         status,
@@ -637,6 +632,7 @@ export class JobSyncService {
 
   /** 更新运行终态和来源连续失败计数，与缺失变更一起提交。 */
   #finish(input: {
+    readonly details: DetailItems;
     readonly repositories: RepositorySet;
     readonly source: SyncSourceRecord;
     readonly runId: SyncRunId;
@@ -683,6 +679,23 @@ export class JobSyncService {
           : stats.isolated > 0
             ? 'One or more jobs were isolated.'
             : null;
+    // 5、每个来源仅提交一次详情批次，与来源收尾同事务。
+    if (!cancelled && input.details.size && !runError) {
+      const payload = { sourceId: source.id, runId, items: [...input.details.values()] };
+      const concurrencyKey = detailConcurrencyKey(payload);
+      const now = this.#clock.now();
+      const result = input.repositories.tasks.enqueue({
+        id: parseId(this.#ids.generate(), 'Task'),
+        taskType: 'source.job-detail',
+        payload,
+        priority: 0,
+        idempotencyKey: `source.job-detail:${runId}:${concurrencyKey}`,
+        concurrencyKey,
+        availableAt: now,
+        createdAt: now,
+      });
+      if (result.kind === 'enqueued') stats.followupEnqueued = 1;
+    }
     const finalStats = immutableStats(stats);
     const { sync } = input.repositories;
     const finished = sync.finishRun({

@@ -1,4 +1,4 @@
-import { scanTaskProjection } from './scan-task-sql.js';
+import { latestSourceScans } from './scan-task-sql.js';
 import { periodicConfigProjection } from '@jobhunter/common/persistence/periodic-config';
 import {
   webSourceSchema,
@@ -59,11 +59,11 @@ const selection = `
   FROM job_sources source
   JOIN companies company ON company.id = source.company_id
   JOIN source_channels channel ON channel.id = source.channel_id
-  LEFT JOIN ${scanTaskProjection} run ON run.id = (
-    SELECT latest.id FROM ${scanTaskProjection} latest WHERE latest.source_id = source.id
-    ORDER BY latest.started_at DESC, latest.id DESC LIMIT 1
-  )
-  LEFT JOIN ${periodicConfigProjection} schedule ON schedule.schedule_key = 'source.sync:' || source.id`;
+  LEFT JOIN ${latestSourceScans} run ON run.source_id=source.id AND run.position=1
+  LEFT JOIN ${periodicConfigProjection} schedule ON schedule.id=coalesce((
+    SELECT plan.id FROM ${periodicConfigProjection} plan JOIN json_each(plan.payload_json,'$.sourceIds') member
+    WHERE plan.task_type='source.sync' AND plan.enabled=1 AND member.value=source.id LIMIT 1
+  ),source.id) AND schedule.task_type='source.sync'`;
 
 /** 数据库查询结果对应的行结构。 */
 function instant(value: number | null): string | null {

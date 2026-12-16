@@ -24,7 +24,6 @@ import styles from './diagnostic-details.module.css';
 import { AgentBillingDetails } from './agent-billing-details.js';
 import { hasSyncRunIssue, taskPresentation } from './task-presentation.js';
 import { taskNetworkAdvice } from './task-error-copy.js';
-import { TaskBatchChildren } from './task-batch-children.js';
 
 /** 桌面表格与窄屏卡片共用同一行；名称按钮提供键盘入口和焦点恢复。 */
 export function DiagnosticRecord({ children }: Readonly<{ children: ReactNode }>): ReactElement {
@@ -130,14 +129,12 @@ export function TaskDetailsDialog({
   const [mutationRevision, setMutationRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const triggerReference = useRef<HTMLButtonElement>(null);
-  const displayName = kind === 'source_job_detail_batch' ? '职位详情同步' : labelTaskType(taskType);
+  const displayName = labelTaskType(taskType);
 
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    const query = kind === 'source_job_detail_batch' ? '?kind=source_job_detail_batch' : '';
-    // 列表刷新时保留已显示的内容，直到取得新快照；关窗时取消未完成请求。
-    void fetch(`/api/tasks/${id}${query}`, { signal: controller.signal, cache: 'no-store' })
+    void fetch(`/api/tasks/${id}`, { signal: controller.signal, cache: 'no-store' })
       .then(async (response) => {
         const body = (await response.json()) as { data?: WebTask; error?: { message?: string } };
         if (!response.ok || !body.data)
@@ -238,7 +235,7 @@ export function TaskDetailsDialog({
                       {time(task.startedAt)} - {time(task.finishedAt)}
                     </dd>
                   </div>
-                  {task.kind === 'task' && !task.queueManaged ? (
+                  {!task.queueManaged ? (
                     <div>
                       <dt>管理方式</dt>
                       <dd>
@@ -297,104 +294,75 @@ export function TaskDetailsDialog({
                 {task.sourceSync ? (
                   <section aria-labelledby={`source-sync-detail-${task.id}`}>
                     <h3 id={`source-sync-detail-${task.id}`}>官网同步信息</h3>
-                    {task.sourceSync.sources && task.sourceSync.sources.length > 1
-                      ? task.sourceSync.sources.map((source) => (
-                          <section
-                            key={source.adapterKey}
-                            aria-label={`${source.adapterKey} 同步结果`}
-                          >
-                            <h4>
-                              {source.companyName} / {source.sourceSlug}
-                            </h4>
-                            <p>
-                              <code>{source.adapterKey}</code>：
+                    {(task.sourceSync.sources?.length
+                      ? task.sourceSync.sources
+                      : [task.sourceSync]
+                    ).map((source) => (
+                      <section key={source.sourceSlug} aria-label={`${source.adapterKey} 同步结果`}>
+                        <h4>
+                          {source.companyName} / {sourceChannelLabels[source.channel]} ·{' '}
+                          {source.sourceSlug}
+                        </h4>
+                        <dl className={['facts', styles.sourceFacts].filter(Boolean).join(' ')}>
+                          <div>
+                            <dt>同步状态</dt>
+                            <dd>
                               {source.run
                                 ? source.run.status === 'succeeded' && hasSyncRunIssue(source.run)
                                   ? '警告'
                                   : syncRunStatusLabels[source.run.status]
-                                : '尚未开始同步运行'}
-                            </p>
-                          </section>
-                        ))
-                      : null}
-                    <dl className={['facts', styles.sourceFacts].filter(Boolean).join(' ')}>
-                      <div>
-                        <dt>公司 / 招聘渠道</dt>
-                        <dd>
-                          {task.sourceSync.companyName} /{' '}
-                          {sourceChannelLabels[task.sourceSync.channel]}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>物理来源</dt>
-                        <dd>{task.sourceSync.sourceSlug}</dd>
-                      </div>
-                      <div>
-                        <dt>触发方式</dt>
-                        <dd>{sourceTriggerLabels[task.sourceSync.trigger]}</dd>
-                      </div>
-                      <div>
-                        <dt>职位总数</dt>
-                        <dd>{task.sourceSync.run?.stats.discovered ?? '—'}</dd>
-                      </div>
-                      <div>
-                        <dt>新增 / 更新 / 未变化</dt>
-                        <dd>
-                          {task.sourceSync.run
-                            ? [
-                                task.sourceSync.run.stats.created,
-                                task.sourceSync.run.stats.revised,
-                                task.sourceSync.run.stats.unchanged,
-                              ]
-                                .map(String)
-                                .join(' / ')
-                            : '—'}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>关联详情任务</dt>
-                        <dd>
-                          {task.sourceSync.run
-                            ? String(task.sourceSync.run.stats.followupEnqueued)
-                            : '—'}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>意向外 / 非国内 / 地域未知</dt>
-                        <dd>
-                          {task.sourceSync.run
-                            ? [
-                                task.sourceSync.run.stats.skippedOutOfScope,
-                                task.sourceSync.run.stats.skippedNonDomestic,
-                                task.sourceSync.run.stats.skippedUnknownRegion,
-                              ]
-                                .map(String)
-                                .join(' / ')
-                            : '—'}
-                        </dd>
-                      </div>
-                      {task.sourceSync.run &&
-                      task.sourceSync.run.stats.skippedMissingOfficialBody > 0 ? (
-                        <div>
-                          <dt>官网正文为空</dt>
-                          <dd>{task.sourceSync.run.stats.skippedMissingOfficialBody}</dd>
-                        </div>
-                      ) : null}
-                      <div>
-                        <dt>恢复 / 过期 / 关闭</dt>
-                        <dd>
-                          {task.sourceSync.run
-                            ? [
-                                task.sourceSync.run.stats.restored,
-                                task.sourceSync.run.stats.staled,
-                                task.sourceSync.run.stats.closed,
-                              ]
-                                .map(String)
-                                .join(' / ')
-                            : '—'}
-                        </dd>
-                      </div>
-                    </dl>
+                                : '尚未开始'}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt>触发方式</dt>
+                            <dd>{sourceTriggerLabels[source.trigger]}</dd>
+                          </div>
+                          <div>
+                            <dt>职位总数</dt>
+                            <dd>{source.run?.stats.discovered ?? '—'}</dd>
+                          </div>
+                          <div>
+                            <dt>新增 / 更新 / 未变化</dt>
+                            <dd>
+                              {source.run
+                                ? [
+                                    source.run.stats.created,
+                                    source.run.stats.revised,
+                                    source.run.stats.unchanged,
+                                  ]
+                                    .map(String)
+                                    .join(' / ')
+                                : '—'}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt>已过滤</dt>
+                            <dd>{source.run?.stats.filtered ?? '—'}</dd>
+                          </div>
+                          {source.run && source.run.stats.skippedMissingOfficialBody > 0 ? (
+                            <div>
+                              <dt>官网正文为空</dt>
+                              <dd>{source.run.stats.skippedMissingOfficialBody}</dd>
+                            </div>
+                          ) : null}
+                          <div>
+                            <dt>恢复 / 过期 / 关闭</dt>
+                            <dd>
+                              {source.run
+                                ? [
+                                    source.run.stats.restored,
+                                    source.run.stats.staled,
+                                    source.run.stats.closed,
+                                  ]
+                                    .map(String)
+                                    .join(' / ')
+                                : '—'}
+                            </dd>
+                          </div>
+                        </dl>
+                      </section>
+                    ))}
                   </section>
                 ) : null}
                 {task.syncScoring ? (
@@ -446,15 +414,11 @@ export function TaskDetailsDialog({
                     setMutationRevision((value) => value + 1);
                   }}
                 />
-                {task.jobDetailBatch ? (
-                  <TaskBatchChildren
-                    batchId={task.id}
-                    revision={`${String(revision)}:${String(mutationRevision)}`}
-                    onComplete={() => {
-                      setMutationRevision((value) => value + 1);
-                    }}
-                  />
-                ) : null}
+                {task.jobDetailBatch?.failures?.map((item) => (
+                  <p key={item.index}>
+                    第 {item.index + 1} 条 · {item.message}
+                  </p>
+                ))}
               </>
             ) : null}
           </div>

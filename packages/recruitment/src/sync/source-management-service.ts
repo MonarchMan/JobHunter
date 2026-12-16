@@ -1,3 +1,4 @@
+import { channelGroups, syncTarget } from './channel-groups.js';
 import type { IdGenerator, JobSourceId, SourceChannelId } from '@jobhunter/common/domain';
 import type {
   SourceChannelOverview,
@@ -96,14 +97,10 @@ export class SourceManagementService {
             if (!channel.effectiveEnabled) throw new TypeError(`Source channel is disabled: ${id}`);
             return channel;
           });
-    const sourceIds = Array.from(
-      new Set(
-        channels.flatMap((channel) =>
-          channel.sources.filter((source) => source.effectiveEnabled).map((source) => source.id),
-        ),
-      ),
+    return this.#enqueue(
+      channels.flatMap((channel) => channel.sources.filter((s) => s.effectiveEnabled)),
+      input.idempotencyToken,
     );
-    return this.#enqueue(sourceIds, input.idempotencyToken, true);
   }
 
   /** 投递单个来源同步任务。 */
@@ -114,7 +111,9 @@ export class SourceManagementService {
     this.requireSyncReady();
     const selected =
       input.sourceIds === 'all'
-        ? this.#sources.list().filter((source) => source.effectiveEnabled)
+        ? this.#sources
+            .list()
+            .filter((source) => source.effectiveEnabled && source.channel === this.activeChannel())
         : input.sourceIds.map((id) => {
             const source = this.#sources.get(id);
             if (!source) throw new TypeError(`Source not found: ${id}`);
@@ -124,64 +123,24 @@ export class SourceManagementService {
             if (!source.effectiveEnabled) throw new TypeError(`Source is disabled: ${id}`);
             return source;
           });
+    const channels = new Set(selected.map((s) => s.channelId));
     return this.#enqueue(
-      selected.map((source) => source.id),
+      this.#sources.list().filter((s) => s.effectiveEnabled && channels.has(s.channelId)),
       input.idempotencyToken,
-      true,
     );
   }
 
-  /** 处理应用类内部的辅助逻辑。 */
+  /** 每个渠道只发布一个命令，幂等键覆盖本轮冻结的所有来源。 */
   #enqueue(
-    sourceIds: readonly JobSourceId[],
-    idempotencyToken: string | undefined,
-    aggregateKuaishouIntern = true,
+    sources: readonly SourceOverview[],
+    idempotencyToken?: string,
   ): readonly EnqueueTaskResult[] {
-    const suppliedToken = idempotencyToken?.trim();
-    const token = suppliedToken && suppliedToken.length > 0 ? suppliedToken : this.#ids.generate();
-    const selected = new Set(sourceIds);
-    const kuaishouIntern = this.#sources
-      .list()
-      .filter(
-        (source) =>
-          source.effectiveEnabled &&
-          ['kuaishou.intern', 'kuaishou.intern.campus'].includes(source.adapterKey),
-      );
-    const aggregate =
-      aggregateKuaishouIntern &&
-      kuaishouIntern.length === 2 &&
-      kuaishouIntern.some((source) => selected.has(source.id));
-    if (aggregate) for (const source of kuaishouIntern) selected.delete(source.id);
-    const commands = [
-      ...Array.from(selected, (sourceId) => ({
-        type: 'source.sync',
-        key: String(sourceId),
-        payload: { sourceId, trigger: 'manual' },
-      })),
-      ...(aggregate
-        ? (() => {
-            const ordered = [
-              ...kuaishouIntern.filter((source) => source.adapterKey === 'kuaishou.intern'),
-              ...kuaishouIntern.filter((source) => source.adapterKey === 'kuaishou.intern.campus'),
-            ];
-            return [
-              {
-                type: 'source.sync',
-                key: 'kuaishou-intern',
-                payload: {
-                  sourceIds: ordered.map((source) => source.id),
-                  trigger: 'manual',
-                },
-              },
-            ];
-          })()
-        : []),
-    ];
-    return commands.map(({ type, key, payload }) =>
+    const token = idempotencyToken?.trim() ? idempotencyToken.trim() : this.#ids.generate();
+    return channelGroups([...new Map(sources.map((s) => [s.id, s])).values()]).map((group) =>
       this.#tasks.enqueue({
-        taskType: type,
-        payload,
-        idempotencyKey: `${type}:${key}:manual:${token}`,
+        taskType: 'source.sync',
+        payload: { ...syncTarget(group), trigger: 'manual' },
+        idempotencyKey: `source.sync:${group.map((s) => s.id).join('|')}:manual:${token}`,
       }),
     );
   }

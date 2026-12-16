@@ -1,3 +1,4 @@
+import { channelGroups, syncTarget } from './channel-groups.js';
 import type { SourceScheduleRepository, SourceSyncChannel } from '../ports/source-management.js';
 import type { ScheduleService } from '@jobhunter/common/tasks';
 import type { JobIntakePolicy } from '../contracts/job-intake.js';
@@ -51,72 +52,45 @@ export class SourceScheduleReconciliationService {
     const cronExpression = `${String(minute)} ${String(hour)} * * ${automation.frequency === 'weekly' ? '1' : '*'}`;
     let enabled = 0;
     const sources = this.#sources.list();
-    const kuaishouInternSources = [
-      ...sources.filter((source) => source.adapterKey === 'kuaishou.intern'),
-      ...sources.filter((source) => source.adapterKey === 'kuaishou.intern.campus'),
-    ];
-    const hasAggregatePair =
-      kuaishouInternSources.length === 2 &&
-      kuaishouInternSources.every((source) => !overrides[source.id] && !source.extensionDisabled);
-    const canAggregate =
-      hasAggregatePair && kuaishouInternSources.every((source) => source.effectiveEnabled);
+    // 1、先应用各来源的覆盖设置，再合并同渠道同周期的有效来源。
+    const plans = new Map(
+      sources.map((source) => {
+        const override = overrides[source.id];
+        return [
+          source.id,
+          {
+            cronExpression: override?.cronExpression ?? cronExpression,
+            timezone: override?.timezone ?? 'Asia/Shanghai',
+            enabled:
+              (override?.enabled ?? automation.enabled) &&
+              ready &&
+              source.channel === activeChannel &&
+              source.effectiveEnabled &&
+              !source.extensionDisabled,
+          },
+        ];
+      }),
+    );
+    const groups = channelGroups(
+      sources.filter((s) => plans.get(s.id)?.enabled),
+      (s) => JSON.stringify(plans.get(s.id)),
+    );
+    const leaders = new Map(groups.map((group) => [group[0]?.id, group]));
+    // 2、显式停用其余物理来源的旧计划，防止重复触发。
     for (const source of sources) {
-      const isGroupedInternSource =
-        hasAggregatePair &&
-        (source.adapterKey === 'kuaishou.intern' || source.adapterKey === 'kuaishou.intern.campus');
-      if (isGroupedInternSource) {
-        // 1.a、停用两个旧单来源计划，防止同日再各自产生一条任务。
-        this.#schedules.upsert({
-          id: source.id,
-          scheduleKey: `source.sync:${source.id}`,
-          taskType: 'source.sync',
-          payload: { sourceId: source.id, trigger: 'schedule' },
-          cronExpression,
-          timezone: 'Asia/Shanghai',
-          enabled: false,
-        });
-        continue;
-      }
-      const scheduleEnabled =
-        (overrides[source.id]?.enabled ?? automation.enabled) &&
-        ready &&
-        source.channel === activeChannel &&
-        source.effectiveEnabled;
+      const plan = plans.get(source.id);
+      if (!plan) throw new Error('Missing schedule.');
+      const group = leaders.get(source.id);
       this.#schedules.upsert({
         id: source.id,
         scheduleKey: `source.sync:${source.id}`,
         taskType: 'source.sync',
-        payload: { sourceId: source.id, trigger: 'schedule' },
-        cronExpression: overrides[source.id]?.cronExpression ?? cronExpression,
-        timezone: overrides[source.id]?.timezone ?? 'Asia/Shanghai',
-        enabled: scheduleEnabled,
+        payload: { ...syncTarget(group ?? [source]), trigger: 'schedule' },
+        cronExpression: plan.cronExpression,
+        timezone: plan.timezone,
+        enabled: !!group,
       });
-      if (scheduleEnabled) enabled += 1;
-    }
-    if (hasAggregatePair) {
-      // 2、用稳定分组键登记单条快手实习定时任务，主站失败也由处理器继续校园来源。
-      const [primary, campus] = kuaishouInternSources;
-      if (!primary || !campus) throw new TypeError('Kuaishou intern sources are incomplete.');
-      const scheduleEnabled =
-        canAggregate &&
-        automation.enabled &&
-        ready &&
-        primary.channel === activeChannel &&
-        campus.channel === activeChannel;
-      // 2、复用主站旧计划 ID，仅改其 key 和 payload，保留另一个旧计划为停用记录。
-      this.#schedules.upsert({
-        id: primary.id,
-        scheduleKey: `source.sync:${primary.id}`,
-        taskType: 'source.sync',
-        payload: {
-          sourceIds: [primary.id, campus.id],
-          trigger: 'schedule',
-        },
-        cronExpression,
-        timezone: 'Asia/Shanghai',
-        enabled: scheduleEnabled,
-      });
-      if (scheduleEnabled) enabled += 1;
+      if (group) enabled++;
     }
     return { total: sources.length, enabled };
   }

@@ -108,7 +108,8 @@ function seedSource(dataRoot: string): void {
     database.client
       .prepare(
         `WITH scan_input (id, source_id, trigger, status, coverage, stats_json, started_at, finished_at) AS (VALUES ('018f0000-0000-7000-8000-000000000301', ?, 'manual', 'succeeded', 'complete', '{"created":3,"updated":1}', 1, 2))
-INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key,attempt_count,available_at,created_at,started_at,finished_at,error_category,error_summary) SELECT id,'source.scan',json_object('sourceId',source_id,'trigger',trigger),json_object('status',status,'coverage',coverage,'stats',json(scan_input.stats_json),'coverageEvidence',json('{}')),CASE WHEN status='partial' THEN 'succeeded' ELSE status END,'source.scan:'||id,1,started_at,started_at,started_at,scan_input.finished_at,NULL,NULL FROM scan_input`,
+INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key,attempt_count,available_at,created_at,started_at,finished_at)
+ SELECT id,'source.sync',json_object('sourceId',source_id,'trigger',trigger),json_object('scans',json_object(source_id,json_object('status',status,'coverage',coverage,'stats',json(stats_json)))),CASE WHEN status='partial' THEN 'succeeded' ELSE status END,'fixture:'||id,1,started_at,started_at,started_at,finished_at FROM scan_input`,
       )
       .run(sourceId);
     const profile = JSON.stringify({
@@ -262,9 +263,9 @@ describe('Web source management', () => {
             idempotencyToken: 'blocked-request',
           }),
         ).toThrow('请先在个人资料中确认目标岗位');
-        expect(
-          container.services.tasks.list().filter((task) => task.taskType !== 'source.scan'),
-        ).toEqual([]);
+        expect(container.services.tasks.list().filter((task) => task.status === 'pending')).toEqual(
+          [],
+        );
       } finally {
         container.close();
       }
@@ -273,7 +274,7 @@ describe('Web source management', () => {
     }
   });
 
-  it('fans one logical channel out to independent physical source tasks', async () => {
+  it('同渠道两个入口只发布一个同步任务', async () => {
     const root = await createTemporaryDataRoot('jobhunter-web-channel-fanout-');
     try {
       seedSource(root.path);
@@ -337,17 +338,58 @@ describe('Web source management', () => {
           channelId,
           idempotencyToken: 'fanout-request-token',
         });
-        expect(result).toMatchObject({ kind: 'tasks', tasks: [{}, {}] });
-        expect(
-          container.services.tasks
-            .list()
-            .filter((task) => task.taskType !== 'source.scan')
-            .map((task) => task.payload)
-            .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
-        ).toEqual([
-          { sourceId, trigger: 'manual' },
-          { sourceId: secondSourceId, trigger: 'manual' },
+        expect(result).toMatchObject({ kind: 'tasks', tasks: [{}] });
+        const syncs = container.services.tasks
+          .list()
+          .filter((task) => task.taskType === 'source.sync' && task.status === 'pending');
+        expect(syncs.map((task) => task.payload)).toEqual([
+          {
+            sourceIds: expect.arrayContaining([sourceId, secondSourceId]) as unknown,
+            trigger: 'manual',
+          },
         ]);
+        // 两个入口共享定时计划时均应显示启用，单独更改时刻后才拆分。
+        const schedule = (id: string, cronExpression: string): void => {
+          container.services.webSources.mutate({
+            kind: 'schedule',
+            sourceId: id,
+            cronExpression,
+            timezone: 'Asia/Shanghai',
+            enabled: true,
+          });
+        };
+        schedule(sourceId, '0 9 * * *');
+        schedule(secondSourceId, '0 9 * * *');
+        container.services.sourceSchedules.reconcile();
+        const plans = (): unknown[] => {
+          const handle = openSqliteDatabase({ dataRoot: root.path });
+          try {
+            return handle.client
+              .prepare(
+                `SELECT payload_json FROM ${periodicConfigProjection}
+            WHERE enabled=1 AND id IN (?,?)`,
+              )
+              .pluck()
+              .all(sourceId, secondSourceId)
+              .map((value) => JSON.parse(String(value)) as unknown);
+          } finally {
+            handle.close();
+          }
+        };
+        expect(plans()).toEqual([
+          {
+            trigger: 'schedule',
+            sourceIds: expect.arrayContaining([sourceId, secondSourceId]) as unknown,
+          },
+        ]);
+        expect(
+          container.services.webSources
+            .list()
+            .filter((s) => s.channelId === channelId && s.schedule?.enabled),
+        ).toHaveLength(2);
+        schedule(secondSourceId, '0 10 * * *');
+        container.services.sourceSchedules.reconcile();
+        expect(plans()).toHaveLength(2);
       } finally {
         container.close();
       }
@@ -414,7 +456,7 @@ describe('Web source management', () => {
         });
         container.services.sourceSchedules.reconcile();
         expect(
-          container.services.tasks.list().find((task) => task.taskType !== 'source.scan')?.status,
+          container.services.tasks.list().find((task) => task.status === 'cancelled')?.status,
         ).toBe('cancelled');
         expect(
           container.services.webSources.list().find((source) => source.id === sourceId)?.schedule,
@@ -434,17 +476,27 @@ describe('Web source management', () => {
         const channelBySource = new Map(
           container.services.sources.list().map((source) => [source.id, source.channel]),
         );
+        const groups = activeChannelTasks.map(({ task }) => {
+          const target = task.payload as { sourceId: string; sourceIds?: string[] };
+          return target.sourceIds ?? [target.sourceId];
+        });
         expect(
-          activeChannelTasks.every(
-            (result) =>
-              channelBySource.get(
-                parseId(
-                  (result.task.payload as { readonly sourceId: string }).sourceId,
-                  'JobSource',
-                ),
-              ) === 'campus',
-          ),
+          groups.flat().every((id) => channelBySource.get(parseId(id, 'JobSource')) === 'campus'),
         ).toBe(true);
+        const expected = container.services.sources
+          .listChannels()
+          .filter((c) => c.channel === 'campus' && c.effectiveEnabled)
+          .map((c) =>
+            c.sources
+              .filter((s) => s.effectiveEnabled)
+              .map((s) => s.id)
+              .sort(),
+          )
+          .filter((group) => group.length);
+        expect(groups.map((group) => group.slice().sort())).toEqual(
+          expect.arrayContaining(expected),
+        );
+        expect(groups).toHaveLength(expected.length);
         expect(
           container.services.webSources
             .listChannels()
@@ -505,7 +557,8 @@ describe('Web source management', () => {
         customized.client
           .prepare(
             `WITH scan_input (id, source_id, trigger, status, coverage, stats_json, started_at, finished_at) AS (VALUES ('018f0000-0000-7000-8f00-00000000f911', '018f0000-0000-7000-8000-000000000211', 'manual', 'succeeded', 'complete', '{}', 1, 2))
-INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key,attempt_count,available_at,created_at,started_at,finished_at,error_category,error_summary) SELECT id,'source.scan',json_object('sourceId',source_id,'trigger',trigger),json_object('status',status,'coverage',coverage,'stats',json(scan_input.stats_json),'coverageEvidence',json('{}')),CASE WHEN status='partial' THEN 'succeeded' ELSE status END,'source.scan:'||id,1,started_at,started_at,started_at,scan_input.finished_at,NULL,NULL FROM scan_input`,
+INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key,attempt_count,available_at,created_at,started_at,finished_at)
+ SELECT id,'source.sync',json_object('sourceId',source_id,'trigger',trigger),json_object('scans',json_object(source_id,json_object('status',status,'coverage',coverage,'stats',json(stats_json)))),CASE WHEN status='partial' THEN 'succeeded' ELSE status END,'fixture:'||id,1,started_at,started_at,started_at,finished_at FROM scan_input`,
           )
           .run();
       } finally {
@@ -687,7 +740,7 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
         expect(
           container.services.tasks
             .list()
-            .filter((task) => task.taskType !== 'source.scan')
+            .filter((task) => task.status === 'pending')
             .map((task) => task.taskType)
             .sort(),
         ).toEqual(['source.health-check', 'source.sync']);
