@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { parse, stringify } from 'smol-toml';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual, parseEnv } from 'node:util';
 import { z } from 'zod';
-import { resolveRuntimeText, type RuntimeAppConfigInput } from './runtime-config.js';
+import {
+  resolveRuntimeText,
+  runtimeTomlPath,
+  type RuntimeAppConfigInput,
+} from './runtime-config.js';
 
 const singleLine = z
   .string()
@@ -72,7 +77,8 @@ export interface EditableSettings {
 
 /** 投影可显示的当前值，不把任何凭据或整份配置交给浏览器。 */
 export function readEditableSettings(input: RuntimeAppConfigInput): EditableSettings {
-  const config = resolveRuntimeText(input, readText(path.join(input.workspaceRoot, '.env')));
+  const text = readText(path.join(input.workspaceRoot, '.env'));
+  const config = resolveRuntimeText(input, text, readText(runtimeTomlPath(input, text)));
   return {
     batches: config.platforms.batchesPerRun.value,
     intervalMs: config.platforms.requestIntervalMs.value,
@@ -89,21 +95,40 @@ export function readEditableSettings(input: RuntimeAppConfigInput): EditableSett
 /** 同一 Web 进程内同步完成读改写；替换前验证全部未编辑字段的解析值相同。 */
 export function saveEditableSettings(input: RuntimeAppConfigInput, raw: unknown): EditableSettings {
   const change = runtimeSettingChange.parse(raw);
-  const file = path.join(input.workspaceRoot, '.env');
-  const original = readText(file);
-  const config = resolveRuntimeText(input, original);
-  const edits = new Map<string, string>();
-  const set = (key: string, value: string | number, current: string | number): void => {
+  const envPath = path.join(input.workspaceRoot, '.env');
+  const original = readText(envPath);
+  const file = runtimeTomlPath(input, original);
+  const toml = readText(file);
+  const config = resolveRuntimeText(input, original, toml);
+  const environment = input.environment ?? process.env;
+  const edits: { group: string; key: string; value: string | number }[] = [];
+  const set = (
+    variable: string,
+    group: string,
+    key: string,
+    value: string | number,
+    current: string | number,
+  ): void => {
     if (value === current) return;
-    if ((input.environment ?? process.env)[key] !== undefined)
+    if (environment[variable] !== undefined)
       throw new SettingsEditError('此项由启动环境指定，请在启动环境中修改。');
-    edits.set(key, String(value));
+    edits.push({ group, key, value });
   };
+  let nextEnv = original;
+  // 1、按组构造最小变更。凭据不会进入 TOML 编辑集合。
   switch (change.group) {
     case 'collection':
-      set('PLATFORM_BATCHES_PER_RUN', change.batches, config.platforms.batchesPerRun.value);
+      set(
+        'PLATFORM_BATCHES_PER_RUN',
+        'platform',
+        'batchesPerRun',
+        change.batches,
+        config.platforms.batchesPerRun.value,
+      );
       set(
         'PLATFORM_REQUEST_INTERVAL_MS',
+        'platform',
+        'requestIntervalMs',
         change.intervalMs,
         config.platforms.requestIntervalMs.value,
       );
@@ -111,39 +136,115 @@ export function saveEditableSettings(input: RuntimeAppConfigInput, raw: unknown)
     case 'worker':
       set(
         'MAX_CONCURRENT_NETWORK_TASKS',
+        'worker',
+        'maxConcurrentNetworkTasks',
         change.concurrency,
         config.worker.maxConcurrentNetworkTasks.value,
       );
       break;
     case 'browser':
-      set('PLATFORM_BROWSER', change.browser, config.platforms.browser?.value ?? 'auto');
+      set(
+        'PLATFORM_BROWSER',
+        'platform',
+        'browser',
+        change.browser,
+        config.platforms.browser?.value ?? 'auto',
+      );
       break;
     case 'model': {
       const currentKey = config.model.apiKey.value?.reveal() ?? '';
-      const fileModel = resolveRuntimeText(
+      const disk = resolveRuntimeText(
         { workspaceRoot: input.workspaceRoot, environment: {} },
         original,
+        toml,
       ).model;
-      // 环境可能暂时遮住文件中的地址或密钥，写回后亦须保持磁盘上的凭据配对。
       if (
         change.apiKey &&
         change.baseUrl === config.model.baseUrl.value &&
-        change.baseUrl !== fileModel.baseUrl.value
+        change.baseUrl !== disk.baseUrl.value
       )
         throw new SettingsEditError('服务地址由启动环境覆盖，请在同一配置来源中更新地址和密钥。');
       if (
         change.baseUrl !== config.model.baseUrl.value &&
-        (currentKey || fileModel.apiKey.value) &&
-        (!change.apiKey || (input.environment ?? process.env).API_KEY !== undefined)
+        (currentKey || disk.apiKey.value) &&
+        (!change.apiKey || environment.API_KEY !== undefined)
       )
         throw new SettingsEditError('更换模型服务地址时，请为新地址重新配置密钥。');
-      set('BASE_URL', change.baseUrl, config.model.baseUrl.value);
-      set('MODEL', change.model, config.model.modelName.value ?? '');
-      if (change.apiKey) set('API_KEY', change.apiKey, currentKey);
+      set('BASE_URL', 'model', 'baseUrl', change.baseUrl, config.model.baseUrl.value);
+      set('MODEL', 'model', 'model', change.model, config.model.modelName.value ?? '');
+      if (change.apiKey && change.apiKey !== currentKey) {
+        if (environment.API_KEY !== undefined)
+          throw new SettingsEditError('密钥由启动环境指定，请在启动环境中修改。');
+        nextEnv = editCredential(original, change.apiKey);
+      }
       break;
     }
   }
-  if (!edits.size) return readEditableSettings(input);
+  // 2、校验两份快照后才写盘。更换服务时先撤下旧密钥，防止跨文件更新中断造成错配。
+  const next = edits.reduce((text, edit) => editToml(text, edit.group, edit.key, edit.value), toml);
+  resolveRuntimeText(input, nextEnv, next);
+  const detach =
+    edits.some((edit) => edit.key === 'baseUrl') &&
+    !!parseEnv(original).API_KEY &&
+    nextEnv !== original;
+  if (detach) replaceFile(envPath, editCredential(original, ''));
+  try {
+    if (next !== toml) replaceFile(file, next);
+    if (nextEnv !== original) replaceFile(envPath, nextEnv);
+  } catch (error) {
+    if (next !== toml && readText(file) === next) {
+      if (toml) replaceFile(file, toml);
+      else rmSync(file, { force: true });
+    }
+    if (detach) replaceFile(envPath, original);
+    throw error;
+  }
+  return readEditableSettings(input);
+}
+
+/** 只编辑标准表内的单行字段，保留注释、换行和未编辑的表，拒绝有歧义的布局。 */
+function editToml(text: string, group: string, key: string, value: string | number): string {
+  const document = parse(text);
+  const table = document[group] ?? parse('');
+  if (!table || typeof table !== 'object' || Array.isArray(table))
+    throw new SettingsEditError('配置分组无效。');
+  document[group] = table;
+  Object.assign(table, { [key]: value });
+  const newline = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(newline);
+  const assignment = stringify({ [key]: value }).trim();
+  const start = lines.findIndex((line) => line.split('#')[0]?.trim() === '[' + group + ']');
+  if (start === -1) lines.push('[' + group + ']', assignment, '');
+  else {
+    let i = start + 1;
+    while (i < lines.length) {
+      const line = lines[i] ?? '';
+      if (line.trimStart().startsWith('[')) break;
+      if (line.split('=')[0]?.trim() === key) {
+        const match = /^(\s*)\w+\s*=\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^#]*?)(\s*(?:#.*)?)$/.exec(
+          line,
+        );
+        if (!match) throw new SettingsEditError('请在 config.toml 中手动修改复杂格式的字段。');
+        lines[i] = (match[1] ?? '') + assignment + (match[2] ?? '');
+        break;
+      }
+      i++;
+    }
+    if (i === lines.length || lines[i]?.trimStart().startsWith('['))
+      lines.splice(start + 1, 0, assignment);
+  }
+  const next = lines.join(newline);
+  try {
+    if (isDeepStrictEqual(parse(next), document)) return next;
+  } catch {
+    // 重复键、行内表或多行值不得覆盖原文件。
+  }
+  throw new SettingsEditError('请在 config.toml 中手动修改复杂格式的字段。');
+}
+
+/** 密钥只写入工作区 .env，不修改其他启动项。 */
+function editCredential(original: string, secret: string): string {
+  const edits = new Map([['API_KEY', secret]]);
   const previous = parseEnv(original);
   const expected = { ...previous, ...Object.fromEntries(edits) };
   let next = original;
@@ -165,8 +266,12 @@ export function saveEditableSettings(input: RuntimeAppConfigInput, raw: unknown)
   }
   if (!isDeepStrictEqual({ ...parseEnv(next) }, expected))
     throw new SettingsEditError('当前 .env 使用了特殊格式，请在文件中修改这一项。');
-  resolveRuntimeText(input, next);
-  // 2、密钥仅进入同目录受限临时文件，成功后原子替换，失败时清理。
+  return next;
+}
+
+/** 通过同目录权限受限的临时文件原子替换，写入失败不保留临时副本。 */
+function replaceFile(file: string, next: string): void {
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temporary = file + '.' + randomUUID() + '.tmp';
   try {
     writeFileSync(temporary, next, { mode: 0o600, flag: 'wx' });
@@ -174,5 +279,4 @@ export function saveEditableSettings(input: RuntimeAppConfigInput, raw: unknown)
   } finally {
     rmSync(temporary, { force: true });
   }
-  return readEditableSettings(input);
 }

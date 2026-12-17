@@ -9,7 +9,7 @@ function optionValue(argv: readonly string[], name: string): string | undefined 
   return index >= 0 ? argv[index + 1] : undefined;
 }
 
-/** 合并命令行、环境变量和 `.env`，生成 CLI 运行配置。 */
+/** 合并命令行、启动环境和数据目录 TOML，生成 CLI 运行配置。 */
 export async function loadRuntimeConfig(input: {
   readonly argv: readonly string[];
   readonly environment?: Readonly<Record<string, string | undefined>>;

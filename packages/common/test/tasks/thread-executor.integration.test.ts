@@ -1,6 +1,6 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import { utcInstant } from '@jobhunter/common/domain';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Worker } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -27,6 +27,7 @@ afterEach(resetExampleFixture);
 function createPool(
   options: ConstructorParameters<typeof ThreadTaskExecutor>[2] = {},
   code?: string,
+  network = new AsyncSemaphore(1),
 ): ThreadTaskExecutor {
   const pool = new ThreadTaskExecutor(
     () =>
@@ -43,7 +44,7 @@ function createPool(
   `,
         { eval: true },
       ),
-    new AsyncSemaphore(1),
+    network,
     { scaleUpCooldownMs: 0, idleTimeoutMs: 150, shutdownGraceMs: 100, ...options },
   );
   pools.push(pool);
@@ -180,6 +181,50 @@ describe('bounded task thread pool', () => {
     first.release();
     second.release();
     expect(pool.activeCount).toBe(0);
+  });
+  it('单来源等待令牌时，其他来源仍可使用第二个线程的四个名额', async () => {
+    const network = new AsyncSemaphore(10);
+    const pool = createPool({ maxThreads: 2, maxTasksPerThread: 4 }, undefined, network);
+    await pool.initialize();
+    const slots = Array.from({ length: 4 }, () => required(pool.reserve('test')));
+    const controller = new AbortController();
+    const source = { key: 'limited', requestsPerMinute: 1, burst: 1 };
+    // 1、用尽来源令牌，第二次请求需等待，期间全局许可仍空闲。
+    await network.run(controller.signal, () => Promise.resolve(), source);
+    const send = vi.fn(() => Promise.resolve());
+    const waiting = network.run(controller.signal, send, source);
+    try {
+      expect(network.activeCount).toBe(0);
+      expect(pool.reserve('test')).toBeUndefined();
+      expect(pool.threadCount).toBe(2);
+      await until(() => pool.metrics().threadStarting === 0);
+      // 2、扩容只增加任务名额，受限请求仍须等待原来源的令牌。
+      for (let i = 0; i < 4; i++) slots.push(required(pool.reserve('test')));
+      expect(pool.activeCount).toBe(8);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      controller.abort();
+      for (const slot of slots) slot.release();
+      await expect(waiting).rejects.toThrow('cancelled');
+    }
+  });
+  it('全局网络许可用尽时暂停扩容，释放后再次预留可触发扩容', async () => {
+    const network = new AsyncSemaphore(1);
+    const pool = createPool({ maxThreads: 2, maxTasksPerThread: 1 }, undefined, network);
+    await pool.initialize();
+    const first = required(pool.reserve('test'));
+    try {
+      await network.run(new AbortController().signal, () => {
+        expect(pool.reserve('test')).toBeUndefined();
+        expect(pool.threadCount).toBe(1);
+        return Promise.resolve();
+      });
+      expect(pool.reserve('test')).toBeUndefined();
+      expect(pool.threadCount).toBe(2);
+      await until(() => pool.metrics().threadStarting === 0);
+    } finally {
+      first.release();
+    }
   });
   it('expands at capacity and drains only unpinned idle threads', async () => {
     const pool = createPool({ maxTasksPerThread: 1, maxActiveTasks: 2, maxThreads: 2 });

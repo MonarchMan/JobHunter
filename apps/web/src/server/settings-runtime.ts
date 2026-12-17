@@ -18,7 +18,7 @@ import { browserPortFile } from '@jobhunter/recruitment/platform-browser-discove
 import { browserFixtureIdentity } from './browser-test-isolation.js';
 import { getWebContainer } from './container.js';
 
-/** 浏览器验收的可编辑文件位于独立夹具，正式运行遵循工作区 .env 约定。 */
+/** 浏览器验收的可编辑文件位于独立夹具，正式运行读取工作区凭据和数据目录 TOML。 */
 export function runtimeSettingsInput(): RuntimeAppConfigInput {
   const workspaceRoot =
     process.env.DATA_ROOT && browserFixtureIdentity(process.env)

@@ -5,7 +5,7 @@ const root = process.argv[2];
 if (!root) throw new Error('Fixture data directory is required');
 const config = resolveAppConfig({
   bootstrap: resolveBootstrapConfig({ cli: { dataRoot: root }, environment: {}, cwd: root }),
-  environment: { TASK_THREAD_POOL: '{"startupTimeoutMs":60000}' },
+  environment: {},
 });
 const host = await startConfiguredTaskHost(config, {
   entry: new URL('./thread-host-application.ts', import.meta.url),

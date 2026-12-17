@@ -393,7 +393,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     }),
     usage: new UsageService(
       new SqliteUsageRepository(database.client),
-      Number(process.env.MODEL_USD_TO_CNY_RATE ?? '7.2'),
+      config.model.usdToCnyRate.value,
     ),
     activity: () => queue.activity(),
     diagnostics: new WebDiagnosticsService({

@@ -18,7 +18,7 @@ it('CLI executes a target workflow in owned threads and closing removes its brid
   });
   const config = resolveAppConfig({
     bootstrap,
-    environment: { TASK_THREAD_POOL: '{"startupTimeoutMs":90000}' },
+    environment: {},
   });
   const container = createLocalCliContainer(config, { workspaceRoot: root.path });
   const serviceInput = { dataRoot: root.path, configuration: taskHostConfiguration(config) };
@@ -69,7 +69,7 @@ describe('CLI query startup', () => {
         environment: {},
         cwd: root.path,
       }),
-      environment: { TASK_THREAD_POOL: '{"startupTimeoutMs":90000}' },
+      environment: {},
     });
     const database = openSqliteDatabase({ dataRoot: root.path });
     const queue = new SqliteTaskRepository(database.client);

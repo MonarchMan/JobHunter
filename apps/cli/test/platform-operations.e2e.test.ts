@@ -21,7 +21,6 @@ async function execute(
     BASE_URL: '',
     API_KEY: '',
     MODEL: '',
-    TASK_THREAD_POOL: '{"startupTimeoutMs":90000}',
   };
   return promisify(execFile)(file, [...args], { env: environment, timeout: 120_000 });
 }

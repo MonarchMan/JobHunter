@@ -21,7 +21,7 @@ export interface ResumeParseOptions {
 }
 
 const parserVersions = {
-  pdfjs: 'pdfjs-dist@5',
+  pdfjs: 'pdfjs-dist@6',
   mammoth: 'mammoth@1',
   utf8: 'utf8@1',
   image: 'image-needs-ocr@1',

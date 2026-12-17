@@ -1,5 +1,5 @@
 import { assertExamples } from '../../../scripts/test/examples.js';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import {
   loadRuntimeAppConfig,
   hasConfiguredModel,
   resolveAppConfig,
+  resolveRuntimeText,
   resolveBootstrapConfig,
   normalizeModelPricingId,
   SecretString,
@@ -14,14 +15,45 @@ import {
 import { resolveModelPricing } from '../src/config/model-pricing.js';
 import { saveEditableSettings } from '../src/config/editable-settings.js';
 
-describe('workspace dotenv configuration', () => {
+describe('工作区启动参数与数据目录 TOML 配置', () => {
+  it('模板可直接加载，指定的间隔和价格分别接受标量覆盖', async () => {
+    const template = await readFile(
+      new URL('../../../config.example.toml', import.meta.url),
+      'utf8',
+    );
+    const input = {
+      workspaceRoot: process.cwd(),
+      environment: { PLATFORM_REQUEST_INTERVAL_MS_BOSS: '7000' },
+    };
+    const config = resolveRuntimeText(input, '', template);
+    expect(config.worker.threadPool?.value.maxActiveTasks).toBe(8);
+    expect(config.platforms.requestIntervalMsByProvider.value.boss).toBe(7000);
+    const custom = resolveRuntimeText(
+      input,
+      '',
+      '[model]\ninputCostPerMillion=0.5\nusdToCnyRate=7.1\n[platform.requestIntervalMsByProvider]\nboss=5000\n"51job"=3000',
+    );
+    expect(custom.model.inputCostPerMillionUsd.value).toBe(0.5);
+    expect(custom.model.usdToCnyRate.value).toBe(7.1);
+    expect(custom.platforms.requestIntervalMsByProvider.value).toEqual({
+      boss: 7000,
+      '51job': 3000,
+    });
+    expect(() =>
+      resolveRuntimeText(input, 'BASE_URL=https://old.example.test\nAPI_KEY=secret', ''),
+    ).toThrow('config.toml');
+  });
+
   it('reloads edited settings without moving an existing credential to a new model service', async () => {
     const root = await mkdtemp(join(tmpdir(), 'jobhunter-settings-'));
     const input = { workspaceRoot: root, environment: {} };
     try {
+      await writeFile(join(root, '.env'), 'API_KEY=old-secret\nDATA_ROOT=./custom\n');
+      await mkdir(join(root, 'custom'));
+      const file = join(root, 'custom', 'config.toml');
       await writeFile(
-        join(root, '.env'),
-        'API_KEY=old-secret\nPLATFORM_REQUEST_INTERVAL_MS_LIEPIN=1750\n',
+        file,
+        '[platform.requestIntervalMsByProvider]\nliepin = 1750 # keep\n[worker]\nmaxConcurrentNetworkTasks = 4 # retained\n',
       );
       const change = {
         group: 'model',
@@ -38,11 +70,22 @@ describe('workspace dotenv configuration', () => {
           { ...change, baseUrl: 'http://localhost:9000', apiKey: 'new-key' },
         ),
       ).toThrow();
+      saveEditableSettings(input, { group: 'worker', concurrency: 10 });
+      saveEditableSettings(input, { group: 'browser', browser: 'edge' });
+      const contents = await readFile(file, 'utf8');
+      expect(contents).not.toContain('secret');
+      expect(contents).toContain('maxConcurrentNetworkTasks = 10 # retained');
+      expect(contents).toContain('liepin = 1750 # keep');
+      expect(await readFile(join(root, '.env'), 'utf8')).not.toContain(change.baseUrl);
       const config = await loadRuntimeAppConfig(input);
+      expect(config.worker.maxConcurrentNetworkTasks.value).toBe(10);
+      expect(config.platforms.browser?.value).toBe('edge');
       expect(config.model.apiKey.value?.reveal()).toBe('new-#secret');
       expect(config.model.baseUrl.value).toBe(change.baseUrl);
       expect(config.platforms.batchesPerRun.value).toBe(2);
       expect(config.platforms.requestIntervalMsByProvider.value.liepin).toBe(1750);
+      saveEditableSettings(input, { ...change, model: '' });
+      expect((await loadRuntimeAppConfig(input)).model.modelName.value).toBeNull();
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -147,7 +190,6 @@ describe('workspace dotenv configuration', () => {
         LOG_LEVEL: 'warn',
         WORKER_POLL_INTERVAL_MS: '2500',
         MAX_CONCURRENT_NETWORK_TASKS: '7',
-        TASK_TYPE_CONCURRENCY: '{"source.sync":2}',
         BASE_URL: 'https://models.example.test/v1',
         MODEL: 'test-model',
         API_KEY: 'secret-value',
@@ -156,10 +198,7 @@ describe('workspace dotenv configuration', () => {
     expect(config.logLevel).toEqual({ value: 'debug', source: 'cli' });
     expect(config.worker.pollIntervalMs).toEqual({ value: 2500, source: 'environment' });
     expect(config.worker.maxConcurrentNetworkTasks).toEqual({ value: 7, source: 'environment' });
-    expect(config.worker.taskTypeConcurrency).toEqual({
-      value: { 'source.sync': 2 },
-      source: 'environment',
-    });
+
     expect(config.model.provider).toEqual({ value: 'openai-compatible', source: 'environment' });
     expect(config.model.apiKey.value?.reveal()).toBe('secret-value');
   });
@@ -256,20 +295,13 @@ describe('workspace dotenv configuration', () => {
     });
   });
 
-  it('loads only workspace dotenv and lets process values override it', async () => {
+  it('loads TOML relative to DATA_ROOT and lets process values override it', async () => {
     const workspaceRoot = await mkdtemp(join(tmpdir(), 'jobhunter-runtime-config-'));
     try {
       // 1、写入工作区 `.env`，并创建旧 JSON 文件验证它不会被读取。
       await writeFile(
         join(workspaceRoot, '.env'),
-        [
-          'DATA_ROOT=./runtime-data',
-          'LOG_LEVEL=error',
-          'WORKER_POLL_INTERVAL_MS=2000',
-          'BASE_URL=https://workspace-model.example.test/v1',
-          'MODEL=workspace-model',
-          'API_KEY=workspace-secret',
-        ].join('\n'),
+        ['DATA_ROOT=./runtime-data', 'API_KEY=workspace-secret'].join('\n'),
         'utf8',
       );
       await mkdir(join(workspaceRoot, 'runtime-data'));
@@ -278,15 +310,19 @@ describe('workspace dotenv configuration', () => {
         '{"logLevel":"debug"}',
         'utf8',
       );
-      // 2、进程环境覆盖 `.env` 的模型名，普通参数继续来自 `.env`。
+      await writeFile(
+        join(workspaceRoot, 'runtime-data', 'config.toml'),
+        '[logging]\nlevel="error"\n[worker]\npollIntervalMs=2000\n[model]\nmodel="workspace-model"\nbaseUrl="https://workspace-model.example.test/v1"',
+      );
+      // 2、进程环境只覆盖模型名，其他字段继续读取 TOML。
       const config = await loadRuntimeAppConfig({
         workspaceRoot,
         environment: { MODEL: 'process-model' },
       });
       // 3、旧 JSON 不参与解析，密钥仍保持脱敏包装。
       expect(config.bootstrap.dataRoot.value).toBe(join(workspaceRoot, 'runtime-data'));
-      expect(config.logLevel).toEqual({ value: 'error', source: 'environment' });
-      expect(config.worker.pollIntervalMs).toEqual({ value: 2000, source: 'environment' });
+      expect(config.logLevel).toEqual({ value: 'error', source: 'toml' });
+      expect(config.worker.pollIntervalMs).toEqual({ value: 2000, source: 'toml' });
       expect(config.model.modelName).toEqual({ value: 'process-model', source: 'environment' });
       expect(config.model.apiKey.value?.reveal()).toBe('workspace-secret');
       expect(JSON.stringify(config.model.apiKey)).not.toContain('workspace-secret');
@@ -311,21 +347,27 @@ describe('workspace dotenv configuration', () => {
     expect(JSON.stringify(config.mail.credentialMasterKey)).not.toContain('credential-master-key');
   });
 
-  it('accepts per-task-type concurrency from the environment', () => {
-    const bootstrap = resolveBootstrapConfig({ cwd: 'C:/workspace', environment: {} });
-    const config = resolveAppConfig({
-      bootstrap,
-      environment: {
-        TASK_TYPE_CONCURRENCY: JSON.stringify({
-          'source.sync': 2,
-          'match.advise': 4,
-        }),
-      },
-    });
-    expect(config.worker.taskTypeConcurrency).toEqual({
-      value: { 'source.sync': 2, 'match.advise': 4 },
-      source: 'environment',
-    });
+  it('Web 首次保存只创建选定目录的配置，命令行目录优先', async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), 'jobhunter-toml-'));
+    try {
+      const input = {
+        workspaceRoot,
+        environment: { DATA_ROOT: 'ignored' },
+        cli: { dataRoot: 'chosen' },
+      };
+      saveEditableSettings(input, { group: 'worker', concurrency: 9 });
+      expect((await loadRuntimeAppConfig(input)).worker.maxConcurrentNetworkTasks.value).toBe(9);
+      expect(
+        (await loadRuntimeAppConfig({ workspaceRoot, environment: {} })).worker
+          .maxConcurrentNetworkTasks.value,
+      ).toBe(4);
+      await expect(readFile(join(workspaceRoot, '.env'))).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(readFile(join(workspaceRoot, 'ignored', 'config.toml'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+    } finally {
+      await rm(workspaceRoot, { recursive: true, force: true });
+    }
   });
 
   it('uses bounded I/O task concurrency defaults', () => {

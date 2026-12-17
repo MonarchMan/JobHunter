@@ -80,7 +80,7 @@ pnpm --filter @jobhunter/web start
 
 Web 运行期间请在页面中操作任务；运行 CLI 前先关闭 Web。同一目录已有旧独立任务服务时，新宿主拒绝启动，请先停止旧版本服务。数据库恢复前关闭所有应用入口及其他数据库连接。
 
-线程池可通过 `TASK_THREAD_POOL` JSON 配置；默认线程数 1～4、每线程最多 4 个活动任务、全局最多 8 个活动任务。网络与任务类型并发沿用各自配置，不随线程数放大。平台会话只在当前宿主生命周期内有效，连续多步浏览使用 Web，跨 CLI 调用需重新连接。详见 `.env.example` 和 [任务设计](specs/003-task-worker/design.md)。
+启动路径和密钥保存在工作区 `.env`。将 [config.example.toml](config.example.toml) 中需要的配置复制到 `DATA_ROOT/config.toml`（默认 `var/config.toml`），重启后生效。原有 `BASE_URL` 和 `MODEL` 分别迁移到 `[model]` 的 `baseUrl` 和 `model`，`API_KEY` 留在 `.env`。任务类型、队列和线程池由 `[worker.concurrency]`、`[worker.queues]`、`[worker.threadPool]` 分别配置；默认线程数 1～4、每线程最多 4 个活动任务、全局最多 8 个活动任务。网络与任务类型并发沿用各自配置，不随线程数放大。平台会话只在当前宿主生命周期内有效，连续多步浏览使用 Web，跨 CLI 调用需重新连接。详见 `.env.example` 和 [任务设计](specs/003-task-worker/design.md)。
 
 日常使用上面的 `build` + `start`，编译在打开页面前完成，避免首次进入各页面时等待开发编译。Web 构建会先增量更新 workspace 依赖的 `dist/`；只重启时直接执行 `start`，修改代码后才重新构建。
 

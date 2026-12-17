@@ -1,3 +1,4 @@
+import type { RuntimeParameters } from './runtime-toml.js';
 import {
   threadPoolOptionsSchema,
   type ThreadPoolOptions,
@@ -8,7 +9,7 @@ import { resolve } from 'node:path';
 import { z } from 'zod';
 
 /** 应用层使用的类型约束。 */
-export type ConfigSource = 'cli' | 'environment' | 'default';
+export type ConfigSource = 'cli' | 'environment' | 'toml' | 'default';
 
 /** 应用层数据结构或端口契约。 */
 export interface SourcedValue<T> {
@@ -74,6 +75,7 @@ export interface AppConfig {
     readonly taskQueueConcurrency: SourcedValue<Readonly<Record<string, number>>>;
   };
   readonly model: {
+    readonly usdToCnyRate: SourcedValue<number>;
     readonly provider: SourcedValue<ModelProvider>;
     readonly baseUrl: SourcedValue<string>;
     readonly modelName: SourcedValue<string | null>;
@@ -134,10 +136,16 @@ function nonEmpty(value: string | undefined): string | undefined {
   return normalized;
 }
 
-/** 按命令行、环境和内置默认值顺序选择配置。 */
-function choose<T>(cli: T | undefined, environment: T | undefined, fallback: T): SourcedValue<T> {
+/** 命令行与进程环境可临时覆盖本地文件，未配置的项沿用内置值。 */
+function choose<T>(
+  cli: T | undefined,
+  environment: T | undefined,
+  fallback: T,
+  file?: T,
+): SourcedValue<T> {
   if (cli !== undefined) return { value: cli, source: 'cli' };
   if (environment !== undefined) return { value: environment, source: 'environment' };
+  if (file !== undefined) return { value: file, source: 'toml' };
   return { value: fallback, source: 'default' };
 }
 
@@ -167,24 +175,6 @@ function environmentCostCurrency(value: string | undefined): 'USD' | 'CNY' | und
   if (currency !== 'USD' && currency !== 'CNY')
     throw new TypeError('MODEL_COST_CURRENCY must be USD or CNY.');
   return currency;
-}
-
-/** 执行应用层的解析、转换或编排辅助逻辑。 */
-function environmentConcurrency(
-  value: string | undefined,
-  label = 'task type concurrency',
-): Readonly<Record<string, number>> | undefined {
-  const text = nonEmpty(value);
-  if (text === undefined) return undefined;
-  try {
-    return z
-      .record(z.string().trim().min(1), z.number().int().min(1).max(32))
-      .parse(JSON.parse(text));
-  } catch (error) {
-    throw new TypeError(`${label} must be a JSON object with integer values from 1 to 32.`, {
-      cause: error,
-    });
-  }
 }
 
 /** 检查已解析模型配置是否可构造客户端，不发送网络请求。 */
@@ -268,8 +258,9 @@ export function resolveBootstrapConfig(input: {
   };
 }
 
-/** 合并 CLI、环境和默认值，生成最终应用配置。 */
+/** 合并 CLI、环境、TOML 和默认值，生成最终应用配置。 */
 export function resolveAppConfig(input: {
+  readonly runtime?: RuntimeParameters;
   readonly platformProviderKeys?: readonly string[];
   // 1、应用命令行和环境配置；2、解析并校验并发和模型参数；3、返回来源标记。
   readonly bootstrap: BootstrapConfig;
@@ -277,16 +268,24 @@ export function resolveAppConfig(input: {
   readonly environment?: Readonly<Record<string, string | undefined>>;
 }): AppConfig {
   const environment = input.environment ?? process.env;
-  const logLevel = choose(nonEmpty(input.cli?.logLevel), nonEmpty(environment.LOG_LEVEL), 'info');
+  const { worker, platform, model, logging, mail } = input.runtime ?? {};
+  const logLevel = choose(
+    nonEmpty(input.cli?.logLevel),
+    nonEmpty(environment.LOG_LEVEL),
+    'info',
+    logging?.level,
+  );
   const consoleLogLevel = choose(
     nonEmpty(input.cli?.consoleLogLevel),
     nonEmpty(environment.CONSOLE_LOG_LEVEL),
     'warn',
+    logging?.consoleLevel,
   );
   const logFormat = choose(
     nonEmpty(input.cli?.logFormat),
     nonEmpty(environment.LOG_FORMAT),
     'auto',
+    logging?.format,
   );
   const parsedLogLevel = z.enum(['debug', 'info', 'warn', 'error']).parse(logLevel.value);
   const modelApiKey = choose(nonEmpty(input.cli?.modelApiKey), nonEmpty(environment.API_KEY), null);
@@ -294,17 +293,25 @@ export function resolveAppConfig(input: {
     nonEmpty(input.cli?.modelBaseUrl),
     nonEmpty(environment.BASE_URL),
     defaultOpenAiBaseUrl,
+    model?.baseUrl,
   );
-  const modelName = choose(nonEmpty(input.cli?.modelName), nonEmpty(environment.MODEL), null);
+  const modelName = choose(
+    nonEmpty(input.cli?.modelName),
+    nonEmpty(environment.MODEL),
+    null,
+    nonEmpty(model?.model),
+  );
   const costCurrency = choose<'USD' | 'CNY'>(
     undefined,
     environmentCostCurrency(environment.MODEL_COST_CURRENCY),
     preferredModelCurrency(modelName.value, modelBaseUrl.value),
+    model?.costCurrency,
   );
   const cacheReadPrice = choose(
     undefined,
     environmentNonNegativeNumber(environment.MODEL_CACHE_READ_COST_PER_MILLION, 'cache read price'),
     null,
+    model?.cacheReadCostPerMillion,
   );
   const cacheWritePrice = choose(
     undefined,
@@ -313,6 +320,7 @@ export function resolveAppConfig(input: {
       'cache write price',
     ),
     null,
+    model?.cacheWriteCostPerMillion,
   );
   const cacheWrite1hPrice = choose(
     undefined,
@@ -321,11 +329,13 @@ export function resolveAppConfig(input: {
       'one-hour cache write price',
     ),
     null,
+    model?.cacheWrite1hCostPerMillion,
   );
   const inputCostPerMillionUsd = choose(
     undefined,
     environmentNonNegativeNumber(environment.MODEL_INPUT_COST_PER_MILLION_USD, 'input model price'),
     null,
+    model?.inputCostPerMillion,
   );
   const outputCostPerMillionUsd = choose(
     undefined,
@@ -334,56 +344,69 @@ export function resolveAppConfig(input: {
       'output model price',
     ),
     null,
+    model?.outputCostPerMillion,
   );
   const inferredProvider = inferModelProvider(modelBaseUrl.value);
   const pollIntervalMs = choose(
     input.cli?.workerPollIntervalMs,
     environmentInteger(environment.WORKER_POLL_INTERVAL_MS, 'poll interval'),
     1_000,
+    worker?.pollIntervalMs,
   );
   const maxConcurrentNetworkTasks = choose(
     input.cli?.maxConcurrentNetworkTasks,
     environmentInteger(environment.MAX_CONCURRENT_NETWORK_TASKS, 'network concurrency'),
     4,
+    worker?.maxConcurrentNetworkTasks,
   );
   const taskTypeConcurrency = choose(
-    input.cli?.taskTypeConcurrency,
-    environmentConcurrency(environment.TASK_TYPE_CONCURRENCY),
+    input.cli?.taskTypeConcurrency
+      ? { ...defaultTaskTypeConcurrency, ...worker?.concurrency, ...input.cli.taskTypeConcurrency }
+      : undefined,
+    undefined,
     defaultTaskTypeConcurrency,
+    worker?.concurrency ? { ...defaultTaskTypeConcurrency, ...worker.concurrency } : undefined,
   );
   const taskQueueConcurrency = choose(
-    input.cli?.taskQueueConcurrency,
-    environmentConcurrency(environment.TASK_QUEUE_CONCURRENCY, 'task queue concurrency'),
+    input.cli?.taskQueueConcurrency
+      ? { ...worker?.queues, ...input.cli.taskQueueConcurrency }
+      : undefined,
+    undefined,
     {},
+    worker?.queues,
   );
   const requestIntervalMs = choose(
     input.cli?.platformRequestIntervalMs,
     environmentInteger(environment.PLATFORM_REQUEST_INTERVAL_MS, 'platform request interval'),
     0,
+    platform?.requestIntervalMs,
   );
   const intervalPrefix = 'PLATFORM_REQUEST_INTERVAL_MS_';
-  // 应用只读取已注册平台；独立配置调用方未注入目录时沿用按环境变量读取覆盖值的行为。
+  // 装配提供平台目录时仅应用已注册键；进程环境可逐个平台覆盖文件。
+  const configured = platform?.requestIntervalMsByProvider ?? {};
   const providerKeys =
     input.platformProviderKeys ??
-    Object.keys(environment)
-      .filter((name) => name.startsWith(intervalPrefix) && name.length > intervalPrefix.length)
-      .map((name) => name.slice(intervalPrefix.length).toLowerCase());
-  const requestIntervalMsByProviderRecord = Object.fromEntries(
-    providerKeys
-      .map((provider) => {
-        const interval = environmentInteger(
-          environment[intervalPrefix + provider.toUpperCase()],
-          `${provider} platform request interval`,
-        );
-        return interval === undefined
-          ? null
-          : ([provider, z.number().int().min(0).max(60_000).parse(interval)] as const);
-      })
-      .filter((entry) => entry !== null),
-  );
+    new Set([
+      ...Object.keys(configured),
+      ...Object.keys(environment)
+        .filter((name) => name.startsWith(intervalPrefix) && name.length > intervalPrefix.length)
+        .map((name) => name.slice(intervalPrefix.length).toLowerCase()),
+    ]);
+  const intervals: Record<string, number> = {};
+  let providerOverride = false;
+  for (const key of providerKeys) {
+    const value = environmentInteger(
+      environment[intervalPrefix + key.toUpperCase()],
+      key + ' platform request interval',
+    );
+    if (value !== undefined) providerOverride = true;
+    const effective = value ?? configured[key];
+    if (effective !== undefined)
+      intervals[key] = z.number().int().min(0).max(60_000).parse(effective);
+  }
   const requestIntervalMsByProvider: AppConfig['platforms']['requestIntervalMsByProvider'] = {
-    value: requestIntervalMsByProviderRecord,
-    source: Object.keys(requestIntervalMsByProviderRecord).length > 0 ? 'environment' : 'default',
+    value: intervals,
+    source: providerOverride ? 'environment' : Object.keys(intervals).length ? 'toml' : 'default',
   };
   const mailWebBaseUrl = choose(
     undefined,
@@ -417,6 +440,7 @@ export function resolveAppConfig(input: {
         undefined,
         z.enum(['auto', 'chrome', 'edge']).optional().parse(nonEmpty(environment.PLATFORM_BROWSER)),
         'auto',
+        platform?.browser,
       ),
       batchesPerRun: choose(
         undefined,
@@ -430,6 +454,7 @@ export function resolveAppConfig(input: {
             environmentInteger(environment.PLATFORM_BATCHES_PER_RUN, 'platform batches per run'),
           ),
         10,
+        platform?.batchesPerRun,
       ),
       requestIntervalMs: {
         ...requestIntervalMs,
@@ -439,10 +464,8 @@ export function resolveAppConfig(input: {
     },
     worker: {
       threadPool: {
-        source: environment.TASK_THREAD_POOL ? 'environment' : 'default',
-        value: threadPoolOptionsSchema.parse(
-          environment.TASK_THREAD_POOL ? JSON.parse(environment.TASK_THREAD_POOL) : {},
-        ),
+        source: worker?.threadPool ? 'toml' : 'default',
+        value: threadPoolOptionsSchema.parse(worker?.threadPool ?? {}),
       },
       pollIntervalMs: {
         ...pollIntervalMs,
@@ -456,6 +479,16 @@ export function resolveAppConfig(input: {
       taskQueueConcurrency,
     },
     model: {
+      usdToCnyRate: choose(
+        undefined,
+        z
+          .number()
+          .positive()
+          .optional()
+          .parse(environmentNonNegativeNumber(environment.MODEL_USD_TO_CNY_RATE, 'USD/CNY rate')),
+        7.2,
+        model?.usdToCnyRate,
+      ),
       provider: { value: inferredProvider, source: modelBaseUrl.source },
       baseUrl: modelBaseUrl,
       modelName,
@@ -478,6 +511,7 @@ export function resolveAppConfig(input: {
             ? undefined
             : z.enum(['off', 'configured']).parse(environment.MAIL_MODEL_MODE?.trim()),
           'off',
+          mail?.modelMode,
         ),
       },
       webBaseUrl: { ...mailWebBaseUrl, value: normalizeWebBaseUrl(mailWebBaseUrl.value) },

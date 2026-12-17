@@ -4,7 +4,9 @@
 
 ## 配置与健康
 
-CLI、Web 与宿主共用配置解析器，优先级为临时参数、进程环境、工作区 .env、默认值。doctor 按 Node 下限、路径、数据库、迁移、任务与已配置外部服务分级报告，默认不发起付费调用。[ADR-0057](../../docs/adr/0057-workspace-dotenv-runtime-config.md)、[ADR-0058](../../docs/adr/0058-node-minimum-version.md)
+CLI、Web 与宿主共用配置解析器，优先级为临时参数、进程环境、对应配置文件、默认值。doctor 按 Node 下限、路径、数据库、迁移、任务与已配置外部服务分级报告，默认不发起付费调用。[ADR-0078](../../docs/adr/0078-data-root-toml.md)、[ADR-0058](../../docs/adr/0058-node-minimum-version.md)
+
+先从工作区 `.env` 及启动覆盖解析 DATA_ROOT，再加载该目录下的 `config.toml`。按严格 Schema 校验后按字段合并，配置错误不得回退到错误的模型地址。Web 设置写入前验证两个文件，服务地址和密钥同时变化时需防止凭据错配。
 
 ## 日志与诊断
 

@@ -90,7 +90,7 @@ describe('init and doctor commands', () => {
     const sources = firstPartyPhysicalSourceCatalog.length;
     try {
       const envPath = path.join(root.path, '.env');
-      await writeFile(envPath, 'LOG_LEVEL=error\n');
+      await writeFile(envPath, 'DATA_ROOT=./ignored\n');
       const firstOutput = memoryIo();
       const firstExit = await runLocalCli({
         argv: ['--json', '--data-root', dataRoot, 'init'],
@@ -143,7 +143,7 @@ describe('init and doctor commands', () => {
         data: { companies, sources },
       });
       await expect(stat(configPath)).rejects.toMatchObject({ code: 'ENOENT' });
-      await expect(readFile(envPath, 'utf8')).resolves.toBe('LOG_LEVEL=error\n');
+      await expect(readFile(envPath, 'utf8')).resolves.toBe('DATA_ROOT=./ignored\n');
 
       const doctorOutput = memoryIo();
       expect(

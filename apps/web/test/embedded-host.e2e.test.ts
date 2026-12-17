@@ -67,7 +67,7 @@ it.each(shutdownModes)(
         env: {
           ...process.env,
           DATA_ROOT: root.path,
-          TASK_THREAD_POOL: '{"startupTimeoutMs":90000}',
+
           API_KEY: '',
           MODEL: '',
           BASE_URL: 'https://api.openai.com/v1',

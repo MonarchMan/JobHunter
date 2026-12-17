@@ -1,0 +1,59 @@
+# 将需要覆盖的部分复制到 DATA_ROOT/config.toml。省略的字段使用内置默认值。
+[worker]
+pollIntervalMs = 1000
+maxConcurrentNetworkTasks = 4
+
+# 类型、队列额度均为 1～32。包含点号的任务名必须加引号。
+[worker.concurrency]
+"source.sync" = 3
+"source.job-detail" = 4
+"source.health-check" = 2
+
+[worker.queues]
+"match.scoring" = 1
+"file.io" = 1
+"platform.acquisition" = 1
+
+[worker.threadPool]
+minThreads = 1
+maxThreads = 4
+maxTasksPerThread = 4
+maxActiveTasks = 8
+idleTimeoutMs = 120000
+scaleUpCooldownMs = 5000
+startupTimeoutMs = 90000
+shutdownGraceMs = 10000
+heartbeatTimeoutMs = 45000
+
+[platform]
+browser = "auto"
+batchesPerRun = 10
+requestIntervalMs = 0
+
+[platform.requestIntervalMsByProvider]
+# boss = 5000
+# zhilian = 5000
+# "51job" = 5000
+# liepin = 1000
+
+[model]
+# API_KEY 只写在工作区 .env 中。更换服务地址时请同步更换密钥。
+# baseUrl = "https://api.openai.com/v1"
+# model = "模型名称"
+# 可选 USD 或 CNY。所有价格按每百万 Token 计，省略时使用内置报价。
+# costCurrency = "USD"
+# inputCostPerMillion = 0.15
+# outputCostPerMillion = 0.5
+# cacheReadCostPerMillion = 0.05
+# cacheWriteCostPerMillion = 0.15
+# cacheWrite1hCostPerMillion = 0.3
+usdToCnyRate = 7.2
+
+[logging]
+level = "info"
+consoleLevel = "warn"
+format = "auto"
+
+[mail]
+# configured 允许将邮件候选正文发送给已配置的模型。
+modelMode = "off"

@@ -64,11 +64,9 @@ export class AsyncSemaphore {
     return gate;
   }
 
-  /** 池扩容判断使用饱和状态，不能通过新增线程放大外部请求预算。 */
+  /** 线程池只在全局许可用尽时受网络阻塞，单个来源等待令牌不能阻止其他来源扩容。 */
   public get saturated(): boolean {
-    if (this.#active >= this.#capacity) return true;
-    for (const [key, { gate }] of this.#sources) if (gate.queuedCount(key) > 0) return true;
-    return false;
+    return this.#active >= this.#capacity;
   }
 
   public get activeCount(): number {
