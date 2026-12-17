@@ -35,6 +35,21 @@ test('主导航保留原生地址，修饰键在新标签打开职位而不替�
   await tab.close();
 });
 
+test('主导航悬停时预热目标路由', async ({ page }) => {
+  await page.goto('/jobs');
+  const sources = page
+    .getByRole('navigation', { name: '主导航' })
+    .getByRole('link', { name: '来源', exact: true });
+  const [response] = await Promise.all([
+    page.waitForResponse((res) => {
+      const request = res.request();
+      return new URL(res.url()).pathname === '/sources' && request.headers().rsc === '1';
+    }),
+    sources.hover(),
+  ]);
+  expect(response.ok()).toBe(true);
+});
+
 test('常用菜单快速返回复用页面结果，到期后重新读取', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/jobs');
