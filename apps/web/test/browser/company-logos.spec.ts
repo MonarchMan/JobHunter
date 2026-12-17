@@ -20,9 +20,12 @@ test('renders official company logos from local files (UIR-016, SEM-006)', async
     )
       externalImages.push(request.url());
   });
-  for (const width of [1280, 390]) {
+  for (const [width, columns] of [
+    [1280, 3],
+    [390, 1],
+  ] as const) {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('/sources');
+    await page.goto(`/sources?pageSize=${String(columns * 30)}&pageRows=30`);
     await expect(page.getByRole('navigation', { name: '招聘来源分页' })).toBeVisible();
     const hrefs = await page
       .getByRole('navigation', { name: '招聘来源分页' })

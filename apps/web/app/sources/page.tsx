@@ -43,7 +43,13 @@ export default async function SourcesPage({
       ? selectedProvider
       : enabledProviders[0];
   return (
-    <main className={styles.layout} id="main-content" tabIndex={-1}>
+    <main
+      className={[styles.layout, channel === 'official' && styles.officialLayout]
+        .filter(Boolean)
+        .join(' ')}
+      id="main-content"
+      tabIndex={-1}
+    >
       <div className={styles.toolbar} data-source-toolbar>
         <SourceTabs
           active={channel}

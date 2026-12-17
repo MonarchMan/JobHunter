@@ -10,9 +10,16 @@ test('官网来源公司卡随内容区宽度排列，常用桌面每行三家',
     [820, 2],
     [1280, 3],
     [1440, 3],
-    [1920, 4],
+    [1800, 4],
+    [2160, 5],
   ] as const) {
     await page.setViewportSize({ width, height: 900 });
+    const selector = page.getByRole('combobox', { name: '招聘来源分页每页数量' });
+    const options = [3, 6, 15, 30].map((rows) => `${String(rows * columns)} 条/页`);
+    await expect(selector).toHaveText(options[0] ?? '');
+    await selector.click();
+    await expect(page.getByRole('option')).toHaveText(options);
+    await page.keyboard.press('Escape');
     // 1、以第一排真实卡片的顶边计数，隐藏或移出视口的卡片不能造成假阳性。
     const layout = await cards.evaluateAll((elements) => {
       const boxes = elements.map((card) => card.getBoundingClientRect());
@@ -44,4 +51,14 @@ test('官网来源公司卡随内容区宽度排列，常用桌面每行三家',
       overlap: false,
     });
   }
+
+  await page.setViewportSize({ width: 820, height: 900 });
+  const pagination = page.getByRole('navigation', { name: '招聘来源分页' });
+  await expect(pagination.getByRole('combobox')).toHaveText('6 条/页');
+  const total = Number(/\d+/.exec(await pagination.getByText(/^共 \d+ 条$/).innerText())?.[0]);
+  const last = pagination.getByRole('link').last();
+  await last.click();
+  await expect(last).toHaveAttribute('aria-current', 'page');
+  await expect(cards).toHaveCount(total % 6 || 6);
+  await expect(pagination.getByRole('combobox')).toHaveText('6 条/页');
 });

@@ -3,9 +3,12 @@ import { expect, test } from '@playwright/test';
 test('switches physical sources without stacking panels on desktop and mobile', async ({
   page,
 }) => {
-  for (const width of [1280, 390]) {
+  for (const [width, columns] of [
+    [1280, 3],
+    [390, 1],
+  ] as const) {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('/sources');
+    await page.goto(`/sources?pageSize=${String(columns * 30)}&pageRows=30`);
     // 分页与公司卡片在同一个流式面板中返回，不能在仅有外壳时读取链接或判断公司缺席。
     const pagination = page.getByRole('navigation', { name: '招聘来源分页' });
     await expect(pagination).toBeVisible();

@@ -33,6 +33,12 @@
   margin-top: 1.25rem;
 }
 
+@media (min-width: 601px) {
+  .officialLayout {
+    width: min(110rem, calc(100% - 3rem));
+  }
+}
+
 .prerequisite {
   display: flex;
   align-items: center;

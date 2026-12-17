@@ -5,10 +5,23 @@ test('edits a source schedule with weekly controls and restores global settings'
 }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   // 行业扩展会改变公司分页位置，计划测试不依赖固定页号。
-  await page.goto('/sources?pageSize=100');
+  await page.goto('/sources?pageSize=30&pageRows=30');
   const card = page
     .locator('[data-company-source-card]')
     .filter({ has: page.getByRole('heading', { name: '腾讯', exact: true }) });
+  const pagination = page.getByRole('navigation', { name: '招聘来源分页' });
+  await expect(pagination).toBeVisible();
+  const pageLinks = await pagination.getByRole('link').evaluateAll((links) =>
+    links.flatMap((link) => {
+      const href = link.getAttribute('href');
+      return href && !link.hasAttribute('aria-current') ? [href] : [];
+    }),
+  );
+  for (const href of pageLinks) {
+    if (await card.count()) break;
+    await page.goto(href);
+    await expect(pagination).toBeVisible();
+  }
   const channel = card.getByRole('combobox', { name: '腾讯招聘渠道', exact: true });
   await channel.click();
   await page.getByRole('option', { name: '校招', exact: true }).click();

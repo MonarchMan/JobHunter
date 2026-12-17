@@ -1,28 +1,65 @@
 import { expect, test } from '@playwright/test';
 
-test('page size resets the page, survives reload and controls returned sources', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 900 });
+test('官网卡片切换行数后回到首页，刷新和翻页保留所选档位', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/sources?page=2');
   const selector = page.getByRole('combobox', { name: '招聘来源分页每页数量' });
+  await expect(selector).toHaveText('9 条/页');
   await selector.click();
-  for (const size of [10, 20, 50, 100]) {
-    await expect(
-      page.getByRole('option', { name: `${String(size)} 条/页`, exact: true }),
-    ).toBeVisible();
-  }
-  await page.getByRole('option', { name: '20 条/页', exact: true }).click();
-  await expect(page).toHaveURL(/\/sources\?pageSize=20$/);
-  await expect(page.locator('[data-company-source-card]')).toHaveCount(20);
+  await expect(page.getByRole('option')).toHaveText([
+    '9 条/页',
+    '18 条/页',
+    '45 条/页',
+    '90 条/页',
+  ]);
+  await page.getByRole('option', { name: '18 条/页', exact: true }).click();
+  await expect(page).toHaveURL(/\/sources\?page=1&pageSize=18&pageRows=6$/);
+  await expect(page.locator('[data-company-source-card]')).toHaveCount(18);
   await page.reload();
-  await expect(selector).toContainText('20 条/页');
+  await expect(selector).toHaveText('18 条/页');
   await page
     .getByRole('navigation', { name: '招聘来源分页' })
     .getByRole('link', { name: '2', exact: true })
     .click();
-  await expect(page).toHaveURL(/page=2&pageSize=20/);
-  await expect(selector).toContainText('20 条/页');
+  await expect(page).toHaveURL(/page=2&pageSize=18&pageRows=6/);
+  await expect(selector).toHaveText('18 条/页');
+});
+
+test('官网卡片调整可用宽度时保留行数档位和原页首项', async ({ page }) => {
+  await page.setViewportSize({ width: 1840, height: 900 });
+  await page.goto('/sources?page=2&pageSize=24&pageRows=6');
+  const selector = page.getByRole('combobox', { name: '招聘来源分页每页数量' });
+  const cards = page.locator('[data-company-source-card]');
+  await expect(selector).toHaveText('24 条/页');
+  const firstCompany = await cards.first().getByRole('heading', { level: 2 }).innerText();
+  await page.getByRole('button', { name: '收起侧栏' }).click();
+  await expect(selector).toHaveText('30 条/页');
+  await expect(cards.getByRole('heading', { name: firstCompany, exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/page=1&pageSize=30&pageRows=6/);
+
+  await page.setViewportSize({ width: 390, height: 900 });
+  await expect(selector).toHaveText('6 条/页');
+  await expect(cards).toHaveCount(6);
+  await page.getByRole('navigation', { name: '招聘来源分页' }).getByRole('link').last().click();
+  await expect(selector).toHaveText('6 条/页');
+  await selector.click();
+  await expect(page.getByRole('option')).toHaveText(['3 条/页', '6 条/页', '15 条/页', '30 条/页']);
+});
+
+test('官网来源旧分页链接适配当前网格，列表接口共用新分页校验', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/sources?pageSize=20');
+  const selector = page.getByRole('combobox', { name: '招聘来源分页每页数量' });
+  await expect(selector).toHaveText('18 条/页');
+  await expect(page).toHaveURL(/page=1&pageSize=18&pageRows=6/);
+  const layoutPage = await request.get('/api/sources/list?pageSize=15&pageRows=3');
+  expect(layoutPage.ok()).toBe(true);
+  const layoutData = (await layoutPage.json()) as { data: { companies: unknown[] } };
+  expect(layoutData.data.companies).toHaveLength(15);
+  const invalidPage = await request.get('/api/sources/list?pageSize=14&pageRows=3');
+  expect(invalidPage.ok()).toBe(true);
+  const invalidData = (await invalidPage.json()) as { data: { companies: unknown[] } };
+  expect(invalidData.data.companies).toHaveLength(9);
 });
 
 test('pagination keeps totals left, size right and page numbers centered', async ({ page }) => {
@@ -32,6 +69,7 @@ test('pagination keeps totals left, size right and page numbers centered', async
     const pagination = page.getByRole('navigation', { name: '招聘来源分页' });
     const summary = pagination.getByText(/^共 \d+ 条$/);
     const size = pagination.getByRole('combobox');
+    await expect(size).toHaveText(width === 1440 ? '9 条/页' : '3 条/页');
     await expect(summary).toBeVisible();
     await expect(pagination).not.toContainText(/第.*页/);
     const box = await pagination.boundingBox();

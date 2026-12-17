@@ -11,6 +11,7 @@ export async function GET(request: Request): Promise<Response> {
       readOfficialSources(services, {
         page: query.get('page') ?? undefined,
         pageSize: query.get('pageSize') ?? undefined,
+        pageRows: query.get('pageRows') ?? undefined,
       }),
     );
   } catch (error) {

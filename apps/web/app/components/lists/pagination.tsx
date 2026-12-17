@@ -10,6 +10,8 @@ interface PaginationProperties {
   readonly createHref: (page: number) => string;
   readonly label: string;
   readonly pageSize: number;
+  readonly pageSizeOptions?: readonly number[];
+  readonly createPageSizeHref?: (size: number) => string;
   readonly pageParameter?: string;
   readonly sizeParameter?: string;
   readonly scrollTargetId?: string;
@@ -47,6 +49,8 @@ export function Pagination({
   createHref,
   label,
   pageSize,
+  pageSizeOptions,
+  createPageSizeHref,
   pageParameter = 'page',
   sizeParameter = 'pageSize',
   scrollTargetId,
@@ -79,6 +83,8 @@ export function Pagination({
         <PageSizeSelect
           local={local}
           pageSize={pageSize}
+          sizeOptions={pageSizeOptions}
+          createHref={createPageSizeHref}
           pageParameter={pageParameter}
           sizeParameter={sizeParameter}
           label={label}
