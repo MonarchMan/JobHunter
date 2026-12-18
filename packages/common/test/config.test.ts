@@ -133,6 +133,7 @@ describe('工作区启动参数与数据目录 TOML 配置', () => {
     ['anthropic/claude-3-5-sonnet-20241022', 3, 15, 0.3],
     ['deepseek/deepseek-chat', 0.44, 1.32, 0.014],
     ['deepseek-v4.1-flash-1017', 0.3, 1.2, 0.006],
+    ['DeepSeek/DeepSeek-V4.1-Flash-1214', 0.3, 1.2, 0.006],
     ['ZHIPU/GLM-5.3-Flash', 0.15, 0.5, 0.03],
     ['ZHIPU/GLM-5.3-FlashX', 0.37, 1.25, 0.075],
   ] as const)(
@@ -151,12 +152,13 @@ describe('工作区启动参数与数据目录 TOML 配置', () => {
   );
 
   assertExamples([
-    ['2026-11-13T01:00:00Z', 'peak', [2, 8, 0.04, 0, 0]],
-    ['2026-11-13T04:00:00Z', 'off-peak', [1, 4, 0.02, 0, 0]],
-  ] as const)('prices the Flash 1017 version at %s on the official API', (time, period, prices) => {
+    ['deepseek-v4.1-flash-1017', '2026-11-13T01:00:00Z', 'peak', [2, 8, 0.04, 0, 0]],
+    ['deepseek-v4.1-flash-1214', '2026-12-15T01:00:00Z', 'peak', [2, 8, 0.04, 0, 0]],
+    ['deepseek-v4.1-flash-1214', '2026-12-15T04:00:00Z', 'off-peak', [1, 4, 0.02, 0, 0]],
+  ] as const)('prices %s at %s on the official API', (model, time, period, prices) => {
     expect(
       resolveModelPricing({
-        model: 'deepseek-v4.1-flash-1017',
+        model,
         baseUrl: 'https://api.deepseek.com',
         currency: 'CNY',
         requestedAt: Date.parse(time),

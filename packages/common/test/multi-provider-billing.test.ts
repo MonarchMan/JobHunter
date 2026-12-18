@@ -46,7 +46,7 @@ describe('multi-provider cache pricing', () => {
   it('lists upstream IDs and resolves exact, dated and routed gateway models', () => {
     const gateway = { baseUrl: 'https://gateway.test/v1', currency: 'USD' as const };
     for (const [model, rates] of [
-      ['qwen3.7-max', [2.5, 7.5, 0.25, 0]],
+      ['qwen3.7-max', [2.5, 7.5, 0.5, 3.125]],
       ['qwen3.8-max', [2, 6, 0.25, 2.5]],
       ['claude-3-5-haiku-20241022', [0.8, 4, 0.08, 1]],
     ] as const) {
@@ -242,6 +242,30 @@ describe('multi-provider cache pricing', () => {
     );
   });
 
+  it('applies the Astra long-context rate to the entire request above 272k input tokens', () => {
+    const input = {
+      ...usage,
+      model: 'openai/gpt-6.3-astra',
+      baseUrl: 'https://api.openai.com/v1',
+      currency: 'USD' as const,
+    };
+    expect(resolveModelPricing({ ...input, inputTokens: 272_000 }).prices).toEqual([
+      8,
+      40,
+      0.4,
+      10,
+      null,
+    ]);
+    expect(resolveModelPricing({ ...input, inputTokens: 272_001 }).prices).toEqual([
+      16,
+      60,
+      0.8,
+      20,
+      null,
+    ]);
+    expect(resolveModelPricing({ ...input, inputTokens: null }).version).toBe('unpriced');
+  });
+
   it('does not mix currencies, regions or subscription endpoints', () => {
     for (const change of [
       { currency: 'USD' as const },
@@ -271,6 +295,14 @@ describe('multi-provider cache pricing', () => {
         { currency: 'CNY', defaults: [12, 36, 1.5, 15, null] },
       ]);
       expect(rows.find((r) => r.model === 'qwen3-coder-480b')?.currency).toBe('USD');
+      expect(rows.find((r) => r.model === 'deepseek-v4.1-flash-1214')?.currency).toBe('CNY');
+      expect(rows.find((r) => r.model === 'gpt-6.3-astra')?.defaults).toEqual([
+        8,
+        40,
+        0.4,
+        10,
+        null,
+      ]);
       for (const client of [
         new OpenAiCompatibleModelClient({
           model,

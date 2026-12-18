@@ -28,6 +28,7 @@ export function resolveGatewayReferencePricing(input: {
   model: string;
   baseUrl: string;
   currency: 'USD' | 'CNY';
+  inputTokens?: number | null;
   serviceTier?: string | null | undefined;
 }): { prices: TokenPrices; version: string } | null {
   if (input.currency !== 'USD') return null;
@@ -41,6 +42,12 @@ export function resolveGatewayReferencePricing(input: {
   if (input.serviceTier && !['default', 'standard'].includes(input.serviceTier)) return null;
   if (isSubscriptionEndpoint(url)) return null;
   const model = normalizeModelPricingId(input.model);
+  // Astra 的长上下文价覆盖整次请求，缓存写入按标准 30 分钟计。
+  if (model === 'gpt-6.3-astra') {
+    if (input.inputTokens == null) return null;
+    if (input.inputTokens > 272_000)
+      return { prices: [16, 60, 0.8, 20, null], version: 'openai-gpt-6.3-astra-long' };
+  }
   const ccSwitch = ccSwitchPrices(input.model);
   if (ccSwitch)
     return { prices: ccSwitch, version: `gateway-reference-cc-switch-${ccSwitchRevision}` };

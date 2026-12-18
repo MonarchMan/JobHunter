@@ -18,6 +18,8 @@ Runner 在当前运行内按轮保存模型的工具调用、原始参数与对�
 
 适配器按实例缓存结构化输出协商，保留 OpenAI 兼容与 Anthropic 的真实请求及纠正原因。流式中断保留已经校验的部分用量；未知字段不补零。按供应商、模型、币种、时段和缓存类别计价，显式单价逐项覆盖，保存当次价格快照。逐请求开始和结束经独立账本登记，账本失败禁止重复调用模型。[ADR-0059](../../docs/adr/0059-model-request-ledger.md)
 
+配置层从 [cc-switch](https://github.com/farion1231/cc-switch/blob/4b71323/src-tauri/src/database/schema.rs) 同步标准美元参考价。[DeepSeek](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) 的 V4.1 Flash、1017 和 1214 共用 Flash 计价规则。[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) 输入超过 272,000 Token 时整次请求使用长上下文价格，定价表预览标准短上下文价格。
+
 ## 测试
 
 Anthropic 的终止文本和接收到的用量一起传给 Runner。未解析正文仅用于纠正；拒答和协议错误按原请求失败收尾。
