@@ -798,7 +798,9 @@ describe('persistent task queue', () => {
       kind: 'idempotent',
       task: { attemptCount: 1 },
     });
-    expect(() => tasks.retryFailed(failed.task.id, 'user-2')).toThrow('Only failed tasks');
+    expect(() => tasks.retryFailed(failed.task.id, 'user-2')).toThrow(
+      'Only failed or cancelled tasks',
+    );
     // 1、第二轮再次失败后，旧令牌不能误触发第三轮。
     input.queue.claim({
       taskType: 'source.sync',
@@ -851,6 +853,33 @@ describe('persistent task queue', () => {
         )
         .all(failed.task.id),
     ).toEqual([{ attempt_count: 1 }, { attempt_count: 2 }]);
+  });
+
+  it('requeues a cancelled task with its identity and archives the cancellation diagnostic', async () => {
+    const input = await setup();
+    const registry = registryWith({ execute: () => undefined, maxAttempts: 1 });
+    const { tasks } = services(input, registry);
+    const cancelled = enqueueSync(tasks, 'cancelled-before-start').task;
+    expect(tasks.cancel(cancelled.id)).toMatchObject({
+      kind: 'cancelled',
+      task: { id: cancelled.id, status: 'cancelled' },
+    });
+
+    expect(tasks.retryFailed(cancelled.id, 'cancelled-retry')).toMatchObject({
+      kind: 'enqueued',
+      task: { id: cancelled.id, status: 'pending', errorSummary: null },
+    });
+    expect(
+      input.handle.client
+        .prepare('SELECT error_category, error_summary FROM task_retry_logs WHERE task_id = ?')
+        .get(cancelled.id),
+    ).toEqual({
+      error_category: 'cancelled',
+      error_summary: 'Task was cancelled before execution.',
+    });
+
+    await engine(input, registry).runOnce();
+    expect(tasks.get(cancelled.id)).toMatchObject({ status: 'succeeded', attemptCount: 1 });
   });
 });
 

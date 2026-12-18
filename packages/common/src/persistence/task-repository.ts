@@ -246,7 +246,7 @@ export class SqliteTaskRepository implements TaskQueue {
     ).map(taskFromRow);
   }
 
-  /** 手动重试在同一事务记录失败日志、校验并发并重置执行状态。 */
+  /** 手动重试在同一事务记录终态诊断、校验并发并重置执行状态。 */
   public retry(input: PersistedTaskInput): EnqueueTaskResult {
     return this.#client
       .transaction((): EnqueueTaskResult => {
@@ -259,7 +259,8 @@ export class SqliteTaskRepository implements TaskQueue {
             .get(input.id, input.idempotencyKey)
         )
           return { kind: 'idempotent', task: current };
-        if (current.status !== 'failed') throw new TypeError('Only failed tasks can be retried.');
+        if (current.status !== 'failed' && current.status !== 'cancelled')
+          throw new TypeError('Only failed or cancelled tasks can be retried.');
         if (current.concurrencyKey) {
           const active = this.#findActiveByConcurrencyKey(current.concurrencyKey);
           if (active) return { kind: 'concurrency_conflict', task: active };

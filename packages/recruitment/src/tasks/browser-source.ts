@@ -51,6 +51,9 @@ function browserDebug(...values: unknown[]): void {
   if (browserDebugEnabled) logDiagnostic('debug', 'browser.source', { details: values });
 }
 
+const transientListRetryTimeoutMs = 15_000;
+const transientListRetryAttempts = 3;
+
 /** 浏览器池首次请求会话时才加载 Playwright，宿主注册来源时无需初始化浏览器依赖。 */
 async function launchBrowser(options: BrowserSourceOptions): Promise<Browser> {
   const { chromium } = await import('playwright');
@@ -153,7 +156,7 @@ async function waitForListResponse(
   timeoutMs: number,
 ): Promise<BrowserCapturedPage> {
   browserDebug('waiting response', request.listEndpointPath, expectedPage, expectedOffset);
-  const response = await page
+  let response = await page
     .waitForResponse(
       (candidate) =>
         new URL(candidate.url()).pathname === request.listEndpointPath &&
@@ -167,6 +170,34 @@ async function waitForListResponse(
       if (page.url() !== 'about:blank') checkBrowserUrl(page.url(), request);
       throw new SourceError('temporary', '等待官网职位列表响应超时。', { cause: error });
     });
+  // 飞书 ATS 偶发连续空 405 后由官网自身重放同一请求；只给至多三次重试一个短窗口，
+  // 不匹配不同筛选请求，也不把其他 4xx 或持续失败吞掉。
+  if (response.status() === 405) {
+    const retryDeadline = Date.now() + Math.min(transientListRetryTimeoutMs, timeoutMs);
+    for (
+      let attempt = 0;
+      response.status() === 405 && attempt < transientListRetryAttempts;
+      attempt += 1
+    ) {
+      const failedResponse = response;
+      browserDebug('transient 405, waiting for identical retry', request.listEndpointPath);
+      response = await page
+        .waitForResponse(
+          (candidate) =>
+            candidate.url() === failedResponse.url() &&
+            candidate.request().method() === failedResponse.request().method() &&
+            candidate.request().postData() === failedResponse.request().postData() &&
+            (candidate.status() === 200 || candidate.status() >= 400),
+          { timeout: Math.max(1, retryDeadline - Date.now()) },
+        )
+        .catch((error: unknown) => {
+          if (!(error instanceof Error) || error.name !== 'TimeoutError') throw error;
+          classifyStatus(405, new Headers(failedResponse.headers()));
+          throw error;
+        });
+      browserDebug('identical retry response', response.status(), request.listEndpointPath);
+    }
+  }
   checkBrowserUrl(response.url(), request, page.url());
   browserDebug('matched response', response.status(), request.listEndpointPath);
   if (response.status() >= 400) classifyStatus(response.status(), new Headers(response.headers()));

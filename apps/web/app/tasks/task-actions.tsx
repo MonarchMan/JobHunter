@@ -20,11 +20,11 @@ interface TaskActionsProps {
   readonly onComplete?: () => void;
 }
 
-/** 每一轮失败使用独立令牌，失败响应重发沿用当前令牌。 */
+/** 每一轮重试使用独立令牌，失败响应重发沿用当前令牌。 */
 export function TaskActions({ task, ...props }: TaskActionsProps): ReactElement | null {
   // 只读和已结束的行不订阅路由、通知，也不创建操作令牌。
   if (!task.queueManaged) return null;
-  const canRetry = task.status === 'failed';
+  const canRetry = task.status === 'failed' || task.status === 'cancelled';
   if (!canRetry && task.status !== 'pending' && task.status !== 'running') return null;
 
   const identity = [

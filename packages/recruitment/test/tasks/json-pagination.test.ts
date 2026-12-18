@@ -15,6 +15,7 @@ function fixture(
     landing?: string;
     allowedHosts?: string[];
     responseError?: Error;
+    initialStatuses?: number[];
     onClose?: (aborted: boolean) => void;
     status?: number;
     replayStatus?: number;
@@ -33,8 +34,14 @@ function fixture(
     missingId?: boolean;
     overlap?: 'same-page' | 'earlier-page';
   } = {},
-): { calls: number[]; run: () => Promise<SourcePageCollection>; stream: SourcePageStream } {
+): {
+  calls: number[];
+  initialResponseCount: () => number;
+  run: () => Promise<SourcePageCollection>;
+  stream: SourcePageStream;
+} {
   const calls: number[] = [];
+  let initialResponses = 0;
   const total = options.pageCount ? options.pageCount * 2 : options.many ? 10 : 4;
   const url = options.netease
     ? 'https://hr.163.com/api/hr163/position/queryPage'
@@ -83,12 +90,14 @@ function fixture(
   const page = {
     goto: () => Promise.resolve(undefined),
     url: () => options.landing ?? url,
-    waitForResponse: () =>
-      options.responseError
+    waitForResponse: () => {
+      const status = options.initialStatuses?.[initialResponses] ?? options.status ?? 200;
+      initialResponses += 1;
+      return options.responseError
         ? Promise.reject(options.responseError)
         : Promise.resolve({
             url: () => url,
-            status: () => options.status ?? 200,
+            status: () => status,
             headers: () => ({ 'retry-after': '5' }),
             request: () => ({
               method: () => (options.netease ? 'POST' : 'GET'),
@@ -97,7 +106,8 @@ function fixture(
               postDataJSON: () => ({ currentPage: 1, pageSize: 2 }),
             }),
             json: () => Promise.resolve(response(1)),
-          }),
+          });
+    },
     evaluate: (
       _fn: unknown,
       input: { target: { url: string; body: { currentPage?: number } } },
@@ -129,6 +139,7 @@ function fixture(
   };
   return {
     calls,
+    initialResponseCount: () => initialResponses,
     stream: new SourcePageStream(
       {
         snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
@@ -154,6 +165,34 @@ function fixture(
 }
 
 describe('浏览器分页交付', () => {
+  it('首次空 405 后接受官网对同一列表请求的立即重试', async () => {
+    for (const statuses of [
+      [405, 200],
+      [405, 405, 200],
+      [405, 405, 405, 200],
+    ]) {
+      const h = fixture({ initialStatuses: statuses });
+      await expect(h.run()).resolves.toMatchObject({
+        coverage: 'complete',
+        diagnostics: { discoveredCount: 3 },
+      });
+      expect(h.initialResponseCount()).toBe(statuses.length);
+    }
+  });
+
+  it('连续 405 和其他 4xx 不扩大为重试或有效列表', async () => {
+    const repeated = fixture({ initialStatuses: [405, 405, 405, 405, 200] });
+    await expect(repeated.run()).rejects.toMatchObject({
+      category: 'parse_changed',
+      safeDiagnostic: 'Official source returned unexpected HTTP 405.',
+    });
+    expect(repeated.initialResponseCount()).toBe(4);
+
+    const other = fixture({ initialStatuses: [400, 200] });
+    await expect(other.run()).rejects.toMatchObject({ category: 'parse_changed' });
+    expect(other.initialResponseCount()).toBe(1);
+  });
+
   it('官网跳转后复用实际接口，校验阿里控股范围并按配置重读首页', async () => {
     const catalogOrigin = 'https://new.example.com';
     const input: SourcePageCollectionRequest = {
