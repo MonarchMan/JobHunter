@@ -11,7 +11,6 @@ import { JobStatus } from './job-status.js';
 import { Icon } from '../components/ui-icon.js';
 import { TruncatedText } from '../components/lists/truncated-text.js';
 import { CompanyLogo } from '../components/company-logo.js';
-import navigation from '../components/layout/navigation-pending.module.css';
 import { DataTable, type TableColumn } from '../components/lists/data-table.js';
 import { selectionClick, tableRowClick } from '../components/lists/table-row-activation.js';
 import styles from './jobs-table.module.css';
@@ -37,7 +36,7 @@ function JobScoreLink({
   const href = `/jobs/${encodeURIComponent(jobId)}?${suffix}`;
   return (
     <a
-      className={[styles.detailLink, navigation.link].join(' ')}
+      className={styles.detailLink}
       href={href}
       draggable={false}
       onClick={(event) => {
@@ -60,11 +59,11 @@ function JobScoreLink({
       data-row-detail-link
       data-score-band={band.key}
       aria-label={`查看职位详情：${jobTitle}`}
+      aria-busy={pending}
       aria-description={band.label}
       title={band.label}
     >
       {score === null ? '—' : `${score.toFixed(1)} 分`}
-      {pending ? <span className={navigation.pending} data-navigation-pending hidden /> : null}
     </a>
   );
 }
