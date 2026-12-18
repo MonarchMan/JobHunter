@@ -54,6 +54,7 @@ export function buildBrowserPageRequest(
   pageNumber: number,
   offset: number,
   pageSize?: number,
+  categoryIds?: readonly string[],
 ): BrowserPageRequest {
   const url = new URL(template.url);
   const body = { ...template.body };
@@ -85,6 +86,7 @@ export function buildBrowserPageRequest(
       break;
     case 'alibaba-campus':
       body.pageIndex = pageNumber;
+      if (categoryIds?.length) body.subCategories = categoryIds.join(',');
       if (pageSize !== undefined) body.pageSize = pageSize;
       break;
     case 'meituan-jobs':
@@ -94,6 +96,7 @@ export function buildBrowserPageRequest(
         ...(pageSize === undefined ? {} : { pageSize }),
       };
       body.jobType = [{ code: '2', subCode: [] }];
+      if (categoryIds?.length) body.jfJgList = categoryIds.map((code) => ({ code, subCode: [] }));
       break;
     case 'qihoo360-jobs':
       body.page = pageNumber;
@@ -105,6 +108,7 @@ export function buildBrowserPageRequest(
       break;
     case 'netease-jobs':
       body.currentPage = pageNumber;
+      if (categoryIds?.length) body.postType = categoryIds.join(',');
       if (pageSize !== undefined) body.pageSize = pageSize;
       break;
     case 'bilibili-campus':
@@ -133,6 +137,7 @@ export function shouldReplayFirstPage(
 ): boolean {
   return (
     request.responseShape === 'meituan-jobs' ||
+    Boolean(request.categoryIds?.length) ||
     (request.pageSize !== undefined && request.pageSize !== capturedPageSize)
   );
 }

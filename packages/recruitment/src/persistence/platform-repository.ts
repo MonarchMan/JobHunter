@@ -8,7 +8,11 @@ import {
   type PlatformProviderKey,
 } from '@jobhunter/recruitment/platform-contracts';
 import { contentHash, parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
-import { decideJobMerge, parseNormalizedJob } from '@jobhunter/recruitment/domain';
+import {
+  decideJobMerge,
+  normalizeJobTaxonomy,
+  parseNormalizedJob,
+} from '@jobhunter/recruitment/domain';
 import type Database from 'better-sqlite3';
 import { SqliteJobRepository } from '@jobhunter/recruitment/persistence/job-repository';
 
@@ -186,8 +190,8 @@ export class SqlitePlatformRepository implements PlatformRepository {
           externalJobId: detail.externalJobId,
           title: detail.title,
           department: null,
-          jobFamily: null,
-          jobSubfamily: null,
+          // 平台没有统一职类字段。只归类已获取的职位，不改变关键词搜索或入库范围。
+          ...normalizeJobTaxonomy(detail.title),
           // 平台未提供地点时保留空数组，领域中的每个地点都必须是非空文本。
           locations: detail.city.trim() ? [detail.city] : [],
           employmentType: null,

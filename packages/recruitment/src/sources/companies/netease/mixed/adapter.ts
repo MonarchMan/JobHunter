@@ -19,6 +19,31 @@ function category(job: Pick<NeteaseJob, 'workType' | 'name'>): 'internship' | 's
   return job.workType === '1' || /实习|intern/i.test(job.name) ? 'internship' : 'social';
 }
 
+/** 混合门户 positionType 字典；校招独立站不使用此表。 */
+const postTypes = new Map([
+  ['技术', '01'],
+  ['游戏策划', '02'],
+  ['游戏程序', '03'],
+  ['游戏艺术', '04'],
+  ['游戏测试', '05'],
+  ['产品', '06'],
+  ['人工智能', '07'],
+  ['运营', '08'],
+  ['用户体验及设计', '11'],
+  ['项目管理', '12'],
+  ['市场', '16'],
+  ['销售', '21'],
+  ['内容', '26'],
+  ['客服', '31'],
+  ['电商', '41'],
+  ['职能支持', '51'],
+  ['高管', '56'],
+  ['教育', '57'],
+  ['企业服务', '58'],
+  ['其他', '00,99'],
+]);
+
+/** 入口按官网职类并集查询，实习分流仍在完整分页校验后执行。 */
 export function createNeteaseAdapter(): JobSourceAdapter<NeteaseConfig, never> {
   return createInlinePagedJsonAdapter({
     metadata: {
@@ -33,6 +58,10 @@ export function createNeteaseAdapter(): JobSourceAdapter<NeteaseConfig, never> {
       externalIdFingerprintVersion: null,
     },
     configSchema: neteaseConfigSchema,
+    categoryId(raw) {
+      const name = neteaseJobSchema.safeParse(raw).data?.firstPostTypeName;
+      return name ? (postTypes.get(name) ?? null) : null;
+    },
     browser: {
       listEndpointPath: '/api/hr163/position/queryPage',
       responseShape: 'netease-jobs',

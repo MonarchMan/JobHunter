@@ -1,5 +1,17 @@
 import { expect, test } from '@playwright/test';
 
+test('职位类别合并通用和行业方向，共享方向只出现一次', async ({ page }) => {
+  await page.goto('/jobs?status=active');
+  const trigger = page.getByRole('combobox', { name: '职位类别', exact: true });
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  for (const name of ['算法', '芯片验证', '电芯工艺', '可靠性测试']) {
+    await expect(page.getByRole('option', { name, exact: true })).toHaveCount(1);
+  }
+  await page.getByRole('option', { name: '电芯工艺', exact: true }).click();
+  await expect(page.locator('[data-job-filters] input[name="subfamily"]')).toHaveValue('电芯工艺');
+});
+
 for (const key of ['ArrowDown', 'Enter', 'Space']) {
   test(`首次用 ${key} 打开公共下拉框可直接选择并恢复焦点`, async ({ page }) => {
     await page.goto('/jobs?status=active');

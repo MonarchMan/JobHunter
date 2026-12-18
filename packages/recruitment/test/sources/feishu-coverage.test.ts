@@ -39,14 +39,15 @@ async function discover(
   channel: keyof typeof types,
   data: SourcePageCollection,
   fail = false,
+  probe?: { slug: string; urls: string[] },
 ): Promise<{
   complete: Extract<DiscoveryEvent, { type: 'complete' }>;
   jobs: Extract<DiscoveryEvent, { type: 'job' }>[];
 }> {
   const adapter = createFeishuChannelAdapter({
-    company: { slug: 'nio', name: '蔚来' },
+    company: { slug: probe?.slug ?? 'nio', name: '测试企业' },
     channel,
-    entryUrl: 'https://nio.jobs.feishu.cn/campus/position/list',
+    entryUrl: 'https://nio.jobs.feishu.cn/campus/position/list?project=123&limit=100',
   });
   const events: DiscoveryEvent[] = [];
   for await (const event of adapter.discover({
@@ -54,13 +55,17 @@ async function discover(
     sourceId: parseId('018f0000-0000-7000-8000-000000000300', 'JobSource'),
     requestId: 'coverage-test',
     cursor: null,
+    ...(probe ? { categoryIds: ['1234', '5678'] } : {}),
     signal: new AbortController().signal,
     timeoutMs: 1000,
     config: adapter.configSchema.parse({}),
     http: { request: () => Promise.reject(new Error('Unexpected HTTP')) },
     page: {
       snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
-      collect: () => (fail ? Promise.reject(new Error('portal failed')) : Promise.resolve(data)),
+      collect: (request) => {
+        probe?.urls.push(request.url);
+        return fail ? Promise.reject(new Error('portal failed')) : Promise.resolve(data);
+      },
     },
   }))
     events.push(event);
@@ -70,6 +75,24 @@ async function discover(
 }
 
 describe('Feishu logical channel coverage (AUTO-011)', () => {
+  it.each([
+    ['xpeng', 'category'],
+    ['momenta', 'category'],
+    ['nio', 'functionCategory'],
+    ['ecoflow', 'functionCategory'],
+    ['dewu', 'functionCategory'],
+    ['unknown', null],
+  ] as const)('preserves project and limit without city restrictions for %s', async (slug, key) => {
+    const urls: string[] = [];
+    await discover('intern', collection(), false, { slug, urls });
+    expect(urls).toHaveLength(1);
+    expect(Object.fromEntries(new URL(urls[0] ?? '').searchParams)).toEqual({
+      project: '123',
+      limit: '100',
+      ...(key ? { [key]: '1234,5678' } : {}),
+    });
+  });
+
   it('正文损坏时按官方招聘类型分流，不受标题中的其他渠道关键词影响', async () => {
     const data = collection();
     data.pages = data.pages.map((page) => ({

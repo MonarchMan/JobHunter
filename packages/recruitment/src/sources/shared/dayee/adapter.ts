@@ -5,6 +5,11 @@ import type { DayeeSite } from '../../catalog/definitions/dayee.js';
 import type { JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
 import type { InlineJobFields } from '../paged-json/adapter.js';
 import { isPlaceholderAtsBody } from '../normalization/ats-job-body.js';
+import {
+  canonicalizeJobTaxonomy,
+  normalizeJobTaxonomy,
+  canonicalJobFamilies,
+} from '../normalization/job-taxonomy.js';
 import { SourceError, type SourceRequestContext } from '@jobhunter/recruitment/source-contracts';
 import {
   createRequiredJsonAdapter,
@@ -12,7 +17,32 @@ import {
   type RequiredJsonConfig,
 } from '../required-json/adapter.js';
 
+/** 仅启用已核实 postTypeCode 并集查询的租户。列表与详情一致性单独验证。 */
+const verifiedPortals = new Set([
+  'atl',
+  'changhong-energy',
+  'cngr',
+  'eve',
+  'fegroup',
+  'goodwe',
+  'horizon',
+  'huayou',
+  'unisoc',
+]);
+const verifiedSummaries = new Set([
+  'atl.intern',
+  'fegroup.intern',
+  'horizon.intern',
+  'unisoc.intern',
+]);
+const direction = z.string().regex(/^0(?:\/\d+)+$/);
+const summary = z.object({
+  direction: direction.optional(),
+  family: z.enum(canonicalJobFamilies).optional(),
+});
+
 const rowSchema = z.object({
+  postType: direction.nullish().catch(null),
   postId: z.string().regex(/^[a-f0-9]+$/),
   postName: z.string().min(1),
   recruitType: z.number().int(),
@@ -93,7 +123,7 @@ export function createDayeeAdapter(
     pageSize: 12,
     allowEmptyList: true,
     detailUrl,
-    async readPage(context, page, pageSize) {
+    async readPage(context, page, pageSize, ids) {
       const data = parsePublic(
         z.object({
           pageForm: z.object({
@@ -108,6 +138,7 @@ export function createDayeeAdapter(
           recruitType: String(site.type),
           pageSize: String(pageSize),
           currentPage: String(page),
+          ...(ids?.length ? { postTypeCode: ids.join(',') } : {}),
           ...(site.employer ? { orgCode: site.employer.orgCode } : {}),
         }),
       );
@@ -128,7 +159,20 @@ export function createDayeeAdapter(
       return {
         total: data.pageForm.dataCount,
         pageSize: data.pageForm.pageSize,
-        records: data.pageForm.pageData.map((r) => ({ id: r.postId, category })),
+        records: data.pageForm.pageData.map((r) => ({
+          id: r.postId,
+          category,
+          ...(r.postType && verifiedPortals.has(company.slug) ? { direction: r.postType } : {}),
+          ...(r.postTypeName && verifiedSummaries.has(key)
+            ? {
+                family: canonicalizeJobTaxonomy({
+                  title: r.postName,
+                  department: [r.company, r.department].filter(Boolean).join(' / '),
+                  ...normalizeJobTaxonomy(r.postTypeName),
+                }).jobFamily,
+              }
+            : {}),
+        })),
       };
     },
     async readDetail(context, id) {
@@ -182,9 +226,18 @@ export function createDayeeAdapter(
       };
     },
   });
-  if (!checkPlaceholderBody) return adapter;
-  return {
+  const scoped = {
     ...adapter,
+    ...(verifiedPortals.has(company.slug)
+      ? {
+          categoryId: (raw: unknown) => summary.safeParse(raw).data?.direction ?? null,
+          listFamily: (raw: unknown) => summary.safeParse(raw).data?.family ?? null,
+        }
+      : {}),
+  };
+  if (!checkPlaceholderBody) return scoped;
+  return {
+    ...scoped,
     normalize(input, context) {
       // 历史缓存存的是此适配器加上主体和栏目后的正文，移除原包装后再次判断。
       const fields = input.detail;

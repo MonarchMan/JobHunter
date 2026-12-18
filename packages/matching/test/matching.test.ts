@@ -83,7 +83,11 @@ describe('eligibility and deterministic scoring', () => {
     expect(result.filterStatus).toBe('uncertain');
     expect(result.components.reduce((sum, component) => sum + component.maximumScore, 0)).toBe(100);
     expect(result.components.some((component) => component.dimension === 'skills')).toBe(false);
-    expect(result.totalScore).toBe(66.67);
+    // Agent 开发与大模型 Agent 开发工程师均明确命中研发下的算法方向。
+    expect(result.ruleOutcomes).toContainEqual(
+      expect.objectContaining({ ruleId: 'preference.role', status: 'pass' }),
+    );
+    expect(result.totalScore).toBe(83.34);
     expect(result.ruleOutcomes.some((outcome) => outcome.status === 'unknown')).toBe(true);
   });
 

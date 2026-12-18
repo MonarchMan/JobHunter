@@ -2,6 +2,7 @@ import { parseId } from '@jobhunter/common/domain';
 import {
   SourceError,
   type SourceHttpClient,
+  type SourceHttpRequest,
   type SourceHttpResponse,
 } from '@jobhunter/recruitment/source-contracts';
 import { describe, expect, it } from 'vitest';
@@ -47,6 +48,53 @@ function qingyunResponse(topicDetail: string, topicRequirement: string): unknown
 }
 
 describe('Tencent internship detail variants', () => {
+  it('expands all family children and falls back if the live dictionary is incomplete', async () => {
+    const adapter = createTencentInternAdapter();
+    for (const ids of [['2'], ['2', '3']]) {
+      const bodies: unknown[] = [];
+      const http: SourceHttpClient = {
+        request: <T>(r: SourceHttpRequest): Promise<SourceHttpResponse<T>> => {
+          if (r.body) bodies.push(JSON.parse(r.body));
+          const data =
+            r.method === 'GET'
+              ? {
+                  '2': [
+                    { id: 75, fid: 2 },
+                    { id: 76, fid: 2 },
+                  ],
+                }
+              : { count: 1, positionList: [discovered.raw] };
+          return Promise.resolve({
+            status: 200,
+            url: r.url,
+            headers: new Headers(),
+            body: { status: 0, data } as T,
+          });
+        },
+      };
+      for await (const event of adapter.discover({
+        sourceId,
+        companyId,
+        requestId: 'direction',
+        config: tencentCampusConfigSchema.parse({}),
+        signal: new AbortController().signal,
+        timeoutMs: 1000,
+        http,
+        cursor: null,
+        categoryIds: ids,
+      }))
+        expect(event.type).toBeTruthy();
+      expect(bodies).toMatchObject([
+        {
+          positionFidList: ids.length === 1 ? ['75', '76'] : [],
+          projectMappingIdList: [2, 104, 20],
+          workCityList: [],
+          recruitCityList: [],
+          keyword: '',
+        },
+      ]);
+    }
+  });
   it('uses a new adapter version so repaired detail tasks do not reuse failed idempotency keys', () => {
     expect(createTencentInternAdapter().metadata.version).toBe('1.0.1');
   });

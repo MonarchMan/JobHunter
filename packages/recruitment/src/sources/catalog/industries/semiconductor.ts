@@ -1,3 +1,4 @@
+import { semiconductorDirections } from '../../../domain/job/industries/semiconductor.js';
 import type { IndustrySourcePackage } from '../industry-package.js';
 import { companySourceMember as smic } from '../../companies/smic/catalog.js';
 import { companySourceMember as ymtc } from '../../companies/ymtc/catalog.js';
@@ -12,7 +13,7 @@ import { companySourceMember as cambricon } from '../../companies/cambricon/cata
 
 /** 半导体十家公司纯清单，包版本保持用户已批准的初始版本。 */
 export const semiconductorIndustryPackage: IndustrySourcePackage = {
-  key: 'semiconductor',
+  ...semiconductorDirections,
   industry: '半导体',
   version: '0.1.0',
   extension: {

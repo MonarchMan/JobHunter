@@ -66,6 +66,39 @@ async function discover(
 }
 
 describe('大易企业分区与主体核对', () => {
+  it('大易保留组织与实习条件，列表证据足够时按标题和职类共同判断', async () => {
+    const source = createDayeeAdapter({ slug: 'atl', name: '样本' }, 'intern', {
+      entryUrl: 'https://example.com/SUabc123/pb/interns.html',
+      type: 12,
+      postType: 'intern',
+      employer,
+    });
+    const ctx = context((r) => {
+      const params = new URLSearchParams(r.body);
+      expect(params.get('postTypeCode')).toBe('0/1,0/2');
+      expect(params.get('orgCode')).toBe(employer.orgCode);
+      expect(params.get('recruitType')).toBe('12');
+      return {
+        pageForm: {
+          currentPage: 1,
+          pageSize: 12,
+          dataCount: 1,
+          pageData: [
+            {
+              ...row,
+              postName: '测试工程师',
+              postType: '0/2',
+              postTypeName: '质量管理',
+            },
+          ],
+        },
+      };
+    });
+    const [event] = await discover({ ...ctx, categoryIds: ['0/1', '0/2'] }, source);
+    if (event?.type !== 'job') throw new Error('未发现样本职位');
+    expect(source.categoryId?.(event.job.raw)).toBe('0/2');
+    expect(source.listFamily?.(event.job.raw)).toBe('测试');
+  });
   it('新能源大易按官网职责和要求标记缺正文，同时识别既有详情缓存中的原包装', async () => {
     const source = createDayeeAdapter(
       { name: '样本', slug: 'example' },

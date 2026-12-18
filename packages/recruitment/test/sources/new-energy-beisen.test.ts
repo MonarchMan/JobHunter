@@ -4,12 +4,14 @@ import {
   AdapterRegistry,
   type DiscoverContext,
   type SourceHttpResponse,
+  type SourceHttpRequest,
 } from '@jobhunter/recruitment/source-contracts';
 import { companySourceRuntime as sunwoda } from '../../src/sources/companies/sunwoda/runtime.js';
 import { companySourceRuntime as cxtc } from '../../src/sources/companies/cxtc/runtime.js';
 import { companySourceRuntime as wanxiang } from '../../src/sources/companies/wanxiang/runtime.js';
 import { companySourceRuntime as qingtao } from '../../src/sources/companies/qingtao/runtime.js';
 import { manufacturingFixtures } from '../fixtures/smart-manufacturing.js';
+import { createBeisenManufacturingAdapter } from '../../src/sources/shared/beisen/adapter.js';
 
 const registry = new AdapterRegistry();
 for (const company of [sunwoda, cxtc, wanxiang, qingtao])
@@ -36,6 +38,39 @@ const context: DiscoverContext<unknown> = {
 };
 
 describe('新能源官网招聘协议', () => {
+  it('北森仅从职位类型字典解析编码，不把招聘单位当职类', async () => {
+    const adapter = createBeisenManufacturingAdapter(
+      { slug: 'cosmx', name: '样本' },
+      'example.com',
+      'campus',
+    );
+    for (const name of ['职位类型', '招聘单位']) {
+      const bodies: unknown[] = [];
+      const ctx = {
+        ...context,
+        config: {},
+        categoryIds: ['技术'],
+        http: {
+          request: <T>(r: SourceHttpRequest): Promise<SourceHttpResponse<T>> => {
+            bodies.push(JSON.parse(r.body ?? '{}'));
+            const Data = r.url.endsWith('Conditions')
+              ? [{ Name: name, Value: 'ClassificationOne', Data: [{ Text: '技术', Value: 7 }] }]
+              : [];
+            return Promise.resolve({
+              status: 200,
+              url: r.url,
+              headers: new Headers(),
+              body: { Code: 200, Data, Count: 0 } as T,
+            });
+          },
+        },
+      };
+      for await (const event of adapter.discover(ctx)) expect(event.type).not.toBe('job');
+      expect(bodies[1]).toMatchObject({ Category: ['2'], KeyWords: '' });
+      if (name === '职位类型') expect(bodies[1]).toHaveProperty('ClassificationOne', [7]);
+      else expect(bodies[1]).not.toHaveProperty('ClassificationOne');
+    }
+  });
   it('北森职位只含占位或显式空正文时保留发现和分类，另一栏的有效短句正常归一化', async () => {
     const adapter = registry.resolve('sunwoda.campus', {}).adapter;
     const first = {

@@ -8,7 +8,10 @@ import {
   type SourcePageCollection,
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
-import { normalizeJobTaxonomy } from '../../shared/normalization/job-taxonomy.js';
+import {
+  canonicalizeJobTaxonomy,
+  normalizeJobTaxonomy,
+} from '../../shared/normalization/job-taxonomy.js';
 import {
   didiConfigSchema,
   didiSites,
@@ -155,6 +158,17 @@ export function createDidiAdapter(key: DidiKey): JobSourceAdapter<DidiConfig, Di
       externalIdFingerprintVersion: null,
     },
     configSchema: didiConfigSchema(key),
+    listFamily(raw) {
+      // 仅实习门户的列表与详情提供相同的职能和部门。社招列表缺少职能，必须继续取详情。
+      if (key !== 'didi.intern') return null;
+      const job = parseDidiJob(raw, key);
+      if (!job.taxonomy || !job.department) return null;
+      return canonicalizeJobTaxonomy({
+        title: job.title,
+        department: job.department,
+        ...normalizeJobTaxonomy(job.taxonomy),
+      }).jobFamily;
+    },
     async *discover(context) {
       // 1、先验证集合，才能输出发现事件；2、去重后透传 partial 原因。
       const value = await collect(context);

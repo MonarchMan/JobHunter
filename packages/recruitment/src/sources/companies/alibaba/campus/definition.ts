@@ -9,7 +9,27 @@ import type { ScriptedConfig } from '../../../shared/scripted/schemas.js';
 import { alibabaSocialBaseUrl } from '../catalog.js';
 import { alibabaCampusJobSchema } from './schemas.js';
 
-/** 执行来源数据的解析、转换、请求或分页逻辑。 */
+/** 校园官网 searchCondition/list 的 category 字典；社招分区不套用校园 ID。 */
+const categories = new Map([
+  ['技术类', '11'],
+  ['运营类', '3'],
+  ['产品类', '1'],
+  ['设计类', '5'],
+  ['营销类', '22'],
+  ['职能类', '23'],
+  ['游戏类', '18'],
+  ['内容类', '20'],
+  ['市场拓展类', '9'],
+  ['数据类', '13'],
+  ['销售类', '17'],
+  ['大模型应用', '28'],
+  ['物流类', '21'],
+  ['AI Infra', '27'],
+  ['客户体验类', '7'],
+  ['其他', '19'],
+]);
+
+/** 按门户装配匿名列表请求及分类。 */
 function definition(options: {
   readonly key: 'alibaba.campus' | 'alibaba.social';
   readonly recruitmentType: 'campus' | 'social';
@@ -34,6 +54,14 @@ function definition(options: {
     browser: {
       listEndpointPath: '/position/search',
       responseShape: 'alibaba-campus',
+      ...(options.recruitmentType === 'campus'
+        ? {
+            categoryId(raw: unknown): string | null {
+              const name = (raw as { categoryName?: unknown } | null)?.categoryName;
+              return typeof name === 'string' ? (categories.get(name) ?? null) : null;
+            },
+          }
+        : {}),
       // 社招完整分页常超过通用 120 秒预算；整轮浏览器采集使用 5 分钟。
       operationTimeoutMs: 300_000,
     },

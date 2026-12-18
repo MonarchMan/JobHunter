@@ -5,7 +5,10 @@ import {
   type JobSourceAdapter,
   type SourceRequestContext,
 } from '@jobhunter/recruitment/source-contracts';
-import { normalizeJobTaxonomy } from '../../shared/normalization/job-taxonomy.js';
+import {
+  canonicalizeJobTaxonomy,
+  normalizeJobTaxonomy,
+} from '../../shared/normalization/job-taxonomy.js';
 import {
   mihoyoConfigSchema,
   parseMihoyoDetail,
@@ -19,16 +22,32 @@ import {
   type MihoyoKey,
 } from './protocol.js';
 
+/** 校园官网职能复选框值。不能按数组下标或分类名称相似度猜测新 ID。 */
+const competencies = new Map([
+  ['程序&技术类', '1'],
+  ['美术&表现类', '2'],
+  ['产品策划类', '3'],
+  ['质量管理类', '4'],
+  ['运营类', '5'],
+  ['市场&商务类', '6'],
+  ['综合类', '7'],
+  ['国际化类', '8'],
+]);
+
 /** 三分区共享 HTTP 协议，但保持独立的来源身份、分页和缺失状态。 */
 export function createMihoyoAdapter(key: MihoyoKey): JobSourceAdapter<MihoyoConfig, MihoyoDetail> {
   const site = mihoyoSites[key];
   /** 所有请求经过来源 HTTP 限流门；无浏览器 fallback 或自动认证。 */
   const read = async (
-    context: SourceRequestContext<MihoyoConfig>,
+    context: SourceRequestContext<MihoyoConfig> & { categoryIds?: readonly string[] },
     page: number,
   ): Promise<ReturnType<typeof parseMihoyoPage>> =>
     parseMihoyoPage(
-      (await context.http.request(mihoyoRequest(key, context, page))).body,
+      (
+        await context.http.request(
+          mihoyoRequest(key, context, page, undefined, context.categoryIds),
+        )
+      ).body,
       key,
       page,
     );
@@ -45,6 +64,22 @@ export function createMihoyoAdapter(key: MihoyoKey): JobSourceAdapter<MihoyoConf
       externalIdFingerprintVersion: null,
     },
     configSchema: mihoyoConfigSchema,
+    ...(site.hireType === 1
+      ? {
+          categoryId: (raw: unknown) =>
+            competencies.get(parseMihoyoJob(raw, key).competencyType) ?? null,
+        }
+      : {}),
+    listFamily(raw) {
+      if (key !== 'mihoyo.intern') return null;
+      const job = parseMihoyoJob(raw, key);
+      if (!competencies.has(job.competencyType)) return null;
+      return canonicalizeJobTaxonomy({
+        title: job.title,
+        department: null,
+        ...normalizeJobTaxonomy(`${job.competencyType} ${job.title}`),
+      }).jobFamily;
+    },
     async *discover(context) {
       // 1、官网总数用于显式采样；顺序同步按实际短页确认结束。
       const first = await read(context, 1);

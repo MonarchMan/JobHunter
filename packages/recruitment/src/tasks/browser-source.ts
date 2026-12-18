@@ -205,6 +205,7 @@ async function requestJsonPage(
     targetPage,
     expectedOffset,
     request.pageSize,
+    request.categoryIds,
   );
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)]);
   const response = await withAbort(signal, () =>

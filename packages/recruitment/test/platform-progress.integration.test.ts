@@ -87,7 +87,7 @@ assertExamples(['succeeded', 'failed', 'cancelled'] as const)(
     const candidate = (id: string): PlatformJobDetail => ({
       externalJobId: id,
       externalCompanyId: 'company',
-      title: '开发工程师',
+      title: id === 'a:2' ? '电池工艺工程师' : '开发工程师',
       company: '测试公司',
       city: id === 'a:2' ? '  ' : '上海',
       salary: '',
@@ -156,6 +156,11 @@ assertExamples(['succeeded', 'failed', 'cancelled'] as const)(
         await expect(execution).resolves.toMatchObject({ savedCount: 2 });
         expect(repository.verifyObservedBatch(taskId, 2)).toBe(true);
         expect(saved).toHaveBeenCalledTimes(2);
+        expect(
+          db.client
+            .prepare("SELECT job_family, job_subfamily FROM jobs WHERE external_job_id='a:2'")
+            .get(),
+        ).toEqual({ job_family: '工艺', job_subfamily: '电芯工艺' });
         expect(
           db.client.prepare('SELECT published_at FROM jobs ORDER BY external_job_id').pluck().all(),
         ).toEqual([null, Date.parse('2026-10-20T05:16:41Z')]);

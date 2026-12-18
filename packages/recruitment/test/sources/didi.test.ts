@@ -96,6 +96,19 @@ function context(key: DidiKey, value?: SourcePageCollection): DiscoverContext<Di
   };
 }
 describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
+  it('only preclassifies internship rows with official department and taxonomy', () => {
+    const row = {
+      ...listed('didi.intern'),
+      title: '平台工程师',
+      department: '平台',
+      taxonomy: '技术',
+    };
+    const a = createDidiAdapter('didi.intern');
+    expect(a.listFamily?.(row)).toBe('其他');
+    expect(a.listFamily?.({ ...row, title: '平台后端工程师' })).toBe('研发');
+    expect(a.listFamily?.({ ...row, taxonomy: null })).toBeNull();
+    expect(createDidiAdapter('didi.social').listFamily?.(row)).toBeNull();
+  });
   it('reports safe schema paths without raw values (SWT-014)', () => {
     expect(() =>
       parseDidiPage(

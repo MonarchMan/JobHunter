@@ -1,5 +1,5 @@
 import type { CompanyId, JobSourceId } from '@jobhunter/common/domain';
-import type { NormalizedJob } from '@jobhunter/recruitment/domain';
+import type { CanonicalJobFamily, NormalizedJob } from '@jobhunter/recruitment/domain';
 import { z } from 'zod';
 import type { SourceErrorCategory } from './errors.js';
 import type { SourceHttpClient } from './http-client.js';
@@ -58,6 +58,8 @@ export interface SourcePageCollectionRequest {
   /** Official list endpoint path observed from the rendered page session. */
   readonly listEndpointPath: string;
   readonly responseShape: SourcePageCollectionResponseShape;
+  /** 需要重放首页的 JSON 门户仅接收本站核实的职类编码。 */
+  readonly categoryIds?: readonly string[];
 }
 
 /** 来源适配器使用的数据结构或契约。 */
@@ -219,6 +221,8 @@ export interface SourceRequestContext<TConfig> {
 /** 来源适配器使用的数据结构或契约。 */
 export interface DiscoverContext<TConfig> extends SourceRequestContext<TConfig> {
   readonly cursor: unknown;
+  /** 仅用于已验证的官网职类查询，空缺表示原始全量入口。 */
+  readonly categoryIds?: readonly string[];
 }
 
 /** 来源适配器使用的数据结构或契约。 */
@@ -270,6 +274,10 @@ export type SourceHealth = z.infer<typeof sourceHealthSchema>;
 /** 来源适配器使用的数据结构或契约。 */
 export interface JobSourceAdapter<TConfig = unknown, TDetail = unknown> {
   readonly metadata: SourceMetadata;
+  /** 无分页游标的来源可声明官网筛选键。须能在所有分页复用这些键。 */
+  readonly categoryId?: (raw: unknown) => string | null;
+  /** 列表已包含完整归类证据时，返回与最终标准化相同的大类。 */
+  readonly listFamily?: (raw: unknown) => CanonicalJobFamily | null;
   readonly configSchema: z.ZodType<TConfig>;
   discover(context: DiscoverContext<TConfig>): AsyncIterable<DiscoveryEvent>;
   fetchDetail?: (job: DiscoveredJob, context: SourceRequestContext<TConfig>) => Promise<TDetail>;

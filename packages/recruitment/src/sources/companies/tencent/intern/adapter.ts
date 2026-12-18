@@ -1,5 +1,5 @@
 import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import {
   SourceError,
   discoverNumberedPages,
@@ -51,7 +51,12 @@ function headers(referer = entryUrl): Readonly<Record<string, string>> {
 }
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
-function listBody(page: number, pageSize: number, projectMappingIds: readonly number[]): string {
+function listBody(
+  page: number,
+  pageSize: number,
+  projectMappingIds: readonly number[],
+  directions: readonly string[] = [],
+): string {
   return JSON.stringify({
     projectIdList: [],
     projectMappingIdList: projectMappingIds,
@@ -60,7 +65,7 @@ function listBody(page: number, pageSize: number, projectMappingIds: readonly nu
     workCountryType: 1,
     workCityList: [],
     recruitCityList: [],
-    positionFidList: [],
+    positionFidList: directions,
     pageIndex: page,
     pageSize,
   });
@@ -101,8 +106,46 @@ function createTencentCampusVariant(
       externalIdFingerprintVersion: null,
     },
     configSchema: tencentCampusConfigSchema,
+    categoryId(raw) {
+      const row = tencentCampusListJobSchema.safeParse(raw);
+      return row.success ? String(row.data.positionFamily) : null;
+    },
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
+      // 官网父类编号不是查询 ID，使用本轮公开字典把每个父类展开为完整的子类并集。
+      let directions: string[] = [];
+      if (context.categoryIds?.length) {
+        const response = await context.http.request({
+          sourceKey: variant.key,
+          requestId: context.requestId,
+          url: 'https://join.qq.com/api/v1/position/getPositionFamily',
+          allowedHosts: hosts,
+          signal: context.signal,
+          method: 'GET',
+          headers: headers(),
+          responseType: 'json',
+          timeoutMs: context.timeoutMs,
+        });
+        const groups = z
+          .object({
+            status: z.literal(0),
+            data: z.record(
+              z.string(),
+              z.array(z.object({ id: z.number().int().positive(), fid: z.number().int() })).min(1),
+            ),
+          })
+          .safeParse(response.body);
+        if (
+          groups.success &&
+          context.categoryIds.every((key) =>
+            groups.data.data[key]?.every((child) => String(child.fid) === key),
+          )
+        ) {
+          directions = context.categoryIds.flatMap((key) =>
+            (groups.data.data[key] ?? []).map((child) => String(child.id)),
+          );
+        }
+      }
       yield* discoverNumberedPages(context.signal, context.config.pageSize, async (page) => {
         const response = await context.http.request({
           sourceKey: variant.key,
@@ -112,7 +155,7 @@ function createTencentCampusVariant(
           signal: context.signal,
           method: 'POST',
           headers: headers(),
-          body: listBody(page, context.config.pageSize, variant.projectMappingIds),
+          body: listBody(page, context.config.pageSize, variant.projectMappingIds, directions),
           responseType: 'json',
           timeoutMs: context.timeoutMs,
         });

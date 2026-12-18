@@ -63,6 +63,26 @@ function context(
     },
   };
 }
+it('expands overlapping directions without a city restriction and keeps unknown types for detail', () => {
+  const adapter = createMihoyoAdapter('mihoyo.intern');
+  const row = { ...fixture.intern, title: '游戏测试工程师实习生', competencyType: '质量管理类' };
+  expect(adapter.categoryId?.(row)).toBe('4');
+  expect(adapter.listFamily?.(row)).toBe('测试');
+  expect(adapter.listFamily?.({ ...row, competencyType: '新增类型' })).toBeNull();
+  const request = mihoyoRequest('mihoyo.intern', context('mihoyo.intern'), 2, undefined, [
+    '1',
+    '4',
+  ]);
+  expect(JSON.parse(request.body ?? '{}')).toEqual({
+    pageNo: 2,
+    pageSize: 10,
+    hireType: 1,
+    channelDetailIds: [1],
+    jobNatures: [3],
+    competencyTypes: ['1', '4'],
+  });
+});
+
 /** 不同 ID 的分页样本，用于检测重复和短页。 */
 function rows(start: number, count: number): MihoyoDetail[] {
   return Array.from({ length: count }, (_, i) => ({

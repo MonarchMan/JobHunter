@@ -34,6 +34,21 @@ test('类别逐级选择仅在叶子确认，返回与取消保持原值', async
     '前端',
     '算法',
     '客户端',
+    '嵌入式',
+    '游戏开发',
+    '自动驾驶',
+    '智能座舱',
+    '车控软件',
+    '机器人控制',
+    '机械设计',
+    '电气设计',
+    '芯片设计',
+    '数字IC',
+    '模拟IC',
+    '芯片验证',
+    '电芯研发',
+    '材料研发',
+    '电化学',
   ]);
   await expect(page.getByText('不限 / 待确认', { exact: true })).toHaveCount(0);
   await page.getByRole('option', { name: '后端', exact: true }).click();
@@ -59,10 +74,10 @@ test('类别逐级选择仅在叶子确认，返回与取消保持原值', async
   await field.click();
   await page.getByRole('option', { name: '设计', exact: true }).click();
   await page.getByRole('option', { name: '返回职位类别', exact: true }).click();
-  await page.getByRole('option', { name: '运营', exact: true }).click();
+  await page.getByRole('option', { name: '销售', exact: true }).click();
   await expect(page.getByRole('option')).toHaveText(['返回职位类别', '不限']);
   await page.getByRole('option', { name: '不限', exact: true }).click();
-  await expect(field).toHaveText('运营 / 不限');
+  await expect(field).toHaveText('销售 / 不限');
   await field.click();
   await page.getByRole('option', { name: '请选择职位大类', exact: true }).click();
   await expect(field).toHaveText('请选择职位大类');
@@ -112,6 +127,8 @@ test('类别与细分一起保存回读，不限不影响资格或意向岗位',
   // 1、依次验证具体细分及不限；使用隔离 API 的真实保存和版本回读。
   for (const [family, subfamily] of [
     ['研发', '算法'],
+    ['工艺', '电芯工艺'],
+    ['研发', '芯片设计'],
     ['产品', '不限'],
   ] as const) {
     await field.click();

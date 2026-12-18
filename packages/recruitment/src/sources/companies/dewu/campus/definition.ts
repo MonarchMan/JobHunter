@@ -22,6 +22,7 @@ function socialDefinition(): ScriptedAdapterDefinition {
     recordSchema: dewuCampusJobSchema,
     transport: 'browser',
     browser: {
+      direction: 'functionCategory',
       listEndpointPath: '/api/v1/search/job/posts',
       responseShape: 'ats-job-posts',
       skipRecord(record) {

@@ -43,14 +43,14 @@ function requestHeaders(): Readonly<Record<string, string>> {
 }
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
-function listBody(config: JdCampusConfig, pageIndex: number): string {
+function listBody(config: JdCampusConfig, pageIndex: number, ids: readonly string[] = []): string {
   return JSON.stringify({
     pageSize: config.pageSize,
     pageIndex,
     parameter: {
       positionName: config.keyword,
       planIdList: config.planIdList,
-      jobDirectionCodeList: [],
+      jobDirectionCodeList: ids,
       workCityCodeList: [],
       positionDeptList: [],
     },
@@ -139,6 +139,10 @@ function createJdChannelAdapter(
       externalIdFingerprintVersion: null,
     },
     configSchema: jdCampusConfigSchema,
+    categoryId(raw) {
+      const code = jdCampusJobSchema.safeParse(raw).data?.jobDirectionCode;
+      return typeof code === 'string' && /^\d+$/.test(code) ? code : null;
+    },
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
       yield* discoverNumberedPages(context.signal, context.config.pageSize, async (page) => {
@@ -151,7 +155,7 @@ function createJdChannelAdapter(
           signal: context.signal,
           method: 'POST',
           headers: requestHeaders(),
-          body: listBody(context.config, pageIndex),
+          body: listBody(context.config, pageIndex, context.categoryIds),
           responseType: 'json',
           timeoutMs: context.timeoutMs,
         });

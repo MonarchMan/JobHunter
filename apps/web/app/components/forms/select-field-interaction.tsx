@@ -147,12 +147,14 @@ export function SelectFieldInteraction({
             </SelectPrimitive.ScrollUpButton>
             <SelectPrimitive.Viewport className={styles.viewport}>
               {branch && (
-                <SelectPrimitive.Item className={styles.item} value="back">
+                <SelectPrimitive.Item className={styles.item} value="back" tabIndex={0}>
                   <SelectPrimitive.ItemText>返回{label}</SelectPrimitive.ItemText>
                 </SelectPrimitive.Item>
               )}
-              {visibleOptions.map((option) => (
+              {visibleOptions.map((option, index) => (
                 <SelectPrimitive.Item
+                  // 每级滚动列表保留一个键盘入口，其余项继续使用方向键导航。
+                  tabIndex={!branch && index === 0 ? 0 : -1}
                   className={styles.item}
                   key={encode(option.value)}
                   value={encode(option.value)}

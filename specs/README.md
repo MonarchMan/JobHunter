@@ -57,6 +57,8 @@
 | `038-extensions` | [内置扩展、启停、版本展示与共享媒体](./038-extensions/spec.md) | 011, 028, 035 |
 | `039-semiconductor-industry` | [半导体行业中芯国际与长江存储官网接入](./039-semiconductor-industry/spec.md) | 005, 035, 038 |
 | `040-new-energy-industry` | [新能源行业企业官网招聘接入](./040-new-energy-industry/spec.md) | 005, 035, 038 |
+| `041-source-family-filter` | [官网岗位方向预筛选](./041-source-family-filter/spec.md) | 004, 013 |
+| `042-industry-job-taxonomy` | [行业岗位分类](./042-industry-job-taxonomy/spec.md) | 013, 035, 041 |
 
 ## 首期里程碑
 

@@ -2,6 +2,7 @@ import { assertExamples } from '../../../scripts/test/examples.js';
 import { parseCandidateProfile, type CandidateProfileData } from '@jobhunter/user/contracts';
 import { parseNormalizedJob } from '@jobhunter/recruitment/contracts/domain';
 import { describe, expect, it } from 'vitest';
+import { roleRatio } from '../src/scoring/recruitment-scoring.js';
 import { calculateDeterministicMatch, parseDeterministicMatchOutput } from '../src/index.js';
 
 const profile = parseCandidateProfile({
@@ -37,6 +38,13 @@ const job = parseNormalizedJob({
   detailUrl: 'https://example.com/jobs/1',
   applyUrl: 'https://example.com/jobs/1',
   publishedAt: null,
+});
+
+it('compares professional directions within one job family without accepting conflicting titles', () => {
+  const process = { ...job, title: '电池工艺工程师', jobFamily: '研发' };
+  expect(roleRatio(['工艺'], '电芯工艺', process)).toBe(1);
+  expect(roleRatio(['工艺'], '薄膜工艺', process)).toBe(0.4);
+  expect(roleRatio(['研发'], null, process)).toBe(0);
 });
 
 /** 保留原有资格解析回归，只通过当前引擎计算，不维护旧算法测试。 */

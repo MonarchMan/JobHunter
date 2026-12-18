@@ -120,6 +120,7 @@ export function mihoyoRequest(
   context: SourceRequestContext<MihoyoConfig>,
   page: number,
   id?: string,
+  categoryIds?: readonly string[],
 ): SourceHttpRequest {
   const site = mihoyoSites[key];
   if (id !== undefined) parse(idSchema, id);
@@ -141,6 +142,7 @@ export function mihoyoRequest(
         ? {
             pageNo: page,
             pageSize: 10,
+            ...(categoryIds?.length ? { competencyTypes: categoryIds } : {}),
             ...(site.hireType === 1 ? { jobNatures: [site.nature] } : {}),
           }
         : { id }),

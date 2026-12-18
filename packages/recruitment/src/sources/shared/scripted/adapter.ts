@@ -33,6 +33,10 @@ export interface ScriptedAdapterDefinition {
   readonly hosts: readonly string[];
   readonly transport?: 'json' | 'browser';
   readonly browser?: {
+    /** 采用请求体重放的站点自行提供已核实的编码转换。 */
+    readonly categoryId?: (raw: unknown) => string | null;
+    /** 官网列表筛选控件与响应字段成对配置，不改变招聘项目、工作地点或关键词。 */
+    readonly direction?: 'category' | 'functionCategory';
     readonly listEndpointPath: string;
     readonly responseShape: SourcePageCollectionResponseShape;
     /** 官网页面后续分页请求沿用来源限流间隔。 */
@@ -205,13 +209,20 @@ function publishedAt(job: RecordValue): number | null {
 /** 固定容量优先于显式配置；两者都没有时保留官网会话的真实页长。 */
 function browserRequest(
   definition: ScriptedAdapterDefinition,
-  context: SourceRequestContext<ScriptedConfig>,
+  context: SourceRequestContext<ScriptedConfig> & { readonly categoryIds?: readonly string[] },
 ): SourcePageCollectionRequest {
   const pageSize = definition.browser?.pageSize ?? context.config.pageSize;
+  const entry = new URL(definition.entryUrl);
+  const direction = definition.browser?.direction;
+  if (direction && context.categoryIds?.length)
+    entry.searchParams.set(direction, context.categoryIds.join(','));
   return {
     sourceKey: definition.key,
     requestId: context.requestId,
-    url: definition.entryUrl,
+    url: entry.href,
+    ...(definition.browser?.categoryId && context.categoryIds
+      ? { categoryIds: context.categoryIds }
+      : {}),
     allowedHosts: definition.hosts,
     listEndpointPath: definition.browser?.listEndpointPath ?? '',
     responseShape: definition.browser?.responseShape ?? 'ats-job-posts',
@@ -293,6 +304,18 @@ export function createScriptedAdapter(
       externalIdFingerprintVersion: null,
     },
     configSchema: scriptedConfigSchema,
+    ...(definition.browser?.categoryId ? { categoryId: definition.browser.categoryId } : {}),
+    ...(definition.browser?.direction
+      ? {
+          categoryId(raw: unknown): string | null {
+            const field =
+              definition.browser?.direction === 'category' ? 'job_category' : 'job_function';
+            const node: unknown = (raw as RecordValue | null)?.[field];
+            const id = (node as RecordValue | null)?.id;
+            return typeof id === 'string' && /^\d+$/.test(id) ? id : null;
+          },
+        }
+      : {}),
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
       if (definition.transport === 'browser') {

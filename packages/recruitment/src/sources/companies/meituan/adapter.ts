@@ -52,15 +52,35 @@ function requestHeaders(referer: string): Readonly<Record<string, string>> {
   };
 }
 
-/** 执行来源数据的解析、转换、请求或分页逻辑。 */
-function listBody(config: MeituanConfig, page: number, jobTypeCodes: readonly string[]): string {
+/** 官网 JF 字典的父类编码。保留全部子类以覆盖跨方向职位。 */
+const familyCodes = new Map([
+  ['技术类', '11001'],
+  ['产品类', '11002'],
+  ['运营类', '11003'],
+  ['设计类', '11004'],
+  ['市场营销类', '11005'],
+  ['职能类', '11006'],
+  ['金融类', '11007'],
+  ['商业分析类', '11008'],
+  ['零售类', '11009'],
+  ['销售、客服与支持类', '11010'],
+  ['综合类', '11011'],
+]);
+
+/** 保留原招聘类型，官网职类只作并集预筛。 */
+function listBody(
+  config: MeituanConfig,
+  page: number,
+  jobTypeCodes: readonly string[],
+  ids?: readonly string[],
+): string {
   return JSON.stringify({
     page: { pageNo: page, pageSize: config.pageSize },
     jobShareType: config.jobShareType,
     keywords: config.keywords,
     cityList: [],
     department: [],
-    jfJgList: [],
+    jfJgList: ids?.map((code) => ({ code, subCode: [] })) ?? [],
     jobType: jobTypeCodes.map((code) => ({ code, subCode: [] })),
     typeCode: [],
     specialCode: [],
@@ -137,6 +157,10 @@ function createMeituanChannelAdapter(options: {
       externalIdFingerprintVersion: null,
     },
     configSchema: meituanConfigSchema,
+    categoryId(raw) {
+      const name = identitySchema.parse(raw)?.jobFamily;
+      return typeof name === 'string' ? (familyCodes.get(name) ?? null) : null;
+    },
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
       let unidentified = false;
@@ -148,6 +172,7 @@ function createMeituanChannelAdapter(options: {
           );
         }
         const stream = new SourcePageStream(context.page, {
+          ...(context.categoryIds ? { categoryIds: context.categoryIds } : {}),
           sourceKey: options.key,
           requestId: context.requestId,
           url: options.entryUrl,
@@ -216,7 +241,7 @@ function createMeituanChannelAdapter(options: {
           signal: context.signal,
           method: 'POST',
           headers: requestHeaders(options.entryUrl),
-          body: listBody(context.config, page, options.jobTypeCodes),
+          body: listBody(context.config, page, options.jobTypeCodes, context.categoryIds),
           responseType: 'json',
           timeoutMs: context.timeoutMs,
         });

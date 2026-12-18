@@ -79,6 +79,31 @@ describe('browser startup diagnostics', () => {
 });
 
 describe('browser JSON pagination', () => {
+  it('keeps direction unions and original channel parameters across page requests', () => {
+    const body = { cityList: [], batchId: 100, jobType: [{ code: '1' }] };
+    const template = { url: 'https://example.com/jobs', headers: {}, body };
+    for (const page of [1, 2]) {
+      const offset = (page - 1) * 10;
+      expect(
+        buildBrowserPageRequest(template, 'meituan-jobs', page, offset, 10, ['11001', '11002'])
+          .body,
+      ).toMatchObject({
+        cityList: [],
+        jobType: [{ code: '2', subCode: [] }],
+        jfJgList: [
+          { code: '11001', subCode: [] },
+          { code: '11002', subCode: [] },
+        ],
+      });
+      expect(
+        buildBrowserPageRequest(template, 'netease-jobs', page, offset, 10, ['01', '05']).body,
+      ).toMatchObject({ postType: '01,05' });
+      expect(
+        buildBrowserPageRequest(template, 'alibaba-campus', page, offset, 10, ['11', '28']).body,
+      ).toMatchObject({ subCategories: '11,28', batchId: 100 });
+    }
+    expect(body.jobType).toEqual([{ code: '1' }]);
+  });
   it('uses configured Bilibili pageNum/pageSize without changing channel filters', () => {
     const template = {
       url: 'https://jobs.bilibili.com/api/srs/position/positionList',
@@ -149,5 +174,6 @@ describe('browser JSON pagination', () => {
 
     expect(shouldReplayFirstPage(request, 2)).toBe(true);
     expect(shouldReplayFirstPage(request, 100)).toBe(false);
+    expect(shouldReplayFirstPage({ ...request, categoryIds: ['01'] }, 100)).toBe(true);
   });
 });

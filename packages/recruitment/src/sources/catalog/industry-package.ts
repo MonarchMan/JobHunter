@@ -1,4 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
+import {
+  composeJobDirections,
+  type IndustryDirections,
+  type JobDirection,
+} from '../../domain/job/directions.js';
 import { isChannelLink } from './channel-link.js';
 import type { ExtensionPresentation } from '../../contracts/extensions.js';
 import type {
@@ -13,17 +18,17 @@ export interface CompanySourceMember {
   readonly catalog: readonly FirstPartySourceChannelSeed[];
 }
 /** 官网行业插件的纯清单；名称用于展示，稳定键标识行业。 */
-export interface IndustrySourcePackage {
+export interface IndustrySourcePackage extends IndustryDirections {
   readonly version: string;
   readonly extension?: ExtensionPresentation;
   /** 缺少用户偏好时采用的开关状态，未声明的行业默认启用。 */
   readonly enabledByDefault?: boolean;
-  readonly key: string;
   readonly industry: string;
   readonly companies: readonly CompanySourceMember[];
 }
 /** 行业归属与去重后的官网渠道是两种视图，不用公司分类字段推断归属。 */
 export interface IndustryDirectory {
+  readonly jobDirections: readonly JobDirection[];
   readonly companyIdsByIndustry: ReadonlyMap<string, readonly string[]>;
   readonly catalog: readonly FirstPartySourceChannelSeed[];
 }
@@ -126,7 +131,11 @@ export function composeIndustryDirectory(
       }
     }
   }
-  return { companyIdsByIndustry, catalog: [...channels.values()] };
+  return {
+    companyIdsByIndustry,
+    catalog: [...channels.values()],
+    jobDirections: composeJobDirections(packages),
+  };
 }
 
 /** 只需播种或枚举来源的宿主使用唯一渠道视图。 */

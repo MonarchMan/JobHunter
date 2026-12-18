@@ -86,6 +86,8 @@ class SequentialIds {
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 interface FixtureJob {
+  readonly direction?: string;
+  readonly family?: '产品' | '研发';
   readonly id: string;
   readonly title: string;
   readonly description: string;
@@ -98,6 +100,7 @@ interface FixtureJob {
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 interface AdapterScenario {
+  readonly filters?: string[][];
   reportedCount?: number;
   absenceReliable?: boolean;
   jobs: FixtureJob[];
@@ -132,10 +135,18 @@ function fixtureAdapter(
       externalIdFingerprintVersion: null,
     },
     configSchema: z.object({}).strict(),
-    async *discover(): AsyncIterable<DiscoveryEvent> {
+    ...(scenario.filters
+      ? {
+          categoryId: (raw: unknown) => (raw as FixtureJob).direction ?? null,
+          listFamily: (raw: unknown) => (raw as FixtureJob).family ?? null,
+        }
+      : {}),
+    async *discover(context): AsyncIterable<DiscoveryEvent> {
+      scenario.filters?.push([...(context.categoryIds ?? [])]);
       await Promise.resolve();
       let count = 0;
       for (const raw of scenario.jobs) {
+        if (context.categoryIds && !context.categoryIds.includes(raw.direction ?? '')) continue;
         yield {
           type: 'job',
           job: {
@@ -156,7 +167,7 @@ function fixtureAdapter(
       yield {
         type: 'complete',
         coverage: scenario.coverage,
-        cursor: scenario.cursor,
+        cursor: scenario.filters ? null : scenario.cursor,
         pages: 1,
         discoveredCount: scenario.reportedCount ?? count,
         ...(scenario.absenceReliable === undefined
@@ -205,7 +216,7 @@ function fixtureAdapter(
           externalJobId: raw.id,
           title: raw.title,
           department: null,
-          jobFamily: '研发',
+          jobFamily: raw.family ?? '研发',
           locations: raw.locations ?? ['北京'],
           employmentType: '全职',
           experienceText: null,
@@ -261,6 +272,7 @@ interface SyncFixture {
 async function setup(
   options: {
     readonly rejectAllJobs?: boolean;
+    readonly target?: { family: '研发' | '产品' };
     readonly deferredDetails?: boolean;
     readonly requiredDetails?: boolean;
     readonly unseenBatchSize?: number;
@@ -306,6 +318,7 @@ async function setup(
   const clock = new TestClock();
   const ids = new SequentialIds();
   const scenario: AdapterScenario = {
+    ...(options.target ? { filters: [] } : {}),
     absenceReliable: true,
     jobs: [
       { id: 'job-1', title: 'Agent Engineer', description: 'Build agents.' },
@@ -327,15 +340,24 @@ async function setup(
     http: unusedHttp,
     clock,
     ids,
-    ...(options.rejectAllJobs !== undefined
+    ...(options.target
       ? {
           jobIntakePolicy: {
-            allowedJobFamilies: () => [],
+            allowedJobFamilies: () => (options.target ? [options.target.family] : []),
             isReady: () => true,
-            accepts: () => !options.rejectAllJobs,
+            accepts: (job: { jobFamily: string | null }) =>
+              job.jobFamily === options.target?.family,
           },
         }
-      : {}),
+      : options.rejectAllJobs !== undefined
+        ? {
+            jobIntakePolicy: {
+              allowedJobFamilies: () => [],
+              isReady: () => true,
+              accepts: () => !options.rejectAllJobs,
+            },
+          }
+        : {}),
     options: {
       normalizerVersion: 'normalize-v1',
       unseenBatchSize: options.unseenBatchSize ?? 100,
@@ -1460,6 +1482,95 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
         )
         .get(),
     ).toMatchObject({ status: 'succeeded' });
+  });
+
+  it('calibrates a union, skips unnecessary details and only infers absences on full scans', async () => {
+    const target: { family: '研发' | '产品' } = { family: '研发' };
+    const f = await setup({ requiredDetails: true, target });
+    f.scenario.jobs = [
+      {
+        id: 'a',
+        title: '算法工程师',
+        description: 'a',
+        family: '研发',
+        direction: '1',
+        locations: ['深圳'],
+      },
+      {
+        id: 'b',
+        title: '后端工程师',
+        description: 'b',
+        family: '研发',
+        direction: '4',
+        locations: ['北京'],
+      },
+      { id: 'c', title: '产品经理', description: 'c', family: '产品', direction: '3' },
+      { id: 'd', title: '产品经理', description: 'd', family: '产品', direction: '1' },
+    ];
+    await expect(run(f)).resolves.toMatchObject({ stats: { created: 2, skippedOutOfScope: 2 } });
+    expect(f.scenario.detailFetches).toBe(2);
+    f.scenario.jobs.shift();
+    for (let i = 0; i < 2; i++) {
+      await expect(run(f)).resolves.toMatchObject({
+        status: 'succeeded',
+        stats: { discovered: 2, skippedOutOfScope: 1, staled: 0, closed: 0 },
+      });
+    }
+    const read = f.handle.client.prepare(
+      "SELECT missing_count FROM jobs WHERE external_job_id='a'",
+    );
+    expect(read.get()).toEqual({ missing_count: 0 });
+    await run(f);
+    expect(read.get()).toEqual({ missing_count: 1 });
+    target.family = '产品';
+    await expect(run(f)).resolves.toMatchObject({ stats: { created: 2, skippedOutOfScope: 1 } });
+    expect(f.scenario.filters).toEqual([[], ['1', '4'], ['1', '4'], [], []]);
+    expect(
+      f.handle.client.prepare("SELECT missing_count FROM jobs WHERE external_job_id='b'").get(),
+    ).toEqual({ missing_count: 0 });
+  });
+
+  it('keeps full discovery when a mixed direction saves less than ten percent', async () => {
+    const f = await setup({ target: { family: '研发' } });
+    f.scenario.jobs = Array.from({ length: 11 }, (_, index) => ({
+      id: String(index),
+      title: index === 0 ? '算法工程师' : '产品经理',
+      description: 'test',
+      family: index === 0 ? '研发' : '产品',
+      direction: index < 10 ? '1' : '2',
+    }));
+    await run(f);
+    await run(f);
+    expect(f.scenario.filters).toEqual([[], []]);
+  });
+
+  it('requires complete category evidence and recalibrates after 72 hours', async () => {
+    const f = await setup({ target: { family: '研发' } });
+    f.scenario.jobs = [
+      { id: 'a', title: '算法工程师', description: 'a', direction: '1', family: '研发' },
+      { id: 'b', title: '产品经理', description: 'b', direction: '2', family: '产品' },
+      { id: 'c', title: '产品经理', description: 'c', family: '产品' },
+    ];
+    await run(f);
+    f.scenario.jobs.pop();
+    await run(f);
+    f.clock.advance(72 * 60 * 60_000);
+    await run(f);
+    await run(f);
+    expect(f.scenario.filters).toEqual([[], [], [], ['1']]);
+  });
+
+  it('falls back on empty scoped results and keeps unknown list classifications for detail', async () => {
+    const f = await setup({ requiredDetails: true, target: { family: '研发' } });
+    f.scenario.jobs = [
+      { id: 'a', title: '算法工程师', description: 'a', direction: '1' },
+      { id: 'b', title: '产品经理', description: 'b', direction: '2', family: '产品' },
+    ];
+    await run(f);
+    expect(f.scenario.detailFetches).toBe(1);
+    f.scenario.jobs = [{ id: 'a', title: '算法工程师', description: 'a', direction: '9' }];
+    await expect(run(f)).resolves.toMatchObject({ stats: { discovered: 1, staled: 0 } });
+    expect(f.scenario.filters).toEqual([[], ['1'], []]);
   });
 
   it('observes empty official bodies without writing content or masking other missing jobs', async () => {

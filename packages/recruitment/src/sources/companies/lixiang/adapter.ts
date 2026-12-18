@@ -12,6 +12,7 @@ import {
 import { SourceError, type SourceRequestContext } from '@jobhunter/recruitment/source-contracts';
 
 const api = 'https://api-web.lixiang.com/osd-hr-recruitment-website/v1/recruit';
+const classificationSchema = z.object({ direction: z.string().trim().min(1) });
 const rowSchema = z.object({
   id: z.number().int().positive(),
   title: z.string().min(1),
@@ -86,7 +87,26 @@ function createPortalAdapter(
     hosts: ['www.lixiang.com', 'api-web.lixiang.com'],
     pageSize: 10,
     detailUrl,
-    async readPage(context, page) {
+    async resolveCategories(context, keys) {
+      // 官网将一级直挂和二级职位都放在 second_job_function_title，同名节点取并集。
+      const tree = z
+        .object({
+          list: z.array(
+            z.object({
+              id: z.number().int().positive(),
+              title: z.string(),
+              list: z.array(z.object({ id: z.number().int().positive(), title: z.string() })),
+            }),
+          ),
+        })
+        .safeParse(await read(context, 'school/job/function'));
+      if (!tree.success) return [];
+      const nodes = tree.data.list.flatMap((parent) => [parent, ...parent.list]);
+      if (!keys.every((name) => nodes.some((node) => node.title === name))) return [];
+      return nodes.filter((node) => keys.includes(node.title)).map((node) => String(node.id));
+    },
+    async readPage(context, page, _size, ids) {
+      const filter = ids?.length ? `&job_function_ids=${encodeURIComponent(ids.join(','))}` : '';
       const data = parsePublic(
         z.object({
           items: z.array(rowSchema),
@@ -94,13 +114,20 @@ function createPortalAdapter(
           page: z.number().int(),
           page_size: z.literal(10),
         }),
-        await read(context, `${portal}/job-page?page=${String(page)}&page_size=10`),
+        await read(context, `${portal}/job-page?page=${String(page)}&page_size=10${filter}`),
       );
       if (data.page !== page)
         throw new SourceError('parse_changed', 'Li Auto response page differs.');
       return {
         total: data.total_count,
-        records: data.items.map((r) => ({ id: String(r.id), category: category(r) })),
+        records: data.items.map((r) => ({
+          id: String(r.id),
+          category: category(r),
+          // 列表可能缺少详情中的部门，仅用职能作映射键，不据此跳过详情。
+          ...(portal === 'school' && r.second_job_function_title
+            ? { direction: r.second_job_function_title }
+            : {}),
+        })),
       };
     },
     async readDetail(context, id) {
@@ -139,6 +166,11 @@ function createPortalAdapter(
   });
   return {
     ...adapter,
+    ...(portal === 'school'
+      ? {
+          categoryId: (raw: unknown) => classificationSchema.safeParse(raw).data?.direction ?? null,
+        }
+      : {}),
     metadata: {
       ...adapter.metadata,
       key,

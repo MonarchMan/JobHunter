@@ -2,7 +2,7 @@
 
 import {
   canonicalJobFamilies,
-  canonicalJobSubfamilies,
+  jobDirections,
   normalizeJobTaxonomy,
 } from '@jobhunter/recruitment/domain/taxonomy';
 import type { CandidateProfileData } from '@jobhunter/user/domain';
@@ -53,10 +53,9 @@ const meaningful = (value: string | null | undefined): value is string =>
 const dateInputValue = (value: string | null): string =>
   value && /^\d{4}-\d{2}$/.test(value) ? `${value}-01` : (value ?? '');
 const selectableJobFamilies = canonicalJobFamilies.filter((family) => family !== '其他');
-// 每个子类仅分类一次，保留原有选项顺序。
+// 按插件声明的父类分组，不对显示名称再次做关键词推断。
 const subfamiliesByFamily = new Map<string, string[]>();
-for (const name of canonicalJobSubfamilies) {
-  const family = normalizeJobTaxonomy(name).jobFamily;
+for (const { family, name } of jobDirections) {
   const names = subfamiliesByFamily.get(family) ?? [];
   names.push(name);
   subfamiliesByFamily.set(family, names);

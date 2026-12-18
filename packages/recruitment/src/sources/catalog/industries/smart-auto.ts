@@ -1,3 +1,4 @@
+import { smartAutoDirections } from '../../../domain/job/industries/smart-auto.js';
 import type { IndustrySourcePackage } from '../industry-package.js';
 import { companySourceMember as byd } from '../../companies/byd/catalog.js';
 import { companySourceMember as nio } from '../../companies/nio/catalog.js';
@@ -8,7 +9,7 @@ import { companySourceMember as horizon } from '../../companies/horizon/catalog.
 
 /** 智能汽车行业插件；互联网中的小米、华为暂不加入。 */
 export const smartAutoIndustryPackage: IndustrySourcePackage = {
-  key: 'smart-auto',
+  ...smartAutoDirections,
   industry: '智能汽车',
   version: '0.1.0',
   extension: {

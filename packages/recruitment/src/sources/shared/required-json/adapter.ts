@@ -17,10 +17,12 @@ export const requiredJsonConfigSchema = z
   .strict();
 /** required JSON 来源的分页预算。 */
 export type RequiredJsonConfig = z.infer<typeof requiredJsonConfigSchema>;
-/** 摘要只包含身份和类别；完整正文由详情端口负责。 */
+/** 摘要可保留已核实的归类字段；完整正文由详情端口负责。 */
 export interface RequiredJsonSummary {
   id: string;
   category: 'internship' | 'campus' | 'social';
+  direction?: string;
+  family?: string;
 }
 /** 各官网保留独立响应校验，共享串行分页和必需详情生命周期。 */
 export interface RequiredJsonProtocol {
@@ -35,11 +37,17 @@ export interface RequiredJsonProtocol {
   detailCategory?: boolean;
   /** 官网显式确认零岗位响应时，空列表同样证明渠道可用。 */
   allowEmptyList?: boolean;
+  /** 一轮只解析一次官网分类字典，未匹配时保留全量入口。 */
+  resolveCategories?(
+    context: SourceRequestContext<RequiredJsonConfig>,
+    keys: readonly string[],
+  ): Promise<readonly string[]>;
   /** pageSize 从请求初值起步，后续使用首个有效响应确认的容量。 */
   readPage(
     context: SourceRequestContext<RequiredJsonConfig>,
     page: number,
     pageSize: number,
+    categoryIds?: readonly string[],
   ): Promise<{
     records: RequiredJsonSummary[];
     total: number | null;
@@ -101,6 +109,10 @@ export function createRequiredJsonAdapter(
     },
     configSchema: requiredJsonConfigSchema,
     async *discover(context) {
+      const categories =
+        context.categoryIds && p.resolveCategories
+          ? await p.resolveCategories(context, context.categoryIds)
+          : context.categoryIds;
       const seen = new Set<string>();
       let count = 0;
       let total: number | null = null;
@@ -114,7 +126,7 @@ export function createRequiredJsonAdapter(
       // 1、保留全部列表计数；2、类型筛选后才发布摘要；3、短页确认结束，重复满页停止。
       for (let page = 1; page <= context.config.maximumPages; page++) {
         if (context.signal.aborted) throw new SourceError('temporary', 'Discovery was aborted.');
-        const result = await p.readPage(context, page, capacity ?? p.pageSize);
+        const result = await p.readPage(context, page, capacity ?? p.pageSize, categories);
         fetched++;
         // 以官网回显容量为准；同轮容量改变会改变页偏移，不能继续声称分页完整。
         const pageSize: number = result.pageSize ?? capacity ?? p.pageSize;

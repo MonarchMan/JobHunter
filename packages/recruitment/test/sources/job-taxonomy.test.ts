@@ -1,15 +1,116 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
-import { describe, expect } from 'vitest';
-import { normalizeJobTaxonomy } from '../../src/sources/shared/normalization/job-taxonomy.js';
+import { describe, expect, it } from 'vitest';
+import {
+  canonicalJobFamilies,
+  canonicalizeJobTaxonomy,
+  jobDirections,
+  normalizeJobTaxonomy,
+} from '../../src/domain/job/taxonomy.js';
+import {
+  composeIndustryDirectory,
+  firstPartyIndustryPackages,
+} from '../../src/sources/catalog/industry-packages.js';
 
 describe('job taxonomy', () => {
+  assertExamples([
+    ['财务系统方向-后端研发实习生', '研发', '后端'],
+    ['供应链后端开发实习生（物流方向）', '研发', '后端'],
+    ['营销平台-Java工程师', '研发', null],
+    ['大模型应用实习生（搜索）-内容质量与数据服务平台', '研发', '算法'],
+    ['高质量训练数据挖掘与构建研究', '研发', null],
+    ['机器学习生产管理研发工程师', '研发', '算法'],
+    ['芯片DFT设计工程师', '研发', '芯片设计'],
+    ['芯片架构设计（向量计算方向）', '研发', '芯片设计'],
+    ['电芯工艺开发工程师', '工艺', '电芯工艺'],
+    ['工艺整合研发工程师-芯片研发', '工艺', null],
+    ['研发质量高级工程师', '质量', null],
+    ['供应链开发工程师', '供应链', null],
+    ['自动驾驶测试交付工程师', '测试', '测试'],
+    ['多模态数据开发工程师', '数据', null],
+    ['大模型大客户销售', '销售', null],
+    ['后端开发平台产品经理', '产品', '产品经理'],
+    ['HR实习生-产品研发', '职能', null],
+    ['软件开发测试工程师', '测试', '测试'],
+    ['智能硬件测试软件开发（AI 增强）', '测试', '测试'],
+    ['AI 应用工程师（人力资源方向）', '职能', null],
+    ['机器人交互系统开发（声学/光学）', '研发', null],
+    ['AI全栈开发（社交互动方向）实习生', '研发', null],
+    ['智能技术工程师-数据工程&系统开发', '研发', null],
+  ])('distinguishes job duties from business context in %s', (title, jobFamily, jobSubfamily) => {
+    expect(normalizeJobTaxonomy(title)).toEqual({ jobFamily, jobSubfamily });
+  });
+
   assertExamples([
     ['后端开发', '研发', '后端'],
     ['算法工程师', '研发', '算法'],
     ['前端开发', '研发', '前端'],
     ['用户运营', '运营', null],
     ['未分类岗位', '其他', null],
+    ['工程师', '其他', null],
+    ['技术', '其他', null],
+    ['Mobile Build Engineer', '其他', null],
+    ['Customer Service Agent', '其他', null],
+    ['校园招聘实习生', '其他', null],
+    ['生产质量工程师', '质量', null],
+    ['SQE工程师', '质量', null],
+    ['办公生产力', '其他', null],
+    ['供应链产技团队-AI算法工程师', '研发', '算法'],
+    ['广告大模型算法工程师-智能销售', '研发', '算法'],
+    ['供应链数据分析师', '数据', '数据分析'],
+    ['设备维护工程师', '设备', '设备维护'],
+    ['电池工艺工程师', '工艺', '电芯工艺'],
+    ['材料研究员', '研发', '材料研发'],
+    ['电芯研发工程师', '研发', '电芯研发'],
+    ['生产计划专员', '生产', '生产计划'],
+    ['芯片设计工程师', '研发', '芯片设计'],
+    ['数字 IC 设计工程师', '研发', '数字IC'],
+    ['半导体设备销售工程师', '销售', null],
+    ['智能座舱测试工程师', '测试', '测试'],
+    ['自动驾驶算法工程师', '研发', '自动驾驶'],
+    ['大模型产品经理', '产品', '产品经理'],
+    ['软件测试工程师', '测试', '软件测试'],
+    ['电芯采购工程师', '供应链', '采购'],
+    ['机械设计工程师', '研发', '机械设计'],
+    ['光刻工艺工程师', '工艺', '光刻'],
   ])('%s maps to the canonical family and subfamily', (input, family, subfamily) => {
     expect(normalizeJobTaxonomy(input)).toEqual({ jobFamily: family, jobSubfamily: subfamily });
+  });
+
+  it('uses the same direction catalog for profiles and every installed industry', () => {
+    expect(composeIndustryDirectory(firstPartyIndustryPackages).jobDirections).toEqual(
+      jobDirections,
+    );
+    for (const family of canonicalJobFamilies) {
+      expect(normalizeJobTaxonomy(family).jobFamily).toBe(family);
+    }
+    for (const { family, name, aliases } of jobDirections) {
+      for (const term of [name, ...(aliases ?? [])]) {
+        expect(normalizeJobTaxonomy(term), term).toEqual({ jobFamily: family, jobSubfamily: name });
+      }
+    }
+  });
+
+  it('merges shared names once and rejects ambiguous directions or aliases', () => {
+    expect(jobDirections.filter((item) => item.name === '可靠性测试')).toHaveLength(1);
+    const [pack] = firstPartyIndustryPackages;
+    if (!pack) throw new Error('Missing industry package');
+    for (const name of ['算法', '后端', 'bi', '研发', 'a/b', '']) {
+      expect(() =>
+        composeIndustryDirectory([{ ...pack, jobDirections: [{ family: '工艺', name }] }]),
+      ).toThrow();
+    }
+  });
+
+  it('prefers job responsibilities to department hints and respects the parent family', () => {
+    const job = {
+      title: '设备维修工程师',
+      jobFamily: '研发',
+      jobSubfamily: '后端',
+      department: '电芯研发中心',
+    };
+    expect(canonicalizeJobTaxonomy(job)).toEqual({ jobFamily: '设备', jobSubfamily: '设备维护' });
+    expect(
+      canonicalizeJobTaxonomy({ ...job, title: '工程师', jobFamily: null, jobSubfamily: null }),
+    ).toEqual({ jobFamily: '研发', jobSubfamily: '电芯研发' });
   });
 });

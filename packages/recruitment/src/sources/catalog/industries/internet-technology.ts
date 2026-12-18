@@ -1,3 +1,4 @@
+import { internetTechnologyDirections } from '../../../domain/job/industries/internet-technology.js';
 import type { IndustrySourcePackage } from '../industry-package.js';
 import { companySourceMember as tencent } from '../../companies/tencent/catalog.js';
 import { companySourceMember as alibaba } from '../../companies/alibaba/catalog.js';
@@ -22,7 +23,7 @@ import { companySourceMember as mihoyo } from '../../companies/mihoyo/catalog.js
 
 /** 默认互联网/科技行业的纯公司组合，保持既有公司顺序。 */
 export const internetTechnologyIndustryPackage: IndustrySourcePackage = {
-  key: 'internet-technology',
+  ...internetTechnologyDirections,
   industry: '互联网/科技',
   version: '0.1.0',
   extension: {

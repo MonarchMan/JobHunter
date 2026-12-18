@@ -32,6 +32,16 @@ export class ProfileJobIntakePolicy implements JobIntakePolicy {
     );
   }
 
+  /** 仅供一轮同步使用；下一轮从当前已确认画像重新取值。 */
+  public snapshot(): JobIntakePolicy {
+    const families = this.allowedJobFamilies();
+    return {
+      allowedJobFamilies: () => families,
+      isReady: () => families.length > 0,
+      accepts: (job) => families.some((family) => family === job.jobFamily),
+    };
+  }
+
   /** 执行应用组件对外暴露的操作。 */
   public isReady(): boolean {
     return this.allowedJobFamilies().length > 0;

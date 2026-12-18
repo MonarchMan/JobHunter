@@ -37,6 +37,7 @@ export function createInlineChannelViewAdapter<TConfig>(
       recruitmentType: definition.channel === 'social' ? 'social' : 'campus',
     },
     configSchema: base.configSchema,
+    ...(base.categoryId ? { categoryId: base.categoryId } : {}),
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
       let discoveredCount = 0;

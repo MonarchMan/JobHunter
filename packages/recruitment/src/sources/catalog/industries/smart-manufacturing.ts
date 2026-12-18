@@ -1,3 +1,4 @@
+import { smartManufacturingDirections } from '../../../domain/job/industries/smart-manufacturing.js';
 import type { IndustrySourcePackage } from '../industry-package.js';
 import { companySourceMember as dji } from '../../companies/dji/catalog.js';
 import { companySourceMember as inovance } from '../../companies/inovance/catalog.js';
@@ -8,7 +9,7 @@ import { companySourceMember as unitree } from '../../companies/unitree/catalog.
 
 /** 智能制造的六家公司纯清单，不加载网络、浏览器或持久化实现。 */
 export const smartManufacturingIndustryPackage: IndustrySourcePackage = {
-  key: 'smart-manufacturing',
+  ...smartManufacturingDirections,
   industry: '智能制造',
   version: '0.1.0',
   extension: {

@@ -195,6 +195,28 @@ describe('smart-auto industry (AUTO-001..005)', () => {
     bad = true;
     await expect(requireValue(a.fetchDetail)(job, ctx)).rejects.toThrow();
   });
+  it('includes both direct and nested Li Auto categories and drops unmapped restrictions', async () => {
+    const adapter = createLixiangAdapter('intern');
+    for (const [title, expected] of [
+      ['项目管理', '19,20'],
+      ['未知', null],
+    ] as const) {
+      const ctx = context((request) => {
+        if (request.url.endsWith('/job/function')) {
+          return {
+            code: 0,
+            data: { list: [{ id: 19, title: '项目管理', list: [{ id: 20, title: '项目管理' }] }] },
+          };
+        }
+        const params = new URL(request.url).searchParams;
+        expect(params.get('job_function_ids')).toBe(expected);
+        expect(params.has('location_ids')).toBe(false);
+        return liPage([f.li]);
+      });
+      const result = await collectDiscovery(adapter, { ...ctx, categoryIds: [title] });
+      expect(result.jobs).toHaveLength(1);
+    }
+  });
   it('registers two required physical sources under Li Auto internship (AUTO-010)', () => {
     const runtime = composeSourceRuntime([smartAutoRuntime]);
     const entry = requireValue(runtime.catalog.find((e) => e.channel.slug === 'lixiang-intern'));

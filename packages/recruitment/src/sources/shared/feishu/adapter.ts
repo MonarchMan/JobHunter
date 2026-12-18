@@ -21,8 +21,8 @@ const recordSchema = z.object({
     })
     .nullish(),
   city_list: z.array(z.object({ name: z.string() })).nullish(),
-  job_function: z.object({ name: z.string() }).nullish(),
-  job_category: z.object({ name: z.string() }).nullish(),
+  job_function: z.object({ name: z.string(), id: z.string().nullish().catch(null) }).nullish(),
+  job_category: z.object({ name: z.string(), id: z.string().nullish().catch(null) }).nullish(),
   publish_time: z.number().int().nonnegative().nullish(),
 });
 
@@ -49,6 +49,15 @@ function recruitmentCategory(
   return category;
 }
 
+/** 同一 ATS 的职能和职位类别控件并不通用。未核实的租户仍走原入口。 */
+const directions = new Map<string, 'category' | 'functionCategory'>([
+  ['xpeng', 'category'],
+  ['momenta', 'category'],
+  ['dewu', 'functionCategory'],
+  ['ecoflow', 'functionCategory'],
+  ['nio', 'functionCategory'],
+]);
+
 /** 正常浏览器生成官网请求签名；按官方招聘性质筛选，独立门户仅在类型缺失时提供分区依据。 */
 export function createFeishuChannelAdapter(input: {
   company: { slug: string; name: string };
@@ -59,6 +68,7 @@ export function createFeishuChannelAdapter(input: {
   mixedList?: boolean;
 }): JobSourceAdapter<ScriptedConfig, never> {
   const key = `${input.company.slug}.${input.channel}`;
+  const direction = directions.get(input.company.slug);
   const base = (): JobSourceAdapter<ScriptedConfig, never> =>
     createScriptedAdapter({
       key,
@@ -68,6 +78,7 @@ export function createFeishuChannelAdapter(input: {
       hosts: [new URL(input.entryUrl).hostname],
       transport: 'browser',
       browser: {
+        ...(direction ? { direction } : {}),
         listEndpointPath: '/api/v1/search/job/posts',
         responseShape: 'ats-job-posts',
         minimumRequestIntervalMs: 1000,

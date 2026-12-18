@@ -50,9 +50,11 @@ export interface ParsedInlinePage<TRecord> {
 /** 来源适配器使用的数据结构或契约。 */
 export interface InlinePagedJsonDefinition<TConfig, TRecord> {
   readonly metadata: SourceMetadata;
+  readonly categoryId?: (raw: unknown) => string | null;
   readonly configSchema: z.ZodType<TConfig>;
   readonly pageSize: (config: TConfig) => number;
   readonly request: (context: {
+    readonly categoryIds?: readonly string[];
     readonly config: TConfig;
     readonly page: number;
     readonly requestId: string;
@@ -144,12 +146,14 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
     }
   };
   const browserRequest = (context: {
+    readonly categoryIds?: readonly string[];
     readonly requestId: string;
     readonly signal: AbortSignal;
     readonly timeoutMs: number;
     readonly config: TConfig;
   }): SourcePageCollectionRequest => ({
     sourceKey: definition.metadata.key,
+    ...(context.categoryIds ? { categoryIds: context.categoryIds } : {}),
     requestId: context.requestId,
     url: definition.metadata.canonicalEntryUrl,
     allowedHosts: officialHosts,
@@ -177,6 +181,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
     const response = await context.http.request(
       definition.request({
         config: context.config,
+        ...(context.categoryIds ? { categoryIds: context.categoryIds } : {}),
         page,
         requestId: context.requestId,
         signal: context.signal,
@@ -198,6 +203,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
   return {
     metadata: definition.metadata,
     configSchema: definition.configSchema,
+    ...(definition.categoryId ? { categoryId: definition.categoryId } : {}),
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
       if (definition.browser && context.page?.collect) {

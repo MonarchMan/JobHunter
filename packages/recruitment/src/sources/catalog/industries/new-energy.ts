@@ -1,3 +1,4 @@
+import { newEnergyDirections } from '../../../domain/job/industries/new-energy.js';
 import type { IndustrySourcePackage } from '../industry-package.js';
 import { companySourceMember as catl } from '../../companies/catl/catalog.js';
 import { companySourceMember as atl } from '../../companies/atl/catalog.js';
@@ -43,7 +44,7 @@ import { companySourceMember as btrchina } from '../../companies/btrchina/catalo
 
 /** 新能源行业官方招聘入口，按工作簿企业顺序组织。 */
 export const newEnergyIndustryPackage: IndustrySourcePackage = {
-  key: 'new-energy',
+  ...newEnergyDirections,
   enabledByDefault: false,
   industry: '新能源',
   version: '0.1.0',
