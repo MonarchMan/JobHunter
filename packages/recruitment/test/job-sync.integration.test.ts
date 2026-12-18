@@ -1601,8 +1601,24 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     });
     expect(readJob.get('job-2')).toMatchObject({ missing_count: 1 });
     expect(readJob.get('job-new')).toBeUndefined();
-    expect(db.prepare('SELECT health_status FROM job_sources WHERE id = ?').get(sourceId)).toEqual({
+
+    // 连续两轮缺正文仍保护已见职位，真正消失的职位则按阈值关闭。
+    fixture.clock.advance();
+    await expect(run(fixture)).resolves.toMatchObject({
+      status: 'succeeded',
+      stats: { skippedMissingOfficialBody: 2 },
+    });
+    expect(readJob.get('job-1')).toMatchObject({ missing_count: 0, description: old.description });
+    expect(
+      db.prepare("SELECT status FROM jobs WHERE external_job_id = 'job-2'").pluck().get(),
+    ).toBe('closed');
+    expect(
+      db
+        .prepare('SELECT health_status, consecutive_failures FROM job_sources WHERE id = ?')
+        .get(sourceId),
+    ).toEqual({
       health_status: 'healthy',
+      consecutive_failures: 0,
     });
   });
 

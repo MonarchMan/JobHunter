@@ -1,4 +1,6 @@
 import { scanTaskProjection } from './scan-task-sql.js';
+import { boundTaskSearchNames, taskSearchCondition, taskSearchTerms } from './task-search-sql.js';
+import { taskGroupMembers, taskSearchMaxLength } from '../contracts/task-presentation.js';
 import { presentBatchProgress } from '../diagnostics/task-progress.js';
 import {
   describePlatformFailure,
@@ -259,6 +261,18 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
       parameters.taskType = input.taskType;
       conditions.push('task_type=@taskType');
     }
+    if (input.taskGroup) {
+      parameters.groupMembers = JSON.stringify(taskGroupMembers(input.taskGroup));
+      conditions.push(
+        `task_type ${input.taskGroup === 'other' ? 'NOT IN' : 'IN'} (SELECT value FROM json_each(@groupMembers))`,
+      );
+    }
+    const query = input.taskQuery?.trim().slice(0, taskSearchMaxLength);
+    if (query) {
+      parameters.taskTerms = taskSearchTerms(this.#client, query);
+      parameters.taskNames = boundTaskSearchNames;
+      conditions.push(taskSearchCondition);
+    }
     const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
     // 排序值与页面显示口径一致，缺失耗时置后，同值按创建时间和 ID 稳定分页。
     const order = input.taskOrder;
@@ -277,10 +291,12 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
         `
       WITH task_entries AS (
         SELECT id,task_type,created_at,status,attempt_count,started_at,finished_at,
-         (COALESCE(error_category,'')<>'' OR COALESCE(error_summary,'')<>'') AS has_task_diagnostic
+         (COALESCE(error_category,'')<>'' OR COALESCE(error_summary,'')<>'') AS has_task_diagnostic${query ? ',source_id,private_state' : ''}
         FROM tasks
-      ), filtered AS MATERIALIZED (
-        SELECT id,created_at${sortKey ? `, ${sortKey} AS sort_key` : ''} FROM task_entries ${where}
+      )${query ? ', task_search_names AS MATERIALIZED (SELECT key AS type, value AS name FROM json_each(@taskNames))' : ''}, filtered AS MATERIALIZED (
+        SELECT id,created_at${sortKey ? `, ${sortKey} AS sort_key` : ''} FROM task_entries
+        ${query ? 'LEFT JOIN task_search_names search_labels ON search_labels.type = task_entries.task_type' : ''}
+        ${where}
       )
       SELECT page.id,counts.total FROM (SELECT count(*) total FROM filtered) counts
       LEFT JOIN (SELECT * FROM filtered ORDER BY ${orderBy} LIMIT @limit OFFSET @offset) page ON TRUE

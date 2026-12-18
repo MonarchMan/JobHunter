@@ -76,6 +76,12 @@ describe('job taxonomy', () => {
     expect(normalizeJobTaxonomy(input)).toEqual({ jobFamily: family, jobSubfamily: subfamily });
   });
 
+  it('每个首方行业插件都显式声明适用的二级岗位方向', () => {
+    for (const pack of firstPartyIndustryPackages) {
+      expect(pack.jobDirections?.length ?? 0, pack.key).toBeGreaterThan(0);
+    }
+  });
+
   it('uses the same direction catalog for profiles and every installed industry', () => {
     expect(composeIndustryDirectory(firstPartyIndustryPackages).jobDirections).toEqual(
       jobDirections,

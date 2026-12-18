@@ -114,7 +114,7 @@ export function DiagnosticTables({
           data-task-table
           label="后台任务列表"
           columns={[
-            '类型',
+            '任务',
             '状态',
             sortHeading('attempts', '尝试次数'),
             '错误',

@@ -10,7 +10,13 @@ import { readTodayItems, type TodayMetric } from './usage-display.js';
 import { readUsagePage, type UsageSnapshot } from '../../src/server/usage-page.js';
 import { TodayMetrics } from './today-summary.js';
 import { NavigationPanel } from '../components/layout/navigation-panel.js';
-import { taskStatusLabels, taskTypeLabels } from '../components/status-labels.js';
+import { taskStatusLabels } from '../components/status-labels.js';
+import {
+  isTaskGroup,
+  taskGroupLabels,
+  taskIdentity,
+  taskSearchMaxLength,
+} from '@jobhunter/recruitment/contracts/presentation';
 import { getWebContainer } from '../../src/server/container.js';
 import { browserTestRenderDelay } from '../../src/server/browser-test-render-delay.js';
 import { firstSearchParameter, type SearchParameterSource } from '../../src/server/job-query.js';
@@ -18,6 +24,7 @@ import { TableRequestScope } from '../components/lists/table-request.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { readDiagnostics } from '../../src/server/task-list-page.js';
 import { DiagnosticTables } from './diagnostic-tables.js';
+import styles from './page.module.css';
 
 export const dynamic = 'force-dynamic';
 // 仅复用同一地址的短期导航结果，任务列表和用量仍按各自的刷新机制读取。
@@ -138,21 +145,29 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
     taskPageSize: String(listPageSize(parameters, 'taskPageSize')),
     agentPageSize: String(listPageSize(parameters, 'agentPageSize')),
   };
-  const { diagnostics, range, status, taskType, taskOrder } = readDiagnostics(container.services, {
-    ...parameters,
-    ...sizes,
-  });
+  const { diagnostics, range, status, taskType, taskQuery, taskOrder } = readDiagnostics(
+    container.services,
+    {
+      ...parameters,
+      ...sizes,
+    },
+  );
   const search = new URLSearchParams({ ...sizes, range });
   for (const name of ['taskPage', 'agentPage', 'type', 'status']) {
     const value = firstSearchParameter(parameters, name);
     if (value) search.set(name, value);
   }
+  if (taskQuery) search.set('q', taskQuery);
   if (taskOrder) {
     search.set('taskSort', taskOrder.field);
     search.set('taskDirection', taskOrder.direction);
   }
   const fields = (
     <>
+      {['taskPageSize', 'agentPageSize', 'agentPage', 'currency'].map((name) => {
+        const value = firstSearchParameter(parameters, name);
+        return value ? <input key={name} type="hidden" name={name} value={value} /> : null;
+      })}
       {taskOrder ? (
         <>
           <input type="hidden" name="taskSort" value={taskOrder.field} />
@@ -198,17 +213,29 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
           defaultValue={taskType ?? ''}
           options={[
             { value: '', label: '全部' },
-            ...Object.entries(taskTypeLabels).map(([value, label]) => ({ value, label })),
+            ...Object.entries(taskGroupLabels).map(([value, label]) => ({ value, label })),
+            ...(taskType && !isTaskGroup(taskType)
+              ? [{ value: taskType, label: taskIdentity(taskType).name }]
+              : []),
           ]}
         />
       </label>
+      <input
+        className={styles.taskSearch}
+        name="q"
+        type="search"
+        aria-label="搜索任务"
+        placeholder="搜索任务"
+        maxLength={taskSearchMaxLength}
+        defaultValue={taskQuery}
+      />
     </>
   );
   return (
     <DiagnosticTables
       initial={diagnostics}
       at={Date.now()}
-      fieldsKey={JSON.stringify([range, status, taskType])}
+      fieldsKey={JSON.stringify([range, status, taskType, taskQuery])}
       fields={fields}
       search={search.toString()}
       parameters={parameters}

@@ -4,6 +4,7 @@ import {
   type WebTaskOrder,
 } from '@jobhunter/recruitment/contracts/web';
 import type { getWebContainer } from './container.js';
+import { isTaskGroup, taskSearchMaxLength } from '@jobhunter/recruitment/contracts/presentation';
 import { firstSearchParameter, listPageSize, type SearchParameterSource } from './job-query.js';
 import { taskTimeRange } from './task-time-range.js';
 function positivePage(source: SearchParameterSource, name: string): number {
@@ -20,10 +21,13 @@ export function readDiagnostics(
   range: string;
   status: string | undefined;
   taskType: string | undefined;
+  taskQuery: string;
   taskOrder: WebTaskOrder | undefined;
 } {
   const status = firstSearchParameter(parameters, 'status');
   const taskType = firstSearchParameter(parameters, 'type');
+  const taskQuery =
+    firstSearchParameter(parameters, 'q')?.trim().slice(0, taskSearchMaxLength) ?? '';
   const taskPage = positivePage(parameters, 'taskPage');
   const agentPage = positivePage(parameters, 'agentPage');
   const taskOrder = webTaskOrderSchema.safeParse({
@@ -42,7 +46,8 @@ export function readDiagnostics(
     status === 'cancelled'
       ? { status }
       : {}),
-    ...(taskType ? { taskType } : {}),
+    ...(taskType ? (isTaskGroup(taskType) ? { taskGroup: taskType } : { taskType }) : {}),
+    ...(taskQuery ? { taskQuery } : {}),
     ...(taskOrder ? { taskOrder } : {}),
     taskPage,
     agentPage,
@@ -52,5 +57,5 @@ export function readDiagnostics(
       ? { agentPageSize: listPageSize(parameters, 'agentPageSize') }
       : {}),
   });
-  return { diagnostics, range, status, taskType, taskOrder };
+  return { diagnostics, range, status, taskType, taskQuery, taskOrder };
 }

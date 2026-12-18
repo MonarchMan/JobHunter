@@ -1,8 +1,3 @@
-import {
-  platformDefinitions,
-  platformProviderKeys,
-} from '@jobhunter/recruitment/contracts/presentation';
-
 export const jobStatusLabels = {
   active: '在招',
   stale: '待确认',
@@ -24,37 +19,6 @@ export const agentRunStatusLabels = {
   failed: '失败',
   cancelled: '已取消',
 } as const;
-
-export const taskTypeLabels: Readonly<Record<string, string>> = {
-  ...Object.fromEntries(
-    platformProviderKeys.map((key) => [`platform.${key}`, platformDefinitions[key].taskLabel]),
-  ),
-  'platform.retention': '平台数据保留清理',
-  'maintenance.backup': '本地数据备份与校验',
-  'source.sync': '来源同步',
-  'source.health-check': '来源健康检查',
-  'source.job-detail': '职位详情同步',
-  'resume.profile.extract': '简历画像提取',
-  'resume.polish': '简历润色',
-  'resume.export.pdf@v1': '简历 PDF 导出',
-  'resume.export.cleanup@v1': '简历导出文件清理',
-  'resume.delete.confirmed': '简历删除',
-  'resume.artifact.purge': '简历文件清理',
-  'match.compute-revision': '职位匹配',
-  'match.score-job': '手动职位评分',
-  'match.score-batch': '批量职位评分',
-  'ai.reply': 'AI 模拟面试',
-  'interview.experience-research': '面经研究流程',
-  'interview.experience-research.execute': '面经采集与导入',
-  'mailbox.sync@v1': '邮箱同步',
-  'maintenance.cleanup': '系统数据清理',
-  'maintenance.sqlite': '数据库空间整理',
-};
-
-/** 将内部任务类型映射为中文展示名，未知扩展类型不泄漏机器标识到界面。 */
-export function labelTaskType(value: string): string {
-  return taskTypeLabels[value] ?? '其他后台任务';
-}
 
 const agentPresentation: Readonly<
   Record<string, { label: string; normallySingleRequest: boolean }>

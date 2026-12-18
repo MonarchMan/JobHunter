@@ -26,6 +26,11 @@
   padding-inline: 1rem;
 }
 
+.filters .taskSearch {
+  width: min(12rem, 100%);
+  min-width: 0;
+}
+
 .mobileOnly {
   display: none;
 }

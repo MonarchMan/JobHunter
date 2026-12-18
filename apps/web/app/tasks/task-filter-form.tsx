@@ -95,7 +95,7 @@ export function TaskFilterForm({
           event.preventDefault();
           const query = new URLSearchParams();
           for (const [name, value] of new FormData(event.currentTarget)) {
-            if (typeof value === 'string') query.append(name, value);
+            if (typeof value === 'string' && value.trim()) query.append(name, value.trim());
           }
           dispatch({ kind: 'search', href: `/tasks?${query.toString()}` });
         }}

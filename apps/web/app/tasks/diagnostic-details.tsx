@@ -6,10 +6,10 @@ import type {
   WebTask,
 } from '@jobhunter/recruitment/contracts/web';
 import type { ReactElement, ReactNode } from 'react';
+import { taskGroupLabels, taskIdentity } from '@jobhunter/recruitment/contracts/presentation';
 import { useEffect, useRef, useState } from 'react';
 import {
   labelStatus,
-  labelTaskType,
   labelAgentKey,
   agentNormallyUsesSingleRequest,
   agentRunStatusLabels,
@@ -126,7 +126,7 @@ export function TaskDetailsDialog({
   const [mutationRevision, setMutationRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const triggerReference = useRef<HTMLButtonElement>(null);
-  const displayName = labelTaskType(taskType);
+  const { name: displayName, group } = taskIdentity(taskType);
 
   useEffect(() => {
     if (!open) return;
@@ -194,8 +194,12 @@ export function TaskDetailsDialog({
                     </dd>
                   </div>
                   <div>
-                    <dt>任务类型</dt>
+                    <dt>任务名称</dt>
                     <dd>{displayName}</dd>
+                  </div>
+                  <div>
+                    <dt>任务类型</dt>
+                    <dd>{taskGroupLabels[group]}</dd>
                   </div>
                   <div>
                     <dt>状态</dt>

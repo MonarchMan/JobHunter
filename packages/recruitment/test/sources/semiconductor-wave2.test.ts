@@ -173,20 +173,20 @@ describe('semiconductor wave two public contracts (SEM-007..010)', () => {
       capturedAt: 1,
     };
     expect(
-      validateMokaCollection({ coverage: 'complete', pages: [page] }).diagnostics?.absenceReliable,
+      validateMokaCollection({ coverage: 'complete', pages: [page] }).diagnostics.absenceReliable,
     ).toBe(true);
     expect(
-      validateMokaCollection({ coverage: 'partial', pages: [page] }).diagnostics?.absenceReliable,
+      validateMokaCollection({ coverage: 'partial', pages: [page] }).diagnostics.absenceReliable,
     ).toBe(false);
     expect(
       validateMokaCollection({ coverage: 'complete', pages: [{ ...page, total: 2 }] }).diagnostics
-        ?.absenceReliable,
+        .absenceReliable,
     ).toBe(false);
     expect(
       validateMokaCollection({
         coverage: 'complete',
         pages: [{ ...page, records: [record, record] }],
-      }).diagnostics?.duplicateIds,
+      }).diagnostics.duplicateIds,
     ).toBe(1);
     expect(
       validateMokaCollection({ coverage: 'complete', pages: [{ ...page, page: 2 }] }).coverage,
@@ -276,9 +276,58 @@ describe('semiconductor wave two public contracts (SEM-007..010)', () => {
     });
     expect(skipped.at(-1)).toMatchObject({
       discoveredCount: 1,
-      coverage: 'partial',
-      diagnostics: { expectedCount: 1, reason: 'missing_official_body', absenceReliable: false },
+      coverage: 'complete',
+      diagnostics: { expectedCount: 1, reason: null, absenceReliable: true },
     });
+  });
+  it('keeps AMEC campus coverage independent of verified empty bodies and rejects unchecked ones', async () => {
+    const adapter = createMokaAdapter('amec.campus');
+    const job = { ...parseMokaJob(moka, 'cambricon.intern', true), category: 'campus' };
+    const discover = async (
+      page: number,
+      officialBodyChecked: boolean,
+    ): Promise<DiscoveryEvent[]> => {
+      const records = [
+        job,
+        {
+          ...job,
+          id: '018f0000-0000-4000-8000-000000009013',
+          description: '',
+          officialBodyChecked,
+        },
+      ];
+      const events: DiscoveryEvent[] = [];
+      for await (const event of adapter.discover({
+        ...context(),
+        page: {
+          snapshot: () => {
+            throw new Error('Unexpected snapshot');
+          },
+          collect: () =>
+            Promise.resolve({
+              coverage: 'complete' as const,
+              pages: [{ page, url: 'https://app.mokahr.com/', total: 2, records, capturedAt: 1 }],
+            }),
+        },
+      }))
+        events.push(event);
+      return events;
+    };
+    const events = await discover(1, true);
+    expect(events[1]).toMatchObject({
+      type: 'job',
+      job: { skip: { reason: 'missing_official_body', recruitmentCategory: 'campus' } },
+    });
+    expect(events.at(-1)).toMatchObject({
+      coverage: 'complete',
+      discoveredCount: 2,
+      diagnostics: { reason: null, absenceReliable: true, expectedCount: 2 },
+    });
+    expect((await discover(2, true)).at(-1)).toMatchObject({
+      coverage: 'partial',
+      diagnostics: { reason: 'invalid_page_boundary', absenceReliable: false },
+    });
+    await expect(discover(1, false)).rejects.toThrow('no verified official detail');
   });
   it('parses the complete Montage arrays safely and rejects executable or malformed literal data', async () => {
     expect(parseMontageJobs(montage, 'social')).toHaveLength(1);

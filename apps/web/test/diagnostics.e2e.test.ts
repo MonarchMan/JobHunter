@@ -108,6 +108,144 @@ function seedDiagnostics(dataRoot: string): void {
 }
 
 describe('Web diagnostics', () => {
+  it('在分页前按任务分组和连写关联词搜索，且批次关联不能串配', async () => {
+    const root = await createTemporaryDataRoot('jobhunter-task-search-');
+    try {
+      const bootstrap = resolveBootstrapConfig({
+        cli: { dataRoot: root.path },
+        environment: {},
+        cwd: root.path,
+      });
+      const config = resolveAppConfig({ bootstrap, environment: {} });
+      createLocalWebContainer(config).close();
+      const taskIds = [710, 711, 712, 713, 714, 715, 716, 717, 718].map(
+        (suffix) => `018f0000-0000-7000-8000-${String(suffix).padStart(12, '0')}`,
+      );
+      const jobId = '018f0000-0000-7000-8000-000000000621';
+      const contentId = '018f0000-0000-7000-8000-000000000622';
+      const database = openSqliteDatabase({ dataRoot: root.path });
+      try {
+        const source = database.client
+          .prepare(
+            `SELECT source.id FROM job_sources source
+          JOIN source_channels channel ON channel.id = source.channel_id
+          JOIN companies company ON company.id = source.company_id
+          WHERE company.slug = ? AND channel.channel = ? ORDER BY source.id LIMIT 1`,
+          )
+          .pluck();
+        const tencentCampus = source.get('tencent', 'campus') as string;
+        const tencentIntern = source.get('tencent', 'intern') as string;
+        const otherCampus = source.get('xiaomi', 'campus') as string;
+        expect([tencentCampus, tencentIntern, otherCampus]).toEqual([
+          expect.any(String),
+          expect.any(String),
+          expect.any(String),
+        ]);
+        const insert = database.client.prepare(`INSERT INTO tasks
+          (id, task_type, private_state, status, idempotency_key, available_at, created_at, started_at, finished_at)
+          VALUES (?, ?, ?, ?, ?, 1, ?, 1, 2)`);
+        for (const [index, type, payload, status, created] of [
+          [0, 'source.sync', { sourceId: tencentCampus, trigger: 'manual' }, 'failed', 200],
+          [
+            1,
+            'source.sync',
+            { sourceIds: [otherCampus, tencentCampus], trigger: 'manual' },
+            'failed',
+            300,
+          ],
+          [
+            2,
+            'source.sync',
+            { sourceIds: [otherCampus, tencentIntern], trigger: 'manual' },
+            'failed',
+            400,
+          ],
+          [3, 'source.sync', { sourceId: otherCampus, trigger: 'manual' }, 'failed', 500],
+          [
+            4,
+            'source.job-detail',
+            { sourceId: tencentCampus, runId: taskIds[0], items: [{}] },
+            'succeeded',
+            600,
+          ],
+          [5, 'source.sync', { sourceId: tencentCampus, trigger: 'manual' }, 'failed', 100],
+          [6, 'resume.export.pdf@v1', { secret: '腾讯' }, 'failed', 700],
+          [7, 'platform.boss', {}, 'failed', 800],
+          [8, 'match.score-job', { jobRevisionId: contentId }, 'succeeded', 900],
+        ] as const) {
+          insert.run(
+            taskIds[index],
+            type,
+            JSON.stringify(payload),
+            status,
+            taskIds[index],
+            created,
+          );
+        }
+        database.client
+          .prepare(
+            `INSERT INTO jobs
+          (id, company_id, source_id, content_id, external_job_id, title, description, detail_url,
+           apply_url, recruitment_category, status, content_hash, first_seen_at, last_seen_at,
+           created_at, updated_at)
+          SELECT ?, company_id, id, ?, 'fixture-job', '校招职位', '示例职位', 'https://example.org/job',
+           'https://example.org/job', 'campus', 'active', 'fixture', 1, 1, 1, 1
+          FROM job_sources WHERE id = ?`,
+          )
+          .run(jobId, contentId, tencentCampus);
+        database.client
+          .prepare(
+            `INSERT INTO job_observations(job_id, observed_at, platform_task_id)
+          VALUES (?, 1, ?)`,
+          )
+          .run(jobId, taskIds[7]);
+      } finally {
+        database.close();
+      }
+
+      const container = createLocalWebContainer(config);
+      try {
+        const service = container.services.diagnostics;
+        for (const [keyword, expected] of [
+          ['腾讯', [8, 7, 4, 2, 1, 0, 5]],
+          ['腾讯同步', [4, 2, 1, 0, 5]],
+          ['腾讯校招同步', [4, 1, 0, 5]],
+          ['校招 Tencent 同步', [4, 1, 0, 5]],
+          ['BOSS直聘', [7]],
+          ['腾讯校招评分', [8]],
+          ['简历PDF导出', [6]],
+          [taskIds[6] ?? '', [6]],
+          ['文件清理不存在', []],
+        ] as const) {
+          expect(service.list({ taskQuery: keyword }).tasks.map((task) => task.id)).toEqual(
+            expected.map((index) => taskIds[index]),
+          );
+        }
+        for (const page of [1, 2]) {
+          const result = service.list({
+            taskQuery: '腾讯校招同步',
+            taskGroup: 'sourcing',
+            status: 'failed',
+            since: 150,
+            before: 600,
+            taskPage: page,
+            taskPageSize: 1,
+          });
+          expect(result.taskPagination).toMatchObject({ current: page, total: 2 });
+          expect(result.tasks.map((task) => task.id)).toEqual([taskIds[2 - page]]);
+        }
+        expect(service.list({ taskGroup: 'files' }).tasks.map((task) => task.id)).toEqual([
+          taskIds[6],
+        ]);
+        expect(service.list({ taskGroup: 'files', taskQuery: '腾讯' }).tasks).toEqual([]);
+      } finally {
+        container.close();
+      }
+    } finally {
+      await root.cleanup();
+    }
+  });
+
   it('在分页前按任务耗时和尝试次数排序，双向排序时缺失耗时置后', async () => {
     const root = await createTemporaryDataRoot('jobhunter-task-order-');
     try {

@@ -13,7 +13,7 @@ import {
   type MokaKey,
 } from './protocol.js';
 
-/** Moka 浏览器核实官方正文，缺正文保留已见身份并交由既有同步规则报告警告。 */
+/** Moka 浏览器核实官方正文，缺正文保留已见身份并交由同步服务单独计数。 */
 export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string, never>, never> {
   const site = mokaSites[key];
   const entry = mokaEntry(key);
@@ -89,18 +89,12 @@ export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string,
             return selected;
           }),
         }));
-        const missingBody =
-          !request.probe &&
-          pages.some((page) => page.records.some((raw) => !parseMokaPublicJob(raw).description));
+        // 分流只调整渠道计数。核实为空的职位仍在列表中，沿用原始分页的覆盖和缺失判定。
         return {
           ...all,
           pages,
-          coverage: missingBody && all.coverage === 'complete' ? 'partial' : all.coverage,
           diagnostics: {
             ...all.diagnostics,
-            reason: all.diagnostics?.reason ?? (missingBody ? 'missing_official_body' : null),
-            absenceReliable: !missingBody && all.diagnostics?.absenceReliable === true,
-            retryable: false,
             expectedCount: all.coverage === 'complete' ? count : null,
             discoveredCount: count,
           },

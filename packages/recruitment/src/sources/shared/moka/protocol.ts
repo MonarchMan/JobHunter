@@ -187,7 +187,9 @@ export function parseMokaPage(
   return { total: data.jobStats.total, records: data.jobs.map((job) => parseMokaJob(job, key)) };
 }
 /** 采集器报告终页；适配器复核实际页序、总数、身份和唯一数，异常不能推导下架。 */
-export function validateMokaCollection(value: SourcePageCollection): SourcePageCollection {
+export function validateMokaCollection(
+  value: SourcePageCollection,
+): Required<SourcePageCollection> {
   const total = value.pages[0]?.total;
   if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0)
     throw new SourceError('parse_changed', 'Moka collection has no verified total.');

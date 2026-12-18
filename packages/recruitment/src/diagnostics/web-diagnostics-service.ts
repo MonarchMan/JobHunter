@@ -17,21 +17,25 @@ import {
 } from '@jobhunter/common/web-contracts';
 import type { TaskRecord } from '@jobhunter/common/tasks';
 import type { TaskService } from '@jobhunter/common/tasks';
+import type { TaskGroup } from '../contracts/task-presentation.js';
+
+/** 任务过滤条件仅作用于任务列表，Agent 只复用时间窗口。 */
+interface TaskFilters {
+  readonly since?: number;
+  readonly before?: number;
+  readonly status?: TaskRecord['status'] | 'warning';
+  readonly taskType?: string;
+  readonly taskGroup?: TaskGroup;
+  readonly taskQuery?: string;
+  readonly taskOrder?: WebTaskOrder;
+}
 
 /** 应用层数据结构或端口契约。 */
 export interface WebDiagnosticsRepository {
   /** 列表仅取展示摘要，单项详情才读取同步评分明细。 */
   getTaskDetails(ids: readonly string[], view?: 'list' | 'detail'): readonly WebTask[];
   /** 时间边界为 UTC 毫秒、含首不含尾；对完整筛选结果排序后分页。 */
-  listTaskEntries(input: {
-    readonly since?: number;
-    readonly before?: number;
-    readonly status?: TaskRecord['status'] | 'warning';
-    readonly taskType?: string;
-    readonly taskOrder?: WebTaskOrder;
-    readonly limit: number;
-    readonly offset: number;
-  }): {
+  listTaskEntries(input: TaskFilters & { readonly limit: number; readonly offset: number }): {
     readonly items: readonly WebTaskListEntry[];
     readonly total: number;
   };
@@ -76,12 +80,7 @@ export class WebDiagnosticsService {
 
   /** 执行应用组件对外暴露的操作。 */
   public list(
-    input: {
-      readonly since?: number;
-      readonly before?: number;
-      readonly status?: TaskRecord['status'] | 'warning';
-      readonly taskType?: string;
-      readonly taskOrder?: WebTaskOrder;
+    input: TaskFilters & {
       readonly taskPage?: number;
       readonly agentPage?: number;
       readonly pageSize?: number;
@@ -101,6 +100,8 @@ export class WebDiagnosticsService {
       ...timeFilter,
       ...(input.status ? { status: input.status } : {}),
       ...(input.taskType ? { taskType: input.taskType } : {}),
+      ...(input.taskGroup ? { taskGroup: input.taskGroup } : {}),
+      ...(input.taskQuery ? { taskQuery: input.taskQuery } : {}),
       ...(input.taskOrder ? { taskOrder: input.taskOrder } : {}),
     };
     let taskPageResult = this.#repository.listTaskEntries({

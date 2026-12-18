@@ -9,6 +9,12 @@
 
 ## 新增行业
 
+接入时主动完成[岗位方向核验](../042-industry-job-taxonomy/spec.md)，无需等用户另行提出。
+
+- 从官网选取代表性职位，对照标题、职类与职责确定所属一级分类。先核对公共和其他行业的二级方向，同义名称补别名，缺少专业方向时再新增。若已有方向完全覆盖，直接复用，避免为每个行业重复命名。
+- 在 `packages/recruitment/src/domain/job/industries/<key>.ts` 声明行业键和非空的 `jobDirections`。行业 manifest 与 `domain/job/taxonomy.ts` 的编译期列表引用同一份声明。
+- 在 `packages/recruitment/test/sources/job-taxonomy.test.ts` 增加典型职位和易混淆职位的独立预期值，覆盖专业方向、别名及部门名称干扰。核对个人资料、职位筛选、同步与评分使用相同的分类。
+
 1. 提供 `IndustrySourcePackage`：稳定包 key、显示名称及公司成员数组。同一公司在一个包内声明一次，可被其他包按原公司 ID 引用。用 `composeIndustryDirectory(packages).companyIdsByIndustry.get(key)` 查询成员，不以 `company.industry` 判断归属。
 2. 提供 `IndustrySourceRuntime`：引用纯 manifest，并按相同顺序组合公司 runtime。
 3. 在 `industry-packages.ts` 的 `firstPartyIndustryPackages` 加入 manifest；在 `default-runtime.ts` 的 `availableRuntimes` 加入运行时供应。装配范围由 manifest 清单决定，扩展启停偏好单独控制运行准入。Web、CLI 和生产 Worker 共用这份选择。
