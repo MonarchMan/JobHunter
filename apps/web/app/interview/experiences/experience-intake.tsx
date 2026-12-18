@@ -260,7 +260,10 @@ export function ExperienceIntake({
             <ol className={styles.archiveList}>
               {documents.map((item) => (
                 <li key={item.document.id}>
-                  <NavigationLink href={`/interview/experiences/${item.document.id}`}>
+                  <NavigationLink
+                    href={`/interview/experiences/${item.document.id}`}
+                    pendingUnderline={false}
+                  >
                     <span className={styles.recordIcon}>
                       <Icon name="interview" size={19} />
                     </span>

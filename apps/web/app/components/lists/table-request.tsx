@@ -85,6 +85,7 @@ export function useTableRouter(): Pick<
 /** 仅接管正常的同页列表导航；保留链接的地址、新标签页与修饰键语义。 */
 export function TableLink({
   local,
+  pendingUnderline = false,
   ...props
 }: Omit<ComponentProps<typeof NavigationLink>, 'href' | 'onNavigate'> & {
   href: string;
@@ -95,6 +96,7 @@ export function TableLink({
   return (
     <NavigationLink
       {...props}
+      pendingUnderline={pendingUnderline}
       {...(scope || local
         ? {
             onNavigate(event) {

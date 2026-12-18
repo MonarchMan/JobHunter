@@ -10,6 +10,7 @@ import { getWebContainer } from '../../../src/server/container.js';
 import { browserTestRenderDelay } from '../../../src/server/browser-test-render-delay.js';
 import { firstSearchParameter, type SearchParameterSource } from '../../../src/server/job-query.js';
 import { JobScoreAction } from '../job-score-action.js';
+import { CompanyLogo } from '../../components/company-logo.js';
 import { NavigationLink } from '../../components/layout/navigation-pending.js';
 import { PageHeader } from '../../components/layout/page-header.js';
 import { SectionLoading } from '../../components/layout/section-loading.js';
@@ -105,7 +106,7 @@ export default async function JobDetailPage({
   );
 }
 
-/** 职位存在且实际展示后才挂载浏览记录。 */
+/** 平台职位存在且实际展示后才挂载浏览记录。 */
 async function JobDetailContent({
   id,
   profile,
@@ -123,10 +124,13 @@ async function JobDetailContent({
   }
   return (
     <>
-      <JobViewActivity key={job.id} jobId={job.id} />
+      {job.sourceKind === 'platform' ? <JobViewActivity key={job.id} jobId={job.id} /> : null}
       <header className={styles.heading}>
         <div>
-          <p className="eyebrow">{job.companyName}</p>
+          <div className={styles.company}>
+            <CompanyLogo name={job.companyName} />
+            <p className="eyebrow">{job.companyName}</p>
+          </div>
           <h1>{job.title}</h1>
           <p>{[job.department, job.jobSubfamily, ...job.locations].filter(Boolean).join(' · ')}</p>
         </div>
@@ -138,7 +142,7 @@ async function JobDetailContent({
             target="_blank"
             rel="noopener noreferrer"
           >
-            官网投递 ↗
+            投递 ↗
           </a>
           <a
             className="button-secondary"
@@ -146,7 +150,7 @@ async function JobDetailContent({
             target="_blank"
             rel="noopener noreferrer"
           >
-            官网详情 ↗
+            详情 ↗
           </a>
           <JobScoreAction jobIds={[job.id]} profileVersionId={currentProfileVersionId} showHint />
         </div>

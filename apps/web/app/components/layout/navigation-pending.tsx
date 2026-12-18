@@ -11,6 +11,8 @@ type LinkProps = ComponentProps<typeof Link>;
 type NavigationPrefetch = LinkProps['prefetch'] | 'intent';
 type NavigationLinkProps = Omit<LinkProps, 'prefetch'> & {
   readonly prefetch?: NavigationPrefetch;
+  /** 记录详情与表格控件可关闭等待下划线，继续保留实际导航状态。 */
+  readonly pendingUnderline?: boolean;
 };
 
 /** 只在 Next 确认链接正在导航时显示反馈，不改变链接名称或当前页语义。 */
@@ -24,6 +26,7 @@ export function NavigationLink({
   className,
   children,
   prefetch = false,
+  pendingUnderline = true,
   ...props
 }: NavigationLinkProps): ReactElement {
   const [intentHref, setIntentHref] = useState<LinkProps['href'] | null>(null);
@@ -82,7 +85,7 @@ export function NavigationLink({
             ? false
             : prefetch
       }
-      className={[className, styles.link].filter(Boolean).join(' ')}
+      className={[className, pendingUnderline && styles.link].filter(Boolean).join(' ')}
     >
       {children}
       <PendingIndicator />

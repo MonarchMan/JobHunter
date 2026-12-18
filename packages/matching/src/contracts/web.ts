@@ -127,6 +127,7 @@ export const webJobMatchSchema = z
 export const webJobDetailSchema = webJobListItemSchema
   .extend({
     sourceId: z.uuid(),
+    sourceKind: z.enum(['official', 'platform']),
     externalJobId: z.string(),
     employmentType: z.string().nullable(),
     recruitmentCategory: z.enum(['internship', 'campus', 'social']).nullable(),

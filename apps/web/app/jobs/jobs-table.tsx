@@ -317,7 +317,7 @@ const JobCells = memo(function JobCells({
           rel="noopener noreferrer"
         >
           <Icon name="external" />
-          官网投递
+          投递
         </a>
         <JobScoreAction jobIds={[job.id]} profileVersionId={profileVersionId} />
       </td>

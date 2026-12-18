@@ -38,7 +38,7 @@ test('groups mobile job card content without clipping long locations or crowding
     expect(await locationText.evaluate((text) => text.scrollWidth)).toBeLessThanOrEqual(
       await locationText.evaluate((text) => text.clientWidth),
     );
-    await expect(card.getByRole('link', { name: '官网投递' })).toBeVisible();
+    await expect(card.getByRole('link', { name: '投递' })).toBeVisible();
     await expect(card.getByRole('button', { name: '评分', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,

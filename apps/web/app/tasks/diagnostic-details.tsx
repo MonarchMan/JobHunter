@@ -241,7 +241,9 @@ export function TaskDetailsDialog({
                       <dt>管理方式</dt>
                       <dd>
                         {task.managementHref ? (
-                          <NavigationLink href={task.managementHref}>查看流程</NavigationLink>
+                          <NavigationLink href={task.managementHref} pendingUnderline={false}>
+                            查看流程
+                          </NavigationLink>
                         ) : task.taskType === 'maintenance.sqlite' ||
                           task.taskType === 'resume.export.cleanup@v1' ? (
                           '系统自动维护'

@@ -213,5 +213,30 @@ test.describe('外部 Agent 网友面经研究', () => {
 
     await page.getByRole('link', { name: '清除' }).click();
     await expect(page.getByRole('heading', { name: secondSourceTitle })).toBeVisible();
+
+    // 研究请求列表的记录链接在导航期间也保持无底部线条。
+    await page.reload();
+    const record = page
+      .getByRole('region', { name: '研究请求' })
+      .getByRole('link')
+      .filter({ hasText: role });
+    const href = `/interview/research/${request.id}`;
+    const release = Promise.withResolvers<undefined>();
+    await page.route(
+      (url) => url.pathname === href,
+      async (route) => {
+        if (route.request().headers().rsc === '1') await release.promise;
+        await route.continue();
+      },
+    );
+    try {
+      await record.click();
+      await expect(record.locator('[data-navigation-pending]')).toBeAttached();
+      await expect(record).toHaveCSS('box-shadow', 'none');
+      await expect(record).toHaveCSS('text-decoration-line', 'none');
+    } finally {
+      release.resolve(undefined);
+    }
+    await expect(page).toHaveURL(new RegExp(`${href}$`));
   });
 });

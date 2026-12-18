@@ -19,7 +19,7 @@ function formatRelativeTime(dateString: string): string {
 function HighlightJobCard({ job }: Readonly<{ job: WebDashboardHighlightJob }>): ReactElement {
   // 1、保留完整标题与地点，避免按字符截断造成中英文可用宽度不一致。
   return (
-    <NavigationLink href={`/jobs/${job.id}`} className={styles.card}>
+    <NavigationLink href={`/jobs/${job.id}`} className={styles.card} pendingUnderline={false}>
       <div className={styles.header}>
         <div className={styles.company}>
           <strong>{job.companyName}</strong>

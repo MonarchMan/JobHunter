@@ -82,7 +82,7 @@ for (const width of [1280, 768, 390]) {
       });
     await expect(page.getByText('测试评分暂不可用', { exact: true })).toBeVisible();
     expect(page.url()).toBe(listUrl);
-    for (const name of ['大模型应用实习生', '官网投递']) {
+    for (const name of ['大模型应用实习生', '投递']) {
       const popupPromise = page.waitForEvent('popup');
       await record.getByRole('link', { name, exact: true }).click();
       const popup = await popupPromise;
@@ -115,6 +115,10 @@ for (const width of [1280, 768, 390]) {
     await (width > 900 ? body : record).click({ position: { x: 4, y: 4 } });
     await expect(page).toHaveURL(new URL(href, listUrl).href, { timeout: 45_000 });
     await expect(page.getByRole('heading', { name: '匹配与建议' })).toBeVisible();
+    const detailHeader = page.locator('main header').filter({
+      has: page.getByRole('heading', { name: '大模型应用实习生', exact: true }),
+    });
+    await expect(detailHeader.locator('[data-company-logo]')).toBeVisible();
     await expect(page.getByRole('heading', { name: '修订时间线' })).toHaveCount(0);
     await page.getByRole('link', { name: '← 返回职位列表' }).click();
     await expect(page).toHaveURL(listUrl);

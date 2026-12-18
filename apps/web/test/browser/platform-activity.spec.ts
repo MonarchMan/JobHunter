@@ -39,18 +39,38 @@ test('activity POST requires CSRF while GET/prefetch and official jobs do not wr
   expect(status.headers()['cache-control']).toBe('no-store');
 });
 
-test('hidden detail waits for visibility, records once and exposes explicit recovery', async ({
+test('official job details do not request browsing activity', async ({ page }) => {
+  let requests = 0;
+  await page.route(`**/api/jobs/${jobId}/view`, async (route) => {
+    requests++;
+    await route.fulfill({ status: 503 });
+  });
+  await page.goto(`/jobs/${jobId}?returnTo=/jobs?source=platform`);
+  await expect(page.getByRole('heading', { name: '职位描述' })).toBeVisible();
+  await page.waitForTimeout(200);
+  expect(requests).toBe(0);
+  await expect(page.getByText('浏览记录未保存', { exact: false })).toHaveCount(0);
+});
+
+test('hidden platform detail waits for visibility, records once and exposes explicit recovery', async ({
   page,
 }) => {
+  await page.goto('/jobs?source=platform&provider=boss');
+  const detail = page.getByRole('link', { name: '查看职位详情：BOSS 平台工程师 11' });
+  const href = await detail.getAttribute('href');
+  if (!href) throw new Error('Missing platform job detail URL');
+  const platformJobId = new URL(href, page.url()).pathname.split('/').at(-1);
+  if (!platformJobId) throw new Error('Missing platform job identifier');
   await page.addInitScript(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
   });
   let requests = 0;
-  await page.route(`**/api/jobs/${jobId}/view`, async (route) => {
+  await page.route(`**/api/jobs/${platformJobId}/view`, async (route) => {
     requests++;
-    await route.fulfill({ status: requests === 1 ? 503 : 200, json: { data: { updated: true } } });
+    if (requests === 1) await route.fulfill({ status: 503 });
+    else await route.continue();
   });
-  await page.goto(`/jobs/${jobId}`);
+  await page.goto(`/jobs/${platformJobId}`);
   await expect(page.getByRole('heading', { name: '职位描述' })).toBeVisible();
   // 1、页面已挂载但仍隐藏，不得把预先打开的后台页计为交互。
   await page.waitForTimeout(200);
@@ -69,7 +89,12 @@ test('hidden detail waits for visibility, records once and exposes explicit reco
   expect(requests).toBe(1);
   // 2、失败仅提供显式重试；保留职位内容和键盘可访问性。
   await page.getByRole('button', { name: '重试记录浏览' }).focus();
-  await page.keyboard.press('Enter');
+  const [retry] = await Promise.all([
+    page.waitForResponse(`**/api/jobs/${platformJobId}/view`),
+    page.keyboard.press('Enter'),
+  ]);
+  expect(retry.status()).toBe(200);
+  expect(await retry.json()).toEqual({ data: { updated: true } });
   await expect.poll(() => requests).toBe(2);
   await expect(page.getByText('浏览记录未保存', { exact: false })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });

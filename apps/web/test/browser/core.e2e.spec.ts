@@ -508,7 +508,7 @@ test.describe('校招实习管理台核心流程', () => {
     }
     await expect(row.getByText('查看详情', { exact: true })).toHaveCount(0);
     await expect(row.getByRole('link', { name: /查看职位详情/ })).toBeVisible();
-    const applyBox = await row.getByRole('link', { name: '官网投递' }).boundingBox();
+    const applyBox = await row.getByRole('link', { name: '投递' }).boundingBox();
     const scoreBox = await row.getByRole('button', { name: '评分' }).boundingBox();
     expect(applyBox?.y).toBe(scoreBox?.y);
 

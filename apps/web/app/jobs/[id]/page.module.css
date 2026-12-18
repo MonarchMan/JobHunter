@@ -19,6 +19,17 @@
   font-size: 1rem;
 }
 
+.company {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.company p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .actions {
   display: flex;
   align-items: center;

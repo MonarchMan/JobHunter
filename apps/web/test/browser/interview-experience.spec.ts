@@ -83,5 +83,30 @@ test.describe('个人面经导入', () => {
         ),
       )
       .toBe(true);
+
+    // 重新进入列表使详情等待可观察，记录行保持自己的展示样式。
+    await page.goto('/interview/experiences');
+    const record = page
+      .getByRole('region', { name: '草稿与历史记录' })
+      .getByRole('link', { name: /浏览器测试公司 · 平台工程师/ });
+    const href = await record.getAttribute('href');
+    if (!href) throw new Error('面经记录缺少详情链接');
+    const release = Promise.withResolvers<undefined>();
+    await page.route(
+      (url) => url.pathname === href,
+      async (route) => {
+        if (route.request().headers().rsc === '1') await release.promise;
+        await route.continue();
+      },
+    );
+    try {
+      await record.click();
+      await expect(record.locator('[data-navigation-pending]')).toBeAttached();
+      await expect(record).toHaveCSS('box-shadow', 'none');
+      await expect(record).toHaveCSS('text-decoration-line', 'none');
+    } finally {
+      release.resolve(undefined);
+    }
+    await expect(page).toHaveURL(new RegExp(`${href}$`));
   });
 });

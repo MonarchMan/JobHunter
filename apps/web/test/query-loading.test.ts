@@ -42,6 +42,28 @@ it('同库宿主的并发查询不求值写模块，首次完整装配只扩展�
   expect(full.ensureTaskHost).toHaveBeenCalledOnce();
 });
 
+it('平台浏览记录在任务宿主不可用时仍可通过本地写入口保存', async () => {
+  probes.loadBase.mockResolvedValue({ options: { sourcesInitializedByHost: true } });
+  const touch = vi.fn().mockReturnValue({ updated: true });
+  const ensureTaskHost = vi.fn().mockRejectedValue(new Error('Task service: incompatible'));
+  probes.complete.mockReturnValue({ services: { platformActivity: { touch } }, ensureTaskHost });
+  const { POST } = await import('../app/api/jobs/[id]/view/route.js');
+  const id = '018f0000-0000-7000-8000-000000000401';
+  const request = new Request(`http://127.0.0.1:3210/api/jobs/${id}/view`, {
+    method: 'POST',
+    headers: {
+      origin: 'http://127.0.0.1:3210',
+      cookie: 'jobhunter_csrf=test-token',
+      'x-jobhunter-csrf': 'test-token',
+    },
+  });
+  const response = await POST(request, { params: Promise.resolve({ id }) });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ data: { updated: true } });
+  expect(touch).toHaveBeenCalledExactlyOnceWith(id);
+  expect(ensureTaskHost).not.toHaveBeenCalled();
+});
+
 it('宿主模式扩展失败时保留查询连接，冷却后可在原实例上重试', async () => {
   vi.useFakeTimers();
   const { getWebQueries } = await import('../src/server/web-queries.js');

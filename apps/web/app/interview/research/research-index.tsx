@@ -250,7 +250,10 @@ export function ResearchIndex({
             <ol className={styles.requestList}>
               {requests.map(({ request, currentTask }) => (
                 <li key={request.id}>
-                  <NavigationLink href={`/interview/research/${request.id}`}>
+                  <NavigationLink
+                    href={`/interview/research/${request.id}`}
+                    pendingUnderline={false}
+                  >
                     <span className={styles.requestCopy}>
                       <strong>{request.brief.targetRoles.join(' / ')}</strong>
                       <small>

@@ -76,6 +76,7 @@ interface JobQueryRow {
 interface JobDetailRow extends JobQueryRow {
   readonly company_name: string;
   readonly source_id: string;
+  readonly source_kind: 'official' | 'platform';
   readonly external_job_id: string;
   readonly employment_type: string | null;
   readonly experience_text: string | null;
@@ -388,7 +389,7 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
     const row = this.#client
       .prepare<unknown[], JobDetailRow>(
         `
-        SELECT j.id, j.company_id, company.name AS company_name, j.source_id, j.content_id,
+        SELECT j.id, j.company_id, company.name AS company_name, j.source_id, source.source_kind, j.content_id,
                j.external_job_id, j.title, j.department, j.job_family, j.job_subfamily, j.locations_json,
                j.employment_type, j.recruitment_category, j.experience_text, j.education_text, j.description,
                j.status, j.detail_url, j.apply_url, j.published_at, j.updated_at,
@@ -396,6 +397,7 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
                ${scoreExpression} AS score, j.updated_at AS sort_value
         FROM jobs j
         JOIN companies company ON company.id = j.company_id
+        JOIN job_sources source ON source.id = j.source_id
         WHERE j.id = ?`,
       )
       .get(...(scoreRelation?.parameters ?? []), jobId);
@@ -405,6 +407,7 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       companyId: parseId(row.company_id, 'Company'),
       companyName: row.company_name,
       sourceId: parseId(row.source_id, 'JobSource'),
+      sourceKind: row.source_kind,
       externalJobId: row.external_job_id,
       title: row.title,
       department: row.department,

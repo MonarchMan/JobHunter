@@ -1,5 +1,5 @@
 import { ZodError } from 'zod';
-import { getWebMutationContainer } from '../../../../../src/server/container.js';
+import { getWebContainer } from '../../../../../src/server/container.js';
 import { verifyMutationRequest } from '../../../../../src/server/csrf.js';
 import {
   badRequestResponse,
@@ -13,11 +13,11 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ): Promise<Response> {
-  // 1、同源 CSRF 校验；2、服务端时间原子更新，不入队、不请求平台。
+  // 1、同源 CSRF 校验；2、本地原子更新无需任务宿主参与。
   if (!verifyMutationRequest(request)) return forbiddenResponse();
   try {
     return dataResponse(
-      (await getWebMutationContainer()).services.platformActivity.touch((await context.params).id),
+      (await getWebContainer()).services.platformActivity.touch((await context.params).id),
     );
   } catch (error) {
     if (error instanceof ZodError) return badRequestResponse('职位标识无效。');
