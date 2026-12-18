@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import type { ReactElement } from 'react';
 import { PageTabs } from '../components/layout/page-tabs.js';
 import { NavigationPanel } from '../components/layout/navigation-panel.js';
+import { ContextReturnLink } from '../components/layout/context-navigation.js';
 import { firstSearchParameter, type SearchParameterSource } from '../../src/server/job-query.js';
 import ProfilePage from '../profile/page.js';
 import { ApplicationsProgressContent } from '../applications/page.js';
@@ -20,6 +21,7 @@ export default async function MyPage({ searchParams }: MyPageProperties): Promis
   const tab = firstSearchParameter(query, 'tab') === 'applications' ? 'applications' : 'profile';
   return (
     <main id="main-content" className={styles.page} tabIndex={-1}>
+      <ContextReturnLink />
       <PageTabs
         label="我的页面分区"
         items={[
@@ -33,7 +35,10 @@ export default async function MyPage({ searchParams }: MyPageProperties): Promis
           loadingLabel={tab === 'applications' ? '正在加载应聘进展' : '正在加载个人资料'}
         >
           {tab === 'applications' ? (
-            <ApplicationsProgressContent embedded />
+            <ApplicationsProgressContent
+              embedded
+              selectedApplicationId={firstSearchParameter(query, 'application')}
+            />
           ) : (
             <ProfilePage searchParams={Promise.resolve(query)} embedded />
           )}

@@ -16,7 +16,7 @@ export const JobSourceFilter = memo(function JobSourceFilter({
   const change = (selection: string): void => {
     // 1、来源是已提交 URL 状态，不因重新渲染触发上游采集。
     const next = new URLSearchParams(window.location.search);
-    for (const name of ['page', 'cursor', 'company']) next.delete(name);
+    for (const name of ['page', 'cursor', 'company', 'sourceSlug', 'taskId']) next.delete(name);
     if (field === 'source') {
       next.delete('category');
       next.delete('provider');

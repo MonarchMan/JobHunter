@@ -9,7 +9,8 @@ import { platformDefinitions, pluginMediaUrl } from '@jobhunter/recruitment/cont
 import { useEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react';
 import type { WebPlatformSnapshot } from '@jobhunter/recruitment/platform-application/web-platforms';
 import { mutationHeaders } from '../../src/client/csrf.js';
-import { NavigationLink } from '../components/layout/navigation-pending.js';
+import { ContextLink } from '../components/layout/context-navigation.js';
+import { taskDetailHref } from '../../src/shared/context-navigation.js';
 import styles from './boss-browser.module.css';
 import { Icon } from '../components/ui-icon.js';
 import { PlatformSelect } from './platform-select.js';
@@ -258,12 +259,12 @@ export function PlatformBrowser({
           >
             {frozen ? '重新连接' : '获取职位'}
           </button>
-          <NavigationLink
+          <ContextLink
             className="button-secondary"
             href={`/jobs?source=platform&provider=${provider}`}
           >
             查看平台职位
-          </NavigationLink>
+          </ContextLink>
         </div>
         {readError && (
           <p className={styles.error} role="alert">
@@ -290,9 +291,16 @@ export function PlatformBrowser({
         <section className={styles.results} aria-label="采集记录">
           <div className={styles.fieldHeader}>
             <h3>{active ? '本次采集' : '最近记录'}</h3>
-            <NavigationLink className={styles.link} href={`/tasks?type=platform.${provider}`}>
+            <ContextLink
+              className={styles.link}
+              href={
+                state.task
+                  ? taskDetailHref(state.task.id)
+                  : `/tasks?range=all&type=platform.${provider}`
+              }
+            >
               {active ? '查看任务或取消' : '查看任务'} <Icon name="chevronRight" size={14} />
-            </NavigationLink>
+            </ContextLink>
           </div>
           <div role="status">
             {active && <p>{progress ? stageLabels[progress.stage] : '等待执行'}</p>}

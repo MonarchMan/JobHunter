@@ -3,6 +3,8 @@ import { EmptyStateIcon } from '../components/empty-state-icon.js';
 import type { ReactElement } from 'react';
 import { PageHeader } from '../components/layout/page-header.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
+import { ContextLink, ContextReturnLink } from '../components/layout/context-navigation.js';
+import { firstSearchParameter, type SearchParameterSource } from '../../src/server/job-query.js';
 import { CompanyLogo } from '../components/company-logo.js';
 import { getWebContainer } from '../../src/server/container.js';
 import type { WebApplicationProgress } from '@jobhunter/recruitment/contracts/application-progress-web';
@@ -49,10 +51,16 @@ const statusLabels: Readonly<Record<string, string>> = {
   unknown: '已投递',
 };
 
-export default function ApplicationsPage(): ReactElement {
+export default async function ApplicationsPage({
+  searchParams,
+}: {
+  searchParams: Promise<SearchParameterSource>;
+}): Promise<ReactElement> {
+  const selectedApplicationId = firstSearchParameter(await searchParams, 'application');
   return (
     <main id="main-content" className={styles.page} tabIndex={-1}>
-      <ApplicationsProgressContent />
+      <ContextReturnLink />
+      <ApplicationsProgressContent selectedApplicationId={selectedApplicationId} />
     </main>
   );
 }
@@ -60,7 +68,11 @@ export default function ApplicationsPage(): ReactElement {
 /** 应聘进展内容区，供“我的”聚合页复用。 */
 export async function ApplicationsProgressContent({
   embedded = false,
-}: Readonly<{ embedded?: boolean }> = {}): Promise<ReactElement> {
+  selectedApplicationId,
+}: Readonly<{
+  embedded?: boolean;
+  selectedApplicationId?: string | undefined;
+}> = {}): Promise<ReactElement> {
   const container = await getWebContainer();
   const progress = container.services.applications.list();
   return (
@@ -83,7 +95,11 @@ export async function ApplicationsProgressContent({
       ) : (
         <div className={styles.companyList}>
           {progress.companies.map((company) => (
-            <CompanyCard company={company} key={company.key} />
+            <CompanyCard
+              company={company}
+              key={company.key}
+              selectedApplicationId={selectedApplicationId}
+            />
           ))}
         </div>
       )}
@@ -93,8 +109,10 @@ export async function ApplicationsProgressContent({
 
 function CompanyCard({
   company,
+  selectedApplicationId,
 }: {
   readonly company: WebApplicationProgress['companies'][number];
+  selectedApplicationId?: string | undefined;
 }): ReactElement {
   return (
     <section className={styles.companyCard} aria-labelledby={`company-${company.key}`}>
@@ -114,7 +132,11 @@ function CompanyCard({
       </header>
       <div className={styles.applicationList}>
         {company.applications.map((application) => (
-          <ApplicationRow application={application} key={application.id} />
+          <ApplicationRow
+            application={application}
+            key={application.id}
+            selected={application.id === selectedApplicationId}
+          />
         ))}
       </div>
     </section>
@@ -123,11 +145,17 @@ function CompanyCard({
 
 function ApplicationRow({
   application,
+  selected,
 }: {
   readonly application: WebApplicationProgress['companies'][number]['applications'][number];
+  selected: boolean;
 }): ReactElement {
   return (
-    <details className={styles.application}>
+    <details
+      className={styles.application}
+      id={`application-${application.id}`}
+      open={selected || undefined}
+    >
       <summary className={styles.applicationSummary}>
         <span className={styles.roleBlock}>
           <strong>{application.roleTitle}</strong>
@@ -146,6 +174,26 @@ function ApplicationRow({
         </span>
       </summary>
       <div className={styles.applicationBody}>
+        <div className="inline-actions">
+          {application.jobId ? (
+            <ContextLink
+              className="button-link"
+              originParams={{ application: application.id }}
+              originHash={`application-${application.id}`}
+              href={`/jobs/${application.jobId}`}
+            >
+              查看职位详情
+            </ContextLink>
+          ) : null}
+          <ContextLink
+            className="button-link"
+            originParams={{ application: application.id }}
+            originHash={`application-${application.id}`}
+            href={`/interview/research?${new URLSearchParams({ company: application.companyName, role: application.roleTitle })}`}
+          >
+            面试准备
+          </ContextLink>
+        </div>
         <Pipeline stage={application.stage} />
         {application.rounds.length > 0 ? (
           <section className={styles.rounds} aria-labelledby={`rounds-${application.id}`}>

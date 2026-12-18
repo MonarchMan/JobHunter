@@ -3,6 +3,8 @@ import type { JobQueryFilter, JobQuerySort, JobQueryPage, JobDetail } from '../p
 /** 招聘侧职位公开查询输入。 */
 export interface JobSearchInput {
   readonly sourceKind?: JobQueryFilter['sourceKind'];
+  readonly sourceSlug?: string;
+  readonly taskId?: string;
   readonly providerKey?: JobQueryFilter['providerKey'];
   readonly search?: string;
   readonly companies?: readonly string[];

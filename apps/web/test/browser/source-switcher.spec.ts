@@ -77,15 +77,36 @@ test('switches physical sources without stacking panels on desktop and mobile', 
 });
 test('只在对应渠道展示补充入口，并在打开的卡片中按时撤下', async ({ page }) => {
   await page.clock.install({ time: new Date('2098-12-31T23:00:00+08:00') });
+  const resize = Promise.withResolvers<undefined>();
+  const isResize = (url: string): boolean => {
+    const address = new URL(url);
+    return (
+      address.pathname === '/api/sources/list' && address.searchParams.get('pageRows') === '30'
+    );
+  };
+  await page.route('**/api/sources/list?*', async (route) => {
+    if (isResize(route.request().url())) await resize.promise;
+    await route.continue();
+  });
+  const resizing = page.waitForRequest((request) => isResize(request.url()));
+  const resized = page.waitForResponse((response) => isResize(response.url()) && response.ok());
   await page.goto('/sources?pageSize=100');
   const card = page.locator('[data-company-source-card]').filter({
     has: page.getByRole('heading', { name: '腾讯校招', exact: true }),
   });
   const link = card.getByRole('link', { name: '样本校招公告' });
-  await expect(card).toBeVisible();
-  await expect(link).toHaveCount(0);
-  await card.getByRole('combobox', { name: '腾讯校招招聘渠道' }).click();
-  await page.getByRole('option', { name: '校招', exact: true }).click();
+  try {
+    // 首次点击发生在旧条数向网格行数换算的请求期间，卡片仍须可交互。
+    await resizing;
+    await expect(card).toBeVisible();
+    await expect(link).toHaveCount(0);
+    await card.getByRole('combobox', { name: '腾讯校招招聘渠道' }).click();
+    await page.getByRole('option', { name: '校招', exact: true }).click();
+    await expect(link).toHaveAttribute('href', 'https://example.org/campus');
+  } finally {
+    resize.resolve(undefined);
+  }
+  await resized;
   await expect(link).toHaveAttribute('href', 'https://example.org/campus');
   await page.clock.fastForward('01:00:00');
   await expect(link).toHaveCount(0);

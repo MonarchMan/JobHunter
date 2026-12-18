@@ -1,4 +1,5 @@
 import { scanTaskProjection } from './scan-task-sql.js';
+import { taskJobIdsSql } from './task-job-ids-sql.js';
 import { taskStatusPredicate } from './task-diagnostic-sql.js';
 import { boundTaskSearchNames, taskSearchCondition, taskSearchTerms } from './task-search-sql.js';
 import { taskGroupMembers, taskSearchMaxLength } from '../contracts/task-presentation.js';
@@ -22,6 +23,7 @@ import type {
   WebTaskListEntry,
 } from '../diagnostics/web-diagnostics-service.js';
 import type Database from 'better-sqlite3';
+import { z } from 'zod';
 import { SqliteModelRequestRepository } from '@jobhunter/common/persistence/model-request-repository';
 
 /** 数据库查询结果对应的行结构。 */
@@ -130,7 +132,7 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
         'kind', 'task', 'id', task.id, 'taskType', task.task_type, 'status', task.status,
         'attemptCount', task.attempt_count,
         'jobDetailBatch', CASE WHEN task.task_type='source.job-detail' AND source.id IS NOT NULL AND json_array_length(task.private_state,'$.items')>0 THEN json_object(
-          'runId',task.source_run_id,'companyName',company.name,'channel',channel.channel,'sourceSlug',source.slug
+          'runId',coalesce(task.source_run_id,json_extract(task.private_state,'$.runId')),'companyName',company.name,'channel',channel.channel,'sourceSlug',source.slug
         ) END,
         'errorSummary', CASE WHEN task.status NOT IN ('pending', 'running') THEN task.error_summary END,
         'cancelRequested', json(CASE WHEN task.cancel_requested_at IS NULL THEN 'false' ELSE 'true' END),
@@ -156,7 +158,7 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
       ) AS detail_json
       FROM tasks task
       LEFT JOIN job_sources source ON task.task_type IN ('source.sync','source.job-detail')
-        AND source.id = COALESCE(task.source_id, json_extract(task.private_state, '$.sourceIds[0]'))
+        AND source.id = COALESCE(task.source_id, json_extract(task.private_state, '$.sourceIds[0]'), json_extract(task.private_state, '$.sourceId'))
         AND (task.task_type='source.job-detail' OR json_extract(task.private_state, '$.trigger') IN ('manual', 'schedule', 'retry'))
       LEFT JOIN companies company ON company.id = source.company_id
       LEFT JOIN source_channels channel ON channel.id = source.channel_id
@@ -203,12 +205,17 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
           },
         });
       }
+      const navigation =
+        view === 'detail'
+          ? this.#navigation(String(detail.id), String(detail.taskType))
+          : undefined;
       const task = webTaskSchema.parse({
         ...detail,
         batchProgress: presentBatchProgress(String(detail.taskType), payload, result),
         ...(failure?.success && failure.data
           ? { diagnostic: describePlatformFailure(failure.data) }
           : {}),
+        ...(navigation ? { navigation } : {}),
       });
       if (!task.sourceSync || !Array.isArray(payload.sourceIds)) return task;
       const sourceIds = payload.sourceIds.filter((id): id is string => typeof id === 'string');
@@ -224,6 +231,47 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
       });
       return webTaskSchema.parse({ ...task, sourceSync: { ...task.sourceSync, sources } });
     });
+  }
+
+  /** 明细按需查出可导航的真实职位范围及业务身份；无关联时仍返回合法空结果。 */
+  #navigation(id: string, type: string): WebTask['navigation'] {
+    if (
+      !type.startsWith('platform.') &&
+      !type.startsWith('match.') &&
+      !type.startsWith('interview.experience-research') &&
+      type !== 'source.job-detail' &&
+      type !== 'resume.profile.extract'
+    )
+      return undefined;
+    const row = this.#client
+      .prepare(
+        `SELECT
+      CASE WHEN task_type='resume.profile.extract' THEN json_extract(private_state,'$.profileId') END AS profileId,
+      CASE WHEN task_type IN ('match.score-job','match.score-batch','match.compute-revision') THEN json_extract(private_state,'$.profileVersionId') END AS profileVersionId,
+      CASE WHEN task_type='interview.experience-research' THEN id WHEN task_type='interview.experience-research.execute' THEN json_extract(private_state,'$.requestId') END AS researchId
+      FROM tasks WHERE id=?`,
+      )
+      .get(id) as { profileId: unknown; profileVersionId: unknown; researchId: unknown };
+    const identity = (value: unknown): string | null => z.uuid().safeParse(value).data ?? null;
+    const jobScopes =
+      type.startsWith('platform.') || type.startsWith('match.') || type === 'source.job-detail'
+        ? (this.#client
+            .prepare(
+              `SELECT s.source_kind AS sourceKind,s.provider_key AS provider,min(j.id) AS jobId,count(*) AS count
+        FROM jobs j JOIN job_sources s ON s.id=j.source_id WHERE j.id IN (${taskJobIdsSql})
+        GROUP BY s.source_kind,s.provider_key`,
+            )
+            .all(id) as NonNullable<WebTask['navigation']>['jobScopes'])
+        : [];
+    const navigation = {
+      profileId: identity(row.profileId),
+      profileVersionId: identity(row.profileVersionId),
+      researchId: identity(row.researchId),
+      jobScopes,
+    };
+    return navigation.profileId || navigation.researchId || jobScopes.length
+      ? navigation
+      : undefined;
   }
 
   /** 在同一个读快照内计算筛选总数和当前页，空页也保留总数供应用层回落。 */

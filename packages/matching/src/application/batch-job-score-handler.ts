@@ -21,6 +21,7 @@ const payloadSchema = z
       .min(1)
       .max(100)
       .refine((ids) => new Set(ids).size === ids.length),
+    jobIds: z.array(z.uuidv7()).min(1).max(100).optional(),
     profileVersionId: z.uuidv7(),
     mode: z.enum(['rules', 'llm']),
     progress: progressSchema.optional(),

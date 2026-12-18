@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation.js';
 import type { ReactElement } from 'react';
 import { getWebContainer } from '../../../../src/server/container.js';
 import { PageHeader } from '../../../components/layout/page-header.js';
-import { NavigationLink } from '../../../components/layout/navigation-pending.js';
+import { ContextReturnLink } from '../../../components/layout/context-navigation.js';
 import { InterviewSectionNav } from '../../interview-section-nav.js';
 import { ResearchWorkbench, type ResearchTaskView } from './research-workbench.js';
 
@@ -31,9 +31,9 @@ export default async function ResearchDetailPage({
     return (
       <main id="main-content" tabIndex={-1}>
         <PageHeader title={detail.request.brief.targetRoles.join(' / ')}>
-          <NavigationLink className="button-secondary" href="/interview/research">
+          <ContextReturnLink fallback="/interview/research" className="button-secondary">
             返回研究列表
-          </NavigationLink>
+          </ContextReturnLink>
         </PageHeader>
         <InterviewSectionNav />
         <ResearchWorkbench detail={detail} task={taskView} />

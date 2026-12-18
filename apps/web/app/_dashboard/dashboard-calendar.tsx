@@ -8,6 +8,8 @@ import type { ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { startupControl, startupTrigger } from '../../src/client/startup-clicks.js';
 import { Icon } from '../components/ui-icon.js';
+import { ContextLink } from '../components/layout/context-navigation.js';
+import { useSearchParams } from 'next/navigation.js';
 import {
   addMonths,
   addDays,
@@ -57,10 +59,19 @@ export function DashboardCalendar({
   today,
   timezone,
 }: DashboardCalendarProps): ReactElement {
-  const [open, setOpen] = useState(false);
-  const [visibleMonth, setVisibleMonth] = useState(monthStart(initialMonth));
-  const [selectedDate, setSelectedDate] = useState(today);
-  const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
+  const search = useSearchParams();
+  const savedDate = search.get('calendarDate');
+  const savedMonth = search.get('calendarMonth');
+  const validDate = (value: string | null): value is string =>
+    Boolean(value && /^\d{4}-\d{2}-\d{2}$/u.test(value) && Number.isFinite(Date.parse(value)));
+  const [open, setOpen] = useState(search.get('calendarOpen') === '1');
+  const [visibleMonth, setVisibleMonth] = useState(
+    monthStart(validDate(savedMonth) ? savedMonth : initialMonth),
+  );
+  const [selectedDate, setSelectedDate] = useState(validDate(savedDate) ? savedDate : today);
+  const [activityFilter, setActivityFilter] = useState<ActivityFilter>(
+    activityFilters.find((value) => value === search.get('calendarActivity')) ?? 'all',
+  );
   // 迷你日历覆盖未来九十天。弹窗只订阅当前月，翻月后不累积历次响应。
   const firstRange = new URLSearchParams({
     dateFrom: calendarGrid(initialMonth).dateFrom,
@@ -483,20 +494,29 @@ function CalendarDialog({
                     {item.companyName} · {item.roleTitle}
                   </p>
                   {item.location ? <p className={styles.location}>地点：{item.location}</p> : null}
-                  {item.meetingUrl || item.actionUrl ? (
-                    <div className={styles.agendaActions}>
-                      {item.meetingUrl ? (
-                        <a href={item.meetingUrl} target="_blank" rel="noreferrer">
-                          进入会议 <Icon name="external" size={14} />
-                        </a>
-                      ) : null}
-                      {item.actionUrl && item.actionUrl !== item.meetingUrl ? (
-                        <a href={item.actionUrl} target="_blank" rel="noreferrer">
-                          打开链接 <Icon name="external" size={14} />
-                        </a>
-                      ) : null}
-                    </div>
-                  ) : null}
+                  <div className={styles.agendaActions}>
+                    <ContextLink
+                      href={`/my?${new URLSearchParams({ tab: 'applications', application: item.applicationId })}#application-${encodeURIComponent(item.applicationId)}`}
+                      originParams={{
+                        calendarOpen: '1',
+                        calendarMonth: visibleMonth,
+                        calendarDate: selectedDate,
+                        calendarActivity: activityFilter,
+                      }}
+                    >
+                      查看应聘进展
+                    </ContextLink>
+                    {item.meetingUrl ? (
+                      <a href={item.meetingUrl} target="_blank" rel="noreferrer">
+                        进入会议 <Icon name="external" size={14} />
+                      </a>
+                    ) : null}
+                    {item.actionUrl && item.actionUrl !== item.meetingUrl ? (
+                      <a href={item.actionUrl} target="_blank" rel="noreferrer">
+                        打开链接 <Icon name="external" size={14} />
+                      </a>
+                    ) : null}
+                  </div>
                 </li>
               ))}
             </ol>

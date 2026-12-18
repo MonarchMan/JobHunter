@@ -20,6 +20,8 @@ export class WebJobQueryService {
     const query = webJobQuerySchema.parse(input);
     const page = this.#jobs.list({
       sourceKind: query.sourceKind,
+      ...(query.sourceSlug ? { sourceSlug: query.sourceSlug } : {}),
+      ...(query.taskId ? { taskId: query.taskId } : {}),
       ...(query.sourceKind === 'platform' && query.providerKey
         ? { providerKey: query.providerKey }
         : {}),

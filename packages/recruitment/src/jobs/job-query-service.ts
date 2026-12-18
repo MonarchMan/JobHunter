@@ -70,6 +70,8 @@ export class JobQueryService {
         });
     return {
       ...(input.sourceKind ? { sourceKind: input.sourceKind } : {}),
+      ...(input.sourceSlug ? { sourceSlug: input.sourceSlug } : {}),
+      ...(input.taskId ? { taskId: parseId(input.taskId, 'Task') } : {}),
       ...(input.providerKey ? { providerKey: input.providerKey } : {}),
       ...(input.search ? { search: input.search } : {}),
       ...(companyIds ? { companyIds } : {}),

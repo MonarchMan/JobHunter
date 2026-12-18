@@ -26,6 +26,12 @@ export function OfficialSources({
   at: number;
 }): ReactElement {
   const parameters = useSearchParams();
+  const navigation = new URLSearchParams();
+  for (const name of ['returnTo', 'companyFocus', 'channelFocus', 'sourceFocus']) {
+    const value = parameters.get(name);
+    if (value) navigation.set(name, value);
+  }
+  const navigationSuffix = navigation.size ? `&${navigation.toString()}` : '';
   const active = usePathname() === '/sources' && parameters.get('channel') !== 'platform';
   const { keyword, pageSize, pageRows, legacySize, search } =
     readOfficialSourceParameters(parameters);
@@ -40,6 +46,9 @@ export function OfficialSources({
   const data = snapshot.data ?? initial;
   const { syncReady, activeSyncChannel, companies, sourcePage, total, channelIds } = data;
   const loading = data.search !== search || snapshot.isPlaceholderData;
+  const layoutRequest = useRef<string | null>(null);
+  // 自动换算列数只调整同一批公司所占页数，仍可按稳定的来源身份操作已展示卡片。
+  const adaptingLayout = loading && layoutRequest.current === search && data.keyword === keyword;
   const grid = useRef<HTMLDivElement>(null);
   const [layoutColumns, setLayoutColumns] = useState(0);
   const [draft, setDraft] = useState(keyword);
@@ -63,18 +72,29 @@ export function OfficialSources({
     if (!active || composing || nextKeyword === keyword) return;
     const timer = setTimeout(() => {
       requestedKeyword.current = nextKeyword;
+      layoutRequest.current = null;
       const size = layoutColumns ? layoutColumns * pageRows : pageSize;
       const rows = layoutColumns || !legacySize ? pageRows : undefined;
       window.history.replaceState(
         null,
         '',
-        `/sources?${officialSourceSearch(1, size, rows, nextKeyword)}`,
+        `/sources?${officialSourceSearch(1, size, rows, nextKeyword)}${navigationSuffix}`,
       );
     }, 200);
     return () => {
       clearTimeout(timer);
     };
-  }, [active, composing, keyword, nextKeyword, layoutColumns, pageRows, pageSize, legacySize]);
+  }, [
+    active,
+    composing,
+    keyword,
+    nextKeyword,
+    layoutColumns,
+    pageRows,
+    pageSize,
+    legacySize,
+    navigationSuffix,
+  ]);
 
   useEffect(() => {
     const element = grid.current;
@@ -105,11 +125,9 @@ export function OfficialSources({
       return;
     // 自动适配时保留当前页的首项所在位置，且不增加一条浏览器历史。
     const page = Math.floor(((current - 1) * pageSize) / size) + 1;
-    window.history.replaceState(
-      null,
-      '',
-      `/sources?${officialSourceSearch(page, size, pageRows, keyword)}`,
-    );
+    const nextSearch = officialSourceSearch(page, size, pageRows, keyword);
+    layoutRequest.current = nextSearch;
+    window.history.replaceState(null, '', `/sources?${nextSearch}${navigationSuffix}`);
   }, [
     active,
     current,
@@ -119,8 +137,13 @@ export function OfficialSources({
     pageSize,
     keyword,
     nextKeyword,
+    navigationSuffix,
     loading,
   ]);
+
+  useEffect(() => {
+    if (!loading && layoutRequest.current === search) layoutRequest.current = null;
+  }, [loading, search]);
 
   return (
     <div className={styles.panel}>
@@ -183,7 +206,10 @@ export function OfficialSources({
           </button>
         </div>
       ) : null}
-      <div aria-busy={loading && !snapshot.isError} inert={loading}>
+      <div
+        aria-busy={loading && !snapshot.isError && !adaptingLayout}
+        inert={loading && !adaptingLayout}
+      >
         {!hasCompanies && data.keyword ? (
           <section
             className="empty-state page-empty-state"
@@ -210,24 +236,36 @@ export function OfficialSources({
                   channels={channels}
                   syncReady={syncReady}
                   activeSyncChannel={activeSyncChannel}
+                  initialChannel={
+                    parameters.get('companyFocus') === companyId
+                      ? parameters.get('channelFocus')
+                      : null
+                  }
+                  initialSourceId={
+                    parameters.get('companyFocus') === companyId
+                      ? (parameters.get('sourceFocus') ?? undefined)
+                      : undefined
+                  }
                 />
               ))}
             </div>
-            <Pagination
-              local
-              total={sourcePage.total}
-              pageSize={pageSize}
-              pageSizeOptions={sizeOptions}
-              currentPage={current}
-              totalPages={sourcePage.totalPages}
-              label="招聘来源分页"
-              createHref={(page) =>
-                `/sources?${officialSourceSearch(page, pageSize, legacySize ? undefined : pageRows, keyword)}`
-              }
-              createPageSizeHref={(size) =>
-                `/sources?${officialSourceSearch(1, size, sourcePageRowOptions[sizeOptions.indexOf(size)], keyword)}`
-              }
-            />
+            <div inert={adaptingLayout} aria-busy={adaptingLayout}>
+              <Pagination
+                local
+                total={sourcePage.total}
+                pageSize={pageSize}
+                pageSizeOptions={sizeOptions}
+                currentPage={current}
+                totalPages={sourcePage.totalPages}
+                label="招聘来源分页"
+                createHref={(page) =>
+                  `/sources?${officialSourceSearch(page, pageSize, legacySize ? undefined : pageRows, keyword)}${navigationSuffix}`
+                }
+                createPageSizeHref={(size) =>
+                  `/sources?${officialSourceSearch(1, size, sourcePageRowOptions[sizeOptions.indexOf(size)], keyword)}${navigationSuffix}`
+                }
+              />
+            </div>
           </>
         )}
       </div>

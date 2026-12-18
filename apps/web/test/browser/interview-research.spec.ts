@@ -238,5 +238,13 @@ test.describe('外部 Agent 网友面经研究', () => {
       release.resolve(undefined);
     }
     await expect(page).toHaveURL(new RegExp(`${href}$`));
+
+    // 研究任务从诊断页打开准确的研究请求，返回后原任务详情仍可直接查看。
+    await page.goto(`/tasks?range=all&q=${request.id}&task=${request.id}`);
+    const taskDialog = page.getByRole('dialog', { name: '任务详情' });
+    await taskDialog.getByRole('link', { name: '查看流程' }).click();
+    await expect(page.getByRole('heading', { name: role, level: 1 })).toBeVisible();
+    await page.getByRole('link', { name: '← 返回上一页' }).click();
+    await expect(taskDialog).toBeVisible();
   });
 });

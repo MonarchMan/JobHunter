@@ -29,7 +29,13 @@ export function JobsFilterMemory({ enabled }: Readonly<{ enabled: boolean }>): R
         if (typeof value === 'string' && value) parameters.set(key, value);
       }
       // 1、仅记忆官网筛选；裸 /jobs 始终默认官网，不由平台浏览历史覆盖。
-      if (parameters.get('source') === 'platform') return;
+      if (
+        parameters.get('source') === 'platform' ||
+        parameters.has('returnTo') ||
+        parameters.has('taskId') ||
+        parameters.has('sourceSlug')
+      )
+        return;
       try {
         localStorage.setItem(storageKey, parameters.toString());
       } catch {

@@ -1,7 +1,8 @@
 'use client';
 
 import type { ReactElement } from 'react';
-import { useRouter } from 'next/navigation.js';
+import { useRouter, useSearchParams } from 'next/navigation.js';
+import { withReturnHref } from '../../src/shared/context-navigation.js';
 import type { PlatformProviderKey } from '@jobhunter/recruitment/platform-contracts';
 import { RouteSelectField } from '../components/forms/route-select-field.js';
 import { platformOptions } from '../components/forms/platform-options.js';
@@ -16,6 +17,7 @@ export function PlatformSelect({
   enabledProviders: readonly PlatformProviderKey[];
 }>): ReactElement {
   const router = useRouter();
+  const returnTo = useSearchParams().get('returnTo');
   return (
     <div className={styles.selector}>
       <RouteSelectField
@@ -24,7 +26,9 @@ export function PlatformSelect({
         value={active}
         options={platformOptions.filter((option) => enabledProviders.includes(option.value))}
         onValueChange={(provider) => {
-          router.push(`/sources?channel=platform&provider=${provider}`, { scroll: false });
+          router.push(withReturnHref(`/sources?channel=platform&provider=${provider}`, returnTo), {
+            scroll: false,
+          });
         }}
       />
     </div>

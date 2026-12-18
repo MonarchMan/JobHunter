@@ -7,6 +7,8 @@ import { SourceScheduleEditor } from './source-schedule-editor.js';
 import { scheduleLabel } from './schedule-label.js';
 import { sourceName } from './source-name.js';
 import { CompanyLogo } from '../components/company-logo.js';
+import { ContextLink } from '../components/layout/context-navigation.js';
+import { officialJobsHref, taskDetailHref } from '../../src/shared/context-navigation.js';
 import { SelectField } from '../components/forms/select-field.js';
 import {
   coverageLabels,
@@ -78,6 +80,11 @@ function SourcePanel({
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const label = channelLabels[channel];
+  const originParams = {
+    companyFocus: source.companyId,
+    channelFocus: channel,
+    sourceFocus: source.id,
+  };
   const officialLink = (
     <a
       className={styles['source-official-link']}
@@ -172,6 +179,24 @@ function SourcePanel({
           ) : (
             <p className="muted">尚无同步运行。</p>
           )}
+          <div className="inline-actions">
+            <ContextLink
+              className="button-link"
+              href={officialJobsHref(source.companyName, channel, source.slug)}
+              originParams={originParams}
+            >
+              查看职位
+            </ContextLink>
+            {source.latestRun ? (
+              <ContextLink
+                className="button-link"
+                href={taskDetailHref(source.latestRun.id)}
+                originParams={originParams}
+              >
+                最近同步任务
+              </ContextLink>
+            ) : null}
+          </div>
           <footer className={styles.dialogFooter}>
             <SourceHealthAction source={source} contextLabel={`${source.companyName} ${label}`} />
             {channelInfo ? <SourceChannelToggle channel={channelInfo} /> : null}
@@ -179,16 +204,34 @@ function SourcePanel({
         </>
       ) : (
         <>
-          <button
-            ref={trigger}
-            type="button"
-            className="button-link"
-            onClick={() => {
-              setOpen(true);
-            }}
-          >
-            查看详情
-          </button>
+          <div className="inline-actions">
+            <ContextLink
+              className="button-link"
+              href={officialJobsHref(source.companyName, channel)}
+              originParams={originParams}
+            >
+              查看职位
+            </ContextLink>
+            {source.latestRun ? (
+              <ContextLink
+                className="button-link"
+                href={taskDetailHref(source.latestRun.id)}
+                originParams={originParams}
+              >
+                最近同步任务
+              </ContextLink>
+            ) : null}
+            <button
+              ref={trigger}
+              type="button"
+              className="button-link"
+              onClick={() => {
+                setOpen(true);
+              }}
+            >
+              查看详情
+            </button>
+          </div>
           {open ? (
             <SourceDetails
               onClose={() => {
@@ -257,13 +300,18 @@ function SourceSwitcher({
   channel,
   syncReady,
   channelInfo,
+  initialSourceId,
 }: Readonly<{
   sources: readonly WebSource[];
   channel: RecruitmentChannel;
   syncReady: boolean;
   channelInfo?: WebSourceChannel;
+  initialSourceId?: string | undefined;
 }>): ReactElement | null {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSourceId ?? null);
+  useEffect(() => {
+    if (initialSourceId) setSelectedId(initialSourceId);
+  }, [initialSourceId]);
   const index = Math.max(
     0,
     sources.findIndex((source) => source.id === selectedId),
@@ -391,12 +439,20 @@ export const CompanySourceCard = memo(function CompanySourceCard({
   channels,
   syncReady,
   activeSyncChannel,
+  initialChannel,
+  initialSourceId,
 }: Readonly<{
   channels: readonly WebSourceChannel[];
   syncReady: boolean;
   activeSyncChannel: RecruitmentChannel;
+  initialChannel?: string | null;
+  initialSourceId?: string | undefined;
 }>): ReactElement {
-  const [selected, setSelected] = useState<SelectedChannel>('all');
+  const initial = channels.find((channel) => channel.channel === initialChannel)?.channel ?? 'all';
+  const [selected, setSelected] = useState<SelectedChannel>(initial);
+  useEffect(() => {
+    if (initialChannel) setSelected(initial);
+  }, [initial, initialChannel]);
   const sources = useMemo(() => channels.flatMap((channel) => channel.sources), [channels]);
   const selectedChannel =
     selected === 'all' ? null : (channels.find((channel) => channel.channel === selected) ?? null);
@@ -428,6 +484,9 @@ export const CompanySourceCard = memo(function CompanySourceCard({
   const visibleChannels = selectedChannel ? [selectedChannel] : channels;
   const companyName = channels[0]?.companyName ?? '未知公司';
   const showsOverview = selected === 'all';
+  const latestRun = visibleSources
+    .flatMap((source) => (source.latestRun ? [source.latestRun] : []))
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
   const officialUrl =
     visibleSources.find((source) => source.supportStatus !== 'blocked')?.officialUrl ??
     sources.find((source) => source.supportStatus !== 'blocked')?.officialUrl;
@@ -530,7 +589,19 @@ export const CompanySourceCard = memo(function CompanySourceCard({
           </a>
         ))}
         {showsOverview ? (
-          <CompanyOverview companyName={companyName} sources={sources} channels={channels} />
+          <>
+            <CompanyOverview companyName={companyName} sources={sources} channels={channels} />
+            <div className="inline-actions">
+              <ContextLink className="button-link" href={officialJobsHref(companyName, 'all')}>
+                查看职位
+              </ContextLink>
+              {latestRun ? (
+                <ContextLink className="button-link" href={taskDetailHref(latestRun.id)}>
+                  最近同步任务
+                </ContextLink>
+              ) : null}
+            </div>
+          </>
         ) : selectedChannel &&
           visibleSources.every((source) => source.supportStatus === 'blocked') ? (
           visibleLinks.length ? null : (
@@ -551,6 +622,7 @@ export const CompanySourceCard = memo(function CompanySourceCard({
             {...(selectedChannel ? { channelInfo: selectedChannel } : {})}
             channel={selectedChannel?.channel ?? 'campus'}
             syncReady={syncReady}
+            initialSourceId={initialSourceId}
           />
         )}
       </div>

@@ -16,6 +16,8 @@ export type RecruitmentCategory = 'internship' | 'campus' | 'social';
 /** 应用层数据结构或端口契约。 */
 export interface JobQueryFilter {
   readonly sourceKind?: 'official' | 'platform';
+  readonly sourceSlug?: string;
+  readonly taskId?: string;
   readonly providerKey?: PlatformProviderKey;
   readonly search?: string;
   readonly companyIds?: readonly CompanyId[];

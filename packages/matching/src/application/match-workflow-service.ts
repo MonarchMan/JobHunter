@@ -93,6 +93,7 @@ export class MatchWorkflowService {
       priority: 100,
       payload: {
         jobRevisionId: revision.id,
+        jobId,
         profileVersionId: profile.id,
         mode: input.mode ?? 'rules',
       },
@@ -128,7 +129,12 @@ export class MatchWorkflowService {
       this.#tasks.enqueue({
         taskType: 'match.score-batch',
         priority: 100,
-        payload: { jobRevisionIds, profileVersionId: profile.id, mode: input.mode },
+        payload: {
+          jobRevisionIds,
+          jobIds: uniqueJobIds,
+          profileVersionId: profile.id,
+          mode: input.mode,
+        },
         idempotencyKey: `match.score-batch:${input.mode}:${profile.id}:${batchToken}`,
       }),
     ];

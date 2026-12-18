@@ -6,6 +6,7 @@ import type { createMatchRevisionTaskHandler } from './matching-handlers.js';
 export const manualJobScoreTaskPayloadSchema = z
   .object({
     jobRevisionId: z.string().trim().min(1),
+    jobId: z.uuidv7().optional(),
     profileVersionId: z.string().trim().min(1),
     mode: z.enum(['rules', 'llm']),
     requireModelScore: z.boolean().optional(),

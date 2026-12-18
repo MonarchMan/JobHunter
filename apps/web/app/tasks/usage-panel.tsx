@@ -18,6 +18,8 @@ import { TaskAutoRefresh, useTaskPause } from './task-auto-refresh.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { UsageChart, type UsageMetric } from './usage-chart.js';
 import { UsageProvider } from './usage-provider.js';
+import { ContextLink } from '../components/layout/context-navigation.js';
+import { pricingHref } from '../../src/shared/context-navigation.js';
 import styles from './usage.module.css';
 
 const compactNumber = new Intl.NumberFormat('en', {
@@ -209,6 +211,7 @@ export function UsagePanel({
       chart: chartStyle,
       columns: visible.join(','),
       ...(filters.bucket === undefined ? {} : { bucket: String(filters.bucket) }),
+      ...(search.get('returnTo') ? { returnTo: search.get('returnTo') ?? '' } : {}),
       ...changes,
     });
     if (!query.get('bucket')) query.delete('bucket');
@@ -280,7 +283,16 @@ export function UsagePanel({
           : '—';
       case 'cost':
         return call.totalCostMicros == null ? (
-          <span title="未定价">—</span>
+          call.precision === 'unpriced' &&
+          (call.inputTokens ?? 0) +
+            (call.outputTokens ?? 0) +
+            (call.cacheReadTokens ?? 0) +
+            (call.cacheWriteTokens ?? 0) >
+            0 ? (
+            <ContextLink href={pricingHref(call.provider, call.model)}>未定价</ContextLink>
+          ) : (
+            <span title="未定价">—</span>
+          )
         ) : (
           <span title={requestPriceDetail(call)}>{money(call.totalCostMicros, call.currency)}</span>
         );

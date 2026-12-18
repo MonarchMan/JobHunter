@@ -16,7 +16,9 @@ import {
   taskStatusLabels,
 } from '../components/status-labels.js';
 import { Icon } from '../components/ui-icon.js';
-import { NavigationLink } from '../components/layout/navigation-pending.js';
+import { ContextLink } from '../components/layout/context-navigation.js';
+import { officialJobsHref } from '../../src/shared/context-navigation.js';
+import { isPlatformProviderKey } from '@jobhunter/recruitment/contracts/platform';
 import { TaskActions } from './task-actions.js';
 import { TruncatedText } from '../components/lists/truncated-text.js';
 import { selectionClick, tableRowClick } from '../components/lists/table-row-activation.js';
@@ -120,8 +122,12 @@ export function TaskDetailsDialog({
   kind,
   taskType,
   revision,
-}: Readonly<Pick<WebTask, 'id' | 'kind' | 'taskType'> & { revision: number }>): ReactElement {
-  const [open, setOpen] = useState(false);
+  openFromUrl = false,
+}: Readonly<
+  Pick<WebTask, 'id' | 'kind' | 'taskType'> & { revision: number; openFromUrl?: boolean }
+>): ReactElement {
+  const [manualOpen, setOpen] = useState(false);
+  const open = manualOpen || openFromUrl;
   const [task, setTask] = useState<WebTask | null>(null);
   const [mutationRevision, setMutationRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -179,6 +185,11 @@ export function TaskDetailsDialog({
             setOpen(false);
             setTask(null);
             setError(null);
+            const url = new URL(window.location.href);
+            if (url.searchParams.get('task') === id) {
+              url.searchParams.delete('task');
+              window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+            }
           }}
         >
           <div className={styles.body}>
@@ -241,9 +252,9 @@ export function TaskDetailsDialog({
                       <dt>管理方式</dt>
                       <dd>
                         {task.managementHref ? (
-                          <NavigationLink href={task.managementHref} pendingUnderline={false}>
+                          <ContextLink href={task.managementHref} originParams={{ task: task.id }}>
                             查看流程
-                          </NavigationLink>
+                          </ContextLink>
                         ) : task.taskType === 'maintenance.sqlite' ||
                           task.taskType === 'resume.export.cleanup@v1' ? (
                           '系统自动维护'
@@ -256,6 +267,22 @@ export function TaskDetailsDialog({
                 </dl>
                 {task.jobDetailBatch ? (
                   <section className={styles.batchDetail} aria-label="职位详情同步统计">
+                    <ContextLink
+                      href={
+                        officialJobsHref(
+                          task.jobDetailBatch.companyName,
+                          task.jobDetailBatch.channel,
+                          task.jobDetailBatch.sourceSlug,
+                        ) +
+                        (task.navigation?.jobScopes.length
+                          ? `&taskId=${encodeURIComponent(task.id)}`
+                          : '')
+                      }
+                      originParams={{ task: task.id }}
+                      className="button-link"
+                    >
+                      查看职位
+                    </ContextLink>
                     <dl className="facts">
                       <div>
                         <dt>公司 / 招聘渠道</dt>
@@ -306,6 +333,17 @@ export function TaskDetailsDialog({
                           {source.companyName} / {sourceChannelLabels[source.channel]} ·{' '}
                           {source.sourceSlug}
                         </h4>
+                        <ContextLink
+                          href={officialJobsHref(
+                            source.companyName,
+                            source.channel,
+                            source.sourceSlug,
+                          )}
+                          originParams={{ task: task.id }}
+                          className="button-link"
+                        >
+                          查看职位
+                        </ContextLink>
                         <dl className={['facts', styles.sourceFacts].filter(Boolean).join(' ')}>
                           <div>
                             <dt>同步状态</dt>
@@ -368,6 +406,7 @@ export function TaskDetailsDialog({
                     ))}
                   </section>
                 ) : null}
+                <TaskRelatedLinks task={task} />
                 {task.syncScoring ? (
                   <section aria-label="评分阶段进度">
                     <h3>评分阶段进度</h3>
@@ -408,6 +447,22 @@ export function TaskDetailsDialog({
                     </h3>
                     <p>{presentation.error || '系统未记录具体原因。'}</p>
                     {networkAdvice ? <p>{networkAdvice}</p> : null}
+                    {task.errorCategory === 'invalid_config' &&
+                    task.taskType === 'mailbox.sync@v1' ? (
+                      <ContextLink
+                        href="/settings#settings-mailbox"
+                        originParams={{ task: task.id }}
+                      >
+                        邮箱连接设置
+                      </ContextLink>
+                    ) : task.errorCategory === 'invalid_config' &&
+                      (task.taskType.startsWith('match.') ||
+                        task.taskType === 'resume.profile.extract' ||
+                        task.taskType === 'ai.reply') ? (
+                      <ContextLink href="/settings#settings-model" originParams={{ task: task.id }}>
+                        AI 模型设置
+                      </ContextLink>
+                    ) : null}
                   </section>
                 ) : null}
                 <TaskActions
@@ -431,10 +486,74 @@ export function TaskDetailsDialog({
   );
 }
 
+/** 只向用户呈现与当前任务有确切关系的业务结果。 */
+function TaskRelatedLinks({ task }: { task: WebTask }): ReactElement | null {
+  const related = task.navigation;
+  if (!related) return null;
+  const originParams = { task: task.id };
+  const platform = task.taskType.startsWith('platform.')
+    ? task.taskType.slice('platform.'.length)
+    : '';
+  const isScore = task.taskType.startsWith('match.');
+  const profile = related.profileVersionId;
+  const jobCount = related.jobScopes.reduce((total, scope) => total + scope.count, 0);
+  const single =
+    isScore && task.taskType !== 'match.score-batch' && jobCount === 1
+      ? related.jobScopes[0]
+      : undefined;
+  const links: { href: string; label: string }[] = [];
+  if (isPlatformProviderKey(platform) && jobCount > 0) {
+    links.push({
+      href: `/jobs?${new URLSearchParams({ source: 'platform', provider: platform, category: 'all', taskId: task.id, status: 'active,stale,closed' })}`,
+      label: '查看本次采集职位',
+    });
+  } else if (single) {
+    links.push({
+      href: `/jobs/${single.jobId}${profile ? `?profile=${encodeURIComponent(profile)}` : ''}`,
+      label: '查看职位详情',
+    });
+  } else if (isScore) {
+    for (const kind of ['official', 'platform'] as const) {
+      const scopes = related.jobScopes.filter((scope) => scope.sourceKind === kind);
+      if (!scopes.length) continue;
+      const provider = scopes.length === 1 ? scopes[0]?.provider : null;
+      links.push({
+        href: `/jobs?${new URLSearchParams({ source: kind, category: 'all', taskId: task.id, status: 'active,stale,closed', ...(profile ? { profile } : {}), ...(provider ? { provider } : {}) })}`,
+        label: related.jobScopes.some((scope) => scope.sourceKind !== kind)
+          ? `查看本次${kind === 'official' ? '官网' : '平台'}评分职位`
+          : '查看本次评分职位',
+      });
+    }
+  }
+  if (related.profileId)
+    links.push({
+      href: `/my?tab=profile&profile=${encodeURIComponent(related.profileId)}`,
+      label: '查看个人资料',
+    });
+  if (related.researchId && !task.managementHref)
+    links.push({ href: `/interview/research/${related.researchId}`, label: '查看研究详情' });
+  return links.length ? (
+    <div className="inline-actions">
+      {links.map(({ href, label }) => (
+        <ContextLink
+          key={href}
+          href={href}
+          originParams={originParams}
+          className="button-secondary"
+        >
+          {label}
+        </ContextLink>
+      ))}
+    </div>
+  ) : null;
+}
+
 export function AgentRunDetailsDialog({
   run,
-}: Readonly<{ run: WebAgentRunSummary }>): ReactElement {
-  const [open, setOpen] = useState(false);
+  openFromUrl = false,
+}: Readonly<{ run: WebAgentRunSummary; openFromUrl?: boolean }>): ReactElement {
+  const [manualOpen, setOpen] = useState(false);
+  const open = manualOpen || openFromUrl;
   const [detail, setDetail] = useState<WebAgentRunDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -488,6 +607,11 @@ export function AgentRunDetailsDialog({
           returnFocusTo={triggerReference.current}
           onClose={() => {
             setOpen(false);
+            const url = new URL(window.location.href);
+            if (url.searchParams.get('agent') === run.id) {
+              url.searchParams.delete('agent');
+              window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+            }
           }}
         >
           <div className={styles.body}>
@@ -517,9 +641,20 @@ export function AgentRunDetailsDialog({
                 </dd>
               </div>
             </dl>
+            {run.status === 'failed' &&
+            (run.errorCategory === 'invalid_auth' || run.errorCategory === 'configuration') ? (
+              <ContextLink
+                href="/settings#settings-model"
+                originParams={{ agent: run.id }}
+                className="button-link"
+              >
+                AI 模型设置
+              </ContextLink>
+            ) : null}
             {detail ? (
               <AgentBillingDetails
                 calls={detail.billingCalls}
+                agentId={run.id}
                 normallySingleRequest={agentNormallyUsesSingleRequest(detail.agentKey)}
                 lastOutputFailure={
                   detail.errorCategory === 'invalid_output' ? detail.errorSummary : null

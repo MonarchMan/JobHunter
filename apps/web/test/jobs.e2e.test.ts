@@ -136,6 +136,92 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
 }
 
 describe('Web job listing', () => {
+  it('keeps task job scopes exact across pagination and changed content revisions', async () => {
+    const root = await createTemporaryDataRoot('jobhunter-task-job-scope-');
+    try {
+      seedJobs(root.path);
+      const database = openSqliteDatabase({ dataRoot: root.path });
+      const batch = '018f0000-0000-7000-8000-000000000990';
+      const jobIds = [
+        '018f0000-0000-7000-8000-000000000401',
+        '018f0000-0000-7000-8000-000000000403',
+      ];
+      const revisions = [
+        '018f0000-0000-7000-8000-000000000991',
+        '018f0000-0000-7000-8000-000000000992',
+      ];
+      const profile = '018f0000-0000-7000-8000-000000000602';
+      const profileTask = '018f0000-0000-7000-8000-000000000993';
+      const profileId = '018f0000-0000-7000-8000-000000000601';
+      database.client
+        .prepare(
+          `INSERT INTO tasks (id,task_type,private_state,status,idempotency_key,available_at,created_at) VALUES (?,'resume.profile.extract',?,'failed',?,0,0)`,
+        )
+        .run(profileTask, JSON.stringify({ profileId }), profileTask);
+      const platformTask = database.client
+        .prepare("SELECT id FROM tasks WHERE task_type='platform.boss'")
+        .pluck()
+        .get() as string;
+      database.client
+        .prepare(
+          `INSERT INTO tasks (id,task_type,private_state,status,idempotency_key,available_at,created_at) VALUES (?,'match.score-batch',?,'succeeded',?,0,0)`,
+        )
+        .run(
+          batch,
+          JSON.stringify({
+            jobIds,
+            jobRevisionIds: revisions,
+            profileVersionId: profile,
+            mode: 'rules',
+          }),
+          batch,
+        );
+      const bootstrap = resolveBootstrapConfig({
+        cli: { dataRoot: root.path },
+        environment: {},
+        cwd: root.path,
+      });
+      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }));
+      try {
+        expect(container.services.diagnostics.getTask(profileTask)?.navigation?.profileId).toBe(
+          profileId,
+        );
+        const scope = {
+          taskId: batch,
+          source: 'official',
+          category: 'all',
+          status: 'active,stale,closed',
+          limit: '1',
+        };
+        const first = container.services.webJobs.list(parseWebJobQuery(scope));
+        const second = container.services.webJobs.list(parseWebJobQuery({ ...scope, page: '2' }));
+        expect(first.page.total).toBe(2);
+        expect([...first.items, ...second.items].map((job) => job.id).sort()).toEqual(
+          [...jobIds].sort(),
+        );
+        expect(container.services.diagnostics.getTask(batch)?.navigation).toMatchObject({
+          profileVersionId: profile,
+          jobScopes: [{ sourceKind: 'official', count: 2 }],
+        });
+        const platform = container.services.webJobs.list(
+          parseWebJobQuery({ source: 'platform', category: 'all', taskId: platformTask }),
+        );
+        expect(platform.page.total).toBe(2);
+        expect(platform.items.every((job) => job.title.startsWith('BOSS'))).toBe(true);
+        expect(
+          container.services.webJobs.list(
+            parseWebJobQuery({ source: 'platform', category: 'all', taskId: batch }),
+          ).page.total,
+        ).toBe(0);
+      } finally {
+        container.close();
+        database.close();
+      }
+    } finally {
+      await root.cleanup();
+    }
+  });
+
   assertExamples(['updated_desc', 'published_desc', 'score_desc'] as const)(
     'keeps %s globally correct without materializing all profile scores',
     async (sort) => {

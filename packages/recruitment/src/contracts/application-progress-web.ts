@@ -27,6 +27,7 @@ export const webApplicationProgressSchema = z
             z
               .object({
                 id: z.string().min(1),
+                jobId: z.uuid().optional(),
                 companyName: z.string().min(1),
                 roleTitle: z.string().min(1),
                 status: jobApplicationStatusSchema,

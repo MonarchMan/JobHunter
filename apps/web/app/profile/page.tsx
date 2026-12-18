@@ -194,6 +194,8 @@ export default async function ProfilePage({
                 page: String(page),
                 pageSize: String(versionPagination.pageSize),
               });
+              const returnTo = firstSearchParameter(query, 'returnTo');
+              if (returnTo) parameters.set('returnTo', returnTo);
               return `${embedded ? '/my?tab=profile&' : '/profile?'}${parameters.toString()}`;
             }}
           />

@@ -1,5 +1,6 @@
 import { platformProviderKeys } from '@jobhunter/recruitment/contracts/platform';
 import { currentJobContentSql } from './current-job-sql.js';
+import { taskJobIdsSql } from './task-job-ids-sql.js';
 import type {
   CompanyLookupRepository,
   CompanySummary,
@@ -20,6 +21,8 @@ const scoreSchema = z.number().min(0).max(100).nullable();
 const filterSchema = z
   .object({
     sourceKind: z.enum(['official', 'platform']).optional(),
+    sourceSlug: z.string().trim().min(1).max(200).optional(),
+    taskId: id.optional(),
     providerKey: z.enum(platformProviderKeys).optional(),
     search: z.string().trim().min(1).max(200).optional(),
     companyIds: z.array(id).max(100).optional(),
@@ -151,6 +154,10 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       sourceFilters.push('provider_key = ?');
       innerParameters.push(filter.providerKey);
     }
+    if (filter.sourceSlug) {
+      sourceFilters.push('slug = ?');
+      innerParameters.push(filter.sourceSlug);
+    }
     const byCategory =
       filter.recruitmentCategory && !filter.companyIds?.length && !filter.companySelectors?.length;
     const paged = filter.page !== undefined && !filter.cursor;
@@ -175,6 +182,10 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       );
       for (const selector of filter.companySelectors)
         innerParameters.push(selector, selector, selector, selector);
+    }
+    if (filter.taskId) {
+      innerConditions.push(`j.id IN (${taskJobIdsSql})`);
+      innerParameters.push(filter.taskId);
     }
     if (filter.locations && filter.locations.length > 0) {
       innerConditions.push(

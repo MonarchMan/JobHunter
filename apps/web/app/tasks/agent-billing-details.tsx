@@ -4,6 +4,8 @@ import type { ReactElement } from 'react';
 import { DataTable } from '../components/lists/data-table.js';
 import styles from '../components/lists/data-table.module.css';
 import { TruncatedText } from '../components/lists/truncated-text.js';
+import { ContextLink } from '../components/layout/context-navigation.js';
+import { pricingHref } from '../../src/shared/context-navigation.js';
 
 // 大批量请求详情共用同一时区格式，避免为每行重复初始化两次。
 const requestTimeOptions = {
@@ -25,11 +27,13 @@ const currencySymbols = { USD: '$', CNY: '¥' } as const;
 /** 展示逐请求的用量与费用明细；每个单元格只展示一个值。 */
 export function AgentBillingDetails({
   calls,
+  agentId,
   hasReportedUsage,
   lastOutputFailure,
   normallySingleRequest = false,
 }: Readonly<{
   calls: WebAgentRunSummary['billingCalls'];
+  agentId: string;
   hasReportedUsage: boolean;
   lastOutputFailure?: string | null;
   normallySingleRequest?: boolean;
@@ -93,7 +97,24 @@ export function AgentBillingDetails({
               <td className={styles.model}>{call.model}</td>
               <td>{call.inputTokens ?? '—'}</td>
               <td>{call.outputTokens ?? '—'}</td>
-              <td title={requestPriceDetail(call)}>{money(call)}</td>
+              <td title={requestPriceDetail(call)}>
+                {money(call) === '未定价' &&
+                call.precision === 'unpriced' &&
+                (call.inputTokens ?? 0) +
+                  (call.outputTokens ?? 0) +
+                  (call.cacheReadTokens ?? 0) +
+                  (call.cacheWriteTokens ?? 0) >
+                  0 ? (
+                  <ContextLink
+                    href={pricingHref(call.provider, call.model)}
+                    originParams={{ agent: agentId }}
+                  >
+                    未定价
+                  </ContextLink>
+                ) : (
+                  money(call)
+                )}
+              </td>
               <td className={styles.requestError}>
                 {reason ? <TruncatedText value={reason} /> : '—'}
               </td>

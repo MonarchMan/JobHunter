@@ -5,6 +5,7 @@ import {
 import type { Metadata } from 'next';
 import type { ReactElement } from 'react';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
+import { ContextReturnLink } from '../components/layout/context-navigation.js';
 import { NavigationPanel } from '../components/layout/navigation-panel.js';
 import { getWebContainer } from '../../src/server/container.js';
 import { browserTestRenderDelay } from '../../src/server/browser-test-render-delay.js';
@@ -51,6 +52,7 @@ export default async function SourcesPage({
       tabIndex={-1}
     >
       <div className={styles.toolbar} data-source-toolbar>
+        <ContextReturnLink />
         <SourceTabs
           active={channel}
           officialCount={officialCount}

@@ -25,6 +25,7 @@ import { SelectField } from '../components/forms/select-field.js';
 import { MultiSelectField } from '../components/forms/multi-select-field.js';
 import { readDiagnostics } from '../../src/server/task-list-page.js';
 import { DiagnosticTables } from './diagnostic-tables.js';
+import { ContextReturnLink } from '../components/layout/context-navigation.js';
 import styles from './page.module.css';
 
 export const dynamic = 'force-dynamic';
@@ -52,6 +53,7 @@ export default async function TasksPage({
   const report = view === 'usage' ? readUsagePage(parameters, currency) : null;
   return (
     <main id="main-content" tabIndex={-1}>
+      <ContextReturnLink />
       <TaskRefreshScope key={view}>
         <TaskTabs
           view={view}
@@ -170,7 +172,7 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
   }
   const fields = (
     <>
-      {['taskPageSize', 'agentPageSize', 'agentPage', 'currency'].map((name) => {
+      {['taskPageSize', 'agentPageSize', 'agentPage', 'currency', 'returnTo'].map((name) => {
         const value = firstSearchParameter(parameters, name);
         return value ? <input key={name} type="hidden" name={name} value={value} /> : null;
       })}

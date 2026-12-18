@@ -8,6 +8,7 @@ import { pageHref } from '../../src/shared/page-href.js';
 import { canonicalSearch } from '../../src/client/query-client.js';
 import { EmptyStateIcon } from '../components/empty-state-icon.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
+import { ContextReturnLink } from '../components/layout/context-navigation.js';
 import { JobsPagination } from './jobs-pagination.js';
 import { JobsRefresh } from './jobs-refresh.js';
 import { PageHeader } from '../components/layout/page-header.js';
@@ -109,6 +110,7 @@ export function JobsView({ initial }: { initial: JobsPageData }): ReactElement {
   return (
     <TableRequestScope navigation={navigation} loading={result.isPlaceholderData || manual}>
       <main id={active ? 'main-content' : undefined} tabIndex={-1}>
+        <ContextReturnLink />
         {result.isError && <p role="alert">读取职位失败，请刷新重试。</p>}
         <JobsFilterMemory enabled={data.remember} />
         <PageHeader title="职位列表">
@@ -129,7 +131,7 @@ export function JobsView({ initial }: { initial: JobsPageData }): ReactElement {
         />
         <div className={styles.resultToolbar}>
           <p className={styles.resultSummary} aria-live="polite">
-            当前类别：
+            {query.taskId ? '本次任务职位 · ' : query.sourceSlug ? '指定来源 · ' : ''}当前类别：
             {query.recruitmentCategory === 'all'
               ? '全部'
               : query.recruitmentCategory === 'campus'

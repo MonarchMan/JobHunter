@@ -11,6 +11,7 @@ import { browserTestRenderDelay } from '../../../src/server/browser-test-render-
 import { firstSearchParameter, type SearchParameterSource } from '../../../src/server/job-query.js';
 import { JobScoreAction } from '../job-score-action.js';
 import { CompanyLogo } from '../../components/company-logo.js';
+import { safeReturnHref } from '../../../src/shared/context-navigation.js';
 import { NavigationLink } from '../../components/layout/navigation-pending.js';
 import { PageHeader } from '../../components/layout/page-header.js';
 import { SectionLoading } from '../../components/layout/section-loading.js';
@@ -78,18 +79,16 @@ export default async function JobDetailPage({
 }: JobDetailPageProperties): Promise<ReactElement> {
   const [{ id }, query] = await Promise.all([params, searchParams]);
   const profile = firstSearchParameter(query, 'profile');
-  // 1、只接受本地列表地址，返回时恢复筛选分页，不允许任意外部跳转。
-  const returnTo = firstSearchParameter(query, 'returnTo');
+  // 1、仅接受已知业务页面，保留来自列表或任务的真实上下文。
+  const returnTo = safeReturnHref(firstSearchParameter(query, 'returnTo'));
   const returnHref =
-    returnTo === '/jobs' || returnTo?.startsWith('/jobs?')
-      ? returnTo
-      : profile
-        ? `/jobs?profile=${encodeURIComponent(profile)}`
-        : '/jobs';
+    returnTo ?? (profile ? `/jobs?profile=${encodeURIComponent(profile)}` : '/jobs');
   return (
     <main id="main-content" tabIndex={-1}>
       <NavigationLink className={styles.backLink} href={returnHref}>
-        ← 返回职位列表
+        {returnHref === '/jobs' || returnHref.startsWith('/jobs?')
+          ? '← 返回职位列表'
+          : '← 返回上一页'}
       </NavigationLink>
       <Suspense
         key={id}

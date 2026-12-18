@@ -10,7 +10,8 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { useRouter } from 'next/navigation.js';
+import { useRouter, useSearchParams } from 'next/navigation.js';
+import { withReturnHref } from '../../src/shared/context-navigation.js';
 import { SearchButton } from '../components/forms/search-button.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { TaskRefreshControls } from './task-auto-refresh.js';
@@ -35,6 +36,7 @@ export function TaskFilterForm({
   children: ReactNode;
 }): ReactElement {
   const router = useRouter();
+  const clearHref = withReturnHref('/tasks', useSearchParams().get('returnTo'));
   const tableRouter = useTableRouter();
   const active = useRef<TaskNavigation | null>(null);
   const queued = useRef<TaskNavigation | null>(null);
@@ -107,10 +109,10 @@ export function TaskFilterForm({
         <SearchButton busy={searching} />
         <NavigationLink
           className="button-secondary"
-          href="/tasks"
+          href={clearHref}
           onNavigate={(event) => {
             event.preventDefault();
-            dispatch({ kind: 'search', href: '/tasks' });
+            dispatch({ kind: 'search', href: clearHref });
           }}
         >
           清除

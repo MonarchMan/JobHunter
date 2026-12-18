@@ -38,6 +38,12 @@ export function parseWebJobQuery(source: SearchParameterSource): WebJobQuery {
     (sourceKind === 'platform' ? 'updated_desc' : undefined);
   return webJobQuerySchema.parse({
     ...(sourceKind ? { sourceKind } : {}),
+    ...(firstSearchParameter(source, 'sourceSlug')
+      ? { sourceSlug: firstSearchParameter(source, 'sourceSlug') }
+      : {}),
+    ...(firstSearchParameter(source, 'taskId')
+      ? { taskId: firstSearchParameter(source, 'taskId') }
+      : {}),
     ...(firstSearchParameter(source, 'provider')
       ? { providerKey: firstSearchParameter(source, 'provider') }
       : {}),

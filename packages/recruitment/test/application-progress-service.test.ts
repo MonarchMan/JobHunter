@@ -5,6 +5,7 @@ import {
   type ApplicationProgressRecord,
   type ApplicationProgressRepository,
 } from '@jobhunter/recruitment/applications/application-progress-service';
+import { WebApplicationProgressService } from '@jobhunter/recruitment/applications/web-application-progress-service';
 
 class MemoryProgressRepository implements ApplicationProgressRepository {
   public constructor(private readonly records: readonly ApplicationProgressRecord[]) {}
@@ -73,6 +74,24 @@ function event(
 }
 
 describe('ApplicationProgressQueryService', () => {
+  it('projects an existing job identity for the application link without inferring one by name', () => {
+    const jobId = '018f0000-0000-7000-8000-000000000401';
+    const web = new WebApplicationProgressService(
+      new ApplicationProgressQueryService(
+        new MemoryProgressRepository([
+          {
+            ...record('linked', '后端工程师', [event('e-1', 'application_acknowledged', 1)]),
+            jobId,
+          },
+          record('unlinked', '后端工程师', [event('e-2', 'application_acknowledged', 2)]),
+        ]),
+        { now: () => 10 },
+      ),
+    );
+    const apps = web.list().companies[0]?.applications ?? [];
+    expect(apps.find((item) => item.id === 'linked')?.jobId).toBe(jobId);
+    expect(apps.find((item) => item.id === 'unlinked')?.jobId).toBeUndefined();
+  });
   it('groups applications by company while keeping roles independent', () => {
     const service = new ApplicationProgressQueryService(
       new MemoryProgressRepository([

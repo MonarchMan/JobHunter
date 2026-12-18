@@ -9,6 +9,7 @@ import {
 import { webPaginationSchema } from '@jobhunter/common/web-contracts';
 import { isChannelLink, type ChannelLink } from '../sources/catalog/channel-link.js';
 import { matchingAutomationSettingSchema } from '../ports/settings.js';
+import { platformProviderKeys } from './platform.js';
 
 const channelLinkSchema = z.custom<ChannelLink>(isChannelLink).transform((link) => ({
   ...link,
@@ -291,6 +292,23 @@ export const webBatchProgressSchema = z
   .strict()
   .refine((value) => value.processed <= value.total);
 
+/** 只公开可用于导航的关联身份及冻结职位范围，不公开任务私有输入。 */
+const webTaskNavigationSchema = z
+  .object({
+    profileId: z.uuid().nullable(),
+    profileVersionId: z.uuid().nullable(),
+    researchId: z.uuid().nullable(),
+    jobScopes: z.array(
+      z.object({
+        sourceKind: z.enum(['official', 'platform']),
+        provider: z.enum(platformProviderKeys).nullable(),
+        jobId: z.uuid(),
+        count: z.number().int().positive(),
+      }),
+    ),
+  })
+  .strict();
+
 /** 通用任务详情 Schema。 */
 export const webTaskSchema = z
   .object({
@@ -314,6 +332,7 @@ export const webTaskSchema = z
     syncScoring: webSyncScoringProgressSchema.nullable(),
     batchProgress: webBatchProgressSchema.nullable().default(null),
     diagnostic: z.object({ title: z.string(), message: z.string() }).strict().optional(),
+    navigation: webTaskNavigationSchema.optional(),
   })
   .strict();
 

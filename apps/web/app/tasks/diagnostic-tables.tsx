@@ -1,6 +1,7 @@
 'use client';
 import type { WebTask, WebTaskOrder } from '@jobhunter/recruitment/contracts/web';
 import type { ReactElement, ReactNode } from 'react';
+import { useSearchParams } from 'next/navigation.js';
 import { useTaskPause } from './task-auto-refresh.js';
 import type { readDiagnostics } from '../../src/server/task-list-page.js';
 import { usePageSnapshot } from '../../src/client/use-page-snapshot.js';
@@ -93,6 +94,9 @@ export function DiagnosticTables({
   rate: number;
 }): ReactElement {
   const [paused] = useTaskPause();
+  const location = useSearchParams();
+  const selectedTask = location.get('task');
+  const selectedAgent = location.get('agent');
   const snapshot = usePageSnapshot('tasks', search, '/api/tasks?' + search, initial, at, !paused);
   const diagnostics = snapshot.data ?? initial;
   const diagnosticsRevision = snapshot.dataUpdatedAt;
@@ -156,6 +160,7 @@ export function DiagnosticTables({
                       kind={task.kind}
                       taskType={task.taskType}
                       revision={diagnosticsRevision}
+                      openFromUrl={selectedTask === task.id}
                     />
                   </strong>
                   {counts ? (
@@ -233,7 +238,7 @@ export function DiagnosticTables({
             {diagnostics.agentRuns.map((run) => (
               <DiagnosticRecord key={run.id}>
                 <td role="cell" className={styles.cardTitle}>
-                  <AgentRunDetailsDialog run={run} />
+                  <AgentRunDetailsDialog run={run} openFromUrl={selectedAgent === run.id} />
                 </td>
                 <td role="cell">
                   <span className={`status status-${run.status}`}>

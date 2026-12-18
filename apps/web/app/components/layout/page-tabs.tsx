@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from 'react';
-import { NavigationLink } from './navigation-pending.js';
+import { ContextTabLink } from './context-navigation.js';
 import styles from './page-tabs.module.css';
 
 /** 一级分区导航兼作页面标题，当前分区提供唯一可访问主标题。 */
@@ -16,14 +16,14 @@ export function PageTabs({
   return (
     <nav className={styles.tabs} aria-label={label}>
       {items.map((item) => (
-        <NavigationLink
+        <ContextTabLink
           key={item.href}
           href={item.href}
           prefetch={item.active ? false : null}
           aria-current={item.active ? 'page' : undefined}
         >
           {item.active && heading ? <h1>{item.label}</h1> : item.label}
-        </NavigationLink>
+        </ContextTabLink>
       ))}
     </nav>
   );

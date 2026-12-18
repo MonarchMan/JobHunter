@@ -18,9 +18,19 @@ function fieldValue(source: SearchParameterSource, name: string): string {
 /** URL 首次进入与列表局部查询共享默认画像、排序、平台范围和展示字段。 */
 export async function readJobsPage(parameters: SearchParameterSource): Promise<JobsPageData> {
   const hasFilters =
-    ['q', 'company', 'location', 'subfamily', 'status', 'sort', 'minScore', 'profile'].some(
-      (name) => Boolean(firstSearchParameter(parameters, name)),
-    ) || Boolean(firstSearchParameter(parameters, 'category'));
+    [
+      'q',
+      'company',
+      'location',
+      'subfamily',
+      'status',
+      'sort',
+      'minScore',
+      'profile',
+      'sourceSlug',
+      'taskId',
+    ].some((name) => Boolean(firstSearchParameter(parameters, name))) ||
+    Boolean(firstSearchParameter(parameters, 'category'));
   const queries = await getWebQueries();
   const jobListPreferences = queries.settings.get().jobListPreferences;
   const effectiveParameters =
@@ -48,6 +58,8 @@ export async function readJobsPage(parameters: SearchParameterSource): Promise<J
     scope.set('source', 'platform');
     if (query.providerKey) scope.set('provider', query.providerKey);
   }
+  const returnTo = firstSearchParameter(parameters, 'returnTo');
+  if (returnTo) scope.set('returnTo', returnTo);
   const clearHref = scope.size ? `/jobs?${scope.toString()}` : '/jobs';
   const sourcesHref =
     query.sourceKind === 'platform'
@@ -75,10 +87,17 @@ export async function readJobsPage(parameters: SearchParameterSource): Promise<J
     ]),
     values: {
       ...Object.fromEntries(
-        ['subfamily', 'status', 'company', 'q', 'location', 'minScore'].map((name) => [
-          name,
-          fieldValue(parameters, name),
-        ]),
+        [
+          'subfamily',
+          'status',
+          'company',
+          'q',
+          'location',
+          'minScore',
+          'sourceSlug',
+          'taskId',
+          'returnTo',
+        ].map((name) => [name, fieldValue(parameters, name)]),
       ),
       category: query.recruitmentCategory,
       sort: query.sort,

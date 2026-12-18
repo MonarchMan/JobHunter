@@ -66,7 +66,7 @@ export function JobsFilterForm({ formKey, values, ...options }: JobsFilterFields
     previousKey.current = formKey;
     // 以真实提交值比较，覆盖原生输入、组合框和下拉框；仅翻页不重置草稿。
     const current = new FormData(form.current);
-    if (Object.entries(values).some(([name, value]) => current.get(name) !== value)) {
+    if (Object.entries(values).some(([name, value]) => (current.get(name) ?? '') !== value)) {
       setInitial((last) => ({ reset: last.reset + 1, values }));
     }
   }, [formKey, values]);
@@ -90,6 +90,9 @@ function Fields({
   return (
     <>
       <input type="hidden" name="source" value={source} />
+      {['sourceSlug', 'taskId', 'returnTo'].map((name) =>
+        values[name] ? <input key={name} type="hidden" name={name} value={values[name]} /> : null,
+      )}
       {source === 'platform' && provider && (
         <input type="hidden" name="provider" value={provider} />
       )}

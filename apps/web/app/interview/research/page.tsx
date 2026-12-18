@@ -4,6 +4,7 @@ import type { Metadata } from 'next';
 import type { ReactElement } from 'react';
 import { getWebContainer } from '../../../src/server/container.js';
 import { firstSearchParameter, type SearchParameterSource } from '../../../src/server/job-query.js';
+import { ContextReturnLink } from '../../components/layout/context-navigation.js';
 import { InterviewSectionNav } from '../interview-section-nav.js';
 import { ResearchIndex } from './research-index.js';
 
@@ -36,16 +37,24 @@ export default async function ResearchPage({
   const allAccepted = service.listAccepted();
   return (
     <main id="main-content" tabIndex={-1}>
+      <ContextReturnLink />
       <InterviewSectionNav />
       <ResearchIndex
         maximumQuestionsPerSource={maximumResearchQuestionsPerSource}
         requests={service.listRequests()}
         accepted={service.listAccepted(acceptedFilter)}
         acceptedFilter={acceptedFilter}
+        returnTo={firstSearchParameter(parameters, 'returnTo')}
         acceptedTotal={allAccepted.length}
         acceptedFacets={{
-          companies: facetValues(allAccepted.map(({ experience }) => experience.company)),
-          roles: facetValues(allAccepted.map(({ experience }) => experience.role)),
+          companies: facetValues([
+            ...allAccepted.map(({ experience }) => experience.company),
+            acceptedFilter.company ?? null,
+          ]),
+          roles: facetValues([
+            ...allAccepted.map(({ experience }) => experience.role),
+            acceptedFilter.role ?? null,
+          ]),
           stages: facetValues(allAccepted.map(({ experience }) => experience.stage)),
         }}
       />

@@ -25,6 +25,7 @@ export class WebApplicationProgressService {
         latestEventAt: toIso(company.latestEventAt),
         applications: company.applications.map((application) => ({
           id: application.id,
+          ...(application.jobId ? { jobId: application.jobId } : {}),
           companyName: application.companyName,
           roleTitle: application.roleTitle,
           status: application.status,

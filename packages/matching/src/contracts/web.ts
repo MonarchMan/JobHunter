@@ -8,6 +8,8 @@ import { webPaginationSchema } from '@jobhunter/common/web-contracts';
 export const webJobQuerySchema = z
   .object({
     sourceKind: z.enum(['official', 'platform']).default('official'),
+    sourceSlug: z.string().trim().min(1).max(200).optional(),
+    taskId: z.uuidv7().optional(),
     providerKey: z.enum(platformProviderKeys).optional(),
     search: z.string().trim().min(1).max(200).optional(),
     companies: z.array(z.string().trim().min(1).max(100)).max(20).optional(),

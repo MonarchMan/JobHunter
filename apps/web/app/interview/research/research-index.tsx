@@ -3,6 +3,7 @@
 import { SearchButton } from '../../components/forms/search-button.js';
 import { NavigationForm } from '../../components/forms/navigation-form.js';
 import { NavigationLink } from '../../components/layout/navigation-pending.js';
+import { withReturnHref } from '../../../src/shared/context-navigation.js';
 
 import type {
   CommunityExperienceFilter,
@@ -10,7 +11,7 @@ import type {
   ExperienceResearchDetail,
   ExperienceResearchRequestSummary,
 } from '@jobhunter/user/interview';
-import { useRouter } from 'next/navigation.js';
+import { useRouter, useSearchParams } from 'next/navigation.js';
 import type { ReactElement, SyntheticEvent } from 'react';
 import { useRef, useState } from 'react';
 import { mutationHeaders } from '../../../src/client/csrf.js';
@@ -67,6 +68,7 @@ export function ResearchIndex({
   acceptedFilter,
   acceptedFacets,
   acceptedTotal,
+  returnTo,
 }: Readonly<{
   maximumQuestionsPerSource: number;
   requests: readonly ExperienceResearchRequestSummary[];
@@ -78,8 +80,12 @@ export function ResearchIndex({
     stages: readonly string[];
   }>;
   acceptedTotal: number;
+  returnTo?: string | undefined;
 }>): ReactElement {
   const router = useRouter();
+  const query = useSearchParams().toString();
+  const researchHref = (id: string): string =>
+    withReturnHref(`/interview/research/${id}`, query ? `/interview/research?${query}` : null);
   const targetRoles = useRef<HTMLInputElement>(null);
   const feedbackRef = useRef<HTMLParagraphElement>(null);
   const [busy, setBusy] = useState(false);
@@ -129,7 +135,7 @@ export function ResearchIndex({
       if (!response.ok || !result.data) {
         throw new Error(result.error?.message ?? '无法创建网友面经研究请求。');
       }
-      router.push(`/interview/research/${result.data.detail.request.id}`);
+      router.push(researchHref(result.data.detail.request.id));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '无法创建网友面经研究请求。');
       setBusy(false);
@@ -159,6 +165,7 @@ export function ResearchIndex({
                 ref={targetRoles}
                 id="research-target-roles"
                 name="targetRoles"
+                defaultValue={returnTo ? acceptedFilter.role : undefined}
                 required
                 maxLength={1_200}
                 aria-invalid={error?.includes('目标岗位') ?? false}
@@ -167,7 +174,12 @@ export function ResearchIndex({
             </label>
             <label>
               目标公司
-              <input name="companies" maxLength={2_400} placeholder="字节跳动、美团" />
+              <input
+                name="companies"
+                defaultValue={returnTo ? acceptedFilter.company : undefined}
+                maxLength={2_400}
+                placeholder="字节跳动、美团"
+              />
             </label>
             <button type="submit" disabled={busy} aria-busy={busy} className={styles.create}>
               <Icon name="plus" size={16} />
@@ -250,10 +262,7 @@ export function ResearchIndex({
             <ol className={styles.requestList}>
               {requests.map(({ request, currentTask }) => (
                 <li key={request.id}>
-                  <NavigationLink
-                    href={`/interview/research/${request.id}`}
-                    pendingUnderline={false}
-                  >
+                  <NavigationLink href={researchHref(request.id)} pendingUnderline={false}>
                     <span className={styles.requestCopy}>
                       <strong>{request.brief.targetRoles.join(' / ')}</strong>
                       <small>
@@ -302,6 +311,7 @@ export function ResearchIndex({
               action="/interview/research"
               noValidate
             >
+              {returnTo ? <input type="hidden" name="returnTo" value={returnTo} /> : null}
               <label>
                 公司
                 <select name="company" defaultValue={acceptedFilter.company ?? ''}>
@@ -338,7 +348,10 @@ export function ResearchIndex({
               <div className={styles.filterActions}>
                 <SearchButton />
                 {Object.keys(acceptedFilter).length > 0 ? (
-                  <NavigationLink className="button-secondary" href="/interview/research">
+                  <NavigationLink
+                    className="button-secondary"
+                    href={withReturnHref('/interview/research', returnTo ?? null)}
+                  >
                     清除
                   </NavigationLink>
                 ) : null}
