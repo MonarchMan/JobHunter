@@ -95,7 +95,10 @@ export function TaskFilterForm({
           event.preventDefault();
           const query = new URLSearchParams();
           for (const [name, value] of new FormData(event.currentTarget)) {
-            if (typeof value === 'string' && value.trim()) query.append(name, value.trim());
+            // 多选字段按 HTML 表单提交多个同名值，URL 中合并成逗号分隔的筛选值。
+            if (typeof value === 'string' && value.trim()) {
+              query.set(name, [query.get(name), value.trim()].filter(Boolean).join(','));
+            }
           }
           dispatch({ kind: 'search', href: `/tasks?${query.toString()}` });
         }}

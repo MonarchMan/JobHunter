@@ -7,8 +7,10 @@ import { queryRecord } from '../../../src/server/job-query.js';
 export async function GET(request: Request): Promise<Response> {
   try {
     const { services } = await getWebContainer();
+    const query = new URL(request.url).searchParams;
     return dataResponse(
-      readDiagnostics(services, queryRecord(new URL(request.url).searchParams)).diagnostics,
+      readDiagnostics(services, { ...queryRecord(query), status: query.getAll('status') })
+        .diagnostics,
     );
   } catch (error) {
     return errorResponse(error, request);

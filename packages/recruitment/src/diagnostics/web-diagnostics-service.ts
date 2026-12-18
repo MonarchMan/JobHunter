@@ -9,13 +9,13 @@ import {
   type WebTask,
   type WebTaskMutation,
   type WebTaskOrder,
+  type WebTaskFilterStatus,
 } from '@jobhunter/recruitment/contracts/web';
 import {
   webPagination,
   webTaskAcceptedSchema,
   type WebTaskAccepted,
 } from '@jobhunter/common/web-contracts';
-import type { TaskRecord } from '@jobhunter/common/tasks';
 import type { TaskService } from '@jobhunter/common/tasks';
 import type { TaskGroup } from '../contracts/task-presentation.js';
 
@@ -23,7 +23,8 @@ import type { TaskGroup } from '../contracts/task-presentation.js';
 interface TaskFilters {
   readonly since?: number;
   readonly before?: number;
-  readonly status?: TaskRecord['status'] | 'warning';
+  readonly status?: WebTaskFilterStatus;
+  readonly statuses?: readonly WebTaskFilterStatus[];
   readonly taskType?: string;
   readonly taskGroup?: TaskGroup;
   readonly taskQuery?: string;
@@ -98,7 +99,11 @@ export class WebDiagnosticsService {
     };
     const taskFilter = {
       ...timeFilter,
-      ...(input.status ? { status: input.status } : {}),
+      ...(input.statuses
+        ? { statuses: input.statuses }
+        : input.status
+          ? { status: input.status }
+          : {}),
       ...(input.taskType ? { taskType: input.taskType } : {}),
       ...(input.taskGroup ? { taskGroup: input.taskGroup } : {}),
       ...(input.taskQuery ? { taskQuery: input.taskQuery } : {}),

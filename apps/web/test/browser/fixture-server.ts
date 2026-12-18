@@ -575,6 +575,12 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       (id,task_type,private_state,status,idempotency_key,attempt_count,available_at,created_at,started_at,finished_at)
       VALUES('018f0000-0000-7000-8000-000000000709','maintenance.sqlite','{}','failed',
       'fixture-maintenance-audit',1,1,3,unixepoch('2026-11-07 08:00:00')*1000,unixepoch('2026-11-07 08:01:30')*1000)`);
+    // 当天同时存在失败和警告；旧维护失败保留给历史时间筛选用例。
+    database.client.exec(`INSERT INTO tasks
+      (id,task_type,private_state,status,idempotency_key,attempt_count,available_at,created_at,started_at,finished_at,error_summary)
+      VALUES
+        ('018f0000-0000-7000-8000-00000000070b','maintenance.cleanup','{}','failed','fixture-today-failed',1,unixepoch('subsec')*1000,unixepoch('subsec')*1000,unixepoch('subsec')*1000,unixepoch('subsec')*1000,'测试清理失败'),
+        ('018f0000-0000-7000-8000-00000000070c','source.health-check','{}','succeeded','fixture-today-warning',1,unixepoch('subsec')*1000,unixepoch('subsec')*1000,unixepoch('subsec')*1000,unixepoch('subsec')*1000,'测试检查警告')`);
     database.client
       .prepare(
         `INSERT INTO agent_runs

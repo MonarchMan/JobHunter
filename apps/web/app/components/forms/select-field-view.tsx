@@ -30,9 +30,11 @@ export function optionContent(option: SelectFieldOption): ReactElement | string 
 export function SelectFieldSizer({
   options,
   label,
+  className,
 }: {
   readonly options: readonly SelectFieldOption[];
   readonly label: string;
+  readonly className?: string | undefined;
 }): ReactElement {
   // 按有无图标各测量一次，测量文字不进入按钮的文本内容。
   const labels: string[] = [];
@@ -47,7 +49,7 @@ export function SelectFieldSizer({
   }
   if (nested) labels.push(`返回${label}`);
   return (
-    <span className={styles.optionSizer} aria-hidden="true">
+    <span className={[styles.optionSizer, className].filter(Boolean).join(' ')} aria-hidden="true">
       {labels.length > 0 && (
         <span className={styles.optionMeasure} data-labels={labels.join('\n')} />
       )}

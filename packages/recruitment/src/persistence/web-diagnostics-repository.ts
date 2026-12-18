@@ -1,4 +1,5 @@
 import { scanTaskProjection } from './scan-task-sql.js';
+import { taskStatusPredicate } from './task-diagnostic-sql.js';
 import { boundTaskSearchNames, taskSearchCondition, taskSearchTerms } from './task-search-sql.js';
 import { taskGroupMembers, taskSearchMaxLength } from '../contracts/task-presentation.js';
 import { presentBatchProgress } from '../diagnostics/task-progress.js';
@@ -240,23 +241,8 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
       conditions.push('created_at < @before');
       parameters.before = input.before;
     }
-    if (input.status) {
-      conditions.push('status = @status');
-      parameters.status = input.status === 'warning' ? 'succeeded' : input.status;
-      // 与详情使用同一来源范围和最新扫描顺序，旧尝试的失败不影响本次状态。
-      if (input.status === 'warning' || input.status === 'succeeded') {
-        conditions.push(`
-          ${input.status === 'succeeded' ? 'NOT ' : ''}(has_task_diagnostic OR EXISTS (
-            SELECT 1 FROM tasks task
-            JOIN ${scanTaskProjection} run ON run.id=task.id
-            WHERE task.id = task_entries.id
-              AND task.task_type = 'source.sync'
-              AND json_extract(task.private_state, '$.trigger') IN ('manual', 'schedule', 'retry')
-              AND run.status <> 'running'
-              AND (run.status IN ('partial','failed') OR run.coverage<>'complete' OR COALESCE(run.error_category,'')<>'' OR COALESCE(run.error_summary,'')<>'')
-          ))`);
-      }
-    }
+    const statuses = input.statuses ?? (input.status ? [input.status] : []);
+    if (statuses.length > 0) conditions.push(taskStatusPredicate(statuses));
     if (input.taskType) {
       parameters.taskType = input.taskType;
       conditions.push('task_type=@taskType');
@@ -291,7 +277,7 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
         `
       WITH task_entries AS (
         SELECT id,task_type,created_at,status,attempt_count,started_at,finished_at,
-         (COALESCE(error_category,'')<>'' OR COALESCE(error_summary,'')<>'') AS has_task_diagnostic${query ? ',source_id,private_state' : ''}
+         error_category,error_summary${query ? ',source_id,private_state' : ''}
         FROM tasks
       )${query ? ', task_search_names AS MATERIALIZED (SELECT key AS type, value AS name FROM json_each(@taskNames))' : ''}, filtered AS MATERIALIZED (
         SELECT id,created_at${sortKey ? `, ${sortKey} AS sort_key` : ''} FROM task_entries

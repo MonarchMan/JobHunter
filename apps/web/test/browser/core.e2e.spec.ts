@@ -1190,7 +1190,7 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(taskFilters.locator('select:not([aria-hidden="true"])')).toHaveCount(0);
     await expect(taskFilters.locator('[data-authored-select-trigger]')).toHaveCount(3);
     await taskFilters.getByRole('combobox', { name: '状态' }).click();
-    await page.getByRole('option', { name: '失败' }).click();
+    await page.getByRole('option', { name: '失败', exact: true }).click();
     await taskFilters.getByRole('button', { name: '搜索', exact: true }).click();
     await expect(page).toHaveURL(/(?:\?|&)status=failed(?:&|$)/);
     await page.goto('/tasks?range=all');

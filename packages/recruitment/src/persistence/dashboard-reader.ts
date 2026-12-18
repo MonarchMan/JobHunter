@@ -1,4 +1,5 @@
 import { scanTaskProjection } from './scan-task-sql.js';
+import { taskNeedsAttention } from './task-diagnostic-sql.js';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import type {
@@ -7,7 +8,7 @@ import type {
   RecruitmentDashboardSnapshot,
 } from '../contracts/dashboard.js';
 
-/** 仅访问招聘模块的职位、公司、来源与同步表。 */
+/** 读取招聘首页的职位、来源及任务诊断摘要。 */
 export class SqliteRecruitmentDashboardReader implements RecruitmentDashboardReader {
   public constructor(private readonly client: Database.Database) {}
 
@@ -36,6 +37,19 @@ export class SqliteRecruitmentDashboardReader implements RecruitmentDashboardRea
         ? { ...latest, finishedAt: new Date(latest.finishedAt).toISOString() }
         : null,
     };
+  }
+
+  /** 对给定自然日计数，沿用诊断列表的失败和警告口径。 */
+  public countAttentionTasks(since: number, before: number): number {
+    return Number(
+      this.client
+        .prepare(
+          `SELECT count(*) FROM tasks task_entries
+       WHERE created_at >= ? AND created_at < ? AND ${taskNeedsAttention}`,
+        )
+        .pluck()
+        .get(since, before),
+    );
   }
 
   /** 仅公开排名和计数所需的字段。rowid 用于分数与时间相同的稳定排序。 */

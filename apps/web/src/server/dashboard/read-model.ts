@@ -11,6 +11,7 @@ export class DashboardSnapshotReader implements DashboardReadModel {
     private readonly matching: Pick<SqliteMatchingDashboardReader, 'snapshot'>,
     private readonly profiles: ProfileIdentityReader,
     private readonly readTaskCounts: () => WebDashboard['tasks'],
+    private readonly readAttentionCount: () => number,
   ) {}
 
   public snapshot(): WebDashboard {
@@ -18,19 +19,20 @@ export class DashboardSnapshotReader implements DashboardReadModel {
     const recruitment = this.recruitment.snapshot();
     const matching = this.matching.snapshot(this.recruitment);
     const tasks = this.readTaskCounts();
-    // 2、按首次配置、来源、失败任务、新匹配的既定优先级生成行动提示。
+    const attention = this.readAttentionCount();
+    // 2、按首次配置、来源、当天问题任务、新匹配的既定优先级生成行动提示。
     let nextAction: WebDashboardNextAction | null = null;
     const hasProfile = this.profiles.hasProfiles();
     if (!hasProfile)
       nextAction = { type: 'create_profile', message: '建立简历画像是第一步', href: '/profile' };
     else if (!recruitment.sources.total)
       nextAction = { type: 'enable_sources', message: '启用至少一个招聘来源', href: '/sources' };
-    else if (tasks.failed > 0)
+    else if (attention > 0)
       nextAction = {
         type: 'handle_failures',
-        message: `${String(tasks.failed)} 个任务需要处理`,
-        count: tasks.failed,
-        href: '/tasks?status=failed',
+        message: `${String(attention)} 个任务需要处理`,
+        count: attention,
+        href: '/tasks?range=today&status=failed%2Cwarning',
       };
     else if (matching.recentHighScoreCount > 0)
       nextAction = {

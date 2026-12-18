@@ -181,6 +181,17 @@ export type WebSettingsMutation = z.infer<typeof webSettingsMutationSchema>;
 /** Web 任务状态枚举 Schema。 */
 const webTaskStatusSchema = z.enum(['pending', 'running', 'succeeded', 'failed', 'cancelled']);
 
+/** 任务列表状态包含根据诊断派生的警告，选择多个值时按并集查询。 */
+export const webTaskFilterStatusSchema = z.enum([
+  'pending',
+  'running',
+  'failed',
+  'warning',
+  'succeeded',
+  'cancelled',
+]);
+export type WebTaskFilterStatus = z.infer<typeof webTaskFilterStatusSchema>;
+
 const webSourceSyncRunDetailSchema = z
   .object({
     id: z.string().trim().min(1),

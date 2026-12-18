@@ -10,7 +10,8 @@
   background: var(--surface);
 }
 
-.filters label {
+.filters label,
+.filterField {
   display: flex;
   align-items: center;
   min-width: 0;

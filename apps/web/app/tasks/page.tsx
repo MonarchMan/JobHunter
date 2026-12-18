@@ -22,6 +22,7 @@ import { browserTestRenderDelay } from '../../src/server/browser-test-render-del
 import { firstSearchParameter, type SearchParameterSource } from '../../src/server/job-query.js';
 import { TableRequestScope } from '../components/lists/table-request.js';
 import { SelectField } from '../components/forms/select-field.js';
+import { MultiSelectField } from '../components/forms/multi-select-field.js';
 import { readDiagnostics } from '../../src/server/task-list-page.js';
 import { DiagnosticTables } from './diagnostic-tables.js';
 import styles from './page.module.css';
@@ -126,10 +127,28 @@ async function UsageContent({
 async function TasksContent({ parameters }: TaskContentProperties): Promise<ReactElement> {
   const requestedCurrency = firstSearchParameter(parameters, 'currency');
   const displayCurrency: 'USD' | 'CNY' = requestedCurrency === 'CNY' ? 'CNY' : 'USD';
+  const container = await getWebContainer();
+  const revision = container.services.activity().revision;
+  const sizes = {
+    taskPageSize: String(listPageSize(parameters, 'taskPageSize')),
+    agentPageSize: String(listPageSize(parameters, 'agentPageSize')),
+  };
+  const { diagnostics, range, statuses, taskType, taskQuery, taskOrder } = readDiagnostics(
+    container.services,
+    {
+      ...parameters,
+      ...sizes,
+    },
+  );
+  // 同名多选参数规范化后供分页、排序、币种切换及后台重读共同使用。
+  const queryParameters: SearchParameterSource = {
+    ...parameters,
+    status: statuses.join(',') || undefined,
+  };
   const currencyHrefs = (['USD', 'CNY'] as const).reduce(
     (result, currency) => {
       const query = new URLSearchParams();
-      for (const [key, raw] of Object.entries(parameters)) {
+      for (const [key, raw] of Object.entries(queryParameters)) {
         const value = typeof raw === 'string' || raw === undefined ? raw : raw[0];
         if (value && key !== 'currency') query.set(key, value);
       }
@@ -139,22 +158,9 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
     },
     {} as Record<'USD' | 'CNY', string>,
   );
-  const container = await getWebContainer();
-  const revision = container.services.activity().revision;
-  const sizes = {
-    taskPageSize: String(listPageSize(parameters, 'taskPageSize')),
-    agentPageSize: String(listPageSize(parameters, 'agentPageSize')),
-  };
-  const { diagnostics, range, status, taskType, taskQuery, taskOrder } = readDiagnostics(
-    container.services,
-    {
-      ...parameters,
-      ...sizes,
-    },
-  );
   const search = new URLSearchParams({ ...sizes, range });
   for (const name of ['taskPage', 'agentPage', 'type', 'status']) {
-    const value = firstSearchParameter(parameters, name);
+    const value = firstSearchParameter(queryParameters, name);
     if (value) search.set(name, value);
   }
   if (taskQuery) search.set('q', taskQuery);
@@ -188,14 +194,13 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
           ]}
         />
       </label>
-      <label>
-        状态
-        <SelectField
+      <div className={styles.filterField}>
+        <span>状态</span>
+        <MultiSelectField
           name="status"
           label="状态"
-          defaultValue={status ?? ''}
+          defaultValue={statuses}
           options={[
-            { value: '', label: '全部' },
             { value: 'pending', label: '等待中' },
             { value: 'running', label: taskStatusLabels.running },
             { value: 'failed', label: '失败' },
@@ -204,7 +209,7 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
             { value: 'cancelled', label: '已取消' },
           ]}
         />
-      </label>
+      </div>
       <label>
         类型
         <SelectField
@@ -235,10 +240,10 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
     <DiagnosticTables
       initial={diagnostics}
       at={Date.now()}
-      fieldsKey={JSON.stringify([range, status, taskType, taskQuery])}
+      fieldsKey={JSON.stringify([range, statuses, taskType, taskQuery])}
       fields={fields}
       search={search.toString()}
-      parameters={parameters}
+      parameters={queryParameters}
       taskOrder={taskOrder}
       revision={revision}
       displayCurrency={displayCurrency}

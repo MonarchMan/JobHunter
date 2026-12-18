@@ -1,5 +1,77 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { webDiagnosticsSchema } from '@jobhunter/recruitment/contracts/web';
+
+test('公共多选下拉保持展开，支持键盘复选、清空和状态并集分页', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/tasks?range=today');
+  const form = page.getByRole('form', { name: '任务筛选' });
+  const status = form.getByRole('combobox', { name: '状态', exact: true });
+  const popup = page.getByRole('listbox', { name: '状态', exact: true });
+  const option = (name: string): Locator => popup.getByRole('option', { name, exact: true });
+  await page.getByRole('button', { name: '暂停自动刷新' }).click();
+  await expect(status).toHaveText('全部');
+  await status.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(popup).toBeVisible();
+  await expect(option('全部')).toHaveAttribute('aria-selected', 'true');
+  await expect(option('全部')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(option('等待中')).toBeFocused();
+  const bounds = await status.boundingBox();
+  await option('失败').click();
+  await expect(status).toHaveText('失败');
+  await option('警告').click();
+  await expect(status).toHaveText('已选 2 项');
+  await expect(option('失败')).toHaveAttribute('aria-selected', 'true');
+  await expect(option('警告')).toHaveAttribute('aria-selected', 'true');
+  await expect(option('全部')).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press('Space');
+  await expect(status).toHaveText('失败');
+  await page.keyboard.press('Space');
+  await expect(status).toHaveText('已选 2 项');
+  const expanded = await popup.boundingBox();
+  if (!bounds || !expanded) throw new Error('多选下拉未显示');
+  expect(Math.abs(bounds.x - expanded.x)).toBeLessThan(1);
+  expect(Math.abs(bounds.width - expanded.width)).toBeLessThan(1);
+  await page.keyboard.press('Escape');
+  await expect(popup).toBeHidden();
+  await expect(status).toBeFocused();
+
+  const apply = form.getByRole('button', { name: '搜索', exact: true });
+  await apply.click();
+  await expect(page).toHaveURL(/status=failed%2Cwarning/);
+  const tasks = page.getByRole('table', { name: '后台任务列表' });
+  await expect(tasks.getByText('失败', { exact: true }).first()).toBeVisible();
+  await expect(tasks.getByText('警告', { exact: true }).first()).toBeVisible();
+  await page.getByRole('combobox', { name: '后台任务分页每页数量' }).click();
+  await page.getByRole('option', { name: '50 条/页', exact: true }).click();
+  await expect(page).toHaveURL(/status=failed%2Cwarning.*taskPageSize=50/);
+  await tasks.getByRole('link', { name: '按尝试次数降序排列' }).click();
+  await expect(tasks.getByRole('columnheader', { name: '尝试次数' })).toHaveAttribute(
+    'aria-sort',
+    'descending',
+  );
+  await expect(status).toHaveText('已选 2 项');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await status.click();
+  await expect(option('失败')).toHaveAttribute('aria-selected', 'true');
+  await expect(option('警告')).toHaveAttribute('aria-selected', 'true');
+  const narrowTrigger = await status.boundingBox();
+  const narrowPopup = await popup.boundingBox();
+  if (!narrowTrigger || !narrowPopup) throw new Error('窄屏多选下拉未显示');
+  expect(Math.abs(narrowTrigger.width - narrowPopup.width)).toBeLessThan(1);
+  expect(Math.abs(narrowTrigger.x - narrowPopup.x)).toBeLessThan(1);
+  expect(narrowPopup.x + narrowPopup.width).toBeLessThanOrEqual(390);
+  await option('全部').click();
+  await expect(status).toHaveText('全部');
+  await expect(option('失败')).toHaveAttribute('aria-selected', 'false');
+  await expect(option('警告')).toHaveAttribute('aria-selected', 'false');
+  await apply.click();
+  await expect(popup).toBeHidden();
+  await expect.poll(() => new URL(page.url()).searchParams.has('status')).toBe(false);
+  await page.goBack();
+  await expect(status).toHaveText('已选 2 项');
+});
 
 test('任务搜索与类型、状态和时间组合，并在刷新与排序时保留条件', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });

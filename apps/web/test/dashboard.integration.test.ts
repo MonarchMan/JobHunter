@@ -2,6 +2,8 @@ import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { describe, expect, it } from 'vitest';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { createDashboardReadModel } from '../src/server/dashboard/runtime.js';
+import { SqliteWebDiagnosticsRepository } from '@jobhunter/recruitment/persistence/web-diagnostics-repository';
+import { taskDayBounds } from '../src/server/task-time-range.js';
 
 describe('SQLite dashboard read model', () => {
   it('returns one consistent, read-only operational snapshot', async () => {
@@ -161,6 +163,73 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
         count: 1,
         topJob: { id: 'job-2', score: 85 },
       });
+
+      // 当天的失败、任务诊断和来源覆盖警告均按真实记录计数，和任务页联合筛选一致。
+      const { since, before } = taskDayBounds(now);
+      const insertTask = handle.client.prepare(`INSERT INTO tasks
+        (id,task_type,private_state,public_state,status,idempotency_key,available_at,created_at,
+         error_summary,parent_task_id)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`);
+      for (const [id, type, status, time, error, parent] of [
+        ['today-failed', 'maintenance.cleanup', 'failed', since, null, null],
+        ['today-child', 'source.job-detail', 'failed', since + 1, null, 'task-1'],
+        ['today-warning', 'source.health-check', 'succeeded', since + 1, '检查警告', null],
+        ['today-partial', 'source.sync', 'succeeded', since + 1, null, null],
+        ['today-complete', 'source.sync', 'succeeded', since + 1, null, null],
+        ['today-running', 'source.health-check', 'running', since + 1, '旧诊断', null],
+        ['today-cancelled', 'source.health-check', 'cancelled', since + 1, '已取消', null],
+        ['yesterday-failed', 'maintenance.cleanup', 'failed', since - 1, null, null],
+        ['tomorrow-failed', 'maintenance.cleanup', 'failed', before, null, null],
+      ] as const) {
+        const sync = type === 'source.sync';
+        insertTask.run(
+          id,
+          type,
+          sync ? JSON.stringify({ sourceId: 'source-1', trigger: 'manual' }) : '{}',
+          sync
+            ? JSON.stringify({
+                scans: {
+                  'source-1': {
+                    status: id === 'today-partial' ? 'partial' : 'succeeded',
+                    coverage: id === 'today-partial' ? 'partial' : 'complete',
+                    stats: {},
+                  },
+                },
+              })
+            : '{}',
+          status,
+          id,
+          time,
+          error,
+          parent,
+        );
+      }
+      const diagnostics = new SqliteWebDiagnosticsRepository(handle.client);
+      const list = diagnostics.listTaskEntries({
+        since,
+        before,
+        statuses: ['failed', 'warning'],
+        limit: 20,
+        offset: 0,
+      });
+      expect(list.total).toBe(4);
+      expect(list.items.map((item) => item.taskId).sort()).toEqual([
+        'today-child',
+        'today-failed',
+        'today-partial',
+        'today-warning',
+      ]);
+      expect(createDashboardReadModel(handle.client).snapshot().nextAction).toMatchObject({
+        type: 'handle_failures',
+        count: list.total,
+        href: '/tasks?range=today&status=failed%2Cwarning',
+      });
+      handle.client.exec(`UPDATE tasks SET status='succeeded',error_summary=NULL,public_state='{}'
+        WHERE id IN ('today-child','today-failed','today-warning','today-partial')`);
+      expect(createDashboardReadModel(handle.client).snapshot().nextAction?.type).toBe(
+        'review_matches',
+      );
+
       // 5、同分按首次发现时间倒序。最高分被排除，近期更新的旧职位仍可入选。
       handle.client.exec(`
         INSERT INTO job_metadata

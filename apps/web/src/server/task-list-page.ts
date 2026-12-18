@@ -1,7 +1,9 @@
 import {
   webTaskOrderSchema,
+  webTaskFilterStatusSchema,
   type WebDiagnostics,
   type WebTaskOrder,
+  type WebTaskFilterStatus,
 } from '@jobhunter/recruitment/contracts/web';
 import type { getWebContainer } from './container.js';
 import { isTaskGroup, taskSearchMaxLength } from '@jobhunter/recruitment/contracts/presentation';
@@ -19,12 +21,23 @@ export function readDiagnostics(
 ): {
   diagnostics: WebDiagnostics;
   range: string;
-  status: string | undefined;
+  statuses: readonly WebTaskFilterStatus[];
   taskType: string | undefined;
   taskQuery: string;
   taskOrder: WebTaskOrder | undefined;
 } {
-  const status = firstSearchParameter(parameters, 'status');
+  const rawStatuses = parameters.status;
+  const requested = new Set(
+    (typeof rawStatuses === 'string' ? [rawStatuses] : (rawStatuses ?? [])).flatMap((value) =>
+      value.split(',').map((item) => item.trim()),
+    ),
+  );
+  // 上一次工作台链接使用过联合状态；旧地址直接恢复为两个独立选项。
+  if (requested.has('attention')) {
+    requested.add('failed');
+    requested.add('warning');
+  }
+  const statuses = webTaskFilterStatusSchema.options.filter((status) => requested.has(status));
   const taskType = firstSearchParameter(parameters, 'type');
   const taskQuery =
     firstSearchParameter(parameters, 'q')?.trim().slice(0, taskSearchMaxLength) ?? '';
@@ -38,14 +51,7 @@ export function readDiagnostics(
   const { range, ...timeFilter } = taskTimeRange(firstSearchParameter(parameters, 'range'));
   const diagnostics = services.diagnostics.list({
     ...timeFilter,
-    ...(status === 'warning' ||
-    status === 'pending' ||
-    status === 'running' ||
-    status === 'failed' ||
-    status === 'succeeded' ||
-    status === 'cancelled'
-      ? { status }
-      : {}),
+    ...(statuses.length ? { statuses } : {}),
     ...(taskType ? (isTaskGroup(taskType) ? { taskGroup: taskType } : { taskType }) : {}),
     ...(taskQuery ? { taskQuery } : {}),
     ...(taskOrder ? { taskOrder } : {}),
@@ -57,5 +63,5 @@ export function readDiagnostics(
       ? { agentPageSize: listPageSize(parameters, 'agentPageSize') }
       : {}),
   });
-  return { diagnostics, range, status, taskType, taskQuery, taskOrder };
+  return { diagnostics, range, statuses, taskType, taskQuery, taskOrder };
 }
