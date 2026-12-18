@@ -24,7 +24,7 @@ export function usePageSnapshot<T extends object>(
     enabled,
     queryFn: ({ signal }) => readPage<T>(url, signal),
     ...(initial ? { initialData: initial, initialDataUpdatedAt: at } : {}),
-    ...(area === 'jobs' ? { placeholderData: keepPreviousData } : {}),
+    ...(area === 'jobs' || area === 'sources' ? { placeholderData: keepPreviousData } : {}),
   });
   const newer = initial && (result.isPlaceholderData || at > result.dataUpdatedAt);
   useEffect(() => {

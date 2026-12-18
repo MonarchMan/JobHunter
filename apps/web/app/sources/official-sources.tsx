@@ -1,11 +1,13 @@
 'use client';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { useRouter } from 'next/navigation.js';
+import { usePathname, useSearchParams } from 'next/navigation.js';
 import type { readOfficialSources } from '../../src/server/official-sources.js';
 import { usePageSnapshot } from '../../src/client/use-page-snapshot.js';
 import {
   officialSourceSearch,
+  readOfficialSourceParameters,
   sourcePageRowOptions,
+  sourceSearchMaxLength,
 } from '../../src/shared/official-source-pagination.js';
 import { pageSizes } from '../../src/shared/page-size.js';
 import { EmptyStateIcon } from '../components/empty-state-icon.js';
@@ -23,19 +25,56 @@ export function OfficialSources({
   initial: ReturnType<typeof readOfficialSources>;
   at: number;
 }): ReactElement {
-  const { syncReady, activeSyncChannel, companies, sourcePage, pageRows, total, channelIds } =
-    usePageSnapshot('sources', initial.search, '/api/sources/list?' + initial.search, initial, at)
-      .data ?? initial;
-  const router = useRouter();
+  const parameters = useSearchParams();
+  const active = usePathname() === '/sources' && parameters.get('channel') !== 'platform';
+  const { keyword, pageSize, pageRows, legacySize, search } =
+    readOfficialSourceParameters(parameters);
+  const snapshot = usePageSnapshot(
+    'sources',
+    search,
+    '/api/sources/list?' + search,
+    search === initial.search ? initial : undefined,
+    at,
+    active,
+  );
+  const data = snapshot.data ?? initial;
+  const { syncReady, activeSyncChannel, companies, sourcePage, total, channelIds } = data;
+  const loading = data.search !== search || snapshot.isPlaceholderData;
   const grid = useRef<HTMLDivElement>(null);
   const [layoutColumns, setLayoutColumns] = useState(0);
+  const [draft, setDraft] = useState(keyword);
+  const [composing, setComposing] = useState(false);
+  const requestedKeyword = useRef<string | null>(null);
+  const nextKeyword = draft.trim();
   const hasCompanies = companies.length > 0;
-  const { pageSize, current } = sourcePage;
+  const { current } = sourcePage;
   const pageColumns = pageSize / pageRows;
-  const isLegacySize = !Number.isInteger(pageColumns);
-  const sizeOptions: readonly number[] = isLegacySize
+  const sizeOptions: readonly number[] = legacySize
     ? pageSizes
     : sourcePageRowOptions.map((rows) => rows * pageColumns);
+
+  useEffect(() => {
+    // 本次搜索提交时可能已有新的输入；历史导航则以目标 URL 恢复输入框。
+    if (requestedKeyword.current === keyword) requestedKeyword.current = null;
+    else setDraft(keyword);
+  }, [keyword]);
+
+  useEffect(() => {
+    if (!active || composing || nextKeyword === keyword) return;
+    const timer = setTimeout(() => {
+      requestedKeyword.current = nextKeyword;
+      const size = layoutColumns ? layoutColumns * pageRows : pageSize;
+      const rows = layoutColumns || !legacySize ? pageRows : undefined;
+      window.history.replaceState(
+        null,
+        '',
+        `/sources?${officialSourceSearch(1, size, rows, nextKeyword)}`,
+      );
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [active, composing, keyword, nextKeyword, layoutColumns, pageRows, pageSize, legacySize]);
 
   useEffect(() => {
     const element = grid.current;
@@ -55,41 +94,105 @@ export function OfficialSources({
 
   useEffect(() => {
     const size = layoutColumns * pageRows;
-    if (!hasCompanies || !size || size === pageSize) return;
+    if (
+      !active ||
+      !hasCompanies ||
+      !size ||
+      size === pageSize ||
+      loading ||
+      nextKeyword !== keyword
+    )
+      return;
     // 自动适配时保留当前页的首项所在位置，且不增加一条浏览器历史。
     const page = Math.floor(((current - 1) * pageSize) / size) + 1;
-    router.replace(`/sources?${officialSourceSearch(page, size, pageRows)}`, { scroll: false });
-  }, [current, hasCompanies, layoutColumns, pageRows, pageSize, router]);
+    window.history.replaceState(
+      null,
+      '',
+      `/sources?${officialSourceSearch(page, size, pageRows, keyword)}`,
+    );
+  }, [
+    active,
+    current,
+    hasCompanies,
+    layoutColumns,
+    pageRows,
+    pageSize,
+    keyword,
+    nextKeyword,
+    loading,
+  ]);
 
   return (
-    <>
-      {total > 0 ? (
-        <div className={styles.syncAll}>
-          <SourceChannelSyncAction
-            channelIds={channelIds}
-            contextLabel="全部官网来源"
-            actionLabel="全部同步"
-            syncReady={syncReady}
-          />
+    <div className={styles.panel}>
+      <div className={styles.actions} data-official-source-actions>
+        <input
+          type="search"
+          aria-label="搜索公司"
+          placeholder="搜索公司"
+          className={styles.search}
+          maxLength={sourceSearchMaxLength}
+          value={draft}
+          onChange={(event) => {
+            setDraft(event.target.value);
+          }}
+          onCompositionStart={() => {
+            setComposing(true);
+          }}
+          onCompositionEnd={(event) => {
+            setDraft(event.currentTarget.value);
+            setComposing(false);
+          }}
+        />
+        {total > 0 ? (
+          <div className={styles.syncAll}>
+            <SourceChannelSyncAction
+              channelIds={channelIds}
+              contextLabel="全部官网来源"
+              actionLabel="全部同步"
+              syncReady={syncReady}
+            />
+          </div>
+        ) : null}
+      </div>
+      {!syncReady ? (
+        <section
+          id="source-sync-prerequisite"
+          className={styles.prerequisite}
+          aria-labelledby="source-sync-prerequisite-title"
+        >
+          <div>
+            <h2 id="source-sync-prerequisite-title">确认目标岗位后再同步</h2>
+            <p>请先在个人资料中填写并保存目标岗位，系统确认职位大类后才会开始同步。</p>
+          </div>
+          <NavigationLink className="button-primary" href="/my?tab=profile#resume-intention">
+            去确认目标岗位
+          </NavigationLink>
+        </section>
+      ) : null}
+      {snapshot.isError ? (
+        <div role="alert" className={styles.actions}>
+          <span>读取招聘来源失败。</span>
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => {
+              void snapshot.refetch();
+            }}
+          >
+            重试
+          </button>
         </div>
       ) : null}
-      <div className={styles.panel}>
-        {!syncReady ? (
+      <div aria-busy={loading && !snapshot.isError} inert={loading}>
+        {!hasCompanies && data.keyword ? (
           <section
-            id="source-sync-prerequisite"
-            className={styles.prerequisite}
-            aria-labelledby="source-sync-prerequisite-title"
+            className="empty-state page-empty-state"
+            aria-labelledby="sources-search-empty-title"
           >
-            <div>
-              <h2 id="source-sync-prerequisite-title">确认目标岗位后再同步</h2>
-              <p>请先在个人资料中填写并保存目标岗位，系统确认职位大类后才会开始同步。</p>
-            </div>
-            <NavigationLink className="button-primary" href="/my?tab=profile#resume-intention">
-              去确认目标岗位
-            </NavigationLink>
+            <EmptyStateIcon name="search" />
+            <h2 id="sources-search-empty-title">没有匹配的公司</h2>
           </section>
-        ) : null}
-        {!hasCompanies ? (
+        ) : !hasCompanies ? (
           <section className="empty-state page-empty-state" aria-labelledby="sources-empty-title">
             <EmptyStateIcon name="sources" />
             <h2 id="sources-empty-title">还没有招聘来源</h2>
@@ -111,6 +214,7 @@ export function OfficialSources({
               ))}
             </div>
             <Pagination
+              local
               total={sourcePage.total}
               pageSize={pageSize}
               pageSizeOptions={sizeOptions}
@@ -118,15 +222,15 @@ export function OfficialSources({
               totalPages={sourcePage.totalPages}
               label="招聘来源分页"
               createHref={(page) =>
-                `/sources?${officialSourceSearch(page, pageSize, isLegacySize ? undefined : pageRows)}`
+                `/sources?${officialSourceSearch(page, pageSize, legacySize ? undefined : pageRows, keyword)}`
               }
               createPageSizeHref={(size) =>
-                `/sources?${officialSourceSearch(1, size, sourcePageRowOptions[sizeOptions.indexOf(size)])}`
+                `/sources?${officialSourceSearch(1, size, sourcePageRowOptions[sizeOptions.indexOf(size)], keyword)}`
               }
             />
           </>
         )}
       </div>
-    </>
+    </div>
   );
 }

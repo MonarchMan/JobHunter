@@ -13,6 +13,14 @@ import { z } from 'zod';
 import type { FirstPartySourceChannelSeed } from '../sources/catalog/types.js';
 import type { ChannelLinks } from '../sources/catalog/channel-link.js';
 
+// 公司搜索在分页前完成，计数与公司 ID 查询使用同一谓词。
+const companySearch = `AND (
+  instr(lower(company.name), @keyword) > 0
+  OR instr(lower(company.slug), @keyword) > 0
+  OR EXISTS (SELECT 1 FROM json_each(company.aliases_json) alias
+    WHERE alias.type = 'text' AND instr(lower(alias.value), @keyword) > 0)
+)`;
+
 /** 数据库查询结果对应的行结构。 */
 interface SourceRow {
   readonly id: string;
@@ -245,35 +253,50 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
   }
 
   /** 只统计有可见渠道的公司，停用但仍在目录中的渠道照常计入。 */
-  public countVisibleCompanies(): number {
+  public countVisibleCompanies(keyword = ''): number {
     const visibility = this.extensionVisibility?.();
     return z.number().parse(
       this.#client
         .prepare(
           `SELECT count(DISTINCT channel.company_id)
            FROM source_channels channel
-           WHERE channel.id NOT IN (SELECT value FROM json_each(?))`,
+           ${keyword ? 'JOIN companies company ON company.id = channel.company_id' : ''}
+           WHERE channel.id NOT IN (SELECT value FROM json_each(@blocked))
+           ${keyword ? companySearch : ''}`,
         )
         .pluck()
-        .get(JSON.stringify([...(visibility?.blockedChannels ?? [])])),
+        .get({
+          blocked: JSON.stringify([...(visibility?.blockedChannels ?? [])]),
+          ...(keyword ? { keyword: keyword.toLowerCase() } : {}),
+        }),
     );
   }
 
   /** 按公司稳定分页，确保同一公司的渠道不会被拆到不同页面。 */
-  public listCompanyChannels(offset: number, limit: number): readonly WebSourceChannel[] {
+  public listCompanyChannels(
+    offset: number,
+    limit: number,
+    keyword = '',
+  ): readonly WebSourceChannel[] {
     const visibility = this.extensionVisibility?.();
     const ids = z.array(z.string()).parse(
       this.#client
         .prepare(
           `SELECT company.id FROM source_channels channel
            JOIN companies company ON company.id = channel.company_id
-           WHERE channel.id NOT IN (SELECT value FROM json_each(?))
+           WHERE channel.id NOT IN (SELECT value FROM json_each(@blocked))
+           ${keyword ? companySearch : ''}
            GROUP BY company.id
            ORDER BY company.name, company.id
-           LIMIT ? OFFSET ?`,
+           LIMIT @limit OFFSET @offset`,
         )
         .pluck()
-        .all(JSON.stringify([...(visibility?.blockedChannels ?? [])]), limit, offset),
+        .all({
+          blocked: JSON.stringify([...(visibility?.blockedChannels ?? [])]),
+          limit,
+          offset,
+          ...(keyword ? { keyword: keyword.toLowerCase() } : {}),
+        }),
     );
     return ids.length > 0 ? this.#readChannels(true, JSON.stringify(ids), visibility) : [];
   }

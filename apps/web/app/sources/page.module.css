@@ -1,7 +1,7 @@
 .layout {
   display: grid;
-  grid-template-areas: 'tabs sync' 'panel panel';
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'tabs' 'panel';
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   row-gap: 1.25rem;
 }
@@ -14,9 +14,21 @@
   margin-bottom: 0;
 }
 
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.search {
+  flex: 0 1 18rem;
+  min-width: 0;
+  height: 2.75rem;
+}
+
 .syncAll {
-  grid-area: sync;
-  margin-inline-start: 0.75rem;
+  flex: 0 0 auto;
 }
 
 .panel {
@@ -66,10 +78,6 @@
 }
 
 @media (max-width: 600px) {
-  .syncAll {
-    margin-inline-start: 0.5rem;
-  }
-
   .prerequisite {
     align-items: stretch;
     flex-direction: column;

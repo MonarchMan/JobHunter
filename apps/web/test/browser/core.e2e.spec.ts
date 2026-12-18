@@ -663,14 +663,19 @@ test.describe('校招实习管理台核心流程', () => {
 
     const tabs = page.getByRole('navigation', { name: '招聘来源分类' });
     const allSync = page.getByRole('button', { name: '全部同步 全部官网来源' });
+    const search = page.getByRole('searchbox', { name: '搜索公司' });
     await expect(allSync.locator('svg')).toBeVisible();
     const tabsBox = await tabs.boundingBox();
     const allSyncBox = await allSync.boundingBox();
+    const searchBox = await search.boundingBox();
     expect(tabsBox).not.toBeNull();
     expect(allSyncBox).not.toBeNull();
-    if (tabsBox && allSyncBox) {
+    expect(searchBox).not.toBeNull();
+    if (tabsBox && allSyncBox && searchBox) {
+      expect(allSyncBox.y).toBeGreaterThan(tabsBox.y + tabsBox.height);
+      expect(searchBox.y).toBeGreaterThan(tabsBox.y + tabsBox.height);
       expect(
-        Math.abs(tabsBox.y + tabsBox.height / 2 - (allSyncBox.y + allSyncBox.height / 2)),
+        Math.abs(searchBox.y + searchBox.height / 2 - (allSyncBox.y + allSyncBox.height / 2)),
       ).toBeLessThan(1);
     }
     await allSync.focus();

@@ -17,6 +17,10 @@ it('分离轻量目录、当前页诊断与跨页同步范围', async () => {
       fixtureIndustry('storage', 73),
     ]);
     seedSourceCatalog(database.client, catalog);
+    const aliases = database.client.prepare('UPDATE companies SET aliases_json = ? WHERE slug = ?');
+    aliases.run(JSON.stringify(['Power Grid', '能源', 'Shared']), 'energy');
+    aliases.run(JSON.stringify(['Shared']), 'manufacturing');
+    aliases.run(JSON.stringify(['Shared']), 'shipping');
     const channelId = (slug: string): string => {
       const id = catalog.find((entry) => entry.company.slug === slug)?.channel.id;
       if (!id) throw new Error(`夹具中缺少渠道：${slug}`);
@@ -53,7 +57,19 @@ it('分离轻量目录、当前页诊断与跨页同步范围', async () => {
     }
     queries.mockRestore();
 
-    // 3、手动停用仍显示在目录，但不能提交全部同步。
+    // 3、按名称或别名先匹配可见公司，再分页；搜索不会改变全部同步范围。
+    expect(repository.countVisibleCompanies('GY')).toBe(1);
+    expect(repository.listCompanyChannels(0, 1, 'power')).toEqual(original.slice(0, 1));
+    expect(repository.countVisibleCompanies('SHARED')).toBe(2);
+    expect(repository.listCompanyChannels(1, 1, 'shared')).toEqual(original.slice(1, 2));
+    expect(repository.countVisibleCompanies('不存在')).toBe(0);
+    expect(repository.listCompanyChannels(0, 10, '不存在')).toEqual([]);
+    expect(repository.listSyncableChannelIds()).toEqual([
+      channelId('energy'),
+      channelId('manufacturing'),
+    ]);
+
+    // 4、手动停用仍显示在目录，但不能提交全部同步。
     database.client
       .prepare('UPDATE source_channels SET enabled = 0 WHERE id = ?')
       .run(channelId('manufacturing'));
