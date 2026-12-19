@@ -40,6 +40,8 @@ export async function invokeMoka(input: {
     }) & { m: Record<string, unknown> };
   };
   const permitted = {
+    'jingchi:2137': 'campus',
+    'jingchi:2138': 'social',
     'amec:28371': 'social',
     'amec:4362': 'campus',
     'amec:146254': 'campus',

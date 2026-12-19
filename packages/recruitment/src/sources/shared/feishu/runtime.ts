@@ -15,7 +15,12 @@ export function createFeishuCompanyRuntime(member: CompanySourceMember): Company
         sources.map((source) => [
           source.adapterKey,
           (registry: AdapterRegistry) => {
-            const portalCategory = protocol.fallback?.[channel.type];
+            const recruitment = protocol.recruitment?.[source.adapterKey];
+            const portalCategory = recruitment
+              ? channel.type === 'intern'
+                ? 'internship'
+                : channel.type
+              : protocol.fallback?.[channel.type];
             const adapter = createFeishuChannelAdapter({
               key: source.adapterKey,
               company: { slug: company.slug, name: company.name },
@@ -23,6 +28,7 @@ export function createFeishuCompanyRuntime(member: CompanySourceMember): Company
               entryUrl: source.baseUrl,
               mixedList: source.recruitmentType === 'mixed',
               ...(protocol.direction ? { direction: protocol.direction } : {}),
+              ...(recruitment ? { recruitment } : {}),
               ...(subjects && source.recruitmentType === 'campus' ? { subjects } : {}),
               ...(portalCategory ? { portalCategory } : {}),
             });

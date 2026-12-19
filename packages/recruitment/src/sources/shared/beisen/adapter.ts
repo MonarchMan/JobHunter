@@ -4,6 +4,7 @@ import { isPlaceholderAtsBody } from '../normalization/ats-job-body.js';
 import { SourceError, type JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
 import type { SourceChannel } from '../../catalog/types.js';
 import { createInlinePagedJsonAdapter } from '../paged-json/adapter.js';
+import { createInlineChannelViewAdapter } from '../channel-view/index.js';
 import { parsePublic } from '../required-json/adapter.js';
 import type { BeisenPortalSource } from '../../catalog/definitions/beisen.js';
 
@@ -32,6 +33,17 @@ const jobSchema = z.object({
   ChangeDate: z.string().nullish(),
 });
 const identitySchema = jobSchema.pick({ Id: true, CategoryId: true });
+const mixedIdentity = identitySchema.extend({
+  Kind: z.enum(['实习', '全职', '兼职']),
+  CategoryId: z.enum(['1', '2']),
+});
+
+/** 混合入口中非实习职位仍归属原项目。拒绝未知类型，避免推断其他渠道的岗位消失。 */
+function mixedCategory(value: unknown): 'internship' | 'campus' | 'social' {
+  const { Kind, CategoryId } = parsePublic(mixedIdentity, value);
+  if (Kind === '实习') return 'internship';
+  return CategoryId === '2' ? 'campus' : 'social';
+}
 
 /** 北森列表提供完整正文与官方分类；独立来源 key 同时用于注册和限流，避免同渠道多入口冲突。 */
 export function createBeisenManufacturingAdapter(
@@ -48,12 +60,13 @@ export function createBeisenManufacturingAdapter(
   const categoryId = channel === 'intern' ? '3' : channel === 'campus' ? '2' : '1';
   // 实习由社会职位页面的官方招聘类别筛选，不能伪造不存在的 /intern 页面。
   const categories = portal?.categories ?? [categoryId];
+  const pageSize = portal?.pageSize ?? 20;
   const route = portal?.route ?? (channel === 'campus' ? 'campus' : 'social');
   const entryUrl = `https://${host}${portal?.entryPath ?? `/${route}/jobs`}`;
   const detailUrl = (row: z.infer<typeof identitySchema>): string =>
     `https://${host}/${portal?.detailRouteByCategory?.[row.CategoryId] ?? route}/detail?jobAdId=${row.Id}`;
   const supportsDirection = options.direction === 'ClassificationOne';
-  const base = createInlinePagedJsonAdapter({
+  const list = createInlinePagedJsonAdapter({
     metadata: {
       key: sourceKey,
       version: '1.0.0',
@@ -67,7 +80,7 @@ export function createBeisenManufacturingAdapter(
     },
     configSchema,
     allowEmptyList: portal !== undefined,
-    pageSize: () => 20,
+    pageSize: () => pageSize,
     request: ({ page, requestId, signal, timeoutMs, categoryIds }) => ({
       sourceKey,
       requestId,
@@ -80,7 +93,7 @@ export function createBeisenManufacturingAdapter(
       headers: { 'content-type': 'application/json', origin: `https://${host}`, referer: entryUrl },
       body: JSON.stringify({
         PageIndex: page - 1,
-        PageSize: 20,
+        PageSize: pageSize,
         Category: categories,
         ...(supportsDirection && categoryIds?.length
           ? { ClassificationOne: categoryIds.map(Number) }
@@ -115,7 +128,11 @@ export function createBeisenManufacturingAdapter(
       if (!identity.success) return null;
       if (!categories.includes(identity.data.CategoryId))
         throw new SourceError('parse_changed', 'Beisen recruitment category differs.');
-      return { externalJobId: identity.data.Id, sourceUrl: detailUrl(identity.data) };
+      return {
+        externalJobId: identity.data.Id,
+        sourceUrl: detailUrl(identity.data),
+        ...(portal?.separateInterns ? { category: mixedCategory(value) } : {}),
+      };
     },
     parseRecord: (value) => parsePublic(jobSchema, value),
     fields(row) {
@@ -137,7 +154,11 @@ export function createBeisenManufacturingAdapter(
         description: [duty && `岗位职责\n${duty}`, requirement && `任职要求\n${requirement}`]
           .filter(Boolean)
           .join('\n\n'),
-        recruitmentCategory: channel === 'intern' ? 'internship' : channel,
+        recruitmentCategory: portal?.separateInterns
+          ? mixedCategory(row)
+          : channel === 'intern'
+            ? 'internship'
+            : channel,
         locations: row.LocNames.map((name) => name.trim()).filter(Boolean),
         // 北森可能用空串表示未披露，领域可选文本使用 null。
         employmentType: row.Kind,
@@ -148,12 +169,16 @@ export function createBeisenManufacturingAdapter(
         publishedAtMs: Number.isFinite(published) && published >= 0 ? published : null,
         provenance: {
           description: '$.Duty + $.Require',
-          recruitmentCategory: '$.CategoryId',
+          recruitmentCategory: portal?.separateInterns ? '$.Kind + $.CategoryId' : '$.CategoryId',
           locations: '$.LocNames',
         },
       };
     },
   });
+  // 按完整原始列表确认翻页和去重后再分流，避免中间一页没有目标职位就提前结束。
+  const base = portal?.separateInterns
+    ? createInlineChannelViewAdapter({ key: sourceKey, channel, base: () => list })
+    : list;
   if (!supportsDirection) return base;
   return {
     ...base,

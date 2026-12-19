@@ -82,16 +82,20 @@ export async function collectMokaJobs(
     let terminal = false;
     let previous = '';
     let stalled = false;
-    // 3、原始列表完整分页后，每个缺正文岗位使用同一会话调用其官方详情，身份不匹配立即失败。
+    // 3、每个入口完整分页；仅在列表和详情的招聘性质一致时才允许按分区预筛详情。
+    const target = site.channel === 'intern' ? 'internship' : site.channel;
     for (let number = 1; number <= request.maximumPages; number++) {
       const parsed = parseMokaPage(await invoke({ operation: 'list', page: number }), key);
       const records = [];
       for (const listed of parsed.records) {
         let job = listed;
-        if (!request.probe && job.status === 'open' && !job.description) {
+        const selected = !('listedInternRole' in site) || listed.category === target;
+        if (!request.probe && selected && job.status === 'open' && !job.description) {
           job = parseMokaJob(await invoke({ operation: 'detail', id: listed.id }), key, true);
           if (job.id !== listed.id)
             throw new SourceError('parse_changed', 'Moka detail identity differs.');
+          if ('listedInternRole' in site && job.category !== listed.category)
+            throw new SourceError('parse_changed', 'Moka detail category differs from listing.');
         }
         records.push(job);
       }

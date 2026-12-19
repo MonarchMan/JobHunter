@@ -15,6 +15,18 @@ test('renders official company logos from local files (UIR-016, SEM-006)', async
     ['传音', 'transsion'],
     ['影石', 'insta360'],
     ['石头科技', 'roborock'],
+    ['小马智行', 'ponyai'],
+    ['文远知行', 'weride'],
+    ['卓驭科技', 'zyt'],
+    ['德赛西威', 'desaysv'],
+    ['禾赛科技', 'hesai'],
+    ['零跑汽车', 'leapmotor'],
+    ['追觅科技', 'dreame'],
+    ['拓竹科技', 'bambulab'],
+    ['安克创新', 'anker'],
+    ['科沃斯', 'ecovacs'],
+    ['库犸科技', 'mammotion'],
+    ['柏楚电子', 'fscut'],
   ] as const;
   // 1、访问实际来源页面；不请求任何外部品牌资源。
   const externalImages: string[] = [];

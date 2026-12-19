@@ -12,7 +12,7 @@ import { meituanBrowserJson } from '../companies/meituan/browser-json.js';
 import { neteaseBrowserJson } from '../companies/netease/browser-json.js';
 import { qihoo360BrowserJson } from '../companies/qihoo360/browser-json.js';
 import { xiaomiBrowserJson } from '../companies/xiaomi/browser-json.js';
-import { atsBrowserJson } from '../shared/feishu/browser-json.js';
+import { atsBrowserJson, collectFeishuPartition } from '../shared/feishu/browser-json.js';
 import {
   collectJsonListPages,
   parseBrowserListPage,
@@ -100,10 +100,11 @@ export function readListResponse(
 export async function collectBrowserList(
   request: SourcePageCollectionRequest,
   captured: BrowserListPage,
-  read: (page: number, offset: number) => Promise<BrowserListPage>,
+  read: (page: number, offset: number, recruitmentId?: string) => Promise<BrowserListPage>,
   currentUrl: () => string,
 ): Promise<SourcePageCollection> {
   const protocol = resolveProtocol(request.responseShape);
+  if (request.feishuRecruitment) return collectFeishuPartition(request, read, currentUrl);
   const first = shouldReplayFirstPage(request, captured.limit) ? await read(1, 0) : captured;
   return collectJsonListPages(protocol, request, first, read, currentUrl);
 }

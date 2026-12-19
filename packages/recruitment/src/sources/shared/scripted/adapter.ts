@@ -37,6 +37,7 @@ export interface ScriptedAdapterDefinition {
     readonly categoryId?: (raw: unknown) => string | null;
     /** 官网列表筛选控件与响应字段成对配置，不改变招聘项目、工作地点或关键词。 */
     readonly direction?: 'category' | 'functionCategory';
+    readonly feishuRecruitment?: SourcePageCollectionRequest['feishuRecruitment'];
     readonly listEndpointPath: string;
     readonly responseShape: SourcePageCollectionResponseShape;
     /** 依赖门户分区的来源在消费每页记录前核对实际页面，空页及健康探针也须核对。 */
@@ -230,6 +231,9 @@ function browserRequest(
     allowedHosts: definition.hosts,
     listEndpointPath: definition.browser?.listEndpointPath ?? '',
     responseShape: definition.browser?.responseShape ?? 'ats-job-posts',
+    ...(definition.browser?.feishuRecruitment
+      ? { feishuRecruitment: definition.browser.feishuRecruitment }
+      : {}),
     signal: context.signal,
     // 单页截止时间和整轮预算独立，等待翻页令牌不挤占下一页的请求时间。
     timeoutMs: context.timeoutMs,

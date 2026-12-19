@@ -315,7 +315,17 @@ export async function collectJsonPages(
       pageSampling: request.pageSampling ?? options.pageSampling ?? 'sequential',
     },
     firstCapture.page,
-    (number, offset) => requestJsonPage(page, request, firstCapture.template, number, offset),
+    (number, offset, recruitmentId) => {
+      const template = firstCapture.template;
+      if (!request.feishuRecruitment)
+        return requestJsonPage(page, request, template, number, offset);
+      // 只改官网已提供的招聘性质选项，不修改当前会话、岗位方向或地点。
+      const initial = template.body.recruitment_id_list;
+      if (!Array.isArray(initial) || initial.length)
+        throw new SourceError('parse_changed', '飞书列表未提供未筛选的招聘性质参数。');
+      const body = { ...template.body, recruitment_id_list: recruitmentId ? [recruitmentId] : [] };
+      return requestJsonPage(page, request, { ...template, body }, number, offset);
+    },
     () => page.url(),
   );
 }

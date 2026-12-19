@@ -3,8 +3,28 @@ import { convert } from 'html-to-text';
 import { SourceError, type SourcePageCollection } from '@jobhunter/recruitment/source-contracts';
 import { parsePublic } from '../required-json/adapter.js';
 
+// 文远官网使用原租户名；列表与详情都缺少用工字段时，明确的“实习生”职称才表示实习。
+// 不以“实习经验”“实习生招聘专员”或泛项目名称分流。两个公开入口均有实习岗位。
+const weride = {
+  orgId: 'jingchi',
+  companySlug: 'weride',
+  name: '文远知行',
+  listedInternRole: /实习生(?=$|[（(\s\-—/])/u,
+} as const;
+const werideCampus = {
+  ...weride,
+  siteId: '2137',
+  site: 'campus',
+  route: 'campus_apply',
+} as const;
+const werideSocial = { ...weride, siteId: '2138', site: 'social', route: 'apply' } as const;
+
 /** 已核实的官方入口及分类边界；同一门户的实习项目与校招通过字段分流。 */
 export const mokaSites = {
+  'weride.intern': { ...werideCampus, channel: 'intern' },
+  'weride.intern.social': { ...werideSocial, channel: 'intern' },
+  'weride.campus': { ...werideCampus, channel: 'campus' },
+  'weride.social': { ...werideSocial, channel: 'social' },
   'huahong.campus': {
     orgId: 'huahong',
     siteId: '78009',
@@ -123,7 +143,7 @@ const rawJobSchema = z.object({
     .default([]),
 });
 
-/** 分类只依据官方用工字段、项目名称和招聘模式，绝不依据职位标题猜测。 */
+/** 优先按官方用工字段和项目分流，仅允许核实过的门户补充正式标注的实习生职称。 */
 export function parseMokaJob(value: unknown, key: MokaKey, full = false): MokaPublicJob {
   const parsed = rawJobSchema.safeParse(value);
   if (!parsed.success) {
@@ -138,7 +158,12 @@ export function parseMokaJob(value: unknown, key: MokaKey, full = false): MokaPu
   const site = mokaSites[key];
   if (job.orgId !== site.orgId) throw new SourceError('parse_changed', 'Moka job company differs.');
   const internship =
-    /实习|intern/i.test(job.commitment ?? '') || /实习|intern/i.test(job.projectFolder?.name ?? '');
+    /实习|intern/i.test(job.commitment ?? '') ||
+    /实习|intern/i.test(job.projectFolder?.name ?? '') ||
+    (!job.commitment &&
+      !job.projectFolder?.name &&
+      'listedInternRole' in site &&
+      site.listedInternRole.test(job.title));
   const description = convert(job.jobDescription ?? '', { wordwrap: false }).trim();
   return {
     id: job.id,

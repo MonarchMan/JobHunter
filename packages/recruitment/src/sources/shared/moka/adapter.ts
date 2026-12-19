@@ -25,8 +25,8 @@ export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string,
     metadata: {
       key,
       version: '1.0.0',
-      company: { slug: site.orgId, name: site.name },
-      recruitmentType: site.channel === 'social' ? 'social' : 'campus',
+      company: { slug: 'companySlug' in site ? site.companySlug : site.orgId, name: site.name },
+      recruitmentType: site.site,
       canonicalEntryUrl: entry,
       officialHosts: ['app.mokahr.com'],
       capabilities: { detail: 'inline', pagination: 'page', transport: 'browser' },
@@ -59,7 +59,10 @@ export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string,
         provenance: {
           title: '$.title',
           description: '$.jobDescription (official detail when missing from list)',
-          recruitmentCategory: '$.commitment + projectFolder.name + hireMode',
+          recruitmentCategory:
+            'listedInternRole' in site
+              ? '$.commitment + projectFolder.name + hireMode + title'
+              : '$.commitment + projectFolder.name + hireMode',
         },
       };
     },

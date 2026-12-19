@@ -76,10 +76,10 @@ function requireValue<T>(value: T | undefined): T {
 }
 
 describe('smart-auto industry (AUTO-001..005)', () => {
-  it('composes six independent companies and 18 supported channels without Xiaomi or Huawei', () => {
+  it('按已核实的独立招聘主体装配汽车行业，保留原有企业和来源', () => {
     const runtime = createFirstPartySourceComposition([smartAutoIndustryPackage]);
-    expect(runtime.catalog).toHaveLength(18);
-    expect(runtime.registry.keys()).toHaveLength(19);
+    expect(runtime.catalog).toHaveLength(36);
+    expect(runtime.registry.keys()).toHaveLength(39);
     expect([...new Set(runtime.catalog.map((e) => e.company.slug))]).toEqual([
       'byd',
       'nio',
@@ -87,6 +87,12 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       'lixiang',
       'momenta',
       'horizon',
+      'ponyai',
+      'weride',
+      'zyt',
+      'desaysv',
+      'hesai',
+      'leapmotor',
     ]);
     expect(
       runtime.catalog.every(

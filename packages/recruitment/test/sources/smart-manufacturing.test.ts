@@ -15,7 +15,23 @@ import { collectDjiPages } from '../../src/sources/companies/dji/browser.js';
 import { djiSites, parseDjiPage } from '../../src/sources/companies/dji/protocol.js';
 import { manufacturingFixtures as f } from '../fixtures/smart-manufacturing.js';
 
-const runtime = createFirstPartySourceComposition([smartManufacturingIndustryPackage]);
+// 本文件的合成响应覆盖最初两批企业。新门户使用各自的协议样本，行业目录另作整体断言。
+const original = [
+  'dji',
+  'inovance',
+  'hikrobot',
+  'estun',
+  'lead',
+  'unitree',
+  'insta360',
+  'roborock',
+];
+const runtime = createFirstPartySourceComposition([
+  {
+    ...smartManufacturingIndustryPackage,
+    companies: smartManufacturingIndustryPackage.companies.filter((m) => original.includes(m.key)),
+  },
+]);
 
 /** 使用实际注册的适配器与合成响应，不访问官网或用户数据库。 */
 function context(
@@ -100,9 +116,7 @@ describe('smart manufacturing public source contracts (MFG-001..007, CEH-001..00
   it('registers eight companies and preserves full bodies, verified categories and company-scoped details', async () => {
     expect(runtime.catalog).toHaveLength(24);
     expect(runtime.registry.keys()).toHaveLength(27);
-    expect(new Set(runtime.catalog.map((entry) => entry.company.slug))).toEqual(
-      new Set(['dji', 'inovance', 'hikrobot', 'estun', 'lead', 'unitree', 'insta360', 'roborock']),
-    );
+    expect(new Set(runtime.catalog.map((entry) => entry.company.slug))).toEqual(new Set(original));
     expect(
       runtime.catalog
         .filter((entry) => !entry.channel.enabledByDefault)

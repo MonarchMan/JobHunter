@@ -148,8 +148,8 @@ describe('first-party source catalog', () => {
   });
 
   it('defines exactly three logical channels for every company with variable physical sources', () => {
-    // 首批四行业扩充五家企业。具身智能和游戏各复用一家原有企业。
-    const companyCount = 42 + 5 + 41 + (15 + 14) + (10 + 10) + (14 + 13 + 12);
+    // 首批四行业陆续扩充消费电子、汽车和制造企业。具身智能和游戏各复用一家原有企业。
+    const companyCount = 42 + 5 + 12 + 41 + (15 + 14) + (10 + 10) + (14 + 13 + 12);
     expect(firstPartySourceCatalog).toHaveLength(companyCount * 3);
     expect(new Set(firstPartySourceCatalog.map((record) => record.company.slug)).size).toBe(
       companyCount,
@@ -311,7 +311,7 @@ describe('first-party source catalog', () => {
     const initialIndustries = new Set(['互联网/科技', '智能汽车', '智能制造', '半导体']);
     expect(
       socialSources.filter(({ company }) => initialIndustries.has(company.industry ?? '')),
-    ).toHaveLength(47);
+    ).toHaveLength(59);
     for (const record of socialSources) {
       if (record.company.industry === '新能源')
         expect(['social', 'mixed']).toContain(record.source.recruitmentType);

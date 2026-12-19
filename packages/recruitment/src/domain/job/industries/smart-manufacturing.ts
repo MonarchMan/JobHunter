@@ -13,6 +13,11 @@ export const smartManufacturingDirections = {
     },
     { family: '研发', name: '热设计' },
     { family: '研发', name: '电气设计' },
+    { family: '研发', name: '电机控制', aliases: ['电机驱动设计'] },
+    { family: '研发', name: '视觉算法', aliases: ['工业视觉算法', '机器视觉算法'] },
+    // 工业软件业务包含售前和市场，只有明确的开发或架构职责才归入该方向。
+    { family: '研发', name: '工业软件开发', aliases: ['工业软件架构师', '工业软件研发'] },
+    { family: '工艺', name: '增材制造工艺', aliases: ['3D打印工艺', '3D 打印工艺'] },
     { family: '设备', name: '自动化设备' },
     { family: '工艺', name: '装配工艺' },
     { family: '测试', name: '可靠性测试' },

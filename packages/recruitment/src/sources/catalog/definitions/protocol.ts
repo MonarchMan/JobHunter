@@ -10,6 +10,10 @@ export interface BeisenPortalSource {
   readonly portalId: string;
   readonly entryPath?: string;
   readonly detailRouteByCategory?: Readonly<Record<string, string>>;
+  /** 已核实校园、社招栏目混发实习时，按 Kind 优先识别实习，其他公司仍按栏目分流。 */
+  readonly separateInterns?: true;
+  /** 仅已验证大页容量和真实页界的租户可显式扩大每页条数。 */
+  readonly pageSize?: 20 | 100;
   readonly supportStatus?: SourceSupportStatus;
 }
 
@@ -38,6 +42,10 @@ export type PortalProtocol =
         Partial<Record<SourceChannel, 'internship' | 'campus' | 'social'>>
       >;
       readonly subjects?: Readonly<Record<string, 'internship' | 'campus'>>;
+      /** 按物理来源声明互补的招聘性质筛选，仅用于隐藏性质的混合门户。 */
+      readonly recruitment?: Readonly<
+        Record<string, { readonly selected: string; readonly other: string }>
+      >;
     }
   | { readonly kind: 'moka'; readonly employer?: string }
   | { readonly kind: 'moka-card' }
@@ -80,6 +88,7 @@ export function sourceProtocolSettings(
         kind: protocol.kind,
         direction: protocol.direction,
         fallback: protocol.fallback?.[channel],
+        recruitment: protocol.recruitment?.[key],
         subjects: source.recruitmentType === 'campus' ? protocol.subjects : undefined,
       };
     case 'xym':

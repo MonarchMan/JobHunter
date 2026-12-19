@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { SourceError, type JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
+import {
+  SourceError,
+  type JobSourceAdapter,
+  type SourcePageCollectionRequest,
+} from '@jobhunter/recruitment/source-contracts';
 import type { ScriptedConfig } from '../scripted/schemas.js';
 import { createScriptedAdapter } from '../scripted/adapter.js';
 import { createInlineChannelViewAdapter } from '../channel-view/index.js';
@@ -41,7 +45,7 @@ const identitySchema = recordSchema.pick({
 function recruitmentCategory(
   row: z.infer<typeof identitySchema>,
   fallback?: 'internship' | 'campus' | 'social',
-  subjects?: ReadonlyMap<string, 'internship' | 'campus'>,
+  subjects?: Pick<ReadonlyMap<string, 'internship' | 'campus'>, 'get'>,
 ): 'internship' | 'campus' | 'social' {
   const type = row.recruit_type;
   // 1、部分混合校园门户隐藏招聘性质，只有该企业核实过的项目名才足以分流。
@@ -73,8 +77,9 @@ export function createFeishuChannelAdapter(input: {
   channel: SourceChannel;
   entryUrl: string;
   direction?: 'category' | 'functionCategory';
+  recruitment?: SourcePageCollectionRequest['feishuRecruitment'];
   portalCategory?: 'internship' | 'campus' | 'social';
-  subjects?: ReadonlyMap<string, 'internship' | 'campus'>;
+  subjects?: Pick<ReadonlyMap<string, 'internship' | 'campus'>, 'get'>;
   /** 官网共用同一列表时按每条官方类型入库，只采一次。 */
   mixedList?: boolean;
 }): JobSourceAdapter<ScriptedConfig, never> {
@@ -100,6 +105,7 @@ export function createFeishuChannelAdapter(input: {
       transport: 'browser',
       browser: {
         ...(direction ? { direction } : {}),
+        ...(input.recruitment ? { feishuRecruitment: input.recruitment } : {}),
         ...(input.portalCategory || input.subjects ? { assertPageUrl } : {}),
         listEndpointPath: '/api/v1/search/job/posts',
         responseShape: 'ats-job-posts',

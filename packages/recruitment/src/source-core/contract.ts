@@ -63,6 +63,8 @@ export interface SourcePageCollectionRequest {
   readonly responseShape: SourcePageCollectionResponseShape;
   /** Moka 展开卡片按站点需要附带标题栏，或在独立详情核实正文媒体。 */
   readonly mokaExpandedCards?: 'headers' | 'verify-body';
+  /** 飞书隐藏招聘性质的门户，当前分区与互补分区须共同覆盖未筛选列表。 */
+  readonly feishuRecruitment?: { readonly selected: string; readonly other: string };
   /** 需要重放首页的 JSON 门户仅接收本站核实的职类编码。 */
   readonly categoryIds?: readonly string[];
 }
