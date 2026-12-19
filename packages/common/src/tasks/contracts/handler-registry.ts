@@ -27,8 +27,13 @@ function validateHandler(handler: RegisteredTaskHandler): void {
 /** 任务处理器注册表，集中负责 payload/output 校验和并发键计算。 */
 export class HandlerRegistry {
   readonly #handlers = new Map<string, RegisteredTaskHandler>();
+  readonly #retryGuards = new Map<string, (payload: unknown) => string | null>();
 
-  public register<TPayload, TOutput>(handler: TaskHandler<TPayload, TOutput>): void {
+  /** 准入判断只读本地状态，写事务内返回可公开的拒绝原因或允许重试。 */
+  public register<TPayload, TOutput>(
+    handler: TaskHandler<TPayload, TOutput>,
+    retryGuard?: (payload: NoInfer<TPayload>) => string | null,
+  ): void {
     // 1、擦除泛型后校验元数据，再拒绝重复任务类型。
     const erased = handler as RegisteredTaskHandler;
     validateHandler(erased);
@@ -36,6 +41,22 @@ export class HandlerRegistry {
       throw new TypeError(`Task handler is already registered: ${handler.taskType}`);
     }
     this.#handlers.set(handler.taskType, erased);
+    if (retryGuard)
+      this.#retryGuards.set(handler.taskType, (payload) => {
+        // 恢复旧租约时，单条无效输入不能阻断其他任务的恢复。
+        let parsed: TPayload;
+        try {
+          parsed = handler.payloadSchema.parse(payload);
+        } catch {
+          return '任务恢复参数无效。';
+        }
+        return retryGuard(parsed);
+      });
+  }
+
+  /** 在检查点转换后核对剩余工作，未登记限制的任务照常重试。 */
+  public retryBlockReason(taskType: string, payload: unknown): string | null {
+    return this.#retryGuards.get(taskType)?.(payload) ?? null;
   }
 
   /** 按任务类型读取处理器，不存在时立即失败。 */

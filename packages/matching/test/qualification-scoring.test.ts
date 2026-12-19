@@ -40,11 +40,27 @@ const job = parseNormalizedJob({
   publishedAt: null,
 });
 
-it('compares professional directions within one job family without accepting conflicting titles', () => {
-  const process = { ...job, title: '电池工艺工程师', jobFamily: '研发' };
+it('没有有效入库大类时从标题推断专业方向', () => {
+  const process = { ...job, title: '电池工艺工程师', jobFamily: null };
   expect(roleRatio(['工艺'], '电芯工艺', process)).toBe(1);
   expect(roleRatio(['工艺'], '薄膜工艺', process)).toBe(0.4);
   expect(roleRatio(['研发'], null, process)).toBe(0);
+  expect(roleRatio(['工艺'], '电芯工艺', { ...process, jobFamily: '未登记分类' })).toBe(1);
+});
+
+it('匹配沿用入库分类，直到同步按新规则更新职位', () => {
+  const stored = { ...job, title: '端侧大模型推理实习生', jobSubfamily: '算法' };
+  expect(roleRatio(['研发'], '算法', stored)).toBe(1);
+  expect(roleRatio(['研发'], '模型推理', stored)).toBe(0.4);
+  expect(roleRatio(['研发'], '模型推理', { ...stored, jobSubfamily: '模型推理' })).toBe(1);
+});
+
+it('缺失或跨类的二级只按已存一级比较，其他仍表示未知', () => {
+  const stored = { ...job, title: '电池工艺工程师' };
+  expect(roleRatio(['工艺'], '电芯工艺', stored)).toBe(0);
+  expect(roleRatio(['研发'], '算法', stored)).toBe(0.7);
+  expect(roleRatio(['研发'], '算法', { ...stored, jobSubfamily: '电芯工艺' })).toBe(0.7);
+  expect(roleRatio(['研发'], '算法', { ...job, jobFamily: '其他' })).toBeNull();
 });
 
 /** 保留原有资格解析回归，只通过当前引擎计算，不维护旧算法测试。 */

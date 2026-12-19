@@ -65,6 +65,15 @@ export function composeSourceRuntime(
         if (local.keys().length !== 1) throw new TypeError(`Unexpected additional adapter: ${key}`);
         if (resolved.metadata.company.slug !== company.slug)
           throw new TypeError(`Adapter company mismatch: ${source.adapterKey}`);
+        // 1.b、Web 按目录展示入口，Worker 按目录限流。适配器不能另行声明不同的入口类型和预算。
+        if (resolved.metadata.recruitmentType !== source.recruitmentType)
+          throw new TypeError(`Adapter recruitment type mismatch: ${key}`);
+        const rate = resolved.metadata.defaultRateLimit;
+        if (
+          rate.requestsPerMinute !== source.defaultRateLimit.requestsPerMinute ||
+          rate.burst !== source.defaultRateLimit.burst
+        )
+          throw new TypeError(`Adapter rate limit mismatch: ${key}`);
         registry.register(resolved.adapter);
       }
     }

@@ -1,5 +1,6 @@
 import type { TaskRuntimeContext, TaskCapability } from '@jobhunter/common/task-runtime';
 import { ExtensionService } from '@jobhunter/recruitment/extensions';
+import { collectionRetryGuards } from '../sync/collection-retry.js';
 import { SqliteExtensionPreferences } from '@jobhunter/recruitment/persistence/extension-preferences';
 import type { JobIntakePolicy } from '../contracts/job-intake.js';
 import type { PlatformProfileSearchPlanProvider } from '../contracts/profile-search.js';
@@ -185,6 +186,8 @@ export function createRecruitmentTasks(
   const preferences = new SqliteExtensionPreferences(database.client);
   const extensions = new ExtensionService(preferences, input.sourceComposition.packages);
   const blockedSources = (): ReadonlySet<string> => extensions.blockedSources();
+  const syncSources = new SqliteSyncRepository(database.client, blockedSources);
+  const guards = collectionRetryGuards(syncSources, extensions);
   const uow = new SqliteUnitOfWork(database.client, blockedSources);
   // 页面访问和 HTTP 请求共用宿主中的同一份来源预算。
   const policyFor = (sourceKey: string): SourceRateLimitPolicy => {
@@ -228,7 +231,7 @@ export function createRecruitmentTasks(
       batchPacing === 'service' ? requestIntervalMs : 0,
       () => preferences.platform(key),
     );
-    registry.register(createPlatformTaskHandler(key, service, logResponse));
+    registry.register(createPlatformTaskHandler(key, service, logResponse), guards.platform(key));
     return service;
   });
   registry.register(
@@ -241,6 +244,7 @@ export function createRecruitmentTasks(
       sync,
       ...(input.syncScoringStage ? [{ scoringStage: input.syncScoringStage }] : []),
     ),
+    guards.sync,
   );
   registry.register(
     createSourceJobDetailTaskHandler(
@@ -254,9 +258,10 @@ export function createRecruitmentTasks(
         normalizerVersion: 'normalize-v1',
       }),
     ),
+    guards.detail,
   );
   const sourceHealth = new SourceHealthCheckService({
-    sources: new SqliteSyncRepository(database.client, blockedSources),
+    sources: syncSources,
     checker: new OnlineSourceHealthService({
       registry: adapters,
       createContext: (source, parsedConfig, signal) => ({
@@ -273,7 +278,7 @@ export function createRecruitmentTasks(
     }),
     writer: new SqliteSourceHealthWriter(database.client),
   });
-  registry.register(createSourceHealthTaskHandler(sourceHealth));
+  registry.register(createSourceHealthTaskHandler(sourceHealth), guards.health);
   if (input.mail && mailboxConfigStore) {
     // 1、读取非敏感配置；2、使用加密文件凭据和独立运行状态；3、引用入库后由同步任务第二阶段分类。
     const mailboxConfigs = mailboxConfigStore;

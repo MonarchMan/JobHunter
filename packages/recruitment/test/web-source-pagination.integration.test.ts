@@ -28,10 +28,14 @@ it('分离轻量目录、当前页诊断与跨页同步范围', async () => {
     };
     const hiddenSource = catalog.find((entry) => entry.company.slug === 'storage')?.sources[0];
     if (!hiddenSource) throw new Error('夹具中缺少隐藏物理来源');
-    const repository = new SqliteWebSourceRepository(database.client, () => ({
-      blockedChannels: new Set([channelId('shipping')]),
-      blockedSources: new Set([hiddenSource.id]),
-    }));
+    const repository = new SqliteWebSourceRepository(
+      database.client,
+      () => ({
+        blockedChannels: new Set([channelId('shipping')]),
+        blockedSources: new Set([hiddenSource.id]),
+      }),
+      catalog,
+    );
     const original = repository.listChannels();
     const queries = vi.spyOn(database.client, 'prepare');
 

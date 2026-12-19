@@ -58,7 +58,8 @@ describe('industry plugin worker loop', () => {
           .pluck()
           .get(),
       ).toBe(6);
-      expect(new SqliteWebSourceRepository(database.client).list()).toHaveLength(19);
+      const web = new SqliteWebSourceRepository(database.client, undefined, composition.catalog);
+      expect(web.list()).toHaveLength(19);
     } finally {
       database.close();
       await worker.close();
@@ -173,9 +174,8 @@ describe('industry plugin worker loop', () => {
           description: '负责 Agent 应用开发与评测。',
           status: 'active',
         });
-      expect(
-        new SqliteWebSourceRepository(database.client).list().map((source) => source.healthStatus),
-      ).toEqual(['healthy', 'healthy']);
+      const web = new SqliteWebSourceRepository(database.client, undefined, composition.catalog);
+      expect(web.list().map((source) => source.healthStatus)).toEqual(['healthy', 'healthy']);
       // 不支持卸载时，拒绝启动缺少来源的组合且不改动历史职位。
       expect(() => {
         assertSourceCatalogAvailable(database.client, []);

@@ -501,7 +501,17 @@ export class WorkerEngine implements TaskCancellationNotifier {
         retryPayload: this.#registry.get(task.taskType).retryPayload,
       });
       if (!rescheduled) {
-        this.#finalizeRequestedCancellation(task);
+        if (this.#finalizeRequestedCancellation(task)) return;
+        // 重试准入被拒绝时队列已原子保留检查点，原始执行失败仍需写入日志。
+        const current = this.#queue.get(task.id);
+        if (current?.status === 'failed' && current.attemptCount === task.attemptCount)
+          this.#logger.error('task.failed', {
+            taskId: task.id,
+            taskType: task.taskType,
+            attempt: task.attemptCount,
+            errorCategory: current.errorCategory ?? classified.category,
+            error: classified,
+          });
         return;
       }
       this.#logger.warn('task.retry_scheduled', {

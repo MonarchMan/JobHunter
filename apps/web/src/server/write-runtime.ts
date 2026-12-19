@@ -57,6 +57,8 @@ import {
 } from '@jobhunter/user/interview';
 import { createSourceHealthTaskHandler } from '@jobhunter/recruitment/sync/source-health-handler';
 import { createSourceSyncTaskHandler } from '@jobhunter/recruitment/sync/job-sync-handler';
+import { collectionRetryGuards } from '@jobhunter/recruitment/sync/collection-retry';
+import { SqliteSyncRepository } from '@jobhunter/recruitment/persistence/sync-repository';
 import { createSourceJobDetailTaskHandler } from '@jobhunter/recruitment/sync/job-detail-handler';
 import { ProfileJobIntakePolicy } from '@jobhunter/matching/profile-job-intake-policy';
 import { SourceManagementService } from '@jobhunter/recruitment/source-management-service';
@@ -223,6 +225,10 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     createMailboxKey: () => ids.generate().replaceAll('-', '').slice(0, 16).toLowerCase(),
   });
   const registry = new HandlerRegistry();
+  const guards = collectionRetryGuards(
+    new SqliteSyncRepository(database.client, blockedSources),
+    extensions,
+  );
   registry.register(createBackupTaskHandler());
   registry.register(createAiReplyHandler({}));
   registry.register(
@@ -237,6 +243,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
       createPlatformTaskHandler(provider, {
         execute: () => Promise.reject(new Error('Web process cannot connect to platforms.')),
       }),
+      guards.platform(provider),
     );
   const artifacts = new SqliteArtifactStore(database.client, config.bootstrap.dataRoot.value);
   const interviewResearchRepository = new SqliteInterviewResearchRepository(database.client);
@@ -253,17 +260,20 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     createSourceSyncTaskHandler({
       run: () => Promise.reject(new Error('Web process cannot execute source synchronization.')),
     }),
+    guards.sync,
   );
   registry.register(
     createSourceJobDetailTaskHandler({
       run: () =>
         Promise.reject(new Error('Web process cannot execute job detail synchronization.')),
     }),
+    guards.detail,
   );
   registry.register(
     createSourceHealthTaskHandler({
       check: () => Promise.reject(new Error('Web process cannot execute health checks.')),
     }),
+    guards.health,
   );
   registry.register(createCleanupTaskHandler({ unavailable: true }));
   registry.register(createMailboxSyncRegistrationHandler());
@@ -283,7 +293,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
   registry.register(singleScoring);
   registry.register(createBatchJobScoreTaskHandler(singleScoring));
 
-  const queue = new SqliteTaskRepository(database.client);
+  const queue = SqliteTaskRepository.forRegistry(database.client, registry);
   const tasks = new TaskService(
     { queue, clock, ids },
     registry,

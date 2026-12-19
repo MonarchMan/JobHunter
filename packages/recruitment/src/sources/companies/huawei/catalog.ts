@@ -58,8 +58,7 @@ export const companySourceMember: CompanySourceMember = {
             slug: 'huawei-campus',
             adapterKey: 'huawei.campus',
             recruitmentType: 'campus',
-            baseUrl:
-              'https://career.huawei.com/cn/campus-recruitment-job-list?recruitmentType=INTERN',
+            baseUrl: 'https://career.huawei.com/cn/campus-recruitment-job-list',
             config: {
               pageSize: 100,
               recruitmentType: [],

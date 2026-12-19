@@ -54,6 +54,8 @@ import {
 import { SourceScheduleReconciliationService } from '@jobhunter/recruitment/sync/source-schedule-reconciliation-service';
 import { SystemSettingsService } from '@jobhunter/recruitment/settings';
 import { createSourceSyncTaskHandler } from '@jobhunter/recruitment/sync/job-sync-handler';
+import { collectionRetryGuards } from '@jobhunter/recruitment/sync/collection-retry';
+import { SqliteSyncRepository } from '@jobhunter/recruitment/persistence/sync-repository';
 import type { SourceChannelOverview } from '@jobhunter/recruitment/ports/source-management';
 import { NodeResumeFileReader } from '@jobhunter/user/persistence/resume-file-reader';
 import {
@@ -226,13 +228,22 @@ export function createLocalCliContainer(
       analysisModelAvailable: hasConfiguredModel(config.model),
     });
     systemSettings.applySourceSyncChannelSelection();
-    const queue = new SqliteTaskRepository(database.client);
+    const extensions = new ExtensionService(
+      new SqliteExtensionPreferences(database.client),
+      options.sourcePackages ?? firstPartyIndustryPackages,
+    );
+    const guards = collectionRetryGuards(
+      new SqliteSyncRepository(database.client, () => extensions.blockedSources()),
+      extensions,
+    );
     const registry = new HandlerRegistry();
+    const queue = SqliteTaskRepository.forRegistry(database.client, registry);
     registry.register(
       createSourceSyncTaskHandler({
         run: () =>
           Promise.reject(new Error('CLI process does not execute source synchronization.')),
       }),
+      guards.sync,
     );
     registry.register(createCleanupTaskHandler({ unavailable: true }));
     registry.register(createResumeProfileTaskHandler({ unavailable: true }));
@@ -267,10 +278,6 @@ export function createLocalCliContainer(
       new SqliteProfileDerivedDataManager(database.client),
     );
     const jobIntakePolicy = new ProfileJobIntakePolicy(profileRepository);
-    const extensions = new ExtensionService(
-      new SqliteExtensionPreferences(database.client),
-      options.sourcePackages ?? firstPartyIndustryPackages,
-    );
     const sourceRepository = new SqliteSourceManagementRepository(database.client, () =>
       extensions.blockedSources(),
     );

@@ -6,7 +6,7 @@ export * from './query.js';
 export * from './scoring/rules.js';
 export * from './scoring/rulesets.js';
 export * from './scoring/scoring.js';
-export * from './scoring/recruitment-scoring.js';
+export { matchEvidenceCoverage, roleRatio } from './scoring/recruitment-scoring.js';
 export * from './scoring/recruitment-requirements.js';
 export * from './agents/job-analysis-agent.js';
 export * from './contracts/job-advice.js';

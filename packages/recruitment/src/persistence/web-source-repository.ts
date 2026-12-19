@@ -85,14 +85,19 @@ function instant(value: number | null): string | null {
   return value === null ? null : new Date(value).toISOString();
 }
 
-/** 执行数据库结果的解析、转换或持久化辅助逻辑。 */
+/** 逻辑渠道描述要获取的职位性质，实习职位也可能来自社招或混合门户。 */
 function recruitmentChannels(channel: SourceRow['channel']): WebSource['recruitmentChannels'] {
   return channel === 'intern' ? ['internship'] : [channel];
 }
 
-/** 执行数据库结果的解析、转换或持久化辅助逻辑。 */
-function source(row: SourceRow, blocked?: ReadonlySet<string>): WebSource {
-  const recruitmentType = row.channel === 'social' ? 'social' : 'campus';
+/** 招聘类型属于物理入口。目录缺失时不能根据渠道名猜测官网类型。 */
+function source(
+  row: SourceRow,
+  types: ReadonlyMap<string, WebSource['recruitmentType']>,
+  blocked?: ReadonlySet<string>,
+): WebSource {
+  const recruitmentType = types.get(row.id);
+  if (!recruitmentType) throw new TypeError(`Source missing from catalog: ${row.adapter_key}`);
   return webSourceSchema.parse({
     id: row.id,
     companyId: row.company_id,
@@ -184,6 +189,7 @@ function channelHealth(sources: readonly WebSource[]): WebSourceChannel['healthS
 export class SqliteWebSourceRepository implements WebSourceRepository {
   readonly #client: Database.Database;
   readonly #links = new Map<string, ChannelLinks>();
+  readonly #recruitmentTypes = new Map<string, WebSource['recruitmentType']>();
 
   public constructor(
     client: Database.Database,
@@ -191,8 +197,9 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
     catalog: readonly FirstPartySourceChannelSeed[] = [],
   ) {
     this.#client = client;
-    for (const { channel } of catalog) {
+    for (const { channel, sources } of catalog) {
       if (channel.links) this.#links.set(channel.id, channel.links);
+      for (const entry of sources) this.#recruitmentTypes.set(entry.id, entry.recruitmentType);
     }
   }
 
@@ -227,14 +234,16 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
       this.#client
         .prepare(`${selection} ${companyFilter} ORDER BY company.name, source.id`)
         .all(...(companyIds ? [companyIds] : [])) as SourceRow[]
-    ).map((row) => source(row, blocked));
+    ).map((row) => source(row, this.#recruitmentTypes, blocked));
   }
 
   /** 执行数据库组件对外暴露的操作。 */
   public get(id: JobSourceId): WebSource | null {
     const row = this.#client.prepare(`${selection} WHERE source.id = ?`).get(id) as
       SourceRow | undefined;
-    return row ? source(row, this.extensionVisibility?.().blockedSources) : null;
+    return row
+      ? source(row, this.#recruitmentTypes, this.extensionVisibility?.().blockedSources)
+      : null;
   }
 
   /** 执行数据库组件对外暴露的操作。 */

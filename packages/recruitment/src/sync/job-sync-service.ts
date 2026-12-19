@@ -702,12 +702,13 @@ export class JobSyncService {
           : stats.isolated > 0
             ? 'One or more jobs were isolated.'
             : null;
-    // 5、每个来源仅提交一次详情批次，与来源收尾同事务。
-    if (!cancelled && input.details.size && !runError) {
+    // 5、收尾事务内复核来源当前许可。最后一个归属停用后保留已提交的列表，不再派发详情。
+    const { sync, tasks } = input.repositories;
+    if (!cancelled && input.details.size && !runError && sync.getSource(source.id)?.enabled) {
       const payload = { sourceId: source.id, runId, items: [...input.details.values()] };
       const concurrencyKey = detailConcurrencyKey(payload);
       const now = this.#clock.now();
-      const result = input.repositories.tasks.enqueue({
+      const result = tasks.enqueue({
         id: parseId(this.#ids.generate(), 'Task'),
         taskType: 'source.job-detail',
         payload,
@@ -720,7 +721,6 @@ export class JobSyncService {
       if (result.kind === 'enqueued') stats.followupEnqueued = 1;
     }
     const finalStats = immutableStats(stats);
-    const { sync } = input.repositories;
     const finished = sync.finishRun({
       runId,
       sourceId: source.id,

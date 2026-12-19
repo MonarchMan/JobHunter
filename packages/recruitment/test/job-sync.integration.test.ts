@@ -276,6 +276,7 @@ async function setup(
     readonly deferredDetails?: boolean;
     readonly requiredDetails?: boolean;
     readonly unseenBatchSize?: number;
+    readonly blockedSources?: () => ReadonlySet<string>;
   } = {},
 ): Promise<SyncFixture> {
   const root = await createTemporaryDataRoot('jobhunter-sync-');
@@ -333,7 +334,7 @@ async function setup(
   };
   const registry = new AdapterRegistry();
   registry.register(fixtureAdapter(scenario, options.deferredDetails, options.requiredDetails));
-  const uow = new SqliteUnitOfWork(handle.client);
+  const uow = new SqliteUnitOfWork(handle.client, options.blockedSources);
   const service = new JobSyncService({
     uow,
     registry,
@@ -1315,6 +1316,35 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
         .get(sourceId),
     ).toMatchObject({ health_status: 'healthy', consecutive_failures: 0 });
     expect(count(fixture.handle, 'tasks')).toBe(0);
+  });
+
+  it('同步期间最后一个所属行业停用时保留列表结果，恢复后再补抓详情', async () => {
+    const blocked = new Set<string>();
+    const fixture = await setup({ deferredDetails: true, blockedSources: () => blocked });
+    const result = await fixture.service.run(
+      {
+        sourceId,
+        trigger: 'manual',
+        // 1、职位提交后改变扩展准入，启动时的来源快照已过期。
+        onCommittedJob: () => blocked.add(sourceId),
+      },
+      new AbortController().signal,
+    );
+    expect(result).toMatchObject({
+      status: 'succeeded',
+      stats: { created: 3, followupEnqueued: 0 },
+    });
+    expect(count(fixture.handle, 'jobs')).toBe(3);
+    expect(count(fixture.handle, 'tasks')).toBe(0);
+
+    // 2、重新启用后，列表未变也应能为缺少详情的职位派发同一批任务。
+    blocked.clear();
+    fixture.clock.advance();
+    expect(await run(fixture)).toMatchObject({
+      status: 'succeeded',
+      stats: { unchanged: 3, followupEnqueued: 1 },
+    });
+    expect(count(fixture.handle, 'tasks')).toBe(1);
   });
 
   it('defers detail requests and keeps detail failures out of source health', async () => {

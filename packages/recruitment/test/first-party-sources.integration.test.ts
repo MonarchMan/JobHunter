@@ -652,6 +652,38 @@ describe('first-party source seed and sync', () => {
     },
   );
 
+  it('按物理入口展示招聘类型，保留逻辑渠道和对应官网链接', async () => {
+    const { handle } = await database();
+    seedSourceCatalog(handle.client, firstPartySourceCatalog);
+    const web = new SqliteWebSourceRepository(handle.client, undefined, firstPartySourceCatalog);
+    const entries = web.listChannels().flatMap((channel) => channel.sources);
+    const byId = new Map(entries.map((entry) => [entry.id, entry]));
+    for (const { source } of firstPartyPhysicalSourceCatalog) {
+      expect(byId.get(source.id)?.recruitmentType, source.adapterKey).toBe(source.recruitmentType);
+    }
+
+    // 1、同一渠道的两个实习入口分属不同官网。混合来源查询同样保留其物理类型。
+    for (const [key, type] of [
+      ['hypergryph.intern', 'campus'],
+      ['hypergryph.intern.social', 'social'],
+      ['didi.intern', 'mixed'],
+    ] as const) {
+      const item = entries.find((entry) => entry.adapterKey === key);
+      if (!item) throw new Error(`缺少测试来源 ${key}`);
+      expect(web.get(parseId(item.id, 'JobSource'))).toMatchObject({
+        recruitmentType: type,
+        recruitmentChannels: ['internship'],
+      });
+    }
+
+    // 2、华为校招与实习共用页面路径，只有实习入口指定 INTERN 查询参数。
+    const huawei = 'https://career.huawei.com/cn/campus-recruitment-job-list';
+    expect(entries.find((entry) => entry.adapterKey === 'huawei.campus')?.officialUrl).toBe(huawei);
+    expect(entries.find((entry) => entry.adapterKey === 'huawei.intern')?.officialUrl).toBe(
+      huawei + '?recruitmentType=INTERN',
+    );
+  });
+
   it('seeds all companies idempotently without overriding runtime switches or health', async () => {
     const { handle } = await database();
     seedSourceCatalog(handle.client, firstPartySourceCatalog, { now: 1 });
@@ -682,7 +714,11 @@ describe('first-party source seed and sync', () => {
         .prepare('SELECT support_status, enabled FROM job_sources WHERE slug = ?')
         .get('bilibili-social'),
     ).toEqual({ support_status: 'supported', enabled: 1 });
-    const webChannels = new SqliteWebSourceRepository(handle.client).listChannels();
+    const webChannels = new SqliteWebSourceRepository(
+      handle.client,
+      undefined,
+      firstPartySourceCatalog,
+    ).listChannels();
     expect(
       handle.client
         .prepare(
@@ -873,7 +909,7 @@ describe('first-party source seed and sync', () => {
     assertSourceCatalogAvailable(db, jcet);
     seedSourceCatalog(db, jcet, { now: 2 });
     const management = new SqliteSourceManagementRepository(db);
-    const web = new SqliteWebSourceRepository(db);
+    const web = new SqliteWebSourceRepository(db, undefined, jcet);
     for (const repository of [management, web]) {
       expect(repository.get(campusId)).toMatchObject({
         supportStatus: 'blocked',

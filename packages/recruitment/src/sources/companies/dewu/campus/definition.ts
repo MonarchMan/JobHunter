@@ -88,7 +88,7 @@ function createDewuSchoolAdapter(
   });
   return {
     ...adapter,
-    metadata: { ...adapter.metadata, defaultRateLimit: { requestsPerMinute: 6, burst: 1 } },
+    metadata: { ...adapter.metadata, defaultRateLimit: { requestsPerMinute: 12, burst: 1 } },
   };
 }
 

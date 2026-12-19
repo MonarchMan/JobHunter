@@ -731,6 +731,48 @@ describe('persistent task queue', () => {
     }
   });
 
+  it('退避和过期租约均在事务内核对恢复后的输入，受限任务不再入队', async () => {
+    const input = await setup();
+    const registry = new HandlerRegistry();
+    const queue = SqliteTaskRepository.forRegistry(input.handle.client, registry);
+    const handler = registryWith({ execute: () => undefined }).get('source.sync');
+    const guard = vi.fn((payload: unknown) => {
+      expect(input.handle.client.inTransaction).toBe(true);
+      expect(payload).toEqual({ sourceId: 'pending' });
+      return '已停用';
+    });
+    registry.register({ ...handler, retryPayload: () => ({ sourceId: 'pending' }) }, guard);
+    const { tasks } = services({ ...input, queue }, registry);
+    for (const mode of ['retry', 'lease']) {
+      const task = enqueueSync(tasks, mode).task;
+      const claim = queue.claim({
+        taskType: task.taskType,
+        workerId: 'worker',
+        now: input.clock.now(),
+        leaseDurationMsFor: () => 1_000,
+      });
+      if (!claim?.leaseOwner) throw new Error('任务未被领取。');
+      if (mode === 'retry') {
+        expect(
+          queue.reschedule({
+            taskId: task.id,
+            workerId: claim.leaseOwner,
+            occurredAt: input.clock.now(),
+            availableAt: input.clock.now(),
+            retryPayload: registry.get(task.taskType).retryPayload,
+            result: { completed: [0] },
+          }),
+        ).toBe(false);
+        expect(tasks.get(task.id)?.result).toEqual({ completed: [0] });
+      } else {
+        input.clock.advance(1_001);
+        expect(queue.recoverExpired(input.clock.now())).toEqual({ recovered: 0, exhausted: 1 });
+      }
+      expect(tasks.get(task.id)).toMatchObject({ status: 'failed', errorSummary: '已停用' });
+    }
+    expect(guard).toHaveBeenCalledTimes(2);
+  });
+
   it('uses current system limits and the manual retry baseline during lease recovery', async () => {
     const input = await setup();
     let limit = 2;
@@ -884,6 +926,38 @@ describe('persistent task queue', () => {
 });
 
 describe('scheduler', () => {
+  it.each([false, true])('启用逾期计划时跳过停用期间的触发时间（初始启用 %s）', async (enabled) => {
+    const input = await setup();
+    const clock = new TestClock('2026-01-01T00:00:00Z');
+    const registry = registryWith({ execute: () => undefined });
+    const dependencies = { queue: input.queue, clock, ids: input.ids };
+    const scheduler = new ScheduleService(dependencies, registry);
+    const plan = {
+      id: input.ids.generate(),
+      scheduleKey: 'daily-source-1',
+      taskType: 'source.sync',
+      payload: { sourceId: 'source-1' },
+      cronExpression: '0 9 * * *',
+      timezone: 'Asia/Shanghai',
+    };
+    scheduler.upsert({ ...plan, enabled });
+    if (enabled) scheduler.upsert({ ...plan, enabled: false });
+
+    // 1、停用跨过两个上海时间 09:00，重启后应用相同配置。
+    clock.advance(26 * 60 * 60 * 1_000);
+    const restarted = new ScheduleService(dependencies, registry);
+    expect(restarted.enqueueDue()).toEqual([]);
+    const resumed = restarted.upsert({ ...plan, enabled: true });
+    expect(resumed.nextRunAt).toBe(Date.parse('2026-01-03T01:00:00Z'));
+    expect(restarted.enqueueDue()).toEqual([]);
+
+    // 2、到达恢复后的首个周期时只派发一次。
+    clock.advance(23 * 60 * 60 * 1_000);
+    expect(restarted.enqueueDue()).toHaveLength(1);
+    expect(restarted.enqueueDue()).toEqual([]);
+    expect(input.queue.list({})).toHaveLength(1);
+  });
+
   it('enqueues only the latest missed occurrence and remains idempotent after restart', async () => {
     const input = await setup();
     const clock = new TestClock('2026-01-01T00:00:00.000Z');

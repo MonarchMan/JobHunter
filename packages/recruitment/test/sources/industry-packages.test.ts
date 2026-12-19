@@ -18,7 +18,7 @@ import { createFirstPartySourceComposition } from '../../src/sources/catalog/def
 import { fixtureIndustry, overlappingIndustries } from '../fixtures/industry-packages.js';
 import { composePluginMedia } from '../../src/extensions/media.js';
 
-/** 固定键序后比较迁移前完整目录，包含 ID、配置、默认启停和限流。 */
+/** 固定键序后比较互联网行业完整目录，包含 ID、配置、默认启停和限流。 */
 function stable(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stable);
   if (value && typeof value === 'object')
@@ -94,12 +94,12 @@ describe('compiled industry plugins', () => {
     }
   });
 
-  it('preserves the full pre-plugin catalog and registers all executable sources', () => {
+  it('保留修正华为校招链接后的互联网目录，并注册全部可执行来源', () => {
     expect(
       createHash('sha256')
         .update(JSON.stringify(stable(composeIndustryCatalog([internetTechnologyIndustryPackage]))))
         .digest('hex'),
-    ).toBe('3526e3170105293d17940eff9fe2f1b4170b00dd8aa4632c65b5f4f582423a43');
+    ).toBe('a719cf53569de73b12c90702aff9ee4cbe4d93a5946044b15e68e98446be3e68');
     const runtime = createFirstPartySourceComposition();
     expect(runtime.catalog).toEqual(firstPartySourceCatalog);
     expect(runtime.registry.keys()).toEqual(
@@ -108,6 +108,52 @@ describe('compiled industry plugins', () => {
         .map(({ source }) => source.adapterKey)
         .sort(),
     );
+  });
+
+  it('所有已注册适配器和 Worker 使用相同的招聘类型与限流配置', () => {
+    const runtime = createFirstPartySourceComposition();
+    for (const { source } of physicalSourceCatalog(runtime.catalog)) {
+      if (source.supportStatus === 'blocked') continue;
+      const key = source.adapterKey;
+      const { metadata } = runtime.registry.resolve(key, source.config);
+      expect(metadata.recruitmentType, key).toBe(source.recruitmentType);
+      expect(metadata.defaultRateLimit, key).toEqual(source.defaultRateLimit);
+      expect(runtime.rateLimits.get(key), key).toEqual(source.defaultRateLimit);
+    }
+    // 互联网原有的五秒和十秒间隔均不得因修复元数据而改变。
+    expect(runtime.rateLimits.get('huawei.campus')).toEqual({ requestsPerMinute: 12, burst: 1 });
+    expect(runtime.rateLimits.get('qihoo360.social')).toEqual({ requestsPerMinute: 6, burst: 1 });
+  });
+
+  it.each([
+    [{ recruitmentType: 'mixed' }, /recruitment type mismatch: energy\.intern/],
+    [
+      { defaultRateLimit: { requestsPerMinute: 8, burst: 1 } },
+      /rate limit mismatch: energy\.intern/,
+    ],
+    [
+      { defaultRateLimit: { requestsPerMinute: 7, burst: 2 } },
+      /rate limit mismatch: energy\.intern/,
+    ],
+  ] as const)('拒绝目录与适配器注册信息不一致的来源 %j', (change, error) => {
+    const pack = fixtureIndustry('energy', 71);
+    const runtime = pack.companies[0];
+    if (!runtime) throw new Error('缺少合成公司');
+    const member = {
+      ...runtime.member,
+      catalog: runtime.member.catalog.map((row) => ({
+        ...row,
+        sources: row.sources.map((source) => ({ ...source, ...change })),
+      })),
+    };
+    expect(() =>
+      composeSourceRuntime([
+        {
+          manifest: { ...pack.manifest, companies: [member] },
+          companies: [{ ...runtime, member }],
+        },
+      ]),
+    ).toThrow(error);
   });
 
   it('composes two real adapters in stable package order and permits repeated industry labels', () => {

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   CancelTaskResult,
   EnqueueTaskResult,
+  HandlerRegistry,
   HeartbeatResult,
   PersistedScheduleInput,
   PersistedTaskInput,
@@ -188,6 +189,22 @@ export class SqliteTaskRepository implements TaskQueue {
     readonly now: UtcInstant;
   }) => EnqueueTaskResult | null;
 
+  /** 宿主共用处理器声明，延迟查找以支持队列构造之后登记业务能力。 */
+  public static forRegistry(
+    client: Database.Database,
+    registry: HandlerRegistry,
+  ): SqliteTaskRepository {
+    return new SqliteTaskRepository(
+      client,
+      (taskType) => (registry.has(taskType) ? registry.get(taskType).defaultMaxAttempts : 1),
+      (taskType, payload, checkpoint) =>
+        registry.has(taskType)
+          ? registry.get(taskType).retryPayload?.(payload, checkpoint)
+          : payload,
+      (taskType, payload) => registry.retryBlockReason(taskType, payload),
+    );
+  }
+
   /** 注入重试上限与租约恢复的纯输入转换；独立队列默认最多领取三次。 */
   public constructor(
     client: Database.Database,
@@ -197,6 +214,7 @@ export class SqliteTaskRepository implements TaskQueue {
       payload: unknown,
       checkpoint: unknown,
     ) => unknown,
+    private readonly retryBlockReason?: (taskType: string, payload: unknown) => string | null,
   ) {
     this.#client = client;
     this.#maxAttemptsFor = maxAttemptsFor;
@@ -261,6 +279,9 @@ export class SqliteTaskRepository implements TaskQueue {
           return { kind: 'idempotent', task: current };
         if (current.status !== 'failed' && current.status !== 'cancelled')
           throw new TypeError('Only failed or cancelled tasks can be retried.');
+        // 1.a、已处理的令牌始终可重放；新的请求先核对准入，拒绝时不消耗令牌。
+        const reason = this.retryBlockReason?.(current.taskType, input.payload);
+        if (reason) throw new TypeError(reason);
         if (current.concurrencyKey) {
           const active = this.#findActiveByConcurrencyKey(current.concurrencyKey);
           if (active) return { kind: 'concurrency_conflict', task: active };
@@ -484,20 +505,29 @@ export class SqliteTaskRepository implements TaskQueue {
       const limit = this.#maxAttemptsFor(task.task_type);
       if (!Number.isSafeInteger(limit) || limit < 1)
         throw new TypeError('Invalid task attempt limit.');
-      if (this.attemptsInCurrentRound(parseId(task.id, 'Task')) >= limit) {
+      const atLimit = this.attemptsInCurrentRound(parseId(task.id, 'Task')) >= limit;
+      const payload: unknown = JSON.parse(task.private_state);
+      const checkpoint: unknown =
+        task.public_state === null ? undefined : JSON.parse(task.public_state);
+      const resume = atLimit
+        ? payload
+        : (this.recoverPayload?.(task.task_type, payload, checkpoint) ?? payload);
+      const reason = atLimit ? null : this.retryBlockReason?.(task.task_type, resume);
+      if (atLimit || reason) {
         exhausted += this.#client
           .prepare(
             `UPDATE tasks SET status = 'failed', finished_at = ?, lease_owner = NULL,
              lease_expires_at = NULL, last_heartbeat_at = NULL,
-             error_category = 'permanent', error_summary = 'Lease expired after final attempt.'
+             error_category = ?, error_summary = ?
              WHERE id = ?`,
           )
-          .run(now, task.id).changes;
+          .run(
+            now,
+            reason ? 'invalid_config' : 'permanent',
+            reason ?? 'Lease expired after final attempt.',
+            task.id,
+          ).changes;
       } else {
-        const payload: unknown = JSON.parse(task.private_state);
-        const checkpoint: unknown =
-          task.public_state === null ? undefined : JSON.parse(task.public_state);
-        const resume = this.recoverPayload?.(task.task_type, payload, checkpoint) ?? payload;
         recovered += this.#requeue(task.id, now, resume === payload ? undefined : resume);
       }
     }
@@ -740,6 +770,19 @@ export class SqliteTaskRepository implements TaskQueue {
             task.payload,
             input.result === undefined ? task.result : input.result,
           ) ?? task.payload;
+        // 退避期间无需再请求已禁用来源。保留最后检查点供重新启用后手动恢复。
+        const reason = this.retryBlockReason?.(task.taskType, payload);
+        if (reason) {
+          this.fail({
+            taskId: input.taskId,
+            workerId: input.workerId,
+            finishedAt: input.occurredAt,
+            category: 'invalid_config',
+            summary: reason,
+            result: input.result,
+          });
+          return false;
+        }
         return (
           this.#requeue(
             input.taskId,
@@ -841,8 +884,10 @@ export class SqliteTaskRepository implements TaskQueue {
           .get(key) as { value_json: string } | undefined;
         const previous = existing ? (JSON.parse(existing.value_json) as ScheduleRow) : undefined;
         const payload = canonicalJson(input.payload);
-        const changed =
+        // 重新启用按当前时间安排下次执行。持续启用时保留游标，允许重启后补跑最近一次。
+        const resetNextRun =
           previous?.task_type !== input.taskType ||
+          (previous.enabled === 0 && input.enabled) ||
           previous.payload_json !== payload ||
           previous.cron_expression !== input.cronExpression ||
           previous.timezone !== input.timezone;
@@ -854,7 +899,7 @@ export class SqliteTaskRepository implements TaskQueue {
           cron_expression: input.cronExpression,
           timezone: input.timezone,
           enabled: input.enabled ? 1 : 0,
-          next_run_at: changed ? input.nextRunAt : previous.next_run_at,
+          next_run_at: resetNextRun ? input.nextRunAt : previous.next_run_at,
           last_enqueued_at: previous?.last_enqueued_at ?? null,
           created_at: previous?.created_at ?? input.now,
           updated_at: input.now,

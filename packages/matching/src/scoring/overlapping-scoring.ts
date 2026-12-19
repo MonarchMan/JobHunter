@@ -5,7 +5,7 @@ import type {
   ScoreComponent,
 } from '../model.js';
 import { calculateObjectiveMatch } from './objective-scoring.js';
-import { roleRatio } from './recruitment-scoring.js';
+import { compareJobRole } from './recruitment-scoring.js';
 import { recruitmentCategory } from './recruitment-requirements.js';
 
 /** 规则覆盖可解释的部分条件，岗位方向只计分；模型评分可再次综合这些维度。 */
@@ -18,7 +18,11 @@ export function calculateOverlappingMatch(
   const targets = input.profile.targetRoles;
   const subfamily = input.profile.matchingConstraints?.targetSubfamily ?? null;
   if (targets.length || subfamily) {
-    const ratio = roleRatio(targets.length ? targets : [subfamily ?? ''], subfamily, input.job);
+    const { ratio, evidence } = compareJobRole(
+      targets.length ? targets : [subfamily ?? ''],
+      subfamily,
+      input.job,
+    );
     outcomes.push({
       ruleId: 'preference.role',
       status: ratio === null ? 'unknown' : ratio >= 0.7 ? 'pass' : 'fail',
@@ -37,15 +41,7 @@ export function calculateOverlappingMatch(
             300,
           ),
         },
-        {
-          source: 'job',
-          path: '/title',
-          summary:
-            `职位方向：${input.job.jobFamily ?? ''} ${input.job.jobSubfamily ?? ''} ${input.job.title}`.slice(
-              0,
-              300,
-            ),
-        },
+        evidence,
       ],
     });
   }

@@ -82,6 +82,35 @@ describe('v5 overlapping rule and model dimensions', () => {
       evidenceStatus: 'unknown',
     });
   });
+  it('岗位分项和证据沿用入库方向，未分类时共同使用推断结果', () => {
+    const stored = {
+      title: '端侧大模型推理实习生',
+      jobFamily: '研发',
+      jobSubfamily: '算法',
+    };
+    const evidence = {
+      source: 'job',
+      path: '/jobFamily',
+      summary: '职位方向：研发 算法 端侧大模型推理实习生',
+    };
+    const matched = current(['算法'], stored).components.find((item) => item.dimension === 'role');
+    expect(matched?.score).toBe(50);
+    expect(matched?.matchedEvidence).toContainEqual(evidence);
+    const mismatch = current(['模型推理'], stored).ruleOutcomes.find(
+      (item) => item.ruleId === 'preference.role',
+    );
+    expect(mismatch?.status).toBe('fail');
+    expect(mismatch?.evidence).toContainEqual(evidence);
+    const inferred = current(['后端']).ruleOutcomes.find(
+      (item) => item.ruleId === 'preference.role',
+    );
+    expect(inferred?.status).toBe('pass');
+    expect(inferred?.evidence).toContainEqual({
+      source: 'job',
+      path: '/title',
+      summary: '职位方向：研发 后端 后端开发实习生',
+    });
+  });
   it('passes overlapping criteria without personal contact fields and changes the model identity', () => {
     const snapshot = buildProfileSnapshot(profile);
     expect(snapshot.preferences).toEqual(profile.preferences);

@@ -110,7 +110,7 @@ function createPinduoduoChannelAdapter(
       canonicalEntryUrl: entryUrl,
       officialHosts: [...hosts],
       capabilities: { detail: 'inline', pagination: 'page', transport: 'json' },
-      defaultRateLimit: { requestsPerMinute: 6, burst: 1 },
+      defaultRateLimit: { requestsPerMinute: 12, burst: 1 },
       externalIdFingerprintVersion: null,
     },
     configSchema: pinduoduoConfigSchema,
