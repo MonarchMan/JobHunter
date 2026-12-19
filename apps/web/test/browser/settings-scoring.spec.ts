@@ -90,6 +90,8 @@ for (const width of [1600, 1280, 390]) {
       await expect(advice).toBeEnabled();
       const unsaved = await page.request.get('/api/settings');
       expect(await storedScoring(unsaved)).toBe(persistedBefore);
+      // 初始评分可能已关闭，实际修改一项偏好后才会提交工作流。
+      if (persistedBefore === enabled) await page.getByLabel('记住筛选条件').click();
       const responsePromise = page.waitForResponse(
         (response) =>
           response.url().endsWith('/api/settings') && response.request().method() === 'PATCH',
@@ -129,6 +131,7 @@ for (const width of [1600, 1280, 390]) {
     await expect(advice).toBeChecked();
     await expect(save).toBeEnabled();
     await page.unroute('**/api/settings');
+    page.once('dialog', (dialog) => void dialog.accept());
     await page.reload();
     await expect(scoring).toBeChecked();
     await expect(page.locator('html')).toHaveJSProperty('scrollWidth', width);
@@ -153,6 +156,17 @@ for (const width of [1280, 320]) {
     }
     await expect(runtimeLink).toHaveAttribute('aria-current', 'location');
     const limit = page.getByLabel('每次采集批数');
+    const saved = await limit.inputValue();
+    const shortcut = nav.getByRole('button', { name: '快捷保存设置' });
+    const save = page.getByRole('button', { name: '保存设置', exact: true });
+    await expect(save).toBeDisabled();
+    await expect(shortcut).toHaveCount(0);
+    await limit.fill('17');
+    await expect(shortcut).toBeVisible({ visible: width > 1024 });
+    await expect(save).toBeEnabled();
+    await limit.fill(saved);
+    await expect(shortcut).toHaveCount(0);
+    await expect(save).toBeDisabled();
     await limit.fill('17');
 
     // 1、仅在当前文档定位，分区切换保留尚未保存的采集批数。
@@ -165,6 +179,12 @@ for (const width of [1280, 320]) {
     await page.goBack();
     await expect(runtimeLink).toHaveAttribute('aria-current', 'location');
     await expect(limit).toHaveValue('17');
+    const panel = page.locator('#settings-maintenance');
+    const bounds = await panel.boundingBox();
+    const button = await save.boundingBox();
+    if (!bounds || !button) throw new Error('页面底部缺少保存入口');
+    expect(button.y).toBeGreaterThan(bounds.y + bounds.height);
+    expect(button.x + button.width / 2).toBeCloseTo(bounds.x + bounds.width / 2, 0);
 
     // 2、回到工作流后鼠标或触控滚动到邮箱，目录同样跟随实际阅读位置。
     await nav.getByRole('link', { name: '工作流偏好' }).click();
@@ -183,7 +203,7 @@ for (const width of [1280, 320]) {
   });
 }
 
-test('saves platform limits independently and tests the saved fixture model', async ({ page }) => {
+test('底部保存采集设置，测试模型仍可单独执行', async ({ page }) => {
   await page.goto('/settings');
   const settings = page.getByRole('region', { name: '运行设置' });
   const collection = settings.getByRole('group', { name: '平台采集', exact: true });
@@ -192,11 +212,14 @@ test('saves platform limits independently and tests the saved fixture model', as
   await expect(settings.getByLabel('同时运行的网络任务上限')).toBeVisible();
   await expect(page.getByRole('button', { name: '预览清理范围' })).toBeVisible();
   await expect(page.getByRole('button', { name: '立即备份' })).toBeVisible();
-  await collection.getByLabel('每次采集批数').fill('3');
-  await collection.getByRole('button', { name: '保存', exact: true }).click();
+  const batches = collection.getByLabel('每次采集批数');
+  const next = (await batches.inputValue()) === '3' ? '4' : '3';
+  await batches.fill(next);
+  await expect(settings.getByRole('button', { name: '保存', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '保存设置', exact: true }).click();
   await expect(notifications).toContainText('已保存');
   await page.reload();
-  await expect(collection.getByLabel('每次采集批数')).toHaveValue('3');
+  await expect(batches).toHaveValue(next);
   await expect(settings.getByLabel('API 密钥')).toHaveValue('');
   await settings.getByRole('button', { name: '测试已保存模型' }).click();
   await expect(notifications).toContainText('连接成功');

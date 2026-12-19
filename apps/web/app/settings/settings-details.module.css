@@ -318,14 +318,10 @@
   font-size: 1rem;
 }
 
-.mailboxForm > :is(div, p, button),
+.mailboxForm > :is(div, p),
 .mailboxEditForm > :is(div, p),
 .mailboxEditForm > label:last-of-type {
   grid-column: 1 / -1;
-}
-
-.mailboxForm > button {
-  justify-self: start;
 }
 
 .compactFields > label {

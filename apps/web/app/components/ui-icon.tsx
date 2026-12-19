@@ -35,6 +35,7 @@ export type IconName =
   | 'pause'
   | 'play'
   | 'edit'
+  | 'save'
   | 'trash'
   | 'download'
   | 'upload'
@@ -43,6 +44,9 @@ export type IconName =
   | 'eyeOff';
 
 const paths: Readonly<Record<IconName, ReactElement>> = {
+  save: (
+    <path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 0v6h9V3M7 21v-8h10v8" />
+  ),
   warning: <path d="M12 7v6m0 4h.01" />,
   extension: (
     <path d="M4 5h5V4a2 2 0 0 1 4 0v1h5v5h1a2 2 0 0 1 0 4h-1v5h-5v-1a2 2 0 0 0-4 0v1H4v-5h1a2 2 0 0 0 0-4H4z" />

@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import { SettingsNavigation } from './settings-navigation.js';
+import { SettingsSaveButton, SettingsSaveProvider } from './settings-save.js';
 import { ContextReturnLink } from '../components/layout/context-navigation.js';
 import styles from './settings.module.css';
 
@@ -9,12 +10,15 @@ export default function SettingsLayout({ children }: { children: ReactNode }): R
     <main id="main-content" tabIndex={-1} className={styles.page}>
       <ContextReturnLink />
       <h1 className={styles.pageTitle}>设置</h1>
-      <div className={styles.layout}>
-        <SettingsNavigation />
-        <div id="settings-content" className={styles.content}>
-          {children}
+      <SettingsSaveProvider>
+        <div className={styles.layout}>
+          <SettingsNavigation />
+          <div id="settings-content" className={styles.content}>
+            {children}
+            <SettingsSaveButton />
+          </div>
         </div>
-      </div>
+      </SettingsSaveProvider>
     </main>
   );
 }

@@ -4,13 +4,14 @@ import type {
   MailboxSettingsSnapshot,
   MailboxSettingsView,
 } from '@jobhunter/recruitment/mail-application';
-import type { ReactElement, SyntheticEvent } from 'react';
+import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { Icon } from '../components/ui-icon.js';
 import { NumberField } from '../components/forms/number-field.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { useToast } from '../components/toast-provider.js';
+import { useSettingsForm } from './settings-save.js';
 import styles from './settings-details.module.css';
 import layout from './settings.module.css';
 
@@ -66,7 +67,6 @@ export function MailboxSettings({
   const [port, setPort] = useState('993');
   const [folders, setFolders] = useState('INBOX');
   const [lookback, setLookback] = useState('30');
-  const [busy, setBusy] = useState(false);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editFolders, setEditFolders] = useState('INBOX');
   const [editLookback, setEditLookback] = useState('30');
@@ -76,7 +76,6 @@ export function MailboxSettings({
   const [savedPasswordKey, setSavedPasswordKey] = useState<string | null>(null);
   const [showSavedPassword, setShowSavedPassword] = useState(false);
   const [savedPasswordBusy, setSavedPasswordBusy] = useState(false);
-  const [editBusy, setEditBusy] = useState(false);
   const { showToast } = useToast();
 
   useEffect(() => {
@@ -115,45 +114,58 @@ export function MailboxSettings({
       }
       window.location.assign(authorizationUrl);
     } catch (error) {
-      setOAuthBusy(null);
       showToast(error instanceof Error ? error.message : 'OAuth 授权启动失败。', 'error');
+    } finally {
+      // 用户可能在浏览器的离开确认中取消跳转，仍需允许再次发起授权。
+      setOAuthBusy(null);
     }
   };
 
-  const addMailbox = async (event: SyntheticEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault();
-    setBusy(true);
-    try {
-      const response = await fetch('/api/mailboxes', {
-        method: 'POST',
-        headers: await mutationHeaders(),
-        body: JSON.stringify({
-          preset,
-          address,
-          password,
-          ...(preset === 'custom' ? { host } : {}),
-          port: Number(port),
-          tls: 'ssl',
-          folders: folders
-            .split(',')
-            .map((value) => value.trim())
-            .filter((value) => value.length > 0),
-          initialLookbackDays: Number(lookback),
-        }),
-      });
-      const body = (await response.json()) as ApiResponse<MailboxSettingsView>;
-      const created = body.data;
-      if (!response.ok || !created) throw new Error(body.error?.message ?? '邮箱添加失败。');
-      setMailboxes((current) => [...current, created]);
-      setPassword('');
-      setAddProvider(null);
-      showToast('邮箱已保存，授权码已加密保存。');
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : '邮箱添加失败。', 'error');
-    } finally {
-      setBusy(false);
-    }
+  /** 取消或保存成功后清空凭据，重新打开时从同一组默认值开始。 */
+  const resetMailbox = (): void => {
+    setAddProvider(null);
+    setPreset('qq');
+    setAddress('');
+    setPassword('');
+    setShowPassword(false);
+    setHost('');
+    setPort('993');
+    setFolders('INBOX');
+    setLookback('30');
   };
+
+  const adding =
+    addProvider === 'imap' &&
+    (preset !== 'qq' ||
+      address !== '' ||
+      password !== '' ||
+      port !== '993' ||
+      folders !== 'INBOX' ||
+      lookback !== '30');
+  const addForm = useSettingsForm('添加邮箱', adding, async () => {
+    const response = await fetch('/api/mailboxes', {
+      method: 'POST',
+      headers: await mutationHeaders(),
+      body: JSON.stringify({
+        preset,
+        address,
+        password,
+        ...(preset === 'custom' ? { host } : {}),
+        port: Number(port),
+        tls: 'ssl',
+        folders: folders
+          .split(',')
+          .map((value) => value.trim())
+          .filter((value) => value.length > 0),
+        initialLookbackDays: Number(lookback),
+      }),
+    });
+    const body = (await response.json()) as ApiResponse<MailboxSettingsView>;
+    const created = body.data;
+    if (!response.ok || !created) throw new Error(body.error?.message ?? '邮箱添加失败。');
+    setMailboxes((current) => [...current, created]);
+    resetMailbox();
+  });
 
   const toggleMailbox = async (mailbox: MailboxSettingsView): Promise<void> => {
     try {
@@ -189,6 +201,11 @@ export function MailboxSettings({
       const body = (await response.json()) as ApiResponse<{ readonly disconnected: boolean }>;
       if (!response.ok) throw new Error(body.error?.message ?? '邮箱连接删除失败。');
       setMailboxes((current) => current.filter((item) => item.mailboxKey !== mailbox.mailboxKey));
+      if (editingKey === mailbox.mailboxKey) {
+        setEditingKey(null);
+        setEditPassword('');
+        setShowEditPassword(false);
+      }
       showToast('邮箱连接已删除，既有申请记录和时间线已保留。');
     } catch (error) {
       showToast(error instanceof Error ? error.message : '邮箱连接删除失败。', 'error');
@@ -233,49 +250,40 @@ export function MailboxSettings({
     }
   };
 
-  const saveMailbox = async (
-    event: SyntheticEvent<HTMLFormElement>,
-    mailbox: MailboxSettingsView,
-  ): Promise<void> => {
-    event.preventDefault();
-    setEditBusy(true);
-    try {
-      const response = await fetch(`/api/mailboxes/${encodeURIComponent(mailbox.mailboxKey)}`, {
-        method: 'PATCH',
-        headers: await mutationHeaders(),
-        body: JSON.stringify({
-          folders: editFolders
-            .split(',')
-            .map((value) => value.trim())
-            .filter((value) => value.length > 0),
-          initialLookbackDays: Number(editLookback),
-          ...(mailbox.providerKey === 'imap' && editPassword.length > 0
-            ? { newPassword: editPassword }
-            : {}),
-        }),
-      });
-      const body = (await response.json()) as ApiResponse<MailboxSettingsView>;
-      const updated = body.data;
-      if (!response.ok || !updated) throw new Error(body.error?.message ?? '邮箱设置保存失败。');
-      setMailboxes((current) =>
-        current.map((item) => (item.mailboxKey === mailbox.mailboxKey ? updated : item)),
-      );
-      setEditPassword('');
-      setEditingKey(null);
-      showToast(
-        mailbox.providerKey === 'imap' && editPassword.length > 0
-          ? '邮箱设置和授权码已更新。'
-          : '邮箱设置已更新。',
-      );
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : '邮箱设置保存失败。', 'error');
-    } finally {
-      setEditBusy(false);
-    }
-  };
+  const editing = mailboxes.find((item) => item.mailboxKey === editingKey);
+  const editDirty =
+    !!editing &&
+    (editFolders !== editing.folders.join(', ') ||
+      editLookback !== String(editing.initialLookbackDays) ||
+      editPassword !== '');
+  const editForm = useSettingsForm('编辑邮箱', editDirty, async () => {
+    if (!editing) return;
+    const response = await fetch(`/api/mailboxes/${encodeURIComponent(editing.mailboxKey)}`, {
+      method: 'PATCH',
+      headers: await mutationHeaders(),
+      body: JSON.stringify({
+        folders: editFolders
+          .split(',')
+          .map((value) => value.trim())
+          .filter((value) => value.length > 0),
+        initialLookbackDays: Number(editLookback),
+        ...(editing.providerKey === 'imap' && editPassword.length > 0
+          ? { newPassword: editPassword }
+          : {}),
+      }),
+    });
+    const body = (await response.json()) as ApiResponse<MailboxSettingsView>;
+    const updated = body.data;
+    if (!response.ok || !updated) throw new Error(body.error?.message ?? '邮箱设置保存失败。');
+    setMailboxes((current) =>
+      current.map((item) => (item.mailboxKey === editing.mailboxKey ? updated : item)),
+    );
+    setEditPassword('');
+    setEditingKey(null);
+  });
 
   return (
-    <div className={styles.mailboxSettings}>
+    <div className={styles.mailboxSettings} inert={addForm.inert}>
       <div className={layout.sectionHeading}>
         <h2 id="mailbox-title" className={layout.panelTitle}>
           邮箱连接
@@ -297,6 +305,7 @@ export function MailboxSettings({
             type="button"
             className={styles.mailboxAddButton}
             aria-label="添加邮箱连接"
+            disabled={adding}
             aria-expanded={showProviderPicker}
             aria-haspopup="menu"
             onClick={() => {
@@ -447,6 +456,7 @@ export function MailboxSettings({
                   className={[styles.mailboxAction, 'button-secondary'].join(' ')}
                   aria-label={`编辑邮箱连接 ${mailbox.maskedAddress}`}
                   title="编辑邮箱连接"
+                  disabled={editDirty}
                   onClick={() => {
                     beginEditing(mailbox);
                   }}
@@ -468,18 +478,14 @@ export function MailboxSettings({
                 </button>
               </div>
               {editingKey === mailbox.mailboxKey ? (
-                <form
-                  className={styles.mailboxEditForm}
-                  onSubmit={(event) => {
-                    void saveMailbox(event, mailbox);
-                  }}
-                >
+                <form {...editForm} className={styles.mailboxEditForm}>
                   <p className={styles.fieldHelp}>
                     邮箱账号与服务器身份不可原地替换；如需更换账号，请删除连接后重新添加。
                   </p>
                   <label>
                     文件夹（逗号分隔）
                     <input
+                      required
                       value={editFolders}
                       onChange={(event) => {
                         setEditFolders(event.target.value);
@@ -490,6 +496,7 @@ export function MailboxSettings({
                     初次回溯天数
                     <NumberField
                       label="初次回溯天数"
+                      required
                       min="1"
                       max="365"
                       value={editLookback}
@@ -529,13 +536,9 @@ export function MailboxSettings({
                     </p>
                   )}
                   <div className="inline-actions">
-                    <button type="submit" disabled={editBusy}>
-                      {editBusy ? '保存中…' : '保存修改'}
-                    </button>
                     <button
                       type="button"
                       className="button-secondary"
-                      disabled={editBusy}
                       onClick={() => {
                         setEditingKey(null);
                         setEditPassword('');
@@ -620,24 +623,10 @@ export function MailboxSettings({
         </section>
       ) : null}
       {addProvider === 'imap' ? (
-        <form
-          className={styles.mailboxForm}
-          onSubmit={(event) => {
-            void addMailbox(event);
-          }}
-          noValidate
-        >
+        <form {...addForm} className={styles.mailboxForm}>
           <div className={styles.mailboxFormHeader}>
             <h3>添加 IMAP 邮箱</h3>
-            <button
-              type="button"
-              className="button-secondary"
-              disabled={busy}
-              onClick={() => {
-                setAddProvider(null);
-                setPassword('');
-              }}
-            >
+            <button type="button" className="button-secondary" onClick={resetMailbox}>
               取消
             </button>
           </div>
@@ -713,6 +702,7 @@ export function MailboxSettings({
               端口
               <NumberField
                 label="端口"
+                required
                 min="1"
                 max="65535"
                 value={port}
@@ -725,6 +715,7 @@ export function MailboxSettings({
               初次回溯天数
               <NumberField
                 label="初次回溯天数"
+                required
                 min="1"
                 max="365"
                 value={lookback}
@@ -737,15 +728,13 @@ export function MailboxSettings({
           <label>
             文件夹（逗号分隔）
             <input
+              required
               value={folders}
               onChange={(event) => {
                 setFolders(event.target.value);
               }}
             />
           </label>
-          <button type="submit" disabled={busy}>
-            {busy ? '保存中…' : '保存邮箱'}
-          </button>
         </form>
       ) : null}
       <details className={styles.configLocation}>

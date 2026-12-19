@@ -54,6 +54,60 @@
   font-weight: 700;
 }
 
+.saveBar,
+.shortcut {
+  display: flex;
+  justify-content: center;
+}
+
+.saveBar {
+  padding-bottom: 1rem;
+}
+
+.saveBar button {
+  min-width: 8rem;
+}
+
+.shortcut {
+  margin-top: 0.5rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--line);
+}
+
+.shortcut .quickSave {
+  display: inline-grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--nav-selected-bg);
+  color: var(--nav-selected-ink);
+}
+
+.shortcut .quickSave:hover:not(:disabled) {
+  background: var(--nav-selected-ink);
+  color: var(--surface);
+}
+
+.quickSave [data-tooltip-container] {
+  display: contents;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .quickSave[aria-busy='true'] svg {
+    animation: saving 1s linear infinite;
+  }
+
+  @keyframes saving {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+
 .content {
   display: grid;
   min-width: 0;
@@ -108,6 +162,10 @@
 }
 
 @media (max-width: 1024px) {
+  .shortcut {
+    display: none;
+  }
+
   .layout {
     --section-offset: 8.75rem;
     grid-template-columns: minmax(0, 1fr);

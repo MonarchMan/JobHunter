@@ -215,7 +215,7 @@ test('usage tab becomes current before the delayed report is shown', async ({ pa
 test('settings preferences are usable before the delayed mailbox arrives', async ({ page }) => {
   // 流式交互检查不混入 Next 开发模式首次编译：先加载真实页面，再施加邮箱延迟。
   await page.goto('/settings');
-  await expect(page.getByRole('button', { name: '保存设置' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '保存设置', exact: true })).toBeDisabled();
   await page.goto('/jobs');
   await page.setExtraHTTPHeaders({ 'x-jobhunter-test-delay-section': 'mailbox' });
   const nav = page.getByRole('navigation', { name: '主导航' });
@@ -224,7 +224,8 @@ test('settings preferences are usable before the delayed mailbox arrives', async
     timeout: 45_000,
   });
   await expect(page.getByRole('heading', { name: '设置', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '保存设置' })).toBeEnabled();
+  await page.getByLabel('记住筛选条件').click();
+  await expect(page.getByRole('button', { name: '保存设置', exact: true })).toBeEnabled();
   const mailbox = page.getByRole('button', { name: '添加邮箱连接' });
   await expect(mailbox).toHaveCount(0);
   await expect(mailbox).toBeVisible();
@@ -256,6 +257,7 @@ test('settings navigation prewarms the save route without waiting for the read',
       .click();
     const request = await warmup;
     const save = page.getByRole('button', { name: '保存设置', exact: true });
+    await page.getByLabel('记住筛选条件').click();
     await expect(save).toBeEnabled();
     expect(requests).toEqual(['GET']);
 

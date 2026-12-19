@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactElement } from 'react';
 import { Icon } from '../components/ui-icon.js';
+import { SettingsSaveButton } from './settings-save.js';
 import styles from './settings.module.css';
 
 const sections = [
@@ -48,7 +49,10 @@ export function SettingsNavigation(): ReactElement {
       if (!frame) frame = requestAnimationFrame(update);
     };
     const followHash = (): void => {
-      requested = window.location.hash.slice(1);
+      // 已加载的锚点由浏览器直接定位，避免下一帧再次滚动覆盖用户紧接着的操作。
+      requested = content.querySelector('section [role="status"][aria-busy="true"]')
+        ? window.location.hash.slice(1)
+        : '';
       schedule();
     };
     const cancelRequest = (): void => {
@@ -84,6 +88,7 @@ export function SettingsNavigation(): ReactElement {
           <span>{label}</span>
         </a>
       ))}
+      <SettingsSaveButton shortcut />
     </nav>
   );
 }

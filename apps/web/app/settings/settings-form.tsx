@@ -1,13 +1,15 @@
 'use client';
 
 import type { SystemSettings } from '@jobhunter/recruitment/settings';
-import type { ReactElement, ReactNode, SyntheticEvent } from 'react';
+import type { WebSettingsMutation } from '@jobhunter/recruitment/contracts/web';
+import type { ReactElement, ReactNode } from 'react';
 import { useId, useState } from 'react';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { TimePicker } from '../components/forms/time-picker.js';
 import { useToast } from '../components/toast-provider.js';
 import { Icon } from '../components/ui-icon.js';
+import { useSettingsForm } from './settings-save.js';
 import styles from './workflow-settings.module.css';
 
 interface SettingsFormProperties {
@@ -82,7 +84,31 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
     settings.jobListPreferences.rememberFilters,
   );
   const { showToast } = useToast();
-  const [busy, setBusy] = useState(false);
+  const draft: WebSettingsMutation = {
+    sourceSyncChannel,
+    sourceAutomationEnabled: syncEnabled,
+    sourceAutomationFrequency: syncFrequency,
+    sourceAutomationTime: syncTime,
+    automaticRuleScoringEnabled: rulesEnabled,
+    automaticModelScoringEnabled: modelEnabled,
+    automaticAdviceEnabled: adviceEnabled,
+    defaultJobSort: defaultSort,
+    rememberJobFilters: rememberFilters,
+  };
+  const [saved, setSaved] = useState(draft);
+  const dirty = (Object.keys(draft) as (keyof WebSettingsMutation)[]).some(
+    (key) => draft[key] !== saved[key],
+  );
+  const form = useSettingsForm('工作流偏好', dirty, async () => {
+    const response = await fetch('/api/settings', {
+      method: 'PATCH',
+      headers: await mutationHeaders(),
+      body: JSON.stringify(draft),
+    });
+    const body = (await response.json()) as ApiFailure;
+    if (!response.ok) throw new Error(body.error?.message ?? '设置保存失败。');
+    setSaved(draft);
+  });
 
   /** 阻止在缺少有效模型时开启输出，并提供配置入口。 */
   const changeModelOutput = (checked: boolean, update: (value: boolean) => void): void => {
@@ -94,43 +120,8 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
     update(checked);
   };
 
-  const submit = async (event: SyntheticEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault();
-    setBusy(true);
-    try {
-      const response = await fetch('/api/settings', {
-        method: 'PATCH',
-        headers: await mutationHeaders(),
-        body: JSON.stringify({
-          sourceSyncChannel,
-          sourceAutomationEnabled: syncEnabled,
-          sourceAutomationFrequency: syncFrequency,
-          sourceAutomationTime: syncTime,
-          automaticRuleScoringEnabled: rulesEnabled,
-          automaticModelScoringEnabled: modelEnabled,
-          automaticAdviceEnabled: adviceEnabled,
-          defaultJobSort: defaultSort,
-          rememberJobFilters: rememberFilters,
-        }),
-      });
-      const body = (await response.json()) as ApiFailure;
-      if (!response.ok) throw new Error(body.error?.message ?? '设置保存失败。');
-      showToast('设置已保存。');
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : '设置保存失败。', 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
-    <form
-      className={styles.settingsForm}
-      onSubmit={(event) => {
-        void submit(event);
-      }}
-      noValidate
-    >
+    <form {...form} className={styles.settingsForm}>
       <PreferenceGroup title="同步招聘渠道">
         <div className={styles.channelOptions}>
           {(
@@ -245,11 +236,6 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
           onChange={setRememberFilters}
         />
       </PreferenceGroup>
-      <div className={styles.saveBar}>
-        <button className="button-primary" type="submit" disabled={busy}>
-          {busy ? '保存中…' : '保存设置'}
-        </button>
-      </div>
     </form>
   );
 }

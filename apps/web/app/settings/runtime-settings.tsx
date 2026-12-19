@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type SyntheticEvent, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import type {
   EditableSettings,
   RuntimeSettingChange,
@@ -10,6 +10,7 @@ import type { SettingsOverview } from '../../src/server/settings-runtime.js';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { useToast } from '../components/toast-provider.js';
+import { useSettingsForm } from './settings-save.js';
 import styles from './settings-details.module.css';
 import layout from './settings.module.css';
 
@@ -32,7 +33,7 @@ async function changeSettings<T>(method: 'PATCH' | 'POST', payload: unknown): Pr
   return body.data;
 }
 
-/** 用可访问的字段集区分每项独立提交的运行配置。 */
+/** 用可访问的字段集区分运行配置和独立维护操作。 */
 function Group({
   id,
   title,
@@ -41,7 +42,7 @@ function Group({
 }: {
   id?: string;
   title: string;
-  disabled: boolean;
+  disabled?: boolean;
   children: ReactNode;
 }): ReactElement {
   return (
@@ -52,10 +53,72 @@ function Group({
   );
 }
 
-/** 每组独立提交；服务地址或密钥有误时保留草稿供修正。 */
-function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactElement {
+/** 每组只比较自己的输入。保存成功后按服务端结果回填，密钥始终回填为空。 */
+function useRuntimeGroup<T extends Record<string, string>>(
+  title: string,
+  initial: EditableSettings,
+  read: (settings: EditableSettings) => T,
+  encode: (draft: T) => RuntimeSettingChange,
+): {
+  form: ReturnType<typeof useSettingsForm>;
+  draft: T;
+  update: (fields: Partial<T>) => void;
+  saved: EditableSettings;
+} {
   const [saved, setSaved] = useState(initial);
-  const [browser, setBrowser] = useState(initial.browser);
+  const [draft, setDraft] = useState(() => read(initial));
+  const baseline = read(saved);
+  const dirty = Object.keys(draft).some((key) => draft[key] !== baseline[key]);
+  const form = useSettingsForm(
+    title,
+    dirty,
+    async () => {
+      const result = await changeSettings<EditableSettings>('PATCH', encode(draft));
+      setSaved(result);
+      setDraft(read(result));
+    },
+    true,
+  );
+  return {
+    form,
+    draft,
+    update(fields) {
+      setDraft((previous) => ({ ...previous, ...fields }));
+    },
+    saved,
+  };
+}
+
+/** 运行设置统一保存，浏览器检测与已保存模型测试仍单独执行。 */
+function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactElement {
+  const collection = useRuntimeGroup(
+    '平台采集',
+    initial,
+    (value) => ({ batches: String(value.batches), seconds: String(value.intervalMs / 1000) }),
+    ({ batches, seconds }) => ({
+      group: 'collection',
+      batches: Number(batches),
+      intervalMs: Math.round(Number(seconds) * 1000),
+    }),
+  );
+  const connection = useRuntimeGroup(
+    '浏览器连接',
+    initial,
+    (value) => ({ browser: value.browser }),
+    ({ browser }) => ({ group: 'browser', browser }),
+  );
+  const model = useRuntimeGroup(
+    'AI 模型',
+    initial,
+    (value) => ({ baseUrl: value.baseUrl, model: value.model, apiKey: '' }),
+    (fields) => ({ group: 'model', ...fields }),
+  );
+  const worker = useRuntimeGroup(
+    '后台任务并发',
+    initial,
+    (value) => ({ concurrency: String(value.concurrency) }),
+    ({ concurrency }) => ({ group: 'worker', concurrency: Number(concurrency) }),
+  );
   const [busy, setBusy] = useState(false);
   const { showToast } = useToast();
   const run = async (action: () => Promise<string>): Promise<void> => {
@@ -68,52 +131,6 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
       setBusy(false);
     }
   };
-  const save = (
-    event: SyntheticEvent<HTMLFormElement>,
-    group: RuntimeSettingChange['group'],
-  ): void => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
-    const field = (key: string): string => {
-      const value = data.get(key);
-      return typeof value === 'string' ? value : '';
-    };
-    let change: RuntimeSettingChange;
-    switch (group) {
-      case 'collection':
-        change = {
-          group,
-          batches: Number(field('batches')),
-          intervalMs: Math.round(Number(field('seconds')) * 1000),
-        };
-        break;
-      case 'browser':
-        change = { group, browser };
-        break;
-      case 'model':
-        change = {
-          group,
-          baseUrl: field('baseUrl'),
-          model: field('model'),
-          apiKey: field('apiKey'),
-        };
-        break;
-      case 'worker':
-        change = { group, concurrency: Number(field('concurrency')) };
-        break;
-    }
-    void run(async () => {
-      setSaved(await changeSettings<EditableSettings>('PATCH', change));
-      if (group === 'model') (form.elements.namedItem('apiKey') as HTMLInputElement).value = '';
-      return '已保存，重新启动 JobHunter 后应用到任务。';
-    });
-  };
-  const saveButton = (
-    <button className="button-secondary" type="submit">
-      保存
-    </button>
-  );
   return (
     <section id="settings-runtime" className={layout.settingsPanel} aria-labelledby="runtime-title">
       <div className={layout.sectionHeading}>
@@ -122,12 +139,8 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
         </h2>
       </div>
       <div className={styles.groupList}>
-        <Group title="平台采集" disabled={busy}>
-          <form
-            onSubmit={(e) => {
-              save(e, 'collection');
-            }}
-          >
+        <Group title="平台采集">
+          <form {...collection.form}>
             <label>
               每次采集批数
               <input
@@ -136,7 +149,10 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
                 required
                 min={1}
                 max={20}
-                defaultValue={saved.batches}
+                value={collection.draft.batches}
+                onChange={(e) => {
+                  collection.update({ batches: e.target.value });
+                }}
               />
             </label>
             <label>
@@ -148,45 +164,43 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
                 min={0}
                 max={60}
                 step="0.001"
-                defaultValue={saved.intervalMs / 1000}
+                value={collection.draft.seconds}
+                onChange={(e) => {
+                  collection.update({ seconds: e.target.value });
+                }}
               />
             </label>
-            {saveButton}
             <p className={styles.fieldHelp}>
               填 0 表示不额外等待。已单独配置间隔的平台使用专属值。
             </p>
           </form>
         </Group>
-        <Group title="浏览器连接" disabled={busy}>
-          <form
-            onSubmit={(e) => {
-              save(e, 'browser');
-            }}
-          >
+        <Group title="浏览器连接">
+          <form {...connection.form}>
             <label>
               平台连接浏览器
               <SelectField
                 name="browser"
                 label="平台连接浏览器"
-                value={browser}
+                value={connection.draft.browser}
                 options={browsers}
                 compact
                 disabled={busy}
                 onValueChange={(v) => {
-                  setBrowser(v as EditableSettings['browser']);
+                  connection.update({ browser: v as EditableSettings['browser'] });
                 }}
               />
             </label>
             <div className="inline-actions">
-              {saveButton}
               <button
                 type="button"
+                disabled={busy}
                 className="button-secondary"
                 onClick={() =>
                   void run(async () => {
                     const result = await changeSettings<{ detected: boolean }>('POST', {
                       action: 'browser',
-                      browser,
+                      browser: connection.draft.browser,
                     });
                     if (!result.detected)
                       throw new Error('未找到调试文件，请在所选浏览器开启本机远程调试。');
@@ -199,20 +213,29 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
             </div>
           </form>
         </Group>
-        <Group id="settings-model" title="AI 模型" disabled={busy}>
-          <form
-            className={styles.modelFields}
-            onSubmit={(e) => {
-              save(e, 'model');
-            }}
-          >
+        <Group id="settings-model" title="AI 模型">
+          <form {...model.form} className={styles.modelFields}>
             <label>
               服务地址
-              <input name="baseUrl" type="url" defaultValue={saved.baseUrl} required />
+              <input
+                name="baseUrl"
+                type="url"
+                value={model.draft.baseUrl}
+                onChange={(e) => {
+                  model.update({ baseUrl: e.target.value });
+                }}
+                required
+              />
             </label>
             <label>
               模型名称
-              <input name="model" defaultValue={saved.model} />
+              <input
+                name="model"
+                value={model.draft.model}
+                onChange={(e) => {
+                  model.update({ model: e.target.value });
+                }}
+              />
             </label>
             <label>
               API 密钥
@@ -220,13 +243,17 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
                 name="apiKey"
                 type="password"
                 autoComplete="new-password"
-                placeholder={saved.hasKey ? '已设置，留空保留' : '输入密钥'}
+                placeholder={model.saved.hasKey ? '已设置，留空保留' : '输入密钥'}
+                value={model.draft.apiKey}
+                onChange={(e) => {
+                  model.update({ apiKey: e.target.value });
+                }}
               />
             </label>
             <div className="inline-actions">
-              {saveButton}
               <button
                 type="button"
+                disabled={busy}
                 className="button-secondary"
                 onClick={() =>
                   void run(async () => {
@@ -240,12 +267,8 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
             </div>
           </form>
         </Group>
-        <Group title="后台任务并发" disabled={busy}>
-          <form
-            onSubmit={(e) => {
-              save(e, 'worker');
-            }}
-          >
+        <Group title="后台任务并发">
+          <form {...worker.form}>
             <label>
               同时运行的网络任务上限
               <input
@@ -254,10 +277,12 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
                 required
                 min={1}
                 max={32}
-                defaultValue={saved.concurrency}
+                value={worker.draft.concurrency}
+                onChange={(e) => {
+                  worker.update({ concurrency: e.target.value });
+                }}
               />
             </label>
-            {saveButton}
           </form>
         </Group>
       </div>

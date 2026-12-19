@@ -16,9 +16,12 @@
   padding-top: 0;
 }
 
-.group + .group,
-.saveBar {
+.group + .group {
   border-top: 1px solid var(--line);
+}
+
+.group:last-child {
+  padding-bottom: 0;
 }
 
 .group h3 {
@@ -202,12 +205,6 @@
 
 .scheduleField [data-authored-select-trigger] {
   width: 6rem;
-}
-
-.saveBar {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 1rem;
 }
 
 @container (max-width: 36rem) {
