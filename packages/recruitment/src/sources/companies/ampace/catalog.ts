@@ -1,10 +1,11 @@
 import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/definitions/dayee.js';
 
 /** 新能安官网直接链接该租户的三个独立分区。 */
-export const site: DayeeCompany = {
+const site: DayeeCompany = {
   id: 221,
   slug: 'ampace',
   name: '新能安',
+  industry: '新能源',
   aliases: ['Ampace', '厦门新能安科技有限公司'],
   partitions: [
     {

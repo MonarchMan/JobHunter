@@ -6,6 +6,7 @@ const campus = 'https://app.mokahr.com/campus-recruitment/eastmoney/92400/#/jobs
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 400,
   slug: 'eastmoney',
+  protocol: { kind: 'moka-card' },
   name: '东方财富',
   aliases: ['东方财富信息股份有限公司', 'East Money'],
   industry: '金融科技',

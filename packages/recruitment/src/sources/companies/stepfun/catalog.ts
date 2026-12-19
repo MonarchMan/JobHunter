@@ -7,6 +7,8 @@ const social = 'https://app.mokahr.com/social-recruitment/step/94904/#/jobs';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 308,
   slug: 'stepfun',
+  // 标题栏公开职位性质与地点，展开卡片和独立详情正文相同。
+  protocol: { kind: 'moka-card' },
   name: '阶跃星辰',
   aliases: ['StepFun'],
   industry: '人工智能',

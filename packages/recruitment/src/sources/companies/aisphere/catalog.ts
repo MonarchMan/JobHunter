@@ -6,6 +6,8 @@ const social = 'https://aisphere.jobs.feishu.cn/join/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 311,
   slug: 'aisphere',
+  // 公开门户的 301 实习与 101 全职分别同步。
+  protocol: { kind: 'feishu' },
   name: '爱诗科技',
   aliases: ['AIsphere', 'PixVerse'],
   industry: '人工智能',

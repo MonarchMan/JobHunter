@@ -7,6 +7,7 @@ const campus = 'https://xd-legacy.jobs.feishu.cn/117745/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 504,
   slug: 'xd',
+  protocol: { kind: 'feishu' },
   name: '心动公司',
   aliases: ['心动网络', 'XD Inc.'],
   industry: '游戏',

@@ -57,7 +57,7 @@ describe('通信招聘门户', () => {
 
   it('仅为官方实习分区开放实习渠道', () => {
     expect(sunwave.catalog.find(({ channel }) => channel.type === 'intern')?.sources).toEqual([]);
-    expect(xztechai.portals.find(({ channel }) => channel === 'intern')).toMatchObject({
+    expect(xztechai.protocol.portals.find(({ channel }) => channel === 'intern')).toMatchObject({
       route: 'intern',
       categories: ['3'],
     });

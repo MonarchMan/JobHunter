@@ -4,6 +4,7 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 600,
   slug: 'quantpi',
+  protocol: { kind: 'feishu' },
   name: '量派投资',
   industry: '量化与证券',
   aliases: ['上海量派投资管理有限公司', 'QuantPi'],

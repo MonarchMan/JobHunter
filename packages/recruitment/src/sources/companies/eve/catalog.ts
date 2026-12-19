@@ -1,10 +1,11 @@
 import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/definitions/dayee.js';
 
 /** 亿纬锂能将模板 13 标记为员工招聘，与校园和常规社招使用独立职位集合。 */
-export const site: DayeeCompany = {
+const site: DayeeCompany = {
   id: 225,
   slug: 'eve',
   name: '亿纬锂能',
+  industry: '新能源',
   links: {
     intern: {
       'intern-jobs': {

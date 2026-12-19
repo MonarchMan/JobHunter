@@ -3,7 +3,7 @@ import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/defin
 const suite = 'SU621d903fbef57c221e5ca37f';
 
 /** 此专营机构的门户仅代表中信银行信用卡中心。 */
-export const site: DayeeCompany = {
+const site: DayeeCompany = {
   id: 556,
   slug: 'citiccard',
   name: '中信银行信用卡中心',

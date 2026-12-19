@@ -6,6 +6,7 @@ export const companySourceMember = defineBeisenCompany({
   slug: 'highpowertech',
   supportStatus: 'supported',
   name: '豪鹏',
+  industry: '新能源',
   aliases: ['深圳市豪鹏科技股份有限公司', '豪鹏科技'],
   sources: [
     {

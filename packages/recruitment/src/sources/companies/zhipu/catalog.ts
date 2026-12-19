@@ -7,6 +7,7 @@ const social = 'https://app.mokahr.com/social-recruitment/zphz/148983/#/jobs';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 310,
   slug: 'zhipu',
+  protocol: { kind: 'moka-card' },
   name: '智谱',
   aliases: ['Z.ai', '智谱华章', '智谱AI'],
   industry: '人工智能',

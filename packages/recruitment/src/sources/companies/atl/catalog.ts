@@ -1,10 +1,11 @@
 import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/definitions/dayee.js';
 
 /** ATL 门户含其他集团公司，三个列表均以官网组织 0/9 精确限定宁德新能源。 */
-export const site: DayeeCompany = {
+const site: DayeeCompany = {
   id: 220,
   slug: 'atl',
   name: '宁德新能源',
+  industry: '新能源',
   aliases: ['宁德新能源科技有限公司', '宁德新能源（ATL-ND）'],
   employer: { orgCode: '0/9', name: '宁德新能源（ATL-ND）' },
   partitions: [

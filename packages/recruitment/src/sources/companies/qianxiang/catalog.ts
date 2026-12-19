@@ -6,6 +6,7 @@ const social = 'https://lfd4p99lg4.jobs.feishu.cn/index/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 603,
   slug: 'qianxiang',
+  protocol: { kind: 'feishu' },
   name: '千象资产',
   industry: '量化与证券',
   aliases: ['上海千象资产管理有限公司'],

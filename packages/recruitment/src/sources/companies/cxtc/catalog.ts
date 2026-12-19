@@ -10,6 +10,7 @@ export const socialMember = defineBeisenCompany({
   slug: 'cxtc',
   supportStatus: 'supported',
   name: '厦钨',
+  industry: '新能源',
   aliases: ['厦门钨业股份有限公司', '厦门钨业'],
   sources: [
     {

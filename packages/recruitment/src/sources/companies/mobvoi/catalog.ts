@@ -4,6 +4,7 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 314,
   slug: 'mobvoi',
+  protocol: { kind: 'feishu' },
   name: '出门问问',
   aliases: ['Mobvoi'],
   industry: '人工智能',

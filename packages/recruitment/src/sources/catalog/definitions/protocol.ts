@@ -1,0 +1,84 @@
+import type { FirstPartyPhysicalSourceSeed, SourceChannel, SourceSupportStatus } from '../types.js';
+
+/** 北森公开门户已核实的分类、列表与详情路由；同一渠道可一次请求多个官方分类。 */
+export interface BeisenPortalSource {
+  readonly id: number;
+  readonly channel: SourceChannel;
+  readonly host: string;
+  readonly route: string;
+  readonly categories: readonly string[];
+  readonly portalId: string;
+  readonly entryPath?: string;
+  readonly detailRouteByCategory?: Readonly<Record<string, string>>;
+  readonly supportStatus?: SourceSupportStatus;
+}
+
+/** 大易分区的职位列表与详情共享同一套租户和子公司约束。 */
+export interface DayeeSite {
+  readonly entryUrl: string;
+  readonly type: number;
+  readonly postType: string;
+  readonly employer?: {
+    readonly orgCode: string;
+    readonly name: string;
+    readonly includeDescendants?: true;
+  };
+}
+
+/** 直接使用官方职位地址的协议。只有企业已核实的分区和招聘项目可以回退分类。 */
+export type PortalProtocol =
+  | {
+      readonly kind: 'feishu';
+      readonly fallback?: Readonly<
+        Partial<Record<SourceChannel, 'internship' | 'campus' | 'social'>>
+      >;
+      readonly subjects?: Readonly<Record<string, 'internship' | 'campus'>>;
+    }
+  | { readonly kind: 'moka'; readonly employer?: string }
+  | { readonly kind: 'moka-card' }
+  | { readonly kind: 'xym'; readonly ctmId: string };
+
+/** 标准协议仅携带纯数据。执行工厂由 Worker 静态选择，目录不导入适配器。 */
+export type CompanyProtocol =
+  | PortalProtocol
+  | { readonly kind: 'beisen'; readonly portals: readonly BeisenPortalSource[] }
+  | { readonly kind: 'dayee'; readonly sites: Readonly<Record<string, DayeeSite>> };
+
+/** 共享入口只比较该物理来源实际使用的参数，允许另一行业另有专属分区。 */
+export function sourceProtocolSettings(
+  protocol: CompanyProtocol | undefined,
+  channel: SourceChannel,
+  source: FirstPartyPhysicalSourceSeed,
+): unknown {
+  if (!protocol) return null;
+  const key = source.adapterKey;
+  switch (protocol.kind) {
+    case 'beisen': {
+      const portals = protocol.portals.filter((portal) => portal.channel === channel);
+      const portal = portals[0];
+      if (!portal || portals.length !== 1 || !portal.categories.length)
+        throw new TypeError(`Invalid Beisen portal: ${key}`);
+      return { kind: protocol.kind, portal };
+    }
+    case 'dayee': {
+      const site = protocol.sites[key];
+      if (site?.entryUrl !== source.baseUrl) throw new TypeError(`Invalid Dayee site: ${key}`);
+      return { kind: protocol.kind, site };
+    }
+    case 'feishu':
+      return {
+        kind: protocol.kind,
+        fallback: protocol.fallback?.[channel],
+        subjects: source.recruitmentType === 'campus' ? protocol.subjects : undefined,
+      };
+    case 'xym':
+      if (channel !== 'campus' || !/^\d+$/u.test(protocol.ctmId))
+        throw new TypeError(`Invalid campus project: ${key}`);
+      return protocol;
+    case 'moka':
+    case 'moka-card':
+      return protocol;
+    default:
+      throw new TypeError(`Unknown source protocol: ${key}`);
+  }
+}

@@ -6,6 +6,12 @@ const campus = 'https://kurogame.jobs.feishu.cn/campus/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 513,
   slug: 'kurogame',
+  // 库洛不返回 recruit_type，校园站仅按明确核实的招聘项目分流，新增项目需再核实。
+  protocol: {
+    kind: 'feishu',
+    fallback: { social: 'social' },
+    subjects: { 日常实习生招聘: 'internship', '2027届秋季校园招聘': 'campus' },
+  },
   name: '库洛游戏',
   aliases: ['Kuro Games', '广州库洛科技有限公司'],
   industry: '游戏',

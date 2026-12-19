@@ -4,6 +4,8 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 287,
   slug: 'desay-hunan',
+  // 高校简章的企业网申项目仍明确发布职位列表及空职位状态。
+  protocol: { kind: 'xym', ctmId: '8063104' },
   name: '湖南德赛',
   links: {
     campus: {

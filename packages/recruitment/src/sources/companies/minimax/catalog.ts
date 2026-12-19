@@ -7,6 +7,8 @@ const social = 'https://vrfi1sk8a0.jobs.feishu.cn/index/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 303,
   slug: 'minimax',
+  // 两个实习分区分别保留原门户的详情链接。
+  protocol: { kind: 'feishu' },
   name: 'MiniMax',
   aliases: ['稀宇科技'],
   industry: '人工智能',

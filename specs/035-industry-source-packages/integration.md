@@ -2,6 +2,8 @@
 
 ## 新增公司
 
+标准企业优先使用 `catalog/definitions` 中的构造函数。显式填写行业、公司编号和来源编号。北森使用 `defineBeisenCompany`，一个渠道需要多类职位时填写同一个门户的 `categories`。大易使用 `createDayeeCompanyMember`，同渠道其他分区需分配独立后缀。飞书、Moka 详情、Moka 展开卡片及前程无忧校招专题使用 `defineOfficialPortalCompany` 的 `protocol`，在公司目录内提供实际需要的招聘性质回退、项目、雇主或网申编号。
+
 1. 在 `packages/recruitment/src/sources/companies/<company>/catalog.ts` 导出 `companySourceMember: CompanySourceMember`，声明公司、逻辑渠道、物理来源、配置和默认限流。ID 和 slug 一经使用保持稳定。
 2. 在同目录 `runtime.ts` 导出 `companySourceRuntime: CompanySourceRuntime`。`member` 指向纯目录，`adapters` 按 adapter key 提供注册函数，每个函数只注册一个适配器。blocked 来源可只有目录。
 3. 各行业可直接引用同一成员及其运行时，也可选择该公司的部分来源并加入专属入口。对于共享来源，引用原注册函数，不要另写包装函数；行业运行时的成员顺序与纯清单一致。

@@ -17,6 +17,9 @@ import { composeSourceRuntime } from '../../src/sources/catalog/runtime.js';
 import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
 import { fixtureIndustry, overlappingIndustries } from '../fixtures/industry-packages.js';
 import { composePluginMedia } from '../../src/extensions/media.js';
+import { createProtocolRuntime } from '../../src/sources/catalog/protocol-runtime.js';
+import { companySourceMember as pine } from '../../src/sources/companies/pine/catalog.js';
+import { companySourceMember as qingtao } from '../../src/sources/companies/qingtao/catalog.js';
 
 /** 固定键序后比较互联网行业完整目录，包含 ID、配置、默认启停和限流。 */
 function stable(value: unknown): unknown {
@@ -31,6 +34,77 @@ function stable(value: unknown): unknown {
 }
 
 describe('compiled industry plugins', () => {
+  it('标准协议从纯目录独立装配，保留企业分区、身份、配置和请求频率', () => {
+    const companies = firstPartyIndustryPackages.flatMap((pack) =>
+      pack.companies.filter((member) => member.protocol),
+    );
+    const counts = new Map<string, number>();
+    for (const member of companies) {
+      const kind = member.protocol?.kind;
+      if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    }
+    expect(Object.fromEntries(counts)).toEqual({
+      beisen: 40,
+      dayee: 17,
+      feishu: 39,
+      moka: 3,
+      'moka-card': 10,
+      xym: 2,
+    });
+    const manifest = { ...internetTechnologyIndustryPackage, companies };
+    const standard = composeSourceRuntime([
+      { manifest, companies: companies.map(createProtocolRuntime) },
+    ]);
+    expect(standard.registry.keys()).toHaveLength(274);
+    expect(standard.registry.resolve('pine.intern', {}).metadata.canonicalEntryUrl).toBe(
+      'https://vb4gv9levr.jobs.feishu.cn/690551/position/list',
+    );
+    expect(standard.registry.resolve('atl.intern', {}).metadata.canonicalEntryUrl).toContain(
+      'orgCode=0%2F9',
+    );
+  });
+
+  it('共享来源不能通过相同目录和不同项目参数改变采集范围', () => {
+    const original = { ...internetTechnologyIndustryPackage, companies: [pine] };
+    const changed = {
+      ...original,
+      key: 'second',
+      companies: [
+        { ...pine, protocol: { kind: 'feishu', subjects: { 暑期实习: 'campus' } } as const },
+      ],
+    };
+    for (const order of [
+      [original, changed],
+      [changed, original],
+    ])
+      expect(() => composeIndustryCatalog(order)).toThrow(/source protocol: pine.intern/);
+    expect(() =>
+      composeIndustryCatalog([
+        { ...original, companies: [{ ...qingtao, protocol: { kind: 'xym', ctmId: '' } }] },
+      ]),
+    ).toThrow(/Invalid campus project: qingtao.campus/);
+  });
+
+  it('拒绝含凭据的展示入口并保留已核实的 HTTP 地址', () => {
+    const catalog = pine.catalog.map((entry) => ({
+      ...entry,
+      sources: entry.sources.map((source) => ({
+        ...source,
+        baseUrl: 'https://example:secret@example.org/jobs',
+      })),
+    }));
+    expect(() =>
+      composeIndustryCatalog([
+        { ...internetTechnologyIndustryPackage, companies: [{ ...pine, catalog }] },
+      ]),
+    ).toThrow(/Invalid source entry URL: pine.intern/);
+    expect(
+      physicalSourceCatalog(firstPartySourceCatalog).find(
+        ({ source }) => source.adapterKey === 'vision-group.campus',
+      )?.source.baseUrl,
+    ).toMatch(/^http:\/\/ehr\.vision-batt\.com:5000\//);
+  });
+
   it.each([
     ['artificial-intelligence', 39, 44],
     ['embodied-intelligence', 37, 38],

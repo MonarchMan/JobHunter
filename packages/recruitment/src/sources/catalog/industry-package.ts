@@ -5,6 +5,7 @@ import {
   type JobDirection,
 } from '../../domain/job/directions.js';
 import { isChannelLink } from './channel-link.js';
+import { sourceProtocolSettings, type CompanyProtocol } from './definitions/protocol.js';
 import type { ExtensionPresentation } from '../../contracts/extensions.js';
 import type {
   FirstPartyPhysicalSourceSeed,
@@ -15,6 +16,8 @@ import type {
 /** 行业中的公司成员；其他行业可复用全部或部分渠道与来源。 */
 export interface CompanySourceMember {
   readonly key: string;
+  /** 未指定标准协议的公司由静态专用实现提供适配器。 */
+  readonly protocol?: CompanyProtocol;
   readonly catalog: readonly FirstPartySourceChannelSeed[];
 }
 /** 官网行业插件的纯清单；名称用于展示，稳定键标识行业。 */
@@ -63,6 +66,7 @@ export function composeIndustryDirectory(
   const channelTypes = new Map<string, string>();
   const sourceSlugs = new Map<string, string>();
   const adapterKeys = new Map<string, string>();
+  const protocolSettings = new Map<string, unknown>();
   const channels = new Map<
     string,
     {
@@ -124,6 +128,15 @@ export function composeIndustryDirectory(
           claim(sources, 'source ID', source.id, { channelId: channel.id, source });
           claim(sourceSlugs, 'source slug', source.slug, source.id);
           claim(adapterKeys, 'adapter key', source.adapterKey, source.id);
+          claim(
+            protocolSettings,
+            'source protocol',
+            source.adapterKey,
+            sourceProtocolSettings(member.protocol, channel.type, source),
+          );
+          const url = URL.parse(source.baseUrl);
+          if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+            throw new TypeError(`Invalid source entry URL: ${source.adapterKey}`);
           if (source.supportStatus === 'blocked' && source.enabledByDefault)
             throw new TypeError(`Blocked source enabled: ${source.adapterKey}`);
           if (!shared) merged.sources.push(source);

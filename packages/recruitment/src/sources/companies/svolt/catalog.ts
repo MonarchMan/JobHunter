@@ -9,6 +9,7 @@ export const companySourceMember = defineBeisenCompany({
   slug: 'svolt',
   supportStatus: 'supported',
   name: '蜂巢能源',
+  industry: '新能源',
   aliases: ['蜂巢能源科技股份有限公司'],
   sources: [
     {

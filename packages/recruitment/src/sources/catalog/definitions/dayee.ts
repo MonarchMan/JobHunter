@@ -1,6 +1,10 @@
 import type { CompanySourceMember } from '../industry-package.js';
 import type { FirstPartySourceChannelSeed, SourceChannel } from '../types.js';
 import { completeCompanyChannels, type CompanyChannelLinks } from './channels.js';
+import type { DayeeSite } from './protocol.js';
+import { catalogId, channelIdentity, companySeed, standardSource } from './identity.js';
+
+export type { DayeeSite } from './protocol.js';
 
 /** 大易固定页面模板；数字为官网接口的 recruitType，具体业务含义须按租户配置确认。 */
 const routes = {
@@ -27,22 +31,14 @@ export interface DayeeCompany {
   slug: string;
   name: string;
   aliases: string[];
-  industry?: string;
-  employer?: { orgCode: string; name: string; includeDescendants?: true };
+  industry: string;
+  employer?: NonNullable<DayeeSite['employer']>;
   partitions: DayeePartition[];
   links?: CompanyChannelLinks;
 }
 
-/** 用于职位列表和详情核对的单个租户分区。 */
-export interface DayeeSite {
-  entryUrl: string;
-  type: number;
-  postType: string;
-  employer?: NonNullable<DayeeCompany['employer']>;
-}
-
 /** 从同一份纯声明派生官网地址和来源键，供目录与 Worker 共用。 */
-export function dayeeSource(
+function dayeeSource(
   company: DayeeCompany,
   part: DayeePartition,
 ): { slug: string; key: string; site: DayeeSite } {
@@ -66,48 +62,40 @@ export function dayeeSource(
 
 /** 按官网逻辑渠道组合物理列表；未完成线上验收的来源保留实验状态。 */
 export function createDayeeCompanyMember(input: DayeeCompany): CompanySourceMember {
-  const company = {
-    id: `018f0000-0000-7000-8000-${String(input.id).padStart(12, '0')}`,
-    slug: input.slug,
-    name: input.name,
-    aliases: input.aliases,
-    industry: input.industry ?? '新能源',
-    sizeTag: 'other' as const,
-  };
+  const company = companySeed(input.id, input);
   const catalog: FirstPartySourceChannelSeed[] = [];
-  const numbers = { intern: '01', campus: '02', social: '03' };
+  const sites: Record<string, DayeeSite> = {};
   for (const type of ['intern', 'campus', 'social'] as const) {
     const partitions = input.partitions.filter((partition) => partition.channel === type);
     if (!partitions.length) continue;
     catalog.push({
       company,
       channel: {
-        id: `018f0000-0000-7000-8200-${String(input.id).padStart(10, '0')}${numbers[type]}`,
-        slug: `${input.slug}-${type}`,
-        type,
+        ...channelIdentity(input.id, input.slug, type),
         enabledByDefault: true,
         supportNote: null,
       },
       sources: partitions.map((partition) => {
         const { key, slug, site } = dayeeSource(input, partition);
-        return {
-          id: `018f0000-0000-7000-8000-${String(partition.id).padStart(12, '0')}`,
-          slug,
-          adapterKey: key,
-          recruitmentType: type === 'social' ? 'social' : 'campus',
-          baseUrl: site.entryUrl,
-          config: {},
-          enabledByDefault: partition.supported === true,
-          supportStatus: partition.supported ? 'supported' : 'experimental',
-          supportNote: null,
-          coverageRole: 'required',
-          defaultRateLimit: { requestsPerMinute: 60, burst: 1 },
-        };
+        // 同渠道的附加分区必须显式分配后缀，避免运行时站点被后一个分区覆盖。
+        if (Object.hasOwn(sites, key)) throw new TypeError(`Duplicate adapter key: ${key}`);
+        sites[key] = site;
+        return standardSource(
+          {
+            id: catalogId(partition.id),
+            slug,
+            adapterKey: key,
+            recruitmentType: type === 'social' ? 'social' : 'campus',
+            baseUrl: site.entryUrl,
+          },
+          partition.supported ? 'supported' : 'experimental',
+        );
       }),
     });
   }
   return {
     key: input.slug,
+    protocol: { kind: 'dayee', sites },
     catalog: completeCompanyChannels(company, input.id, catalog, input.links),
   };
 }

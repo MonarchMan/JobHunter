@@ -4,6 +4,7 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 261,
   slug: 'easpring',
+  protocol: { kind: 'moka' },
   name: '当升科技',
   aliases: ['北京当升材料科技股份有限公司'],
   industry: '新能源',

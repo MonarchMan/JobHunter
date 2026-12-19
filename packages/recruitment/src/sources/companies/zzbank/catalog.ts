@@ -3,7 +3,7 @@ import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/defin
 const suite = 'SU64f9783c1eb8051fabaf3fbc';
 
 /** 郑州银行门户的校招与社招独立于内部推荐。 */
-export const site: DayeeCompany = {
+const site: DayeeCompany = {
   id: 561,
   slug: 'zzbank',
   name: '郑州银行',

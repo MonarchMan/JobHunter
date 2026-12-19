@@ -9,6 +9,7 @@ export const companySourceMember = defineBeisenCompany({
   slug: 'xingheng',
   supportStatus: 'supported',
   name: '星恒电源',
+  industry: '新能源',
   aliases: ['星恒电源股份有限公司'],
   sources: [
     { id: 732, channel: 'intern', host, route: 'intern', categories: ['3'], portalId },

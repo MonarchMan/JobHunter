@@ -68,8 +68,8 @@ export function createWebQueryRuntime(
     const { client } = database;
     const packages = options.sourcePackages ?? firstPartyIndustryPackages;
     const catalog = composeIndustryCatalog(packages);
-    assertSourceCatalogAvailable(client, catalog);
-    if (!options.sourcesInitializedByHost) seedSourceCatalog(client, catalog);
+    if (options.sourcesInitializedByHost) assertSourceCatalogAvailable(client, catalog);
+    else seedSourceCatalog(client, catalog);
     const ids = new SystemIdGenerator();
     const clock = { now: () => utcInstant(Date.now()) };
     const preferences = new SqliteExtensionPreferences(client);

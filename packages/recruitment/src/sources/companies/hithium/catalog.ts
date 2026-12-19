@@ -4,6 +4,7 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 226,
   slug: 'hithium',
+  protocol: { kind: 'moka' },
   name: '海辰储能',
   links: {
     intern: {

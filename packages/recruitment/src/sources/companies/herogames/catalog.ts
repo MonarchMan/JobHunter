@@ -7,6 +7,7 @@ const campus = 'https://herogames.jobs.feishu.cn/campus/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 503,
   slug: 'herogames',
+  protocol: { kind: 'feishu' },
   name: '英雄游戏',
   aliases: ['英雄互娱', 'Hero Games'],
   industry: '游戏',

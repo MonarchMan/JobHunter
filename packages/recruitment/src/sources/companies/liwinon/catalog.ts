@@ -6,6 +6,7 @@ export const companySourceMember = defineBeisenCompany({
   slug: 'liwinon',
   supportStatus: 'supported',
   name: '锂威',
+  industry: '新能源',
   aliases: ['惠州锂威新能源科技有限公司', '锂威能源'],
   sources: [
     {

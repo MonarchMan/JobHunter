@@ -4,6 +4,7 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 354,
   slug: 'ai2robotics',
+  protocol: { kind: 'feishu' },
   name: '智平方',
   aliases: ['AI² Robotics', '智平方科技'],
   industry: '具身智能',

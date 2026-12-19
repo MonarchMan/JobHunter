@@ -6,6 +6,7 @@ export const companySourceMember = defineBeisenCompany({
   slug: 'btrchina',
   supportStatus: 'supported',
   name: '贝特瑞',
+  industry: '新能源',
   aliases: ['贝特瑞新材料集团股份有限公司'],
   sources: [
     {

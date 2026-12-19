@@ -4,6 +4,11 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 350,
   slug: 'agibot',
+  // 先按官方招聘类型分流，只有缺少类型的记录使用独立门户的分类。
+  protocol: {
+    kind: 'feishu',
+    fallback: { intern: 'internship', campus: 'campus', social: 'social' },
+  },
   name: '智元机器人',
   aliases: ['AGIBOT', '智元创新（上海）科技股份有限公司'],
   industry: '具身智能',

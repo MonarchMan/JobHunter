@@ -68,6 +68,9 @@ export function composeSourceRuntime(
         // 1.b、Web 按目录展示入口，Worker 按目录限流。适配器不能另行声明不同的入口类型和预算。
         if (resolved.metadata.recruitmentType !== source.recruitmentType)
           throw new TypeError(`Adapter recruitment type mismatch: ${key}`);
+        // 标准协议从同一声明生成采集和展示入口，定制站点可单独指定展示页。
+        if (runtime.member.protocol && resolved.metadata.canonicalEntryUrl !== source.baseUrl)
+          throw new TypeError(`Adapter portal mismatch: ${key}`);
         const rate = resolved.metadata.defaultRateLimit;
         if (
           rate.requestsPerMinute !== source.defaultRateLimit.requestsPerMinute ||

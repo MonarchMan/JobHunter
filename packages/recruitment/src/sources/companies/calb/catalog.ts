@@ -9,6 +9,7 @@ export const companySourceMember = defineBeisenCompany({
   slug: 'calb',
   supportStatus: 'supported',
   name: '中创新航',
+  industry: '新能源',
   aliases: ['中创新航科技集团股份有限公司'],
   sources: [
     { id: 723, channel: 'intern', host, route: 'intern', categories: ['3'], portalId },

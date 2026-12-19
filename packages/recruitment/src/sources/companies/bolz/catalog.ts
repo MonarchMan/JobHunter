@@ -3,7 +3,7 @@ import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/defin
 const suite = 'SU6520caa31c240e3d681f5c42';
 
 /** 柳州银行在校园招聘发布博士后职位，社会招聘使用独立分区。 */
-export const site: DayeeCompany = {
+const site: DayeeCompany = {
   id: 560,
   slug: 'bolz',
   name: '柳州银行',

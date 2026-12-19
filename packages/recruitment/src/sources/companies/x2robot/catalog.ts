@@ -7,6 +7,16 @@ const campus = 'https://x2-robot.jobs.feishu.cn/912130/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 355,
   slug: 'x2robot',
+  // 自变量校园站不返回 recruit_type，严格按官网项目分流，不以职位标题猜测。
+  protocol: {
+    kind: 'feishu',
+    subjects: {
+      实习生招聘: 'internship',
+      暑期实习招聘: 'internship',
+      '26届校园招聘': 'campus',
+      '27届校园招聘': 'campus',
+    },
+  },
   name: '自变量机器人',
   aliases: ['X Square Robot', '自变量机器人科技（深圳）有限公司'],
   industry: '具身智能',

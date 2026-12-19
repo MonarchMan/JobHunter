@@ -1,10 +1,11 @@
 import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/definitions/dayee.js';
 
 /** 固德威的公开导航提供校园和社会招聘两个职位列表。 */
-export const site: DayeeCompany = {
+const site: DayeeCompany = {
   id: 224,
   slug: 'goodwe',
   name: '固德威',
+  industry: '新能源',
   links: {
     intern: {
       'intern-jobs': {

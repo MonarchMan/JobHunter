@@ -7,6 +7,7 @@ const social = 'https://app.mokahr.com/social-recruitment/pwrd/142341/#/jobs';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 509,
   slug: 'pwrd',
+  protocol: { kind: 'moka-card' },
   name: '完美世界',
   aliases: ['Perfect World'],
   industry: '游戏',

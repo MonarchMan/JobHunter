@@ -4,6 +4,8 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 413,
   slug: 'lexin',
+  // 乐信标题栏含职位性质，展开正文已同独立详情对照。
+  protocol: { kind: 'moka-card' },
   name: '乐信',
   aliases: ['乐信集团', 'LexinFintech'],
   industry: '金融科技',

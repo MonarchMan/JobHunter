@@ -7,6 +7,8 @@ const social = 'https://dptechnology.jobs.feishu.cn/index/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 304,
   slug: 'dptechnology',
+  // 只启用公开分区，不使用内部推荐入口。
+  protocol: { kind: 'feishu' },
   name: '深势科技',
   aliases: ['DP Technology'],
   industry: '人工智能',

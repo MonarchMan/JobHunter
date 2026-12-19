@@ -69,10 +69,12 @@ describe('游戏招聘渠道', () => {
   });
 
   it('北森同一数字编码在点点互动代表精英校招，在冰川代表内部招聘', () => {
-    expect(centurygame.portals.find((portal) => portal.channel === 'campus')).toMatchObject({
+    const campus = centurygame.protocol.portals.find((portal) => portal.channel === 'campus');
+    expect(campus).toMatchObject({
       categories: ['2', '4'],
       detailRouteByCategory: { '4': '4' },
     });
-    expect(bingchuan.portals.flatMap((portal) => portal.categories)).toEqual(['3', '2', '1']);
+    const categories = bingchuan.protocol.portals.flatMap((portal) => portal.categories);
+    expect(categories).toEqual(['3', '2', '1']);
   });
 });

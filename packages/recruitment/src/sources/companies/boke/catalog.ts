@@ -7,6 +7,7 @@ const campus = 'https://boke.jobs.feishu.cn/581609/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 501,
   slug: 'boke',
+  protocol: { kind: 'feishu' },
   name: '波克城市',
   aliases: ['波克', 'BOKE'],
   industry: '游戏',

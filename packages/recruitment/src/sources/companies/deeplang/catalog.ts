@@ -4,6 +4,7 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 313,
   slug: 'deeplang',
+  protocol: { kind: 'feishu' },
   name: '深言科技',
   aliases: ['深言', 'DeepLang'],
   industry: '人工智能',

@@ -7,6 +7,7 @@ const campusUrl = 'https://app.mokahr.com/campus-recruitment/fftai/147078/#/jobs
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 362,
   slug: 'fourier',
+  protocol: { kind: 'moka-card' },
   name: '傅利叶集团',
   aliases: ['傅利叶智能', 'Fourier'],
   industry: '具身智能',

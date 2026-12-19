@@ -7,6 +7,8 @@ const social = 'https://app.mokahr.com/social-recruitment/moonshot/148506/#/jobs
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 307,
   slug: 'moonshot',
+  // 月之暗面使用官方卡片的独立职位性质，忽略名称中的招聘类型词。
+  protocol: { kind: 'moka-card' },
   name: '月之暗面',
   aliases: ['Moonshot AI', 'Kimi'],
   industry: '人工智能',

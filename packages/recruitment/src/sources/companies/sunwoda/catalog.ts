@@ -6,6 +6,7 @@ export const companySourceMember = defineBeisenCompany({
   slug: 'sunwoda',
   supportStatus: 'supported',
   name: '欣旺达',
+  industry: '新能源',
   aliases: ['欣旺达电子股份有限公司'],
   sources: [
     {

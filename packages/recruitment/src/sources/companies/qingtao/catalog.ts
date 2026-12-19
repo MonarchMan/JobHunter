@@ -4,6 +4,8 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 283,
   slug: 'qingtao',
+  // 校招二维码所指向的清陶校园网申项目，详情的投递项目需一致。
+  protocol: { kind: 'xym', ctmId: '9584734' },
   name: '清陶',
   aliases: ['清陶（昆山）能源发展集团股份有限公司'],
   industry: '新能源',

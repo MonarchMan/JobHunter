@@ -7,6 +7,7 @@ const campus = 'https://jzyxgames.jobs.feishu.cn/campus/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 511,
   slug: 'jzyxgames',
+  protocol: { kind: 'feishu' },
   name: '极致游戏',
   aliases: ['厦门极致互动网络技术股份有限公司'],
   industry: '游戏',

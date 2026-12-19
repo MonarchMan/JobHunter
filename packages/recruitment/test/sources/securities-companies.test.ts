@@ -11,8 +11,12 @@ for (const register of Object.values(cicc.adapters)) register(registry);
 
 describe('券商招聘门户', () => {
   it('中信建投不将人才库视为职位，国信证券实习与校招分区独立', () => {
-    expect(csc108.portals.map((portal) => portal.categories)).toEqual([['2'], ['1']]);
-    expect(guosen.portals.map(({ channel, categories }) => [channel, categories])).toEqual([
+    expect(csc108.protocol.portals.map((portal) => portal.categories)).toEqual([['2'], ['1']]);
+    const channels = guosen.protocol.portals.map(({ channel, categories }) => [
+      channel,
+      categories,
+    ]);
+    expect(channels).toEqual([
       ['intern', ['3']],
       ['campus', ['2']],
       ['social', ['1']],

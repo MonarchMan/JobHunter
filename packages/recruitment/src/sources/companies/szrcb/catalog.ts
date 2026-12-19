@@ -3,7 +3,7 @@ import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/defin
 const suite = 'SU601ce262bef57c66a91d41fa';
 
 /** 深圳农商银行的渠道仅包含对外校招、社招。 */
-export const site: DayeeCompany = {
+const site: DayeeCompany = {
   id: 562,
   slug: 'szrcb',
   name: '深圳农商银行',

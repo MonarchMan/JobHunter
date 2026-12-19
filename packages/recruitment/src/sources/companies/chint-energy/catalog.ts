@@ -4,6 +4,8 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 285,
   slug: 'chint-energy',
+  // 集团校招按公司投递，详情再次核对完整的招聘法人。
+  protocol: { kind: 'moka', employer: '浙江正泰新能源开发有限公司' },
   name: '正泰新能源',
   links: {
     intern: {

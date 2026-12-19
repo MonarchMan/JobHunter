@@ -9,6 +9,7 @@ export const companySourceMember = defineBeisenCompany({
   slug: 'farasis',
   supportStatus: 'supported',
   name: '孚能科技',
+  industry: '新能源',
   aliases: ['孚能科技（赣州）股份有限公司'],
   sources: [
     { id: 729, channel: 'intern', host, route: 'intern', categories: ['3'], portalId },

@@ -1,10 +1,11 @@
 import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/definitions/dayee.js';
 
 /** 中伟新材料总部入口和国际社招入口分别绑定其官网套件。 */
-export const site: DayeeCompany = {
+const site: DayeeCompany = {
   id: 223,
   slug: 'cngr',
   name: '中伟新材料',
+  industry: '新能源',
   links: {
     intern: {
       'intern-jobs': {

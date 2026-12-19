@@ -6,6 +6,7 @@ const social = 'https://shengshu.jobs.feishu.cn/index/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 312,
   slug: 'shengshu',
+  protocol: { kind: 'feishu' },
   name: '生数科技',
   aliases: ['ShengShu', 'Vidu'],
   industry: '人工智能',

@@ -7,6 +7,7 @@ const campusUrl = 'https://tarsrobot.jobs.feishu.cn/021343/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 358,
   slug: 'tarsrobot',
+  protocol: { kind: 'feishu' },
   name: '它石智航',
   aliases: ['TARS Robotics'],
   industry: '具身智能',

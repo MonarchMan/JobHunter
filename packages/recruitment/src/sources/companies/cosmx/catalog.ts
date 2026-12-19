@@ -6,6 +6,7 @@ export const companySourceMember = defineBeisenCompany({
   slug: 'cosmx',
   supportStatus: 'supported',
   name: '珠海冠宇',
+  industry: '新能源',
   links: {
     intern: {
       'manufacturing-intern-2026': {

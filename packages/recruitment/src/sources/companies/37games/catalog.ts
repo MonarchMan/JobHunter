@@ -10,6 +10,8 @@ const applications = {
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 510,
   slug: '37games',
+  // 按专题的全职性质与独立详情核对校园岗位。
+  protocol: { kind: 'moka-card' },
   name: '三七互娱',
   aliases: ['37GAMES'],
   industry: '游戏',

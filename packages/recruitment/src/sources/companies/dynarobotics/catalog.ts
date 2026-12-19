@@ -4,6 +4,7 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 359,
   slug: 'dynarobotics',
+  protocol: { kind: 'feishu' },
   name: 'Dyna Robotics',
   aliases: ['Dyna'],
   industry: '具身智能',

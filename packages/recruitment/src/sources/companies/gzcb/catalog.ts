@@ -3,7 +3,7 @@ import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/defin
 const suite = 'SU65323a7d8ac1ca5869a66c80';
 
 /** 广州银行的实习生分区独立发布总行、分支行实习职位。 */
-export const site: DayeeCompany = {
+const site: DayeeCompany = {
   id: 557,
   slug: 'gzcb',
   name: '广州银行',

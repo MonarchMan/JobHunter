@@ -6,6 +6,7 @@ const social = 'https://yanfu.jobs.feishu.cn/index/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 604,
   slug: 'yanfu',
+  protocol: { kind: 'feishu' },
   name: '衍复投资',
   industry: '量化与证券',
   aliases: ['衍复投资管理有限公司'],

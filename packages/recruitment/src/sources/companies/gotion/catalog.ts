@@ -9,6 +9,7 @@ export const companySourceMember = defineBeisenCompany({
   slug: 'gotion',
   supportStatus: 'supported',
   name: '国轩高科',
+  industry: '新能源',
   aliases: ['合肥国轩高科动力能源有限公司'],
   sources: [
     { id: 720, channel: 'intern', host, route: 'intern', categories: ['3'], portalId },

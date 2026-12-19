@@ -7,6 +7,7 @@ const campus = 'https://modelbest.jobs.feishu.cn/campus/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 302,
   slug: 'modelbest',
+  protocol: { kind: 'feishu' },
   name: '面壁智能',
   aliases: ['ModelBest'],
   industry: '人工智能',

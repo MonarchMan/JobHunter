@@ -3,7 +3,7 @@ import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/defin
 const suite = 'SU645b0d18bef57c0907e9fbc8';
 
 /** 华夏银行统一招聘门户包含下属科技公司，详情沿用官网发布单位。 */
-export const site: DayeeCompany = {
+const site: DayeeCompany = {
   id: 555,
   slug: 'hxb',
   name: '华夏银行',

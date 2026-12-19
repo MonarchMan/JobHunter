@@ -8,6 +8,8 @@ const social = 'https://app.mokahr.com/social-recruitment/hypergryph/26325/#/job
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 508,
   slug: 'hypergryph',
+  // 鹰角社招取完整展开卡片，校园投递提示不能当正文，缺展开区时核对独立详情。
+  protocol: { kind: 'moka-card' },
   name: '鹰角网络',
   aliases: ['Hypergryph', '上海鹰角网络科技有限公司'],
   industry: '游戏',

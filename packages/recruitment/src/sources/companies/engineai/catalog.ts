@@ -7,6 +7,7 @@ const campusUrl = 'https://dx3a2bminsq.jobs.feishu.cn/934647/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 357,
   slug: 'engineai',
+  protocol: { kind: 'feishu' },
   name: '众擎机器人',
   aliases: ['ENGINEAI', '深圳众擎机器人科技股份有限公司'],
   industry: '具身智能',

@@ -2,10 +2,11 @@ import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/defin
 
 const suite = 'SU641d034b2f9d246c37bb1704';
 /** 远东控股集团公开招聘门户，列出全集团用人单位的三种招聘类别。 */
-export const site: DayeeCompany = {
+const site: DayeeCompany = {
   id: 282,
   slug: 'fegroup',
   name: '远东控股',
+  industry: '新能源',
   aliases: ['远东控股集团有限公司'],
   partitions: [
     { id: 619, channel: 'intern', type: 12, suite, supported: true },

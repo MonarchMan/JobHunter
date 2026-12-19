@@ -6,6 +6,8 @@ const social = 'https://tigertech.jobs.feishu.cn/index/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 403,
   slug: 'tigertech',
+  // 海外职位由本地准入策略处理。
+  protocol: { kind: 'feishu' },
   name: '老虎国际',
   aliases: ['老虎证券', 'Tiger Brokers'],
   industry: '金融科技',

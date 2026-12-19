@@ -7,6 +7,7 @@ const campusUrl = 'https://app.mokahr.com/campus-recruitment/yinhetongyong/16593
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 361,
   slug: 'galbot',
+  protocol: { kind: 'moka-card' },
   name: '银河通用机器人',
   aliases: ['Galbot', '北京银河通用机器人有限公司'],
   industry: '具身智能',

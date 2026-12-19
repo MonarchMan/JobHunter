@@ -6,6 +6,8 @@ const campus = 'https://hr-jobs.sensetime.com/edu/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 305,
   slug: 'sensetime',
+  // 商汤按职位性质筛选，不根据人才项目名判断招聘类型。
+  protocol: { kind: 'feishu' },
   name: '商汤科技',
   aliases: ['SenseTime', '商汤'],
   industry: '人工智能',

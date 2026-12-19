@@ -27,7 +27,7 @@ describe('具身智能官网招聘', () => {
       'https://agirobot.jobs.feishu.cn/campusrecruitment/position/list',
       'https://agirobot.jobs.feishu.cn/socialrecruitment/position/list',
     ]);
-    expect(ubtech.portals.map(({ route, categories }) => [route, categories])).toEqual([
+    expect(ubtech.protocol.portals.map(({ route, categories }) => [route, categories])).toEqual([
       ['intern', ['3']],
       ['campus', ['2']],
       ['social', ['1']],
