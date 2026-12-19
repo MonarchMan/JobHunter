@@ -33,16 +33,16 @@ describe('industry plugin worker loop', () => {
     ]);
     const database = openSqliteDatabase({ dataRoot: root.path });
     try {
-      expect(database.client.prepare('SELECT count(*) FROM companies').pluck().get()).toBe(12);
+      expect(database.client.prepare('SELECT count(*) FROM companies').pluck().get()).toBe(18);
       expect(database.client.prepare('SELECT count(*) FROM source_channels').pluck().get()).toBe(
-        36,
+        54,
       );
       expect(
         database.client
           .prepare('SELECT count(*) FROM job_sources WHERE company_id IS NOT NULL')
           .pluck()
           .get(),
-      ).toBe(39);
+      ).toBe(58);
       expect(
         database.client
           .prepare(
@@ -58,9 +58,9 @@ describe('industry plugin worker loop', () => {
           .prepare('SELECT count(*) FROM source_channels WHERE enabled=1')
           .pluck()
           .get(),
-      ).toBe(12);
+      ).toBe(17);
       const web = new SqliteWebSourceRepository(database.client, undefined, composition.catalog);
-      expect(web.list()).toHaveLength(39);
+      expect(web.list()).toHaveLength(58);
     } finally {
       database.close();
       await worker.close();

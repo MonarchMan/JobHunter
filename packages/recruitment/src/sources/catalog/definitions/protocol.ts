@@ -48,7 +48,7 @@ export type PortalProtocol =
       >;
     }
   | { readonly kind: 'moka'; readonly employer?: string }
-  | { readonly kind: 'moka-card' }
+  | { readonly kind: 'moka-card'; readonly employer?: string }
   | { readonly kind: 'xym'; readonly ctmId: string };
 
 /** 标准协议仅携带纯数据。执行工厂由 Worker 静态选择，目录不导入适配器。 */

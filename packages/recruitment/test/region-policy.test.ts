@@ -7,6 +7,8 @@ describe('domestic job locations (AUTO-008)', () => {
     '嘉兴',
     '佛山',
     '湖州',
+    '太仓',
+    '太仓市',
     '石河子',
     '儋州',
     '阿坝藏族羌族自治州',
@@ -28,7 +30,7 @@ describe('domestic job locations (AUTO-008)', () => {
     expect(classifyJobRegion(locations)).toBe('unknown');
   });
   assertExamples(
-    [['新加坡'], ['海外'], ['美国'], ['佛山', '东京'], ['中国 / 纽约']].map(
+    [['新加坡'], ['海外'], ['美国'], ['佛山', '东京'], ['太仓', '海外'], ['中国 / 纽约']].map(
       (locations) => [locations] as const,
     ),
   )('preserves foreign-first exclusion %j', (locations) => {

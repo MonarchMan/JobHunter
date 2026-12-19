@@ -15,6 +15,7 @@ import {
   parsePublic,
   type RequiredJsonConfig,
 } from '../required-json/adapter.js';
+import { isMokaPlaceholder } from './placeholder.js';
 
 /** 官网详情在默认语言下返回的可见字段。 */
 const detailSchema = z.object({
@@ -73,7 +74,7 @@ export function parseMokaDetail(
     externalJobId: detail.id,
     title: detail.title,
     description: detail.description,
-    ...(detail.description === '暂无' && detail.hasEmbeddedBody !== undefined
+    ...(isMokaPlaceholder(detail.description) && detail.hasEmbeddedBody !== undefined
       ? { sourcePrivateJson: { hasEmbeddedBody: detail.hasEmbeddedBody } }
       : {}),
     detailUrl: url,
@@ -207,8 +208,8 @@ export function createMokaAdapter(
     },
     async normalize(input, context) {
       const normalized = await adapter.normalize(input, context);
-      if (normalized.job.description.trim() !== '暂无') return normalized;
-      // 旧详情缓存只有可见文字，整段「暂无」也不能作为有效正文；新采详情另保留媒体检查结果。
+      if (!isMokaPlaceholder(normalized.job.description)) return normalized;
+      // 旧详情缓存只有可见文字，整段占位词不能作为有效正文；新采详情另保留媒体检查结果。
       if (input.detail?.sourcePrivateJson?.hasEmbeddedBody === true)
         throw new SourceError(
           'parse_changed',

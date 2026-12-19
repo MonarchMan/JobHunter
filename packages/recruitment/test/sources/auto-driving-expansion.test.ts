@@ -33,8 +33,8 @@ function fixture(
     http: { request: () => Promise.reject(new Error('不应请求真实网络')) },
     page: {
       snapshot: () => Promise.reject(new Error('不应读取网页快照')),
-      collect({ url, sourceKey }) {
-        expect(sourceKey).toBe(key);
+      collect({ url, sourceKey, rateLimitKey }) {
+        expect(rateLimitKey ?? sourceKey).toBe(key);
         const rows = records(url);
         return Promise.resolve({
           coverage: incomplete && url.includes(incomplete) ? 'partial' : 'complete',
@@ -194,5 +194,96 @@ describe('智能驾驶企业公开招聘（AME-001、AME-004）', () => {
       'Moka job company differs.',
     );
     expect(parseMokaJob({ ...job, orgId: 'amec' }, 'amec.campus').category).toBe('campus');
+  });
+});
+
+describe('芯片和激光雷达企业公开招聘（AME-002、AME-004）', () => {
+  it('黑芝麻按栏目请求，职类不完整时不能下推筛选，官网明确空列表正常完成', async () => {
+    for (const [channel, category] of [
+      ['intern', '3'],
+      ['campus', '2'],
+      ['social', '1'],
+    ] as const) {
+      const key = 'blacksesame.' + channel;
+      const context = fixture(key, () => []);
+      const request = <T>(input: SourceHttpRequest): Promise<SourceHttpResponse<T>> => {
+        expect(input.url).toBe('https://bsthr.zhiye.com/api/Jobad/GetJobAdPageList');
+        const body: unknown = JSON.parse(input.body ?? '{}');
+        expect(body).toMatchObject({ PortalId: '', Category: [category] });
+        expect(body).not.toHaveProperty('ClassificationOne');
+        return Promise.resolve({
+          status: 200,
+          url: input.url,
+          headers: new Headers(),
+          body: { Code: 200, Count: 0, Data: [] } as T,
+        });
+      };
+      const result = await read(key, { ...context, http: { request } });
+      expect(result.complete).toMatchObject({ coverage: 'complete', discoveredCount: 0 });
+    }
+  });
+
+  it('速腾按明确用工性质优先分流，只有核实过的社招站使用标题补充分流', () => {
+    const job = {
+      orgId: 'robosense',
+      id: manufacturingFixtures.id,
+      title: '测试工艺工程师（实习）',
+      status: 'open',
+      hireMode: 1,
+    };
+    expect(parseMokaJob(job, 'robosense.intern.social').category).toBe('internship');
+    expect(parseMokaJob(job, 'robosense.intern').category).toBe('social');
+    expect(parseMokaJob({ ...job, commitment: '全职' }, 'robosense.social').category).toBe(
+      'social',
+    );
+    expect(parseMokaJob({ ...job, title: '实习生招聘专员' }, 'robosense.social').category).toBe(
+      'social',
+    );
+    const talent = { ...job, title: 'AI方向', hireMode: 2, projectFolder: { name: '天才罗伯特' } };
+    expect(
+      parseMokaJob({ ...talent, commitment: '实习' }, 'robosense.intern.talent').category,
+    ).toBe('internship');
+    expect(
+      parseMokaJob({ ...talent, commitment: '全职' }, 'robosense.campus.talent').category,
+    ).toBe('campus');
+  });
+
+  it('速腾实习与社会站合并重复 ID，保留独有职位及真实详情入口', async () => {
+    const id = manufacturingFixtures.id;
+    const extra = '00000000-0000-4000-8000-000000000002';
+    const paused = '00000000-0000-4000-8000-000000000003';
+    const root = 'https://app.mokahr.com/social-recruitment/robosense/';
+    const row = parseMokaJob(
+      {
+        orgId: 'robosense',
+        id,
+        title: '机器人系统工程师',
+        status: 'open',
+        hireMode: 1,
+        commitment: '全职',
+        jobDescription: '负责机器人系统开发',
+      },
+      'robosense.social',
+    );
+    const cards = (url: string): Record<string, unknown>[] =>
+      url.includes('77883')
+        ? [row, { ...row, id: paused, status: 'pause' }]
+        : [row, { ...row, id: extra }];
+    const key = 'robosense.social';
+    const result = await read(key, fixture(key, cards));
+    expect(result.jobs).toEqual([
+      [id, 'social', root + '77883#/job/' + id],
+      [extra, 'social', root + '118867#/job/' + extra],
+    ]);
+    expect(result.complete).toMatchObject({
+      coverage: 'complete',
+      discoveredCount: 2,
+      diagnostics: { absenceReliable: true },
+    });
+    const partial = await read(key, fixture(key, cards, '/118867'));
+    expect(partial.complete).toMatchObject({
+      coverage: 'partial',
+      diagnostics: { absenceReliable: false },
+    });
   });
 });

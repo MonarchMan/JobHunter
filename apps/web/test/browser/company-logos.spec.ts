@@ -27,6 +27,18 @@ test('renders official company logos from local files (UIR-016, SEM-006)', async
     ['科沃斯', 'ecovacs'],
     ['库犸科技', 'mammotion'],
     ['柏楚电子', 'fscut'],
+    ['吉利汽车', 'geely'],
+    ['极氪', 'zeekr'],
+    ['黑芝麻智能', 'blacksesame'],
+    ['速腾聚创', 'robosense'],
+    ['零一汽车', 'zeron'],
+    ['经纬恒润', 'hirain'],
+    ['节卡机器人', 'jaka'],
+    ['奥普特', 'opt'],
+    ['中控技术', 'supcon'],
+    ['梅卡曼德', 'mechmind'],
+    ['埃夫特', 'efort'],
+    ['三一集团', 'sany'],
   ] as const;
   // 1、访问实际来源页面；不请求任何外部品牌资源。
   const externalImages: string[] = [];

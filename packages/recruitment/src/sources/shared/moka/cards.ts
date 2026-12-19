@@ -5,6 +5,7 @@ import type { CompanySourceMember } from '../../catalog/industry-package.js';
 import type { CompanySourceRuntime } from '../../catalog/runtime.js';
 import type { FirstPartyPhysicalSourceSeed, SourceChannel } from '../../catalog/types.js';
 import { parsePublic } from '../required-json/adapter.js';
+import { isMokaPlaceholder } from './placeholder.js';
 import { createMokaAdapter } from './runtime.js';
 
 /** 只接收已核实的展开区域及列表标题栏。折叠预览不参与正文解析。 */
@@ -48,7 +49,15 @@ function labeledLocations(description: string): string[] {
     /^[ \t]*(?:(?:工作地点?|实习地点|Base)[：:][ \t]*|【(?:工作地点?|实习地点)】\s*)([^\r\n]+)/imu.exec(
       description,
     )?.[1];
-  if (!field) return [];
+  if (!field) {
+    // 中控等门户将任职地点写在正文末尾。只取首个非空行，禁止跨过职责标题查找城市。
+    const address = /^[ \t]*(?:任职地点[：:]|【任职地点】)\s*([^\r\n]+)/mu
+      .exec(description)?.[1]
+      ?.trim();
+    if (!address) return [];
+    const city = /^(\p{Script=Han}{2,8}?)市(?:\p{Script=Han}{1,8}[区县])?$/u.exec(address)?.[1];
+    return domesticLocationTerms.includes(city ?? address) ? [address] : [];
+  }
   return field
     .replace(/（[^（）]*优先）|[，,]根据项目需要.*出差.*$|\s+线下办公$/gu, '')
     .split(/\s*(?:[、；;，,/／]|\s+·\s+)\s*/u)
@@ -62,6 +71,7 @@ export function createMokaCardAdapter(
   channel: SourceChannel,
   source: Pick<FirstPartyPhysicalSourceSeed, 'adapterKey' | 'baseUrl' | 'recruitmentType'>,
   employment: MokaEmployment = employmentFromHeaders,
+  employer?: string,
 ): ReturnType<typeof createMokaAdapter> {
   const portal = source.recruitmentType;
   if (portal === 'mixed' || (channel !== 'intern' && channel !== portal))
@@ -72,7 +82,7 @@ export function createMokaCardAdapter(
     source.adapterKey,
     channel,
     source.baseUrl,
-    undefined,
+    employer,
     false,
     {
       mode: 'headers',
@@ -80,6 +90,9 @@ export function createMokaCardAdapter(
         const card = parsePublic(cardSchema, raw);
         if (card.url !== expectedUrl)
           throw new SourceError('parse_changed', 'Moka card belongs to another job or portal.');
+        // 集团的展开卡片必须明示招聘主体。只有摘要的门户另在详情中核对。
+        if (employer && card.description && !card.headers.includes(employer))
+          throw new SourceError('parse_changed', 'Moka card employer differs from the company.');
         const nature = employment(card);
         return nature === '兼收' ? category : nature === '实习' ? 'internship' : portal;
       },
@@ -100,7 +113,8 @@ export function createMokaCardAdapter(
       if (
         !card.title ||
         !card.description ||
-        /^(?:暂无|待定|待完善|--)$/u.test(card.description) ||
+        isMokaPlaceholder(card.description) ||
+        /^(?:待定|待完善|--)$/u.test(card.description) ||
         truncatedLocations.test(card.headers.at(-1) ?? '')
       ) {
         const detail = await readDetail(job, context);
@@ -124,6 +138,7 @@ export function createMokaCardAdapter(
         title: card.title,
         description: card.description,
         detailUrl: card.url,
+        ...(employer ? { department: employer } : {}),
         locations: locations.length ? locations : labeledLocations(card.description),
         employmentType: card.headers.find((field) => employmentTypes.has(field)) ?? null,
         recruitmentCategory: category,
@@ -141,6 +156,7 @@ export function createMokaCardAdapter(
 export function createMokaCardCompanyRuntime(
   member: CompanySourceMember,
   employment?: MokaEmployment,
+  employer?: string,
 ): CompanySourceRuntime {
   return {
     member,
@@ -155,6 +171,7 @@ export function createMokaCardCompanyRuntime(
                 channel.type,
                 source,
                 employment,
+                employer,
               ),
             );
           },

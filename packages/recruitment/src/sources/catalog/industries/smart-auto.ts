@@ -12,6 +12,12 @@ import { companySourceMember as zyt } from '../../companies/zyt/catalog.js';
 import { companySourceMember as desaysv } from '../../companies/desaysv/catalog.js';
 import { companySourceMember as hesai } from '../../companies/hesai/catalog.js';
 import { companySourceMember as leapmotor } from '../../companies/leapmotor/catalog.js';
+import { companySourceMember as geely } from '../../companies/geely/catalog.js';
+import { companySourceMember as zeekr } from '../../companies/zeekr/catalog.js';
+import { companySourceMember as blacksesame } from '../../companies/blacksesame/catalog.js';
+import { companySourceMember as robosense } from '../../companies/robosense/catalog.js';
+import { companySourceMember as zeron } from '../../companies/zeron/catalog.js';
+import { companySourceMember as hirain } from '../../companies/hirain/catalog.js';
 
 /** 智能汽车行业插件；互联网中的小米、华为暂不加入。 */
 export const smartAutoIndustryPackage: IndustrySourcePackage = {
@@ -33,6 +39,12 @@ export const smartAutoIndustryPackage: IndustrySourcePackage = {
       'company.desaysv': 'desaysv.svg',
       'company.hesai': 'hesai.png',
       'company.leapmotor': 'leapmotor.ico',
+      'company.geely': 'geely.ico',
+      'company.zeekr': 'zeekr.png',
+      'company.blacksesame': 'blacksesame.png',
+      'company.robosense': 'robosense.svg',
+      'company.zeron': 'zeron.jpg',
+      'company.hirain': 'hirain.ico',
     },
     description:
       '智能汽车行业连接整车研发与智能驾驶技术。整车企业负责把动力、底盘、座舱等系统集成为量产车型，智能驾驶技术企业则为车辆提供感知、决策软件或车载计算芯片。\n\n' +
@@ -52,5 +64,11 @@ export const smartAutoIndustryPackage: IndustrySourcePackage = {
     desaysv,
     hesai,
     leapmotor,
+    geely,
+    zeekr,
+    blacksesame,
+    robosense,
+    zeron,
+    hirain,
   ],
 };

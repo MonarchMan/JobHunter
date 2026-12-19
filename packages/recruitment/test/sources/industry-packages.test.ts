@@ -68,7 +68,7 @@ describe('compiled industry plugins', () => {
     expect(resolveIndustryDirectory([internetTechnologyIndustryPackage]).catalog).toEqual(
       composeIndustryCatalog([internetTechnologyIndustryPackage]),
     );
-    expect(resolveIndustryDirectory().catalog).toHaveLength(564);
+    expect(resolveIndustryDirectory().catalog).toHaveLength(600);
   });
 
   it('标准协议从纯目录独立装配，保留企业分区、身份、配置和请求频率', () => {
@@ -81,16 +81,16 @@ describe('compiled industry plugins', () => {
       if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1);
     }
     expect(Object.fromEntries(counts)).toEqual({
-      beisen: 46,
+      beisen: 50,
       dayee: 18,
-      feishu: 44,
+      feishu: 45,
       moka: 3,
-      'moka-card': 10,
+      'moka-card': 13,
       xym: 2,
     });
     const manifest = { ...internetTechnologyIndustryPackage, companies };
     const standard = createFirstPartySourceComposition([manifest]);
-    expect(standard.registry.keys()).toHaveLength(315);
+    expect(standard.registry.keys()).toHaveLength(338);
     expect(standard.registry.resolve('pine.intern', {}).metadata.canonicalEntryUrl).toBe(
       'https://vb4gv9levr.jobs.feishu.cn/690551/position/list',
     );
@@ -181,9 +181,9 @@ describe('compiled industry plugins', () => {
     expect(single.registry.keys().some((key) => key.startsWith('lianlian.'))).toBe(false);
 
     const reversed = createFirstPartySourceComposition(firstPartyIndustryPackages.toReversed());
-    expect(reversed.registry.keys()).toHaveLength(491);
-    expect(reversed.catalog).toHaveLength(564);
-    expect(reversed.rateLimits.size).toBe(493);
+    expect(reversed.registry.keys()).toHaveLength(527);
+    expect(reversed.catalog).toHaveLength(600);
+    expect(reversed.rateLimits.size).toBe(529);
     expect(reversed.catalog).toEqual(firstPartySourceCatalog);
     expect(reversed.registry.keys().filter((key) => key.startsWith('unitree.'))).toHaveLength(4);
     expect(reversed.registry.keys().filter((key) => key.startsWith('mihoyo.'))).toHaveLength(3);
@@ -268,7 +268,7 @@ describe('compiled industry plugins', () => {
           .map((m) => m.key),
       ),
     );
-    expect(expected.size).toBe(64);
+    expect(expected.size).toBe(68);
     expect(
       Object.values(customRuntimes)
         .map((r) => r.member.key)

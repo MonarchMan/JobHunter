@@ -23,12 +23,14 @@ export { companySourceRuntime as greelto } from '../companies/greelto/runtime.js
 export { companySourceRuntime as growatt } from '../companies/growatt/runtime.js';
 export { companySourceRuntime as hesai } from '../companies/hesai/runtime.js';
 export { companySourceRuntime as hikrobot } from '../companies/hikrobot/runtime.js';
+export { companySourceRuntime as hirain } from '../companies/hirain/runtime.js';
 export { companySourceRuntime as horizon } from '../companies/horizon/runtime.js';
 export { companySourceRuntime as huahong } from '../companies/huahong/runtime.js';
 export { companySourceRuntime as huawei } from '../companies/huawei/runtime.js';
 export { companySourceRuntime as hygon } from '../companies/hygon/runtime.js';
 export { companySourceRuntime as hyperstrong } from '../companies/hyperstrong/runtime.js';
 export { companySourceRuntime as inovance } from '../companies/inovance/runtime.js';
+export { companySourceRuntime as jaka } from '../companies/jaka/runtime.js';
 export { companySourceRuntime as jcet } from '../companies/jcet/runtime.js';
 export { companySourceRuntime as jd } from '../companies/jd/runtime.js';
 export { companySourceRuntime as kuaishou } from '../companies/kuaishou/runtime.js';
@@ -43,8 +45,10 @@ export { companySourceRuntime as netease } from '../companies/netease/runtime.js
 export { companySourceRuntime as nio } from '../companies/nio/runtime.js';
 export { companySourceRuntime as omnivision } from '../companies/omnivision/runtime.js';
 export { companySourceRuntime as oppo } from '../companies/oppo/runtime.js';
+export { companySourceRuntime as opt } from '../companies/opt/runtime.js';
 export { companySourceRuntime as pinduoduo } from '../companies/pinduoduo/runtime.js';
 export { companySourceRuntime as qihoo360 } from '../companies/qihoo360/runtime.js';
+export { companySourceRuntime as robosense } from '../companies/robosense/runtime.js';
 export { companySourceRuntime as shoto } from '../companies/shoto/runtime.js';
 export { companySourceRuntime as smic } from '../companies/smic/runtime.js';
 export { companySourceRuntime as sungrow } from '../companies/sungrow/runtime.js';

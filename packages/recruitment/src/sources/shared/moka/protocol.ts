@@ -19,12 +19,50 @@ const werideCampus = {
 } as const;
 const werideSocial = { ...weride, siteId: '2138', site: 'social', route: 'apply' } as const;
 
+// 经纬恒润的招聘总站、海外站和机器人专项均含主站之外的独有职位。
+const hirain = { orgId: 'jingweihengrun', companySlug: 'hirain', name: '经纬恒润' } as const;
+const hirainCampus = { ...hirain, site: 'campus', route: 'campus-recruitment' } as const;
+const hirainSocial = {
+  ...hirain,
+  site: 'social',
+  route: 'social-recruitment',
+  channel: 'social',
+} as const;
+
+// 速腾聚创的天才罗伯特项目发布实习与正式岗位，招聘性质逐条取自官网。
+const robosense = { orgId: 'robosense', name: '速腾聚创' } as const;
+const robosenseIntern = {
+  ...robosense,
+  siteId: '118867',
+  site: 'social',
+  route: 'social-recruitment',
+} as const;
+const robosenseSocial = {
+  ...robosenseIntern,
+  siteId: '77883',
+  // 社招站未提供用工性质，正式标注实习的岗位才进入实习渠道。
+  listedInternRole: /实习生\d*(?=$|[（(\s\-—/])|[（(]实习[）)]$/u,
+} as const;
+const talent = {
+  ...robosense,
+  siteId: '141961',
+  site: 'campus',
+  route: 'campus-recruitment',
+} as const;
+
 /** 已核实的官方入口及分类边界；同一门户的实习项目与校招通过字段分流。 */
 export const mokaSites = {
   'weride.intern': { ...werideCampus, channel: 'intern' },
   'weride.intern.social': { ...werideSocial, channel: 'intern' },
   'weride.campus': { ...werideCampus, channel: 'campus' },
   'weride.social': { ...werideSocial, channel: 'social' },
+  'robosense.intern.talent': { ...talent, channel: 'intern' },
+  'robosense.intern': { ...robosenseIntern, channel: 'intern' },
+  'robosense.intern.social': { ...robosenseSocial, channel: 'intern' },
+  'robosense.social': { ...robosenseSocial, channel: 'social' },
+  'robosense.social.intern': { ...robosenseIntern, channel: 'social' },
+  'robosense.campus.talent': { ...talent, channel: 'campus' },
+  'robosense.campus': { ...talent, siteId: '69887', channel: 'campus' },
   'huahong.campus': {
     orgId: 'huahong',
     siteId: '78009',
@@ -97,6 +135,12 @@ export const mokaSites = {
     name: '寒武纪',
     route: 'apply',
   },
+  'hirain.intern': { ...hirainCampus, siteId: '168293', channel: 'intern' },
+  'hirain.campus': { ...hirainCampus, siteId: '168294', channel: 'campus' },
+  'hirain.campus.robot': { ...hirainCampus, siteId: '170270', channel: 'campus' },
+  'hirain.social': { ...hirainSocial, siteId: '171979' },
+  'hirain.social.main': { ...hirainSocial, siteId: '168299' },
+  'hirain.social.overseas': { ...hirainSocial, siteId: '170245' },
 } as const;
 /** 物理来源只允许核实过的固定站点。 */
 export type MokaKey = keyof typeof mokaSites;

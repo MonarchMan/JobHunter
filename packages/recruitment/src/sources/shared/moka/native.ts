@@ -42,6 +42,10 @@ export async function invokeMoka(input: {
   const permitted = {
     'jingchi:2137': 'campus',
     'jingchi:2138': 'social',
+    'robosense:141961': 'campus',
+    'robosense:69887': 'campus',
+    'robosense:118867': 'social',
+    'robosense:77883': 'social',
     'amec:28371': 'social',
     'amec:4362': 'campus',
     'amec:146254': 'campus',
@@ -49,6 +53,12 @@ export async function invokeMoka(input: {
     'hygon:169938': 'social',
     'hygon:169939': 'campus',
     'cambricon:1113': 'social',
+    'jingweihengrun:168293': 'campus',
+    'jingweihengrun:168294': 'campus',
+    'jingweihengrun:170270': 'campus',
+    'jingweihengrun:171979': 'social',
+    'jingweihengrun:168299': 'social',
+    'jingweihengrun:170245': 'social',
     'cambricon:44201': 'campus',
   };
   if (permitted[`${input.orgId}:${input.siteId}` as keyof typeof permitted] !== input.site)

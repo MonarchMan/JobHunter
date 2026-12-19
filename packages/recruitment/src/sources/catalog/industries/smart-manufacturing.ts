@@ -14,6 +14,12 @@ import { companySourceMember as anker } from '../../companies/anker/catalog.js';
 import { companySourceMember as ecovacs } from '../../companies/ecovacs/catalog.js';
 import { companySourceMember as mammotion } from '../../companies/mammotion/catalog.js';
 import { companySourceMember as fscut } from '../../companies/fscut/catalog.js';
+import { companySourceMember as jaka } from '../../companies/jaka/catalog.js';
+import { companySourceMember as opt } from '../../companies/opt/catalog.js';
+import { companySourceMember as supcon } from '../../companies/supcon/catalog.js';
+import { companySourceMember as mechmind } from '../../companies/mechmind/catalog.js';
+import { companySourceMember as efort } from '../../companies/efort/catalog.js';
+import { companySourceMember as sany } from '../../companies/sany/catalog.js';
 
 /** 智能制造的公司纯清单，不加载网络、浏览器或持久化实现。 */
 export const smartManufacturingIndustryPackage: IndustrySourcePackage = {
@@ -37,6 +43,12 @@ export const smartManufacturingIndustryPackage: IndustrySourcePackage = {
       'company.ecovacs': 'ecovacs.png',
       'company.mammotion': 'mammotion.svg',
       'company.fscut': 'fscut.png',
+      'company.jaka': 'jaka.png',
+      'company.opt': 'opt.ico',
+      'company.supcon': 'supcon.svg',
+      'company.mechmind': 'mechmind.png',
+      'company.efort': 'efort.ico',
+      'company.sany': 'sany.png',
     },
     description:
       '智能制造涉及工业自动化、机器人与智能装备。以自动化产线为例，机器视觉负责识别和定位工件，控制系统计算动作指令，电机和机械机构完成搬运或加工。\n\n' +
@@ -58,5 +70,11 @@ export const smartManufacturingIndustryPackage: IndustrySourcePackage = {
     ecovacs,
     mammotion,
     fscut,
+    jaka,
+    opt,
+    supcon,
+    mechmind,
+    efort,
+    sany,
   ],
 };

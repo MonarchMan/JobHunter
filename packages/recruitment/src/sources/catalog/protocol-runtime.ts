@@ -21,7 +21,7 @@ export function createProtocolRuntime(member: CompanySourceMember): CompanySourc
     case 'moka':
       return createMokaCompanyRuntime(member, protocol.employer);
     case 'moka-card':
-      return createMokaCardCompanyRuntime(member);
+      return createMokaCardCompanyRuntime(member, undefined, protocol.employer);
     case 'xym':
       return createXymCampusRuntime(member, protocol.ctmId);
   }

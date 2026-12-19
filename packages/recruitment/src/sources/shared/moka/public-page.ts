@@ -4,6 +4,7 @@ import {
   type SourcePageCollection,
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
+import { isMokaPlaceholder } from './placeholder.js';
 
 const embeddedBodySelector =
   'img, video, audio, a[href], iframe, object, embed, svg, canvas, table';
@@ -91,7 +92,7 @@ export async function readMokaPublicPage(
       }
       // 社招展开卡片核实及标准详情的整段占位词都须检查正文内的附件，不能把图片职位判为空。
       const bodyMedia =
-        request.mokaExpandedCards === 'verify-body' || text.trim() === '暂无'
+        request.mokaExpandedCards === 'verify-body' || isMokaPlaceholder(text)
           ? { hasEmbeddedBody: (await description.locator(embeddedBodySelector).count()) > 0 }
           : {};
       const record = {

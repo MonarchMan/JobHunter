@@ -52,7 +52,8 @@ async function jobs(key: string, ctx: DiscoverContext<unknown>): Promise<string[
   for await (const event of adapter.discover(ctx)) {
     if (event.type === 'complete') expect(event.coverage).toBe('complete');
     if (event.type !== 'job') continue;
-    const { job } = await adapter.normalize({ discovered: event.job, detail: null }, ctx);
+    const detail = adapter.fetchDetail ? await adapter.fetchDetail(event.job, ctx) : null;
+    const { job } = await adapter.normalize({ discovered: event.job, detail }, ctx);
     seen.push([job.recruitmentCategory, job.detailUrl].join(' '));
   }
   return seen;
@@ -178,5 +179,93 @@ describe('智能硬件招聘入口（AME-001、AME-004）', () => {
     expect(await jobs(key, ctx)).toEqual([
       `${type} https://fscut.zhiye.com/${channel}/detail?jobAdId=${job.Id}`,
     ]);
+  });
+});
+
+describe('工业控制与机器人招聘入口（AME-002、AME-004）', () => {
+  it.each([
+    ['supcon.intern', 'campus-recruitment/supcon/172631', '1', 'internship'],
+    ['supcon.campus', 'campus-recruitment/supcon/172631', '2', 'campus'],
+    ['supcon.social', 'social-recruitment/supcon/78261', '2', 'social'],
+  ])('%s 只读取当前在用的 Moka 门户并按职位性质分流', async (key, path, selected, category) => {
+    const base = `https://app.mokahr.com/${path}/#/`;
+    const records = ['实习', '全职'].map((kind, index) => {
+      const id = manufacturingFixtures.id.slice(0, -1) + String(index + 1);
+      return {
+        id,
+        expandedCard: {
+          title: '合成技术实习项目负责人',
+          headers: [kind, '研发类', '杭州市'],
+          url: base + 'job/' + id,
+          description: '合成工业控制系统研发职责',
+        },
+      };
+    });
+    const result = await jobs(key, {
+      ...fixture(key),
+      page: {
+        snapshot: () => Promise.reject(new Error('不应读取快照')),
+        collect(request) {
+          expect(request.url).toBe(base + 'jobs?page=1&pageSize=30');
+          expect(request.mokaExpandedCards).toBe('headers');
+          return Promise.resolve({
+            coverage: 'complete',
+            pages: [
+              { page: 1, url: request.url, capturedAt: 0, total: 2, hasNext: false, records },
+            ],
+          });
+        },
+      },
+    });
+    expect(result).toEqual([
+      `${category} ${base}job/00000000-0000-4000-8000-00000000000${selected}`,
+    ]);
+  });
+
+  it.each([
+    ['mechmind', '', 0],
+    ['efort', '研发类', 1],
+    ['sany', '研发技术类', 6],
+  ] as const)('%s 招聘类别、职位类型和用工性质独立判定', async (tenant, direction, id) => {
+    const root = `https://${tenant}.zhiye.com`;
+    for (const [channel, category, type] of [
+      ['intern', '3', 'internship'],
+      ['campus', '2', 'campus'],
+      ['social', '1', 'social'],
+    ] as const) {
+      const key = `${tenant}.${channel}`;
+      const job = {
+        ...manufacturingFixtures.beisen,
+        CategoryId: category,
+        JobAdName: '合成工业检测应用实习生',
+        Kind: channel === 'intern' ? '兼职' : '全职',
+        ClassificationOne: direction,
+      };
+      const ctx = fixture(key, (request) => {
+        const body: unknown = JSON.parse(request.body ?? '{}');
+        expect(body).toMatchObject({ Category: [category], PortalId: '' });
+        expect(body).not.toHaveProperty('LocId');
+        if (direction && request.url.endsWith('/GetJobAdSearchConditions')) {
+          expect(body).toMatchObject({ displayFilters: ['ClassificationOne'] });
+          return {
+            Code: 200,
+            Data: [
+              {
+                Name: '职位类型',
+                Value: 'ClassificationOne',
+                Data: [{ Text: direction, Value: id }],
+              },
+            ],
+          };
+        }
+        expect(request.url).toBe(root + '/api/Jobad/GetJobAdPageList');
+        if (direction) expect(body).toMatchObject({ ClassificationOne: [id] });
+        else expect(body).not.toHaveProperty('ClassificationOne');
+        return { Code: 200, Count: 1, Data: [job] };
+      });
+      expect(await jobs(key, { ...ctx, categoryIds: [direction || '研发类'] })).toEqual([
+        `${type} ${root}/${channel}/detail?jobAdId=${job.Id}`,
+      ]);
+    }
   });
 });

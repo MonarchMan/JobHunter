@@ -109,6 +109,12 @@ describe('新能源公开招聘门户', () => {
     { description: '暂无', hasEmbeddedBody: undefined, missing: true },
     { description: '目前暂无经验要求，负责电池测试。', hasEmbeddedBody: false, missing: false },
     { description: '暂无', hasEmbeddedBody: true, missing: false },
+    { description: ' 新增 ', hasEmbeddedBody: false, missing: true },
+    { description: '新增', hasEmbeddedBody: true, missing: false },
+    { description: '新增设备调试', hasEmbeddedBody: false, missing: false },
+    { description: '11', hasEmbeddedBody: false, missing: true },
+    { description: '11', hasEmbeddedBody: true, missing: false },
+    { description: '11 名工程师', hasEmbeddedBody: false, missing: false },
   ])(
     'Moka 区分完整占位、正文句子和附件 $description / $hasEmbeddedBody',
     async ({ description, hasEmbeddedBody, missing }) => {

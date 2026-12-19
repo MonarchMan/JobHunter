@@ -171,6 +171,12 @@ describe('人工智能行业企业与公开招聘分区', () => {
     [['实习'], '工作地：福建省厦门市翔安区', ['福建省厦门市翔安区']],
     [['实习'], '【工作地点】\n\n北京（长期实习优先）', ['北京']],
     [['实习'], '实习地点：深圳 · 新加坡', ['深圳', '新加坡']],
+    [['实习'], '任职地点：\n\n杭州市滨江区', ['杭州市滨江区']],
+    [['实习'], '任职地点: 南京市', ['南京市']],
+    [['实习'], '【任职地点】上海', ['上海']],
+    [['实习'], '任职地点：\n岗位职责：\n南京市', []],
+    [['实习'], '任职地点：北京业务部', []],
+    [['实习'], '意向任职地点：杭州市', []],
   ] as const)('按明确的字段解析工作地点 %s %s', async (headers, body, locations) => {
     const result = await discover('intern', [card(first, [...headers], body)]);
     expect(result.details[0]?.locations).toEqual(locations);
@@ -189,8 +195,8 @@ describe('人工智能行业企业与公开招聘分区', () => {
     });
   });
 
-  it('展开正文缺失时回查详情，链接与当前 UUID 不符则拒绝', async () => {
-    const row = card(first, ['实习'], null);
+  it.each([null, '新增', '11'])('展开正文为 %s 回查详情，拒绝链接与 UUID 不符', async (body) => {
+    const row = card(first, ['实习'], body);
     const result = await discover('intern', [row]);
     expect(result.details).toMatchObject([{ description: '官网详情正文', locations: ['南京市'] }]);
     expect(result.detailReads).toEqual([url + '#/job/' + first]);

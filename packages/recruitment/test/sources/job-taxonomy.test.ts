@@ -70,6 +70,12 @@ describe('job taxonomy', () => {
     ['3D打印质量工程师', '质量', null],
     ['工业软件销售经理', '销售', null],
     ['测试工程师（相机模组与视觉算法）', '测试', '测试'],
+    ['域控制器采购经理', '供应链', '采购'],
+    ['车载网络测试工程师', '测试', '测试'],
+    ['底盘热管理质量工程师', '质量', null],
+    ['液压系统销售经理', '销售', null],
+    ['机器人调试设备采购', '供应链', '采购'],
+    ['光学元件质量工程师', '质量', null],
   ])('distinguishes job duties from business context in %s', (title, jobFamily, jobSubfamily) => {
     expect(normalizeJobTaxonomy(title)).toEqual({ jobFamily, jobSubfamily });
   });
@@ -160,6 +166,17 @@ describe('job taxonomy', () => {
     ['具身智能视觉算法工程师', '研发', '视觉算法'],
     ['高级工业软件架构师', '研发', '工业软件开发'],
     ['3D打印工艺工程师', '工艺', '增材制造工艺'],
+    ['自动驾驶规划控制算法实习生', '研发', '决策规划'],
+    ['智驾域控制器资深软件工程师', '研发', '域控制器开发'],
+    ['动力集成开发主管工程师', '研发', '动力集成开发'],
+    ['新能源动力域控制系统OBD标定', '研发', '车辆标定'],
+    ['空调热管理功能开发-极氪院', '研发', '热管理开发'],
+    ['车载网络实习生', '研发', '车载网络开发'],
+    ['工业机械臂运控算法工程师', '研发', '机器人控制'],
+    ['嵌入式软件开发工程师（PLC）', '研发', '工业控制软件'],
+    ['光学工程师（工业检测/测量方向）', '研发', '光学设计'],
+    ['液压工程师-能源装备', '研发', '液压设计'],
+    ['机器人调试工程师(售后)', '设备', '机器人调试'],
     ['光刻工艺工程师', '工艺', '光刻'],
   ])('%s maps to the canonical family and subfamily', (input, family, subfamily) => {
     expect(normalizeJobTaxonomy(input)).toEqual({ jobFamily: family, jobSubfamily: subfamily });

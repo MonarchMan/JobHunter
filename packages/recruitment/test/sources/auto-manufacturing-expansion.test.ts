@@ -19,6 +19,18 @@ const matrix = [
   [manufacturing, 820, 'ecovacs', '科沃斯', [0, 1, 1]],
   [manufacturing, 821, 'mammotion', '库犸科技', [2, 1, 1]],
   [manufacturing, 822, 'fscut', '柏楚电子', [1, 1, 1]],
+  [auto, 823, 'geely', '吉利汽车', [1, 1, 1]],
+  [auto, 824, 'zeekr', '极氪', [0, 0, 1]],
+  [auto, 825, 'blacksesame', '黑芝麻智能', [1, 1, 1]],
+  [auto, 826, 'robosense', '速腾聚创', [2, 2, 1]],
+  [auto, 827, 'zeron', '零一汽车', [2, 1, 1]],
+  [auto, 828, 'hirain', '经纬恒润', [1, 1, 1]],
+  [manufacturing, 829, 'jaka', '节卡机器人', [0, 1, 1]],
+  [manufacturing, 830, 'opt', '奥普特', [0, 1, 2]],
+  [manufacturing, 831, 'supcon', '中控技术', [1, 1, 1]],
+  [manufacturing, 832, 'mechmind', '梅卡曼德', [1, 1, 1]],
+  [manufacturing, 833, 'efort', '埃夫特', [1, 1, 1]],
+  [manufacturing, 834, 'sany', '三一集团', [1, 1, 1]],
 ] as const;
 
 describe('智能汽车与智能制造扩充（AME-001..004）', () => {
