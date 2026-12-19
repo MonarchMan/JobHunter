@@ -11,10 +11,8 @@
   border: 1px solid color-mix(in srgb, var(--card-health) 28%, var(--line));
   border-radius: 6px;
   background: var(--surface);
-  /* 综合健康由内侧色轨和浅光晕表达，不额外增加状态卡片。 */
-  box-shadow:
-    inset 3px 0 var(--card-health),
-    0 1px 5px color-mix(in srgb, var(--card-health) 10%, transparent);
+  /* 综合健康由细边框和浅光晕表达。 */
+  box-shadow: 0 1px 5px color-mix(in srgb, var(--card-health) 10%, transparent);
   transition:
     background-color var(--motion-fast) var(--ease-standard),
     border-color var(--motion-fast) var(--ease-standard);
@@ -30,6 +28,10 @@
 
 .company-source-card[data-health-status='unhealthy'] {
   --card-health: var(--health-unhealthy);
+}
+
+.company-source-card:has([data-source-details]) {
+  cursor: pointer;
 }
 
 .company-source-card:hover,
@@ -141,8 +143,8 @@
 
 .company-source-panels {
   display: grid;
-  gap: 0;
-  padding: 0.85rem 1rem 1rem 1.15rem;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0.85rem 1rem 0.5rem;
 }
 
 .company-source-view {
@@ -164,17 +166,53 @@
   min-width: 0;
 }
 
+.sourceLinks {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.sourceLinks > :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
+  background: transparent;
+  color: var(--primary-hover);
+  font: inherit;
+  text-decoration: none;
+  text-underline-offset: 0.2em;
+}
+
+.sourceLinks > :is(a, button):is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+
+.sourceLinks .failedTask {
+  color: var(--danger);
+}
+
+.sourceLinks .warningTask {
+  color: var(--warning);
+}
+
 .sourceDialog {
-  width: min(40rem, calc(100vw - 2rem));
+  width: min(35rem, calc(100vw - 2rem));
   max-height: calc(100dvh - 2rem);
   box-sizing: border-box;
   margin: auto;
-  padding: 1.5rem;
+  padding: 1.5rem 1.5rem 1.25rem;
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--surface);
   color: var(--ink);
+  cursor: auto;
+  box-shadow: var(--shadow-dialog);
 }
 
 .sourceDialog::backdrop {
@@ -182,8 +220,7 @@
 }
 
 .sourceDialog .detailHeading {
-  display: flex;
-  flex-direction: row;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 0.5rem;
   padding-right: 2.75rem;
@@ -201,8 +238,27 @@
 }
 
 .detailHeading h2 a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--ink);
   font-size: inherit;
   font-weight: 700;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.detailHeading h2 a:is(:hover, :focus-visible) {
+  color: var(--primary-hover);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.detailHeading h2 svg {
+  flex-shrink: 0;
+  color: var(--muted-ink);
 }
 
 .detailHeading .source-badges {
@@ -227,7 +283,9 @@
   align-items: center;
   gap: 0.75rem;
   flex-wrap: wrap;
+  margin-top: 0.5rem;
   padding-top: 1rem;
+  border-top: 1px solid var(--line);
 }
 
 .multipleSources {
@@ -313,22 +371,17 @@
 
 .company-source-panel-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
 }
 
-/* 链接区必须可收缩，长网址才会在徽标之前截断而非撑宽卡片。 */
+/* 窄卡容得下来源名称时让状态同排，过窄时整组状态换行。 */
 .company-source-panel-header > div:first-child {
-  flex: 1;
+  flex: 1 1 8rem;
   min-width: 0;
   max-width: 100%;
-}
-
-.company-source-panel h3 {
-  margin: 0.12rem 0;
-  color: var(--ink);
-  font-size: 1.08rem;
 }
 
 .source-channel-kicker {
@@ -341,6 +394,8 @@
 
 .source-official-link {
   display: block;
+  width: fit-content;
+  max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -349,6 +404,22 @@
   color: var(--muted-ink);
   font-size: 1rem;
   line-height: 1.5;
+}
+
+.company-source-panels > .source-official-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-bottom: 0.5rem;
+}
+
+.company-source-panels > .source-official-link span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.company-source-panels > .source-official-link svg {
+  flex-shrink: 0;
 }
 
 .source-badges {
@@ -396,63 +467,82 @@
   color: var(--danger);
 }
 
-.source-facts {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-top: 1rem;
-}
-
-.run-summary {
-  margin: 1rem 0;
-  border-color: var(--line-soft);
-}
-
-.stats-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
-  gap: 0.5rem;
-}
-
-.stats-list div {
-  padding: 0.5rem;
-  border-radius: 0.4rem;
-  background: var(--canvas);
-}
-
-.stats-list dt {
-  color: var(--text-secondary);
-  font-size: 0.75rem;
-}
-
-.stats-list dd {
-  margin: 0.25rem 0 0;
-  font-weight: 750;
-}
-
 .company-source-panel .source-facts {
-  margin-top: 1rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 1rem 0 0;
 }
 
-.company-source-panel .source-facts dd {
-  font-size: 1rem;
+.sourceDialog .source-facts {
+  margin-top: 1.25rem;
+  gap: 1.25rem 1rem;
+  font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 700px) {
-  .company-source-panel-header {
-    align-items: flex-start;
-    flex-direction: column;
-  }
+.sourceDialog .source-facts > div {
+  padding: 0;
+  border: 0;
+}
 
-  .company-source-panel-header > div:first-child {
-    width: 100%;
-  }
+.sourceDialog .sourceLinks {
+  justify-content: flex-start;
+  margin-left: -0.375rem;
+  margin-top: 0.75rem;
+}
 
-  .company-source-panel .source-facts {
-    grid-template-columns: 1fr 1fr;
-  }
+.jobCounts,
+.countsError {
+  margin: 1.25rem 0 0;
+  padding-block: 1.15rem;
+  border-block: 1px solid var(--line);
+}
 
-  .source-badges {
-    justify-content: flex-start;
-  }
+.jobCounts {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.jobCounts dt {
+  color: var(--muted-ink);
+  font-size: 0.8rem;
+}
+
+.jobCounts dd {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 0.375rem;
+  margin: 0.3rem 0 0;
+  font-size: 1.5rem;
+  line-height: 1.25;
+  font-weight: var(--font-weight-strong);
+  overflow-wrap: anywhere;
+}
+
+.jobCounts [data-status='active'] dd,
+.createdCount {
+  color: var(--success);
+}
+
+.createdCount {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.jobCounts [data-status='stale'] dd {
+  color: var(--warning);
+}
+
+.jobCounts [data-status='closed'] dd {
+  color: var(--muted-ink);
+}
+
+.countsError {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  color: var(--danger);
 }
 
 /* 三列中的紧凑卡片和手机卡片共用标题间距，渠道与同步操作保留独立一行。 */
@@ -464,7 +554,7 @@
   }
 
   .company-source-panels {
-    padding: 0.7rem 1rem 0.85rem;
+    padding-top: 0.7rem;
   }
 
   .company-name-row {
@@ -476,9 +566,17 @@
   }
 }
 
-@media (max-width: 430px) {
-  .company-source-panel .source-facts {
-    grid-template-columns: 1fr;
+@media (max-width: 540px) {
+  .sourceDialog {
+    padding: 1.25rem 1rem 1rem;
+  }
+
+  .jobCounts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sourceDialog .source-facts dd {
+    font-size: 0.9rem;
   }
 }
 

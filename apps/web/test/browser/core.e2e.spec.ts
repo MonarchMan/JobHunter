@@ -575,9 +575,9 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(channelHealth).toHaveAttribute('data-company-active-channel', 'campus');
     await expect(channelHealth).toHaveAttribute('data-company-channel-health', 'unknown');
     await expect(channelHealth).toContainText('未知');
-    expect(await sourceCard.evaluate((element) => getComputedStyle(element).boxShadow)).toContain(
-      'inset',
-    );
+    expect(
+      await sourceCard.evaluate((element) => getComputedStyle(element).boxShadow),
+    ).not.toContain('inset');
     const selectorBox = await sourceHeader.locator('[data-company-channel-selector]').boundingBox();
     const actionsBox = await sourceHeader
       .locator('[data-company-source-header-actions]')

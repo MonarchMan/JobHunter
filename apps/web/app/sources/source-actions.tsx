@@ -127,7 +127,7 @@ export function SourceChannelToggle({
     <div>
       <button
         type="button"
-        className="button-muted"
+        className={channel.enabled ? styles.disableChannel : 'button-muted'}
         disabled={busy || refreshing}
         onClick={() => void toggle()}
       >

@@ -3,6 +3,7 @@
 import type { WebSource, WebSourceChannel } from '@jobhunter/recruitment/contracts/web';
 import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Icon } from '../components/ui-icon.js';
+import { SourceJobCounts } from './source-job-counts.js';
 import { SourceScheduleEditor } from './source-schedule-editor.js';
 import { scheduleLabel } from './schedule-label.js';
 import { sourceName } from './source-name.js';
@@ -10,13 +11,9 @@ import { CompanyLogo } from '../components/company-logo.js';
 import { ContextLink } from '../components/layout/context-navigation.js';
 import { officialJobsHref, taskDetailHref } from '../../src/shared/context-navigation.js';
 import { SelectField } from '../components/forms/select-field.js';
-import {
-  coverageLabels,
-  labelStatus,
-  supportStatusLabels,
-  syncRunStatusLabels,
-  syncStatLabels,
-} from '../components/status-labels.js';
+import { tableRowClick } from '../components/lists/table-row-activation.js';
+import { labelStatus, supportStatusLabels } from '../components/status-labels.js';
+import { hasSyncRunIssue } from '../tasks/task-presentation.js';
 import {
   SourceHealthAction,
   SourceChannelSyncAction,
@@ -25,7 +22,12 @@ import {
 import styles from './company-source-card.module.css';
 
 const successDate = new Intl.DateTimeFormat('zh-CN');
-const scheduleDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
+const scheduleDate = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+});
 
 function classNames(...names: readonly (string | false | undefined)[]): string {
   return names.filter(Boolean).join(' ');
@@ -64,6 +66,42 @@ function aggregateHealth(sources: readonly WebSource[]): WebSource['healthStatus
   );
 }
 
+/** 公司总览和物理来源共用跳转入口，详情按钮仅在具体来源卡片上显示。 */
+function SourceLinks({
+  jobsHref,
+  latestRun,
+  originParams = {},
+  children,
+}: Readonly<{
+  jobsHref: string;
+  latestRun: WebSource['latestRun'];
+  originParams?: Record<string, string>;
+  children?: React.ReactNode;
+}>): ReactElement {
+  const failed = latestRun?.status === 'failed';
+  const warning =
+    latestRun !== null && latestRun.status !== 'cancelled' && !failed && hasSyncRunIssue(latestRun);
+  return (
+    <div className={styles.sourceLinks} data-source-links>
+      {children}
+      <ContextLink href={jobsHref} originParams={originParams}>
+        职位
+      </ContextLink>
+      {latestRun ? (
+        <ContextLink
+          href={taskDetailHref(latestRun.id)}
+          originParams={originParams}
+          className={classNames(failed && styles.failedTask, warning && styles.warningTask)}
+          aria-description={failed ? '最近同步失败' : warning ? '最近同步有警告' : '最近同步任务'}
+        >
+          任务
+        </ContextLink>
+      ) : null}
+    </div>
+  );
+}
+
+/** 卡片显示当前来源的摘要，弹窗补充职位存量和可编辑的同步设置。 */
 function SourcePanel({
   source,
   channel,
@@ -94,6 +132,7 @@ function SourcePanel({
       rel="noopener noreferrer"
     >
       {sourceName(source, channel)}
+      {detailed ? <Icon name="external" size={14} /> : null}
     </a>
   );
   return (
@@ -118,6 +157,7 @@ function SourcePanel({
           </span>
         </div>
       </header>
+      {detailed ? <SourceJobCounts source={source} /> : null}
       <dl className={classNames('facts', styles['source-facts'])} data-source-facts>
         <div>
           <dt>同步计划</dt>
@@ -135,14 +175,16 @@ function SourcePanel({
           <div>
             <dt>下次执行</dt>
             <dd>
-              {source.schedule ? scheduleDate.format(new Date(source.schedule.nextRunAt)) : '—'}
+              {source.schedule?.enabled
+                ? scheduleDate.format(new Date(source.schedule.nextRunAt))
+                : '—'}
             </dd>
           </div>
         ) : null}
         <div>
           <dt>最近成功</dt>
           <dd>
-            {source.lastSuccessAt ? successDate.format(new Date(source.lastSuccessAt)) : '暂无'}
+            {source.lastSuccessAt ? scheduleDate.format(new Date(source.lastSuccessAt)) : '—'}
           </dd>
         </div>
         {detailed ? (
@@ -152,104 +194,47 @@ function SourcePanel({
           </div>
         ) : null}
       </dl>
+      <SourceLinks
+        jobsHref={officialJobsHref(source.companyName, channel, source.slug)}
+        latestRun={source.latestRun}
+        originParams={originParams}
+      >
+        {!detailed ? (
+          <button
+            ref={trigger}
+            type="button"
+            data-source-details
+            aria-haspopup="dialog"
+            onClick={() => {
+              setOpen(true);
+            }}
+          >
+            详情
+          </button>
+        ) : null}
+      </SourceLinks>
       {detailed ? (
-        <>
-          {source.latestRun ? (
-            <section className={styles['run-summary']} aria-label="最近同步">
-              <h3>
-                最近运行：{labelStatus(syncRunStatusLabels, source.latestRun.status)} /{' '}
-                {labelStatus(coverageLabels, source.latestRun.coverage)}
-              </h3>
-              <dl className={styles['stats-list']}>
-                {Object.entries(source.latestRun.stats)
-                  .filter(([key, value]) => key !== 'skippedMissingOfficialBody' || value > 0)
-                  .map(([key, value]) => (
-                    <div key={key}>
-                      <dt>{labelStatus(syncStatLabels, key)}</dt>
-                      <dd>{value}</dd>
-                    </div>
-                  ))}
-              </dl>
-              {source.latestRun.errorSummary ? (
-                <p className="risk">
-                  {source.latestRun.errorCategory}: {source.latestRun.errorSummary}
-                </p>
-              ) : null}
-            </section>
-          ) : (
-            <p className="muted">尚无同步运行。</p>
-          )}
-          <div className="inline-actions">
-            <ContextLink
-              className="button-link"
-              href={officialJobsHref(source.companyName, channel, source.slug)}
-              originParams={originParams}
-            >
-              查看职位
-            </ContextLink>
-            {source.latestRun ? (
-              <ContextLink
-                className="button-link"
-                href={taskDetailHref(source.latestRun.id)}
-                originParams={originParams}
-              >
-                最近同步任务
-              </ContextLink>
-            ) : null}
-          </div>
-          <footer className={styles.dialogFooter}>
-            <SourceHealthAction source={source} contextLabel={`${source.companyName} ${label}`} />
-            {channelInfo ? <SourceChannelToggle channel={channelInfo} /> : null}
-          </footer>
-        </>
-      ) : (
-        <>
-          <div className="inline-actions">
-            <ContextLink
-              className="button-link"
-              href={officialJobsHref(source.companyName, channel)}
-              originParams={originParams}
-            >
-              查看职位
-            </ContextLink>
-            {source.latestRun ? (
-              <ContextLink
-                className="button-link"
-                href={taskDetailHref(source.latestRun.id)}
-                originParams={originParams}
-              >
-                最近同步任务
-              </ContextLink>
-            ) : null}
-            <button
-              ref={trigger}
-              type="button"
-              className="button-link"
-              onClick={() => {
-                setOpen(true);
-              }}
-            >
-              查看详情
-            </button>
-          </div>
-          {open ? (
-            <SourceDetails
-              onClose={() => {
-                setOpen(false);
-                trigger.current?.focus();
-              }}
-            >
-              <SourcePanel
-                source={source}
-                channel={channel}
-                syncReady={syncReady}
-                {...(channelInfo ? { channelInfo } : {})}
-                detailed
-              />
-            </SourceDetails>
-          ) : null}
-        </>
-      )}
+        <footer className={styles.dialogFooter}>
+          <SourceHealthAction source={source} contextLabel={`${source.companyName} ${label}`} />
+          {channelInfo ? <SourceChannelToggle channel={channelInfo} /> : null}
+        </footer>
+      ) : null}
+      {open ? (
+        <SourceDetails
+          onClose={() => {
+            setOpen(false);
+            trigger.current?.focus();
+          }}
+        >
+          <SourcePanel
+            source={source}
+            channel={channel}
+            syncReady={syncReady}
+            {...(channelInfo ? { channelInfo } : {})}
+            detailed
+          />
+        </SourceDetails>
+      ) : null}
     </section>
   );
 }
@@ -506,6 +491,11 @@ export const CompanySourceCard = memo(function CompanySourceCard({
       className={styles['company-source-card']}
       data-company-source-card
       data-health-status={companyHealth}
+      onClick={(event) => {
+        // 与列表行共用激活规则，保留选字、下拉框、切换箭头及弹窗内的独立操作。
+        if (!tableRowClick(event)) return;
+        event.currentTarget.querySelector<HTMLButtonElement>('[data-source-details]')?.click();
+      }}
     >
       <header className={styles['company-source-header']} data-company-source-header>
         <div className={styles['company-source-heading-block']}>
@@ -585,22 +575,17 @@ export const CompanySourceCard = memo(function CompanySourceCard({
             target="_blank"
             rel="noopener noreferrer"
           >
-            {link.label} <Icon name="external" />
+            <span>{link.label}</span>
+            <Icon name="external" size={14} />
           </a>
         ))}
         {showsOverview ? (
           <>
             <CompanyOverview companyName={companyName} sources={sources} channels={channels} />
-            <div className="inline-actions">
-              <ContextLink className="button-link" href={officialJobsHref(companyName, 'all')}>
-                查看职位
-              </ContextLink>
-              {latestRun ? (
-                <ContextLink className="button-link" href={taskDetailHref(latestRun.id)}>
-                  最近同步任务
-                </ContextLink>
-              ) : null}
-            </div>
+            <SourceLinks
+              jobsHref={officialJobsHref(companyName, 'all')}
+              latestRun={latestRun ?? null}
+            />
           </>
         ) : selectedChannel &&
           visibleSources.every((source) => source.supportStatus === 'blocked') ? (

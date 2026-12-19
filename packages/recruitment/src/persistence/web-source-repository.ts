@@ -1,9 +1,11 @@
 import { latestSourceScans } from './scan-task-sql.js';
 import { periodicConfigProjection } from '@jobhunter/common/persistence/periodic-config';
 import {
+  webSourceJobCountsSchema,
   webSourceSchema,
   type WebSource,
   type WebSourceChannel,
+  type WebSourceJobCounts,
 } from '@jobhunter/recruitment/contracts/web';
 import type { WebSourceRepository } from '../sync/web-source-service.js';
 import type { IndustrySourceVisibility } from '../contracts/extensions.js';
@@ -218,6 +220,26 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
         .pluck()
         .all(),
     );
+  }
+
+  /** 单次聚合读取同一物理来源的职位，左连接让尚未入库职位的来源返回全零。 */
+  public jobCounts(id: JobSourceId): WebSourceJobCounts | null {
+    const visibility = this.extensionVisibility?.();
+    if (visibility?.blockedSources.has(id)) return null;
+    const row = this.#client
+      .prepare(
+        `SELECT count(job.status) AS total,
+                count(*) FILTER (WHERE job.status = 'active') AS active,
+                count(*) FILTER (WHERE job.status = 'stale') AS stale,
+                count(*) FILTER (WHERE job.status = 'closed') AS closed
+         FROM job_sources source
+         LEFT JOIN jobs job ON job.source_id = source.id
+         WHERE source.id = ? AND source.source_kind = 'official'
+           AND source.channel_id NOT IN (SELECT value FROM json_each(?))
+         GROUP BY source.id`,
+      )
+      .get(id, JSON.stringify([...(visibility?.blockedChannels ?? [])]));
+    return row ? webSourceJobCountsSchema.parse(row) : null;
   }
 
   /** 执行数据库组件对外暴露的操作。 */

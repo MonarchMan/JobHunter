@@ -33,6 +33,7 @@ export const queryPolicies = {
     minutes: 10,
     scopes: ['sources', 'extensions', 'settings', 'profiles', 'tasks'],
   },
+  sourceJobCounts: { count: 1, minutes: 1, scopes: ['jobs', 'extensions'] },
   extensions: { count: 2, minutes: 10, scopes: ['extensions', 'sources'] },
   usage: { count: 4, minutes: 3, scopes: ['usage', 'settings'] },
 } satisfies Record<string, { count: number; minutes: number; scopes: RevisionScope[] }>;

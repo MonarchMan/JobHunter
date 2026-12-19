@@ -157,7 +157,7 @@ export interface WebQueries {
   calendar: Pick<WebCalendarQueryService, 'list'>;
   settings: Pick<SystemSettingsService, 'get'>;
   extensions: Pick<ExtensionService, 'list'>;
-  webSources: Pick<SqliteWebSourceRepository, 'companyNames'>;
+  webSources: Pick<SqliteWebSourceRepository, 'companyNames' | 'jobCounts'>;
   webJobs: Pick<WebJobQueryService, 'list'>;
   webProfiles: Pick<WebProfileService, 'list'>;
 }

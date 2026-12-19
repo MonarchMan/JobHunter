@@ -23,6 +23,17 @@
   animation: syncSpin 900ms linear infinite;
 }
 
+.disableChannel {
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--surface));
+  background: var(--surface);
+  color: var(--danger);
+}
+
+.disableChannel:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
 @keyframes syncSpin {
   to {
     transform: rotate(1turn);

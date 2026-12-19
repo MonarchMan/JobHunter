@@ -7,6 +7,7 @@ import {
   type WebSource,
   type WebSourceChannel,
   type WebSourceChannelMutation,
+  type WebSourceJobCounts,
   type WebSourceMutation,
 } from '@jobhunter/recruitment/contracts/web';
 import { webTaskAcceptedSchema, type WebTaskAccepted } from '@jobhunter/common/web-contracts';
@@ -19,6 +20,8 @@ import type { SourceScheduleReconciliationService } from './source-schedule-reco
 export interface WebSourceRepository {
   /** 官网公司选项包含停用来源，不读取同步和健康状态。 */
   companyNames(): readonly string[];
+  /** 仅打开来源详情时读取职位存量，不可见或不存在的来源返回 null。 */
+  jobCounts(id: JobSourceId): WebSourceJobCounts | null;
   list(): readonly WebSource[];
   get(id: JobSourceId): WebSource | null;
   setEnabled(id: JobSourceId, enabled: boolean): void;

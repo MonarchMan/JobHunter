@@ -71,6 +71,17 @@ export const webSourceSchema = z
 /** 应用层使用的类型约束。 */
 export type WebSource = z.infer<typeof webSourceSchema>;
 
+/** 物理来源当前已入库的职位数量，按互斥状态统计。 */
+export const webSourceJobCountsSchema = z
+  .object({
+    total: z.number().int().nonnegative(),
+    active: z.number().int().nonnegative(),
+    stale: z.number().int().nonnegative(),
+    closed: z.number().int().nonnegative(),
+  })
+  .strict();
+export type WebSourceJobCounts = z.infer<typeof webSourceJobCountsSchema>;
+
 /** 招聘来源渠道及其适配器列表 Schema。 */
 export const webSourceChannelSchema = z
   .object({

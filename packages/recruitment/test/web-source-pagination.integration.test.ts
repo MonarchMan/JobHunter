@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { parseId } from '@jobhunter/common/domain';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { seedSourceCatalog } from '../src/persistence/source-catalog-seed.js';
@@ -59,6 +60,7 @@ it('分离轻量目录、当前页诊断与跨页同步范围', async () => {
     for (const [sql] of historyReads) {
       expect(sql).toContain('WHERE source.company_id IN');
     }
+    expect(queries.mock.calls.some(([sql]) => /\bjobs\b/i.test(sql))).toBe(false);
     queries.mockRestore();
 
     // 3、按名称或别名先匹配可见公司，再分页；搜索不会改变全部同步范围。
@@ -79,6 +81,18 @@ it('分离轻量目录、当前页诊断与跨页同步范围', async () => {
       .run(channelId('manufacturing'));
     expect(repository.countVisibleCompanies()).toBe(3);
     expect(repository.listSyncableChannelIds()).toEqual([channelId('energy')]);
+
+    // 5、统计沿用公司目录可见性，手动停用渠道仍可查看已有职位。
+    for (const entry of catalog) {
+      const source = entry.sources[0];
+      if (!source) throw new Error('夹具缺少物理来源');
+      const counts = repository.jobCounts(parseId(source.id, 'JobSource'));
+      if (entry.company.slug === 'shipping' || entry.company.slug === 'storage') {
+        expect(counts).toBeNull();
+      } else {
+        expect(counts).toEqual({ total: 0, active: 0, stale: 0, closed: 0 });
+      }
+    }
   } finally {
     database.close();
     await root.cleanup();

@@ -2,7 +2,11 @@ import type { WebSourceSyncTaskDetail, WebTask } from '@jobhunter/recruitment/co
 import { labelStatus, taskStatusLabels } from '../components/status-labels.js';
 import { taskErrorCopy } from './task-error-copy.js';
 
-type SyncRun = NonNullable<WebSourceSyncTaskDetail['run']>;
+/** 任务详情和来源卡片只需同步结果与诊断字段即可判定异常。 */
+type SyncRun = Pick<
+  NonNullable<WebSourceSyncTaskDetail['run']>,
+  'status' | 'coverage' | 'errorCategory' | 'errorSummary'
+>;
 
 /** 只有已结束的扫描才能判定覆盖不完整，运行中的 unknown 是正常初始值。 */
 function incomplete(run: SyncRun): boolean {

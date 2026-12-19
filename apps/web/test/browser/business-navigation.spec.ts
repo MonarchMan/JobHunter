@@ -81,7 +81,7 @@ test('官网来源卡片跳转公司职位，返回后恢复公司搜索', async
   await page.goto('/sources?q=腾讯校招&page=1&pageSize=9&pageRows=3');
   const card = page.locator('[data-company-source-card]');
   await expect(card).toHaveCount(1);
-  await card.getByRole('link', { name: '查看职位', exact: true }).click();
+  await card.getByRole('link', { name: '职位', exact: true }).click();
   await expect(page.getByRole('heading', { name: '职位列表' })).toBeVisible();
   const query = new URL(page.url()).searchParams;
   expect(query.get('company')).toBe('腾讯校招');
@@ -89,7 +89,7 @@ test('官网来源卡片跳转公司职位，返回后恢复公司搜索', async
   await page.getByRole('link', { name: '← 返回上一页' }).click();
   await expect(page.getByRole('searchbox', { name: '搜索公司' })).toHaveValue('腾讯校招');
   await expect(card).toHaveCount(1);
-  await card.getByRole('link', { name: '最近同步任务' }).click();
+  await card.getByRole('link', { name: '任务', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '任务详情' })).toBeVisible();
   await page
     .getByRole('dialog', { name: '任务详情' })
@@ -99,9 +99,10 @@ test('官网来源卡片跳转公司职位，返回后恢复公司搜索', async
   await expect(page.getByRole('searchbox', { name: '搜索公司' })).toHaveValue('腾讯校招');
   await card.getByRole('combobox', { name: '腾讯校招招聘渠道' }).click();
   await page.getByRole('option', { name: '校招', exact: true }).click();
-  await card.getByRole('link', { name: '查看职位', exact: true }).click();
+  await card.getByRole('link', { name: '职位', exact: true }).click();
   await expect(page.getByRole('heading', { name: '职位列表' })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('category')).toBe('campus');
+  expect(new URL(page.url()).searchParams.get('sourceSlug')).toBe('browser-fixture-tencent-campus');
   await page.getByRole('link', { name: '← 返回上一页' }).click();
   await expect(card.getByRole('combobox', { name: '腾讯校招招聘渠道' })).toContainText('校招');
 });
