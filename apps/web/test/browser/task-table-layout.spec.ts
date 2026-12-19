@@ -1,5 +1,15 @@
 import { expect, test } from '@playwright/test';
 
+// 无头 Chromium 默认隐藏滚动条，保留它才能验证窄屏下的拖动操作。
+test.use({
+  launchOptions: {
+    ignoreDefaultArgs: ['--hide-scrollbars'],
+    ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
+      ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
+      : {}),
+  },
+});
+
 test('任务表头切换排序并保留筛选，重置任务页码', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/tasks?range=all&type=source.job-detail&taskPage=2&taskPageSize=10&agentPage=2');
@@ -114,7 +124,67 @@ test('任务和 Agent 表格的单元格可以拖选文字并保留行点击入�
   }
 });
 
-for (const width of [1440, 1000, 390]) {
+test('窄屏任务和 Agent 表格可独立横向滚动，保留全部列、排序与分页', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/tasks?range=all');
+  await page.getByRole('button', { name: '暂停自动刷新' }).click();
+  for (const [kind, columns] of [
+    ['task', ['任务', '状态', '尝试次数', '错误', '耗时', '操作']],
+    ['agent', ['Agent', '状态', 'Token', '估算成本', '时间']],
+  ] as const) {
+    const section = page.locator(`[data-${kind}-section]`);
+    const container = section.locator('[data-table-scroll]').first();
+    const other = page.locator(kind === 'task' ? '[data-agent-table]' : '[data-task-table]');
+    const headers = container.getByRole('columnheader');
+    const paging = section.getByRole('navigation');
+    await expect(container).toHaveCSS('overflow-x', 'auto');
+    await expect(container).toHaveCSS('overflow-y', 'hidden');
+    await expect(headers).toHaveText([...columns]);
+    await expect(container.locator('tbody tr').first()).toHaveCSS('display', 'table-row');
+    await expect(container.locator('tbody tr').first().getByRole('cell')).toHaveCount(
+      columns.length,
+    );
+
+    // 1、把表格底部移到手机导航栏上方，拖动滚动条直至最末列完整可见。
+    await container.evaluate((element) => {
+      window.scrollBy(0, element.getBoundingClientRect().bottom - window.innerHeight + 110);
+    });
+    const before = await paging.boundingBox();
+    const previous = await other.evaluate((element) => element.scrollLeft);
+    const bounds = await container.boundingBox();
+    if (!bounds || !before) throw new Error('缺少可滚动的表格或分页');
+    await expect(headers.last()).not.toBeInViewport();
+    const barHeight = await container.evaluate(
+      (element) => element.getBoundingClientRect().height - element.clientHeight - 2,
+    );
+    expect(barHeight).toBeGreaterThan(0);
+    const y = bounds.y + bounds.height - 1 - barHeight / 2;
+    await page.mouse.move(bounds.x + 20, y);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + bounds.width - 10, y, { steps: 12 });
+    await page.mouse.up();
+    await expect.poll(() => container.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+    // 1.a、另一张表格与分页组件保持原位。
+    await expect(other).toHaveJSProperty('scrollLeft', previous);
+    expect((await paging.boundingBox())?.x).toBe(before.x);
+    await page.screenshot({ path: testInfo.outputPath(`${kind}-scrolled.png`) });
+    await container.evaluate((element) => {
+      element.scrollIntoView({ block: 'start' });
+    });
+    await expect(headers.last()).toBeInViewport({ ratio: 1 });
+    await expect(headers.first()).not.toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+  }
+
+  // 2、横向滚动后，表头排序仍是可操作的真实链接。
+  const duration = page.getByRole('columnheader', { name: '耗时' });
+  await duration.getByRole('link', { name: '按耗时降序排列' }).click();
+  await expect(duration).toHaveAttribute('aria-sort', 'descending');
+});
+
+for (const width of [1440, 1000, 768, 390, 320]) {
   test(`task sections stack heading, records and centered pagination at ${String(width)}px`, async ({
     page,
   }, testInfo) => {

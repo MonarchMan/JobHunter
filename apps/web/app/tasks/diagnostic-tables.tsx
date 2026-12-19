@@ -125,7 +125,7 @@ export function DiagnosticTables({
             sortHeading('duration', '耗时'),
             '操作',
           ]}
-          scrollClassName={styles.desktopTable}
+          scrollClassName={styles.tableScroll}
           tableClassName={styles.taskTable}
           empty={
             diagnostics.tasks.length === 0 && (
@@ -150,10 +150,9 @@ export function DiagnosticTables({
           {diagnostics.tasks.map((task) => {
             const presentation = taskPresentation(task);
             const duration = taskDuration(task);
-            const counts = task.jobDetailBatch?.counts;
             return (
               <DiagnosticRecord key={task.id}>
-                <td role="cell" className={styles.cardTitle}>
+                <td role="cell">
                   <strong>
                     <TaskDetailsDialog
                       id={task.id}
@@ -163,34 +162,23 @@ export function DiagnosticTables({
                       openFromUrl={selectedTask === task.id}
                     />
                   </strong>
-                  {counts ? (
-                    <p className={styles.mobileOnly}>
-                      总数 {counts.total}，成功 {counts.succeeded}，失败 {counts.failed}
-                    </p>
-                  ) : null}
                 </td>
                 <td role="cell">
                   <span className={`status status-${presentation.status}`}>
                     {presentation.label}
                   </span>
                 </td>
-                <td role="cell" className={styles.desktopOnly}>
-                  {String(task.attemptCount)}
-                </td>
-                <td
-                  role="cell"
-                  className={presentation.error ? styles.cardError : styles.desktopOnly}
-                >
+                <td role="cell">{String(task.attemptCount)}</td>
+                <td role="cell">
                   {presentation.error ? <TruncatedText value={presentation.error} /> : '—'}
                 </td>
-                <td role="cell" className={duration === '—' ? styles.desktopOnly : styles.cardTime}>
-                  <span className={styles.mobileOnly}>耗时 </span>
+                <td role="cell">
                   <TruncatedText
                     value={duration}
                     tooltip={`${time(task.startedAt)} - ${time(task.finishedAt)}`}
                   />
                 </td>
-                <td role="cell" className={styles.cardActions}>
+                <td role="cell">
                   <TaskActions task={task} />
                 </td>
               </DiagnosticRecord>
@@ -214,7 +202,7 @@ export function DiagnosticTables({
             loading={false}
             label="Agent 运行列表"
             columns={['Agent', '状态', 'Token', '估算成本', '时间']}
-            scrollClassName={styles.desktopTable}
+            scrollClassName={styles.tableScroll}
             tableClassName={styles.agentTable}
             empty={
               diagnostics.agentRuns.length === 0 && (
@@ -237,7 +225,7 @@ export function DiagnosticTables({
           >
             {diagnostics.agentRuns.map((run) => (
               <DiagnosticRecord key={run.id}>
-                <td role="cell" className={styles.cardTitle}>
+                <td role="cell">
                   <AgentRunDetailsDialog run={run} openFromUrl={selectedAgent === run.id} />
                 </td>
                 <td role="cell">
@@ -245,10 +233,10 @@ export function DiagnosticTables({
                     {labelStatus(agentRunStatusLabels, run.status)}
                   </span>
                 </td>
-                <td role="cell" className={styles.desktopOnly}>
+                <td role="cell">
                   {run.inputTokens ?? '—'} / {run.outputTokens ?? '—'}
                 </td>
-                <td role="cell" className={styles.desktopOnly}>
+                <td role="cell">
                   {/* 未报告用量的请求不抹去已知费用，实际缺价继续明示。 */}
                   {run.estimatedCostMicros !== null
                     ? formatCost(rate, run.estimatedCostMicros, run.costCurrency, displayCurrency)
@@ -262,9 +250,7 @@ export function DiagnosticTables({
                           displayCurrency,
                         )}
                 </td>
-                <td role="cell" className={styles.cardTime}>
-                  {time(run.startedAt)}
-                </td>
+                <td role="cell">{time(run.startedAt)}</td>
               </DiagnosticRecord>
             ))}
           </DataTable>

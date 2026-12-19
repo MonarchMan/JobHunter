@@ -169,7 +169,7 @@ test('shows per-request usage and cost with one value per cell', async ({ page }
   await expect(failed).not.toContainText('未定价');
   // 3、窄屏仍能读取明细，横向溢出限定在表格内部。
   await page.setViewportSize({ width: 390, height: 844 });
-  // 移动端独立进入页面，再从卡片打开详情。
+  // 移动端独立进入页面，再从运行表格打开详情。
   await page.goto('/tasks?range=all');
   await page.getByRole('button', { name: '职位分析', exact: true }).click();
   await expect(section.getByRole('heading')).toBeVisible();
