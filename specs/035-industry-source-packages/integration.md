@@ -23,6 +23,19 @@
 2. 在 `industry-packages.ts` 的 `packagesByKey` 注册对应清单。Web、CLI 和 Worker 共用同一行业选择，扩展启停偏好单独控制运行准入。
 3. 执行公司目录、行业组合、真实 Worker 同步及来源页面查询回归。可用 `createFirstPartySourceComposition([manifest])` 单独装配行业。合成测试可向 `composeSourceRuntime` 传入纯清单及专用实现，通过 `sourceComposition` 注入 Worker，Web/CLI 通过 `sourcePackages` 注入同一组清单。
 
+## 真实同步验收
+
+从仓库根目录显式运行。默认两轮，每轮执行一次完整来源同步以及该次产生的详情任务，遵循正式分页、限流和缓存策略。仅在隔离库开启目标行业及渠道，使用不限定岗位方向的验收资料，保留地域与正文校验。常规测试不会调用此命令。
+
+```sh
+pnpm test:sync --source gzcb.intern,tzbank.intern
+pnpm test:sync --industry banking --protocol dayee --company gzcb --rounds 2
+```
+
+至少指定一个范围。同项逗号分隔取并集，不同项取交集，每个值都要命中。行业、企业使用清单键，协议使用 `protocol.kind` 或 `custom`，来源使用 `adapterKey`。默认只验收 supported，实验来源须按键显式选择，blocked 不可选。共享来源只运行一次。
+
+每次创建独立的 `var/source-acceptance/run-*/`，保留 SQLite 与逐行 JSON 报告 `report.jsonl`。只有写出 `complete` 且命令成功退出才代表整组通过。见到验证、限流、重试等待、覆盖异常或数据不一致时停止，按最后一个来源、轮次和任务 ID 查库复核。每轮观察、累计库存、跨轮增减分开核对，官网参考总数不作为验收门槛。
+
 ## 数据与执行边界
 
 - Web/CLI 读取 `@jobhunter/recruitment/catalog-data`；Worker 装配使用 `@jobhunter/recruitment/source-runtime`。目录模块不能导入 runtime、数据库或浏览器。
