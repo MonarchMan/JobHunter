@@ -3,8 +3,9 @@ import {
   type FirstPartyIndustryKey,
 } from '../../domain/job/directions.js';
 import {
-  composeIndustryCatalog,
+  composeIndustryDirectory,
   physicalSourceCatalog,
+  type IndustryDirectory,
   type IndustrySourcePackage,
 } from './industry-package.js';
 import { internetTechnologyIndustryPackage } from './industries/internet-technology.js';
@@ -44,9 +45,37 @@ export const firstPartyIndustryPackages: readonly IndustrySourcePackage[] =
       throw new TypeError(`Mismatched industry direction registration: ${key}`);
     return pack;
   });
+
+/** 只冻结内置清单的纯对象与数组，防止复用期间配置被改写。外部组合不修改输入。 */
+function freezeDeclaration(value: unknown): void {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return;
+  Object.freeze(value);
+  for (const child of Object.values(value)) freezeDeclaration(child);
+}
+
+// 1、内置清单在本进程内只校验和合并一次。归属映射保留在模块内，不向宿主暴露可写的 Map。
+const directory = composeIndustryDirectory(firstPartyIndustryPackages);
+freezeDeclaration(firstPartyIndustryPackages);
+freezeDeclaration(directory.catalog);
+freezeDeclaration(directory.jobDirections);
+for (const ids of directory.companyIdsByIndustry.values()) Object.freeze(ids);
+
 /** 默认宿主的纯目录，不导入适配器、数据库或浏览器。 */
-export const firstPartySourceCatalog = composeIndustryCatalog(firstPartyIndustryPackages);
+export const firstPartySourceCatalog = directory.catalog;
 /** 默认物理来源从渠道目录派生，避免两份事实。 */
 export const firstPartyPhysicalSourceCatalog = physicalSourceCatalog(firstPartySourceCatalog);
+
+/** 2、只复用完全相同的有序清单。按键替换、增减或重排插件必须重新执行组合校验。 */
+export function resolveIndustryDirectory(
+  packages: readonly IndustrySourcePackage[] = firstPartyIndustryPackages,
+): IndustryDirectory {
+  if (
+    packages.length !== firstPartyIndustryPackages.length ||
+    !firstPartyIndustryPackages.every((pack, index) => packages[index] === pack)
+  )
+    return composeIndustryDirectory(packages);
+  return { ...directory, companyIdsByIndustry: new Map(directory.companyIdsByIndustry) };
+}
+
 export * from './types.js';
 export * from './industry-package.js';

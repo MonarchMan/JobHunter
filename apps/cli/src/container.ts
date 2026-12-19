@@ -84,8 +84,8 @@ import { hashCanonical } from '@jobhunter/common/agent';
 import { createConfiguredModelClient } from '@jobhunter/common/models';
 import { jobAnalysisAgentDefinition } from '@jobhunter/matching';
 import {
-  composeIndustryCatalog,
   firstPartyIndustryPackages,
+  resolveIndustryDirectory,
   type IndustrySourcePackage,
 } from '@jobhunter/recruitment/catalog-data';
 import { assertSourceCatalogAvailable } from '@jobhunter/recruitment/persistence/source-catalog-seed';
@@ -178,9 +178,7 @@ export function createLocalCliContainer(
     readonly sourcePackages?: readonly IndustrySourcePackage[];
   } = {},
 ): CliContainer {
-  const sourceCatalog = composeIndustryCatalog(
-    options.sourcePackages ?? firstPartyIndustryPackages,
-  );
+  const { catalog: sourceCatalog } = resolveIndustryDirectory(options.sourcePackages);
   const initialization = new InitializationService(new SqliteSystemInitializer(sourceCatalog));
   const versions = { app: '0.1.0', schema: '0000', ruleset: 'v1', prompt: '1.0.0' };
   const ids = new SystemIdGenerator();

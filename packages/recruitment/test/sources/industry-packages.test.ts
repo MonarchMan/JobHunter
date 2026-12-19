@@ -10,6 +10,7 @@ import {
 import {
   firstPartyIndustryPackages,
   firstPartySourceCatalog,
+  resolveIndustryDirectory,
 } from '../../src/sources/catalog/industry-packages.js';
 import { isChannelLink } from '../../src/sources/catalog/channel-link.js';
 import { internetTechnologyIndustryPackage } from '../../src/sources/catalog/industries/internet-technology.js';
@@ -37,6 +38,39 @@ function stable(value: unknown): unknown {
 }
 
 describe('compiled industry plugins', () => {
+  it('内置纯目录只合并一次，运行时的归属、限流和适配器注册表独立', () => {
+    const first = createFirstPartySourceComposition();
+    const second = createFirstPartySourceComposition([...firstPartyIndustryPackages]);
+    expect(resolveIndustryDirectory().catalog).toBe(firstPartySourceCatalog);
+    expect(first.catalog).toBe(firstPartySourceCatalog);
+    expect(second.catalog).toBe(first.catalog);
+    expect(second.jobDirections).toBe(first.jobDirections);
+    expect(Object.isFrozen(firstPartyIndustryPackages)).toBe(true);
+    expect(Object.isFrozen(first.catalog[0]?.sources[0]?.config)).toBe(true);
+    expect(Object.isFrozen(first.jobDirections[0]?.aliases)).toBe(true);
+    expect(second.companyIdsByIndustry).not.toBe(first.companyIdsByIndustry);
+    expect(second.rateLimits).not.toBe(first.rateLimits);
+    expect(second.registry).not.toBe(first.registry);
+
+    const extra = composeSourceRuntime([fixtureIndustry('isolated', 83)]);
+    first.registry.register(extra.registry.resolve('isolated.intern', {}).adapter);
+    expect(first.registry.keys()).toContain('isolated.intern');
+    expect(second.registry.keys()).not.toContain('isolated.intern');
+  });
+
+  it('同名替换不能借用内置校验结果，子集与空清单不污染后续宿主', () => {
+    const changed = firstPartyIndustryPackages.map((pack, index) =>
+      index === 0 ? { ...pack, industry: '' } : pack,
+    );
+    expect(() => resolveIndustryDirectory(changed)).toThrow(/Empty industry name/);
+    expect(() => createFirstPartySourceComposition(changed)).toThrow(/Empty industry name/);
+    expect(resolveIndustryDirectory([]).catalog).toEqual([]);
+    expect(resolveIndustryDirectory([internetTechnologyIndustryPackage]).catalog).toEqual(
+      composeIndustryCatalog([internetTechnologyIndustryPackage]),
+    );
+    expect(resolveIndustryDirectory().catalog).toHaveLength(513);
+  });
+
   it('标准协议从纯目录独立装配，保留企业分区、身份、配置和请求频率', () => {
     const companies = firstPartyIndustryPackages.flatMap((pack) =>
       pack.companies.filter((member) => member.protocol),

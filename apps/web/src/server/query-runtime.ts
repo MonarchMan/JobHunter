@@ -16,8 +16,8 @@ import { SqliteProfileDerivedDataManager } from '@jobhunter/matching/persistence
 import { CalendarQueryService } from '@jobhunter/recruitment/calendar/calendar-query-service';
 import { WebCalendarQueryService } from '@jobhunter/recruitment/calendar/web-calendar-query-service';
 import {
-  composeIndustryCatalog,
   firstPartyIndustryPackages,
+  resolveIndustryDirectory,
   type IndustrySourcePackage,
 } from '@jobhunter/recruitment/catalog-data';
 import { platformProviderKeys } from '@jobhunter/recruitment/contracts/platform';
@@ -67,7 +67,7 @@ export function createWebQueryRuntime(
   try {
     const { client } = database;
     const packages = options.sourcePackages ?? firstPartyIndustryPackages;
-    const catalog = composeIndustryCatalog(packages);
+    const { catalog } = resolveIndustryDirectory(packages);
     if (options.sourcesInitializedByHost) assertSourceCatalogAvailable(client, catalog);
     else seedSourceCatalog(client, catalog);
     const ids = new SystemIdGenerator();

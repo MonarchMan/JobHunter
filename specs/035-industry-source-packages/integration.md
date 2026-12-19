@@ -19,7 +19,7 @@
 - 在 `packages/recruitment/src/domain/job/industries/<key>.ts` 声明行业键和非空的 `jobDirections`，将声明加入 `domain/job/directions.ts` 的 `firstPartyIndustryDirections`。行业清单和岗位分类复用同一份声明。
 - 在 `packages/recruitment/test/sources/job-taxonomy.test.ts` 增加典型职位和易混淆职位的独立预期值，覆盖专业方向、别名及部门名称干扰。核对个人资料、职位筛选、同步与评分使用相同的分类。
 
-1. 提供 `IndustrySourcePackage`：稳定包 key、显示名称及公司成员数组。同一公司在一个包内声明一次，可被其他包按原公司 ID 引用。用 `composeIndustryDirectory(packages).companyIdsByIndustry.get(key)` 查询成员，不以 `company.industry` 判断归属。
+1. 提供带稳定键、显示名称及公司成员数组的 `IndustrySourcePackage`。同一公司在一个包内声明一次，可被其他包按原公司 ID 引用。用 `resolveIndustryDirectory(packages).companyIdsByIndustry.get(key)` 查询成员，不以 `company.industry` 判断归属。默认目录在进程内只合并一次，内置声明保持只读。
 2. 在 `industry-packages.ts` 的 `packagesByKey` 注册对应清单。Web、CLI 和 Worker 共用同一行业选择，扩展启停偏好单独控制运行准入。
 3. 执行公司目录、行业组合、真实 Worker 同步及来源页面查询回归。可用 `createFirstPartySourceComposition([manifest])` 单独装配行业。合成测试可向 `composeSourceRuntime` 传入纯清单及专用实现，通过 `sourceComposition` 注入 Worker，Web/CLI 通过 `sourcePackages` 注入同一组清单。
 

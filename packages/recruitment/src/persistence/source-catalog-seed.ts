@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type Database from 'better-sqlite3';
 
 /** 启动与播种共用同一身份检查，拒绝卸载或改绑已有条目，允许新增。 */
@@ -5,8 +6,16 @@ export function assertSourceCatalogAvailable(
   database: Database.Database,
   records: readonly SourceCatalogSeedRecord[],
 ): void {
+  validateSourceCatalog(database, records);
+}
+
+/** 完整验证本次目录并返回唯一公司索引，避免同一公司不同渠道的元数据相互覆盖。 */
+function validateSourceCatalog(
+  database: Database.Database,
+  records: readonly SourceCatalogSeedRecord[],
+): ReadonlyMap<string, SourceCatalogSeedRecord['company']> {
   // 1、宿主已合并共享渠道和来源，重复 ID 不能在构建索引时覆盖前一项。
-  const companies = new Map<string, string>();
+  const companies = new Map<string, SourceCatalogSeedRecord['company']>();
   const channels = new Map<string, SourceCatalogSeedRecord>();
   const sources = new Map<
     string,
@@ -14,9 +23,10 @@ export function assertSourceCatalogAvailable(
   >();
   for (const record of records) {
     const { company, channel } = record;
-    if (companies.has(company.id) && companies.get(company.id) !== company.slug)
+    const existing = companies.get(company.id);
+    if (existing && !isDeepStrictEqual(existing, company))
       throw new TypeError(`Conflicting company ID: ${company.id}`);
-    companies.set(company.id, company.slug);
+    if (!existing) companies.set(company.id, company);
     if (channels.has(channel.id)) throw new TypeError(`Duplicate channel ID: ${channel.id}`);
     channels.set(channel.id, record);
     for (const source of record.sources) {
@@ -93,7 +103,7 @@ export function assertSourceCatalogAvailable(
     )
     .pluck()
     .get(
-      JSON.stringify(Object.fromEntries(companies)),
+      JSON.stringify(Object.fromEntries([...companies].map(([id, company]) => [id, company.slug]))),
       JSON.stringify(
         Object.fromEntries(
           [...sources].map(([id, { source }]) => [id, [source.slug, source.adapterKey]]),
@@ -104,6 +114,7 @@ export function assertSourceCatalogAvailable(
     throw new TypeError(
       `Source plugin identity conflicts with a non-official record: ${reserved}.`,
     );
+  return companies;
 }
 
 /** 数据库查询结果对应的行结构。 */
@@ -153,7 +164,7 @@ export interface SeedSourceCatalogOptions {
   readonly syncPolicy?: Readonly<Record<string, unknown>>;
 }
 
-/** 幂等写入公司、渠道和职位来源目录。 */
+/** 只更新由官网目录维护且实际变化的字段，保留本地配置、运行状态和未变化行的时间戳。 */
 export function seedSourceCatalog(
   database: Database.Database,
   records: readonly SourceCatalogSeedRecord[],
@@ -162,6 +173,7 @@ export function seedSourceCatalog(
   const now = options.now ?? Date.now();
   const syncPolicyVersion = options.syncPolicyVersion ?? 'v2';
   const syncPolicyJson = JSON.stringify(options.syncPolicy ?? defaultSyncPolicy);
+  // 可空元数据从空值变为有值或反向清空时也要写入，使用 SQLite 的 IS NOT 比较。
   const insertCompany = database.prepare(
     `INSERT INTO companies
        (id, slug, name, aliases_json, industry, size_tag, enabled, created_at, updated_at)
@@ -171,7 +183,11 @@ export function seedSourceCatalog(
        aliases_json = excluded.aliases_json,
        industry = excluded.industry,
        size_tag = excluded.size_tag,
-       updated_at = excluded.updated_at`,
+       updated_at = excluded.updated_at
+     WHERE companies.name IS NOT excluded.name
+        OR companies.aliases_json IS NOT excluded.aliases_json
+        OR companies.industry IS NOT excluded.industry
+        OR companies.size_tag IS NOT excluded.size_tag`,
   );
   const insertChannel = database.prepare(
     `INSERT INTO source_channels
@@ -179,7 +195,8 @@ export function seedSourceCatalog(
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        support_note = excluded.support_note,
-       updated_at = excluded.updated_at`,
+       updated_at = excluded.updated_at
+     WHERE source_channels.support_note IS NOT excluded.support_note`,
   );
   const insertSource = database.prepare(
     `INSERT INTO job_sources
@@ -192,23 +209,30 @@ export function seedSourceCatalog(
        base_url = excluded.base_url,
        support_status = excluded.support_status,
        support_note = excluded.support_note,
-       updated_at = excluded.updated_at`,
+       updated_at = excluded.updated_at
+     WHERE job_sources.coverage_role IS NOT excluded.coverage_role
+        OR job_sources.base_url IS NOT excluded.base_url
+        OR job_sources.support_status IS NOT excluded.support_status
+        OR job_sources.support_note IS NOT excluded.support_note`,
   );
 
   const seed = database.transaction(() => {
-    // 先取得写锁再核对完整目录，避免启动预检后另一宿主改动归属。
-    assertSourceCatalogAvailable(database, records);
-    for (const record of records) {
+    // 1、先取得写锁再核对完整目录，避免启动预检后另一宿主改动归属。
+    const companies = validateSourceCatalog(database, records);
+    // 2、同一公司可有多个渠道，只执行一次公司写入，再按父子顺序处理渠道与来源。
+    for (const company of companies.values()) {
       insertCompany.run(
-        record.company.id,
-        record.company.slug,
-        record.company.name,
-        JSON.stringify(record.company.aliases),
-        record.company.industry,
-        record.company.sizeTag,
+        company.id,
+        company.slug,
+        company.name,
+        JSON.stringify(company.aliases),
+        company.industry,
+        company.sizeTag,
         now,
         now,
       );
+    }
+    for (const record of records) {
       insertChannel.run(
         record.channel.id,
         record.company.id,

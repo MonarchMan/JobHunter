@@ -52,6 +52,126 @@ const manual = {
   sources: [],
 } as const;
 
+/** 用当前连接的累计写入差值检查整批 SQL，避免只看到最后一条语句的影响行数。 */
+function seedChanges(
+  db: SqliteDatabaseHandle['client'],
+  entries: readonly SourceCatalogSeedRecord[],
+  now: number,
+): number {
+  const total = db.prepare('SELECT total_changes()').pluck();
+  const before = Number(total.get());
+  seedSourceCatalog(db, entries, { now });
+  return Number(total.get()) - before;
+}
+
+describe('官网目录增量播种（IND-019）', () => {
+  it('同一公司只尝试插入一次，改变渠道顺序或复用等价副本不会写入任何行', async () => {
+    await withDatabase((db) => {
+      const entries = [active, manual, other];
+      // 1、即使重复 INSERT 的冲突分支没有实际改写行，也不应再次执行公司插入。
+      db.exec(`CREATE TEMP TRIGGER reject_repeated_company BEFORE INSERT ON companies
+               WHEN EXISTS (SELECT 1 FROM companies WHERE id=NEW.id)
+               BEGIN SELECT RAISE(ABORT, 'repeated company'); END;`);
+      expect(seedChanges(db, entries, 1)).toBe(7);
+      db.exec('DROP TRIGGER reject_repeated_company');
+      // 2、两家公司、三个渠道、两个来源的初次写入时刻都应保持不变。
+      expect(seedChanges(db, [other, structuredClone(manual), active], 2)).toBe(0);
+      expect(
+        db
+          .prepare(
+            `SELECT created_at, updated_at FROM companies
+             UNION SELECT created_at, updated_at FROM source_channels
+             UNION SELECT created_at, updated_at FROM job_sources`,
+          )
+          .all(),
+      ).toEqual([{ created_at: 1, updated_at: 1 }]);
+    });
+  });
+
+  it('拒绝同一公司不同渠道声明互相冲突的元数据，避免按遍历顺序选择公司信息', async () => {
+    await withDatabase((db) => {
+      const conflict = { ...manual, company: { ...manual.company, name: '不一致' } };
+      for (const entries of [
+        [active, conflict],
+        [conflict, active],
+      ]) {
+        expect(() => {
+          assertSourceCatalogAvailable(db, entries);
+        }).toThrow(/Conflicting company ID/);
+        expect(() => {
+          seedSourceCatalog(db, entries);
+        }).toThrow(/Conflicting company ID/);
+      }
+      expect(db.prepare('SELECT COUNT(*) FROM companies').pluck().get()).toBe(0);
+    });
+  });
+
+  it('逐项修改及还原元数据只写对应行，空值转换保留本地策略、游标和运行状态', async () => {
+    await withDatabase((db) => {
+      const original = [active, manual, other];
+      seedSourceCatalog(db, original, { now: 1 });
+      db.prepare(
+        `UPDATE job_sources SET enabled=0, config_json='{"limit":7}', sync_policy_json='{"timeout":9}',
+          cursor_json='{"page":5}', health_status='degraded', consecutive_failures=2,
+          last_success_at=6, last_failure_at=8 WHERE id=?`,
+      ).run(source.id);
+
+      // 1、每轮只变一个值并恢复，覆盖所有更新条件，包括可空字段两个方向。
+      const changes: SourceCatalogSeedRecord[] = [
+        ...[
+          { name: '更新名称' },
+          { aliases: ['更新别名'] },
+          { industry: null },
+          { sizeTag: 'large' as const },
+        ].map((patch) => ({ ...active, company: { ...active.company, ...patch } })),
+        { ...active, channel: { ...active.channel, supportNote: '渠道说明' } },
+        ...[
+          { coverageRole: 'supplemental' as const },
+          { baseUrl: 'https://careers.example.com/new' },
+          { supportStatus: 'blocked' as const },
+          { supportNote: '来源说明' },
+        ].map((patch) => ({ ...active, sources: [{ ...source, ...patch }] })),
+      ];
+      for (const changed of changes) {
+        const entries = [changed, { ...manual, company: changed.company }, other];
+        expect(seedChanges(db, entries, 10)).toBe(1);
+        expect(seedChanges(db, entries, 11)).toBe(0);
+        expect(seedChanges(db, original, 12)).toBe(1);
+      }
+
+      // 2、修改可空说明后再清空，时间戳只推进到最后一次真实变更。
+      expect(
+        db
+          .prepare(
+            `SELECT created_at, updated_at, enabled, config_json, sync_policy_json, cursor_json,
+             support_note, health_status, consecutive_failures, last_success_at, last_failure_at
+             FROM job_sources WHERE id=?`,
+          )
+          .get(source.id),
+      ).toEqual({
+        created_at: 1,
+        updated_at: 12,
+        enabled: 0,
+        config_json: '{"limit":7}',
+        sync_policy_json: '{"timeout":9}',
+        cursor_json: '{"page":5}',
+        support_note: null,
+        health_status: 'degraded',
+        consecutive_failures: 2,
+        last_success_at: 6,
+        last_failure_at: 8,
+      });
+      expect(
+        db.prepare('SELECT slug, updated_at FROM source_channels ORDER BY slug').all(),
+      ).toEqual([
+        { slug: 'active-campus', updated_at: 1 },
+        { slug: 'active-intern', updated_at: 12 },
+        { slug: 'additional-intern', updated_at: 1 },
+      ]);
+    });
+  });
+});
+
 describe('官网持久目录身份（IND-014）', () => {
   it('启动检查与播种均拒绝遗漏、身份漂移及父子改绑，包含纯人工渠道', async () => {
     await withDatabase((db) => {

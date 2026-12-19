@@ -1,12 +1,12 @@
 import { isDeepStrictEqual } from 'node:util';
 import { AdapterRegistry } from '@jobhunter/recruitment/source-contracts';
 import {
-  composeIndustryDirectory,
   physicalSourceCatalog,
   type CompanySourceMember,
   type IndustryDirectory,
   type IndustrySourcePackage,
 } from './industry-package.js';
+import { resolveIndustryDirectory } from './industry-packages.js';
 import { createProtocolRuntime } from './protocol-runtime.js';
 import type { FirstPartySourceSeed } from './types.js';
 
@@ -92,7 +92,7 @@ export function composeSourceRuntime(
 ): SourceComposition {
   // 1、先核对所有归属、共享来源及其协议参数，再执行静态注册函数。
   const manifests = packages.map((value) => value.manifest);
-  const directory = composeIndustryDirectory(manifests);
+  const directory = resolveIndustryDirectory(manifests);
   const registry = new AdapterRegistry();
   const owners = new Map<string, RegisterAdapter | undefined>();
   for (const { manifest, companies } of packages) {
@@ -124,12 +124,10 @@ export function composeSourceRuntime(
       }
     }
   }
-  // 3、同一目录同时派生来源限流，避免宿主和执行线程使用不同来源集合。
-  const rateLimits = new Map(
-    physicalSourceCatalog(directory.catalog).map(({ source }) => [
-      source.adapterKey,
-      source.defaultRateLimit,
-    ]),
-  );
+  // 3、按合并后的稳定目录顺序派生限流，各宿主独立持有运行状态。
+  const rateLimits = new Map<string, FirstPartySourceSeed['source']['defaultRateLimit']>();
+  for (const channel of directory.catalog)
+    for (const source of channel.sources)
+      rateLimits.set(source.adapterKey, source.defaultRateLimit);
   return { ...directory, packages: manifests, registry, rateLimits };
 }

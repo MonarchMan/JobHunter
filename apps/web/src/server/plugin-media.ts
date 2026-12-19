@@ -4,7 +4,6 @@ import {
 } from '@jobhunter/recruitment/catalog-data';
 import { composePluginMedia, type PluginMediaDirectory } from '@jobhunter/recruitment/extensions';
 import { browserFixtureIdentity } from './browser-test-isolation.js';
-import { pluginMediaUrl } from '@jobhunter/recruitment/contracts/extensions';
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -56,16 +55,24 @@ export async function readPluginImage(file: string): Promise<PluginImage | null>
   }
 }
 
-/** 将逻辑地址转换为带内容哈希的地址，各页面和公司别名复用同一份映射。 */
-export async function getPluginImageUrls(
+/** 按页面使用的逻辑键核对本地图片，同一批次内共享文件的读取与摘要。 */
+export async function getPluginImageHashes(
   directory: PluginMediaDirectory,
+  keys: readonly string[],
 ): Promise<Record<string, string>> {
-  const entries = await Promise.all(
-    Array.from(directory.files, async ([key, file]) => {
-      const url = pluginMediaUrl(key);
-      const image = await readPluginImage(file);
-      return [url, image ? `${url}?hash=${image.hash}` : url] as const;
+  // 1、路径只能来自登记目录，缺失的键不访问文件系统。
+  const files = new Map<string, Promise<PluginImage | null>>();
+  const hashes = new Map<string, string>();
+  await Promise.all(
+    Array.from(new Set(keys), async (key) => {
+      const file = directory.files.get(key);
+      if (!file) return;
+      const reading = files.get(file) ?? readPluginImage(file);
+      files.set(file, reading);
+      const image = await reading;
+      if (image) hashes.set(key, image.hash);
     }),
   );
-  return Object.fromEntries(entries);
+  // 2、只传输摘要，前端继续按固定的站内逻辑地址加载图片。
+  return Object.fromEntries(hashes);
 }
