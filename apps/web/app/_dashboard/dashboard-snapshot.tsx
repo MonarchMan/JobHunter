@@ -2,26 +2,41 @@
 
 import type { ReactElement } from 'react';
 import type { WebDashboard } from '../../src/shared/dashboard-contracts.js';
+import { dashboardTaskAction } from '../../src/shared/dashboard-task-action.js';
 import { usePageSnapshot } from '../../src/client/use-page-snapshot.js';
-import { DashboardNextAction } from '../_dashboard/dashboard-next-action.js';
+import { DashboardDailyCard, DashboardNextAction } from './dashboard-next-action.js';
 import { DashboardHighlightJobs } from '../_dashboard/dashboard-highlight-jobs.js';
 import { DashboardSteps } from '../_dashboard/dashboard-steps.js';
 import { MetricCard } from '../_dashboard/metric-card.js';
 import styles from '../page.module.css';
 
-/** 两个独立流式区块共用一份工作台快照，变更后只刷新一次。 */
+/** 引导、任务卡和概览共用一份工作台快照，变更后只刷新一次。 */
 export function DashboardSnapshot({
   part,
   initial,
   at,
 }: {
-  part: 'action' | 'overview';
+  part: 'action' | 'tasks' | 'overview';
   initial: WebDashboard;
   at: number;
 }): ReactElement | null {
   const dashboard = usePageSnapshot('dashboard', '', '/api/dashboard', initial, at).data ?? initial;
   if (part === 'action')
     return dashboard.nextAction ? <DashboardNextAction action={dashboard.nextAction} /> : null;
+  if (part === 'tasks') {
+    const action = dashboardTaskAction(dashboard.tasks.attentionToday);
+    const needsAttention = action.type === 'handle_failures';
+    return (
+      <DashboardDailyCard
+        id="next-action-title"
+        title={needsAttention ? '需要处理' : action.message}
+        href={needsAttention ? action.href : '/tasks?range=today'}
+        link="查看任务"
+      >
+        {needsAttention ? action.message : null}
+      </DashboardDailyCard>
+    );
+  }
   return (
     <>
       <section className={styles.overview} aria-labelledby="snapshot-title">

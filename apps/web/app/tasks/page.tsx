@@ -18,6 +18,7 @@ import {
   taskSearchMaxLength,
 } from '@jobhunter/recruitment/contracts/presentation';
 import { getWebContainer } from '../../src/server/container.js';
+import { getWebQueries } from '../../src/server/web-queries.js';
 import { browserTestRenderDelay } from '../../src/server/browser-test-render-delay.js';
 import { firstSearchParameter, type SearchParameterSource } from '../../src/server/job-query.js';
 import { TableRequestScope } from '../components/lists/table-request.js';
@@ -105,7 +106,7 @@ async function TodaySummary({
   const data = await report;
   return (
     <TodayMetrics
-      initial={data?.todayTotal ?? (await getWebContainer()).services.usage.today(currency)}
+      initial={data?.todayTotal ?? (await getWebQueries()).usage.today(currency)}
       search={data?.search ?? null}
       at={data?.at ?? Date.now()}
       currency={currency}

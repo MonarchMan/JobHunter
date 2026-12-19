@@ -19,6 +19,8 @@ it('独立入口首次查询仍完成初始化，随后完整容器复用连接�
     const queries = await getWebQueries();
     container = await getWebContainer();
     expect(queries.dashboard).toBe(container.services.dashboard);
+    expect(queries.usage).toBe(container.services.usage);
+    expect(queries.usage.today('CNY')).toMatchObject({ requests: 0, cost: 0 });
     expect(queries.calendar).toBe(container.services.calendar);
     expect(queries.webJobs).toBe(container.services.webJobs);
     expect(queries.webSources.companyNames().length).toBeGreaterThan(0);

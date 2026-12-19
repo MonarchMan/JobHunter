@@ -2,7 +2,7 @@
 import type { ReactElement } from 'react';
 import type { UsageSnapshot } from '../../src/server/usage-page.js';
 import { useTaskPause } from './task-auto-refresh.js';
-import { usePageSnapshot } from '../../src/client/use-page-snapshot.js';
+import { formatTodayCost, useTodayUsage } from '../components/today-usage.js';
 import type { TodayMetric } from './usage-display.js';
 import usageStyles from './usage.module.css';
 
@@ -21,26 +21,10 @@ export function TodayMetrics({
   items: TodayMetric[];
 }): ReactElement | null {
   const [paused] = useTaskPause();
-  const query = search ?? 'summary=1&currency=' + currency;
-  const { data } = usePageSnapshot<Pick<UsageSnapshot, 'todayTotal'>>(
-    'usage',
-    query,
-    '/api/tasks/usage?' + query,
-    search ? undefined : { todayTotal: initial },
-    at,
-    !search && !paused,
-  );
-  const t = data?.todayTotal ?? initial;
+  const t = useTodayUsage(initial, at, currency, search, paused);
   if (!t.requests) return null;
   const values = {
-    cost:
-      t.cost !== null && t.cost > 0
-        ? new Intl.NumberFormat('zh-CN', {
-            style: 'currency',
-            currency,
-            currencyDisplay: 'narrowSymbol',
-          }).format(t.cost / 1e6)
-        : null,
+    cost: t.cost !== null && t.cost > 0 ? formatTodayCost(t.cost, currency) : null,
     tokens:
       t.tokens > 0
         ? new Intl.NumberFormat('zh-CN', { notation: 'compact' }).format(t.tokens) + ' Tokens'

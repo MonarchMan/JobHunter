@@ -8,8 +8,7 @@ import { NodeResearchDelivery } from '@jobhunter/user/persistence/research-deliv
 import { AiSessionService } from '@jobhunter/user/ai/service';
 import { createAiReplyHandler } from '@jobhunter/user/ai/handler';
 import { SqliteAiSessionRepository } from '@jobhunter/user/persistence/ai-session-repository';
-import { UsageService } from '@jobhunter/common/usage';
-import { SqliteUsageRepository } from '@jobhunter/common/persistence/usage-repository';
+import type { UsageService } from '@jobhunter/common/usage';
 import { ProfilePlatformSearchProvider } from '@jobhunter/matching/profile-platform-search';
 import { SqliteProfileDerivedDataManager } from '@jobhunter/matching/persistence/profile-derived-data-manager';
 import { SqliteAgentRunCleanup } from '@jobhunter/common/persistence/agent-run-cleanup';
@@ -405,10 +404,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
         settings.setSourceSchedule(sourceId, value);
       },
     }),
-    usage: new UsageService(
-      new SqliteUsageRepository(database.client),
-      config.model.usdToCnyRate.value,
-    ),
+    usage: base.services.usage,
     activity: () => queue.activity(),
     diagnostics: new WebDiagnosticsService({
       tasks,

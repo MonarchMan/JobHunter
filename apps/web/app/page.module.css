@@ -3,6 +3,13 @@
   padding: clamp(2rem, 5vw, 4.25rem) 0 5rem;
 }
 
+.daily {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin-top: 2rem;
+}
+
 .overview {
   margin-top: 3.5rem;
 }
@@ -33,6 +40,12 @@
 @media (max-width: 900px) {
   .metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .daily {
+    grid-template-columns: 1fr;
   }
 }
 

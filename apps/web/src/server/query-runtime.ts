@@ -10,6 +10,8 @@ import {
   type SqliteDatabaseHandle,
 } from '@jobhunter/common/persistence/connection';
 import { SqliteAgentRunStore } from '@jobhunter/common/persistence/agent-runs';
+import { SqliteUsageRepository } from '@jobhunter/common/persistence/usage-repository';
+import { UsageService } from '@jobhunter/common/usage';
 import { WebJobQueryService } from '@jobhunter/matching/application/web-job-query-service';
 import { SqliteJobScoreReader } from '@jobhunter/matching/persistence/job-score-reader';
 import { SqliteProfileDerivedDataManager } from '@jobhunter/matching/persistence/profile-derived-data-manager';
@@ -110,6 +112,7 @@ export function createWebQueryRuntime(
     const recruitmentMailRepository = new SqliteRecruitmentMailRepository(client);
     const services = {
       dashboard: new DashboardQueryService(createDashboardReadModel(client)),
+      usage: new UsageService(new SqliteUsageRepository(client), config.model.usdToCnyRate.value),
       calendar: new WebCalendarQueryService(new CalendarQueryService(recruitmentMailRepository)),
       settings,
       extensions,
@@ -154,6 +157,7 @@ export async function loadQueryRuntime(): Promise<WebQueryRuntime> {
 /** 查询入口不暴露装配对象上的写方法。 */
 export interface WebQueries {
   dashboard: Pick<DashboardQueryService, 'get'>;
+  usage: Pick<UsageService, 'today'>;
   calendar: Pick<WebCalendarQueryService, 'list'>;
   settings: Pick<SystemSettingsService, 'get'>;
   extensions: Pick<ExtensionService, 'list'>;
@@ -177,6 +181,7 @@ export interface WebQueryRuntime {
   readonly profiles: ProfileManagementService;
   readonly services: {
     readonly dashboard: DashboardQueryService;
+    readonly usage: UsageService;
     readonly calendar: WebCalendarQueryService;
     readonly settings: SystemSettingsService;
     readonly extensions: ExtensionService;

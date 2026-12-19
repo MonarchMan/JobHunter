@@ -2,24 +2,26 @@
   margin-top: 2rem;
 }
 
-.actionState,
-.goodState {
+.dailyCard {
+  display: grid;
+  min-width: 0;
+}
+
+.actionState {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 0.85rem;
-  padding: 1.25rem 1.35rem;
+  padding: 1.25rem 1.35rem 1.25rem 1.1rem;
   border: 1px solid var(--line);
+  border-left: 3px solid var(--action);
   border-radius: 0.75rem;
   background: var(--surface);
 }
 
-.actionState {
-  border-left: 3px solid var(--action);
-  padding-left: 1.1rem;
-}
-
-.goodState {
-  background: var(--canvas-tint);
+.dailyCard .message {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .cursorIcon {
@@ -28,19 +30,6 @@
   font-size: 2rem;
   font-weight: var(--font-weight-strong);
   line-height: 1;
-}
-
-.icon {
-  display: grid;
-  flex: 0 0 auto;
-  width: 2.4rem;
-  height: 2.4rem;
-  place-items: center;
-  border-radius: 0.6rem;
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-size: 1.15rem;
-  font-weight: var(--font-weight-strong);
 }
 
 .content {
@@ -114,28 +103,23 @@
   transform: scale(0.98);
 }
 
-/* 任务处理入口沿用深炭黑主操作色，卡片边缘保留唯一紫色强调。 */
-.taskAction {
+/* 日程下方的两个入口沿用深炭黑主操作色。 */
+.dailyAction {
   background: var(--button-primary);
 }
 
-.taskAction:hover {
+.dailyAction:hover {
   background: var(--button-primary-hover);
 }
 
-.goodState .message {
-  color: var(--muted-ink);
-}
-
 @media (max-width: 600px) {
-  .actionState,
-  .goodState {
+  .container .actionState {
     flex-direction: column;
     align-items: start;
     gap: 0.75rem;
   }
 
-  .action {
+  .container .action {
     width: 100%;
     justify-content: center;
   }
@@ -148,5 +132,14 @@
 
   .separator {
     display: none;
+  }
+
+  .dailyCard .actionState {
+    padding: 1rem;
+    gap: 0.5rem;
+  }
+
+  .dailyAction {
+    padding-inline: 0.75rem;
   }
 }

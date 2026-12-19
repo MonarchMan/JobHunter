@@ -83,6 +83,7 @@ export const webDashboardSchema = z
     tasks: z.object({
       pending: z.number().int().nonnegative(),
       failed: z.number().int().nonnegative(),
+      attentionToday: z.number().int().nonnegative(),
     }),
     latestSync: z
       .object({ sourceName: z.string(), status: z.string(), finishedAt: z.iso.datetime() })

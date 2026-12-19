@@ -69,7 +69,7 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
         activeJobs: 1,
         currentMatches: 0,
         sources: { healthy: 1, total: 1 },
-        tasks: { pending: 1, failed: 1 },
+        tasks: { pending: 1, failed: 1, attentionToday: 0 },
         latestSync: {
           sourceName: '示例公司',
           status: 'succeeded',
@@ -219,16 +219,18 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
         'today-partial',
         'today-warning',
       ]);
-      expect(createDashboardReadModel(handle.client).snapshot().nextAction).toMatchObject({
+      const withAlerts = createDashboardReadModel(handle.client).snapshot();
+      expect(withAlerts.tasks.attentionToday).toBe(list.total);
+      expect(withAlerts.nextAction).toMatchObject({
         type: 'handle_failures',
         count: list.total,
         href: '/tasks?range=today&status=failed%2Cwarning',
       });
       handle.client.exec(`UPDATE tasks SET status='succeeded',error_summary=NULL,public_state='{}'
         WHERE id IN ('today-child','today-failed','today-warning','today-partial')`);
-      expect(createDashboardReadModel(handle.client).snapshot().nextAction?.type).toBe(
-        'review_matches',
-      );
+      const cleared = createDashboardReadModel(handle.client).snapshot();
+      expect(cleared.tasks.attentionToday).toBe(0);
+      expect(cleared.nextAction?.type).toBe('review_matches');
 
       // 5、同分按首次发现时间倒序。最高分被排除，近期更新的旧职位仍可入选。
       handle.client.exec(`
