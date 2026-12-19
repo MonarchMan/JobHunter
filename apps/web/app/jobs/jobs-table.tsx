@@ -2,7 +2,7 @@
 
 import type { JobRowData } from '../../src/shared/jobs-list.js';
 import type { WebJobQuery } from '@jobhunter/matching/contracts/web';
-import type { MouseEvent, ReactElement } from 'react';
+import type { FocusEvent, MouseEvent, ReactElement } from 'react';
 import { createContext, memo, useCallback, useContext, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation.js';
 import { startupControl } from '../../src/client/startup-clicks.js';
@@ -88,6 +88,13 @@ function openLinkedRow(event: MouseEvent<HTMLElement>): void {
   const row = target.closest('tr');
   if (row?.parentElement === event.currentTarget)
     row.querySelector<HTMLAnchorElement>('a[data-row-detail-link]')?.click();
+}
+
+/** 浏览器可能只露出已聚焦按钮的一部分，按最近边缘滚动，让投递和评分操作完整可见。 */
+function revealJobAction({ currentTarget, target }: FocusEvent<HTMLTableCellElement>): void {
+  // 排除弹层中的焦点和正在按下的控件，避免鼠标松开前按钮移位。
+  if (!currentTarget.contains(target) || target.matches(':active')) return;
+  target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 export function JobsTable({
@@ -310,7 +317,12 @@ const JobCells = memo(function JobCells({
           <time dateTime={job.date}>{job.dateText}</time>
         )}
       </td>
-      <td role="cell" className={styles.actionsCell} data-row-navigation-ignore>
+      <td
+        role="cell"
+        className={styles.actionsCell}
+        data-row-navigation-ignore
+        onFocus={revealJobAction}
+      >
         <a
           className={['button-secondary', styles.applyLink].filter(Boolean).join(' ')}
           href={job.applyUrl}

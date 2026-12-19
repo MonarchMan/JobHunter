@@ -55,6 +55,11 @@
     padding-block: 0;
   }
 
+  /* 给键盘焦点轮廓留出边距，避免紧贴滚动容器时被截断。 */
+  .actionsCell > :is(a, button) {
+    scroll-margin-inline: 0.5rem;
+  }
+
   /* 桌面标题和状态各占一行。按字号保留原行高，避免滚动或缩放时沿用旧的屏外测量值。 */
   .linkedRow {
     block-size: calc(5.35rem + 1px);

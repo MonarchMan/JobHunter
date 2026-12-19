@@ -41,6 +41,20 @@ test('职位表滚动和调整字号时列对齐，屏外操作可聚焦且不�
     await score.focus();
     await expect(score).toBeFocused();
     await expect(score).toBeInViewport({ ratio: 1 });
+
+    // 回到表格左端，再从投递链接用键盘切到评分，横向补滚不应带动页面上下跳动。
+    await page.keyboard.press('Shift+Tab');
+    const apply = row.getByRole('link', { name: '投递', exact: true });
+    await expect(apply).toBeFocused();
+    await expect(apply).toBeInViewport({ ratio: 1 });
+    await table.locator('..').evaluate((container) => {
+      container.scrollLeft = 0;
+    });
+    const scrollY = await page.evaluate(() => window.scrollY);
+    await page.keyboard.press('Tab');
+    await expect(score).toBeFocused();
+    await expect(score).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
     await expect(table).toHaveJSProperty('clientHeight', height);
     const columns = await table
       .locator('th')
