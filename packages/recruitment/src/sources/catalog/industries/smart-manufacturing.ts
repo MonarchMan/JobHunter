@@ -25,7 +25,7 @@ import { companySourceMember as sany } from '../../companies/sany/catalog.js';
 export const smartManufacturingIndustryPackage: IndustrySourcePackage = {
   ...smartManufacturingDirections,
   industry: '智能制造',
-  version: '0.1.0',
+  version: '0.2.1',
   extension: {
     media: {
       'industry.smart-manufacturing': 'factory.svg',

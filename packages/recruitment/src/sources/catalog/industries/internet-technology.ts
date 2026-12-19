@@ -28,7 +28,7 @@ import { companySourceMember as transsion } from '../../companies/transsion/cata
 export const internetTechnologyIndustryPackage: IndustrySourcePackage = {
   ...internetTechnologyDirections,
   industry: '互联网/科技',
-  version: '0.1.0',
+  version: '0.2.1',
   extension: {
     media: {
       'industry.internet-technology': 'technology.svg',

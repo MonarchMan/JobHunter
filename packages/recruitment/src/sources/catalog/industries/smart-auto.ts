@@ -23,7 +23,7 @@ import { companySourceMember as hirain } from '../../companies/hirain/catalog.js
 export const smartAutoIndustryPackage: IndustrySourcePackage = {
   ...smartAutoDirections,
   industry: '智能汽车',
-  version: '0.1.0',
+  version: '0.2.1',
   extension: {
     media: {
       'industry.smart-auto': 'car.svg',
