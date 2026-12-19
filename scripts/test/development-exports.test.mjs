@@ -59,6 +59,20 @@ describe('workspace development exports', () => {
     }
   });
 
+  it('只公开宿主浏览器入口，避免加载遗留在 dist 下的企业驱动', () => {
+    const { exports } = readJson('packages/recruitment/package.json');
+    expect(Object.keys(exports).filter((key) => key.startsWith('./tasks/'))).toEqual([
+      './tasks/browser-source',
+    ]);
+    const entry = '@jobhunter/recruitment/tasks/browser-source';
+    expect(resolvePackages('apps/web', ['development'], [entry])[0][1]).toMatch(
+      /\/src\/tasks\/browser-source\.ts$/u,
+    );
+    expect(resolvePackages('apps/web', [], [entry])[0][1]).toMatch(
+      /\/dist\/tasks\/browser-source\.js$/u,
+    );
+  });
+
   it('resolves Web and Worker dependencies from source only under development', () => {
     const webSpecifiers = [
       '@jobhunter/common/config/config',

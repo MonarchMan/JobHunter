@@ -259,7 +259,8 @@ async function requestJsonPage(
     throw new SourceError('parse_changed', 'Browser list exceeds size limit.');
   return readListResponse(
     {
-      url: target.url,
+      // 同域跳转也可能重置页码，按最终响应地址校验 URL 中的实际分页。
+      url: response.url,
       status: response.status,
       requestBody: target.body,
       body: response.body,

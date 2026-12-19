@@ -74,12 +74,15 @@ export function createMokaCardAdapter(
     source.baseUrl,
     undefined,
     false,
-    (raw, expectedUrl) => {
-      const card = parsePublic(cardSchema, raw);
-      if (card.url !== expectedUrl)
-        throw new SourceError('parse_changed', 'Moka card belongs to another job or portal.');
-      const nature = employment(card);
-      return nature === '兼收' ? category : nature === '实习' ? 'internship' : portal;
+    {
+      mode: 'headers',
+      category(raw, expectedUrl) {
+        const card = parsePublic(cardSchema, raw);
+        if (card.url !== expectedUrl)
+          throw new SourceError('parse_changed', 'Moka card belongs to another job or portal.');
+        const nature = employment(card);
+        return nature === '兼收' ? category : nature === '实习' ? 'internship' : portal;
+      },
     },
   );
   const readDetail = base.fetchDetail;

@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type Database from 'better-sqlite3';
+import { utcInstant } from '@jobhunter/common/domain';
+import { SqliteSettingsStore } from './settings.js';
 
 /** 启动与播种共用同一身份检查，拒绝卸载或改绑已有条目，允许新增。 */
 export function assertSourceCatalogAvailable(
@@ -162,6 +164,20 @@ export interface SeedSourceCatalogOptions {
   readonly now?: number;
   readonly syncPolicyVersion?: string;
   readonly syncPolicy?: Readonly<Record<string, unknown>>;
+}
+
+/** 在同一写事务内先读取旧目录的手动开关，再导入新入口和支持状态。 */
+export function initializeSourceCatalog(
+  database: Database.Database,
+  records: readonly SourceCatalogSeedRecord[],
+  now = utcInstant(Date.now()),
+): void {
+  database
+    .transaction(() => {
+      new SqliteSettingsStore(database).initializeChannelPreferences(now);
+      seedSourceCatalog(database, records, { now });
+    })
+    .immediate();
 }
 
 /** 只更新由官网目录维护且实际变化的字段，保留本地配置、运行状态和未变化行的时间戳。 */

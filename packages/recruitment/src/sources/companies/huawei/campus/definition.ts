@@ -6,20 +6,35 @@ import {
   type ScriptedAdapterDefinition,
 } from '../../../shared/scripted/adapter.js';
 import type { ScriptedConfig } from '../../../shared/scripted/schemas.js';
+import { isRecord } from '../../../shared/browser/json-protocol.js';
 import { huaweiCampusJobSchema } from './schemas.js';
+import {
+  assertHuaweiCategory,
+  assertHuaweiEntry,
+  huaweiCampusScopes,
+  includeHuaweiGraduate,
+} from './scope.js';
 
-/** 执行来源数据的解析、转换、请求或分页逻辑。 */
+/** 入口决定目标性质，缺少「实习」字样的职位在发现和归一化时也须一致。 */
 function definition(
-  key: 'huawei.intern' | 'huawei.campus',
+  key: keyof typeof huaweiCampusScopes,
   entryUrl: string,
 ): ScriptedAdapterDefinition {
+  const scope = huaweiCampusScopes[key];
   return {
     key,
     company: { slug: 'huawei', name: '华为' },
     recruitmentType: 'campus',
+    fixedRecruitmentCategory: scope.category,
     entryUrl,
     hosts: ['apigw-dgg-b0.huawei.com', 'career.huawei.com'],
-    recordSchema: huaweiCampusJobSchema,
+    recordSchema: {
+      parse(value) {
+        // 先核对渠道，防止正文损坏时进入单条隔离分支而放过跨渠道记录。
+        if (isRecord(value)) assertHuaweiCategory(scope.category, value);
+        return huaweiCampusJobSchema.parse(value);
+      },
+    },
     jobUrl: (record) => {
       const id = record.advertisementId;
       if (typeof id !== 'string' && typeof id !== 'number')
@@ -30,6 +45,10 @@ function definition(
     browser: {
       listEndpointPath: '/api/apig/channelhw/recruitmentPosition/pub/getJobPage',
       responseShape: 'huawei-campus',
+      ...(scope.category === 'campus' ? { includeRecord: includeHuaweiGraduate } : {}),
+      assertPageUrl(url) {
+        assertHuaweiEntry(key, url);
+      },
     },
     request: ({ config, page, requestId, signal, timeoutMs }) =>
       jsonRequest({
@@ -44,8 +63,8 @@ function definition(
         body: {
           curPage: page,
           pageSize: config.pageSize,
-          jobType: config.jobType,
-          recruitmentType: config.recruitmentType,
+          jobType: 'CR',
+          recruitmentType: scope.recruitmentType,
         },
         headers: {
           origin: 'https://career.huawei.com',

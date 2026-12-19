@@ -13,12 +13,14 @@ import {
 } from '@jobhunter/recruitment/source-contracts';
 import { describe, expect, it, vi } from 'vitest';
 
+const huaweiCampus = 'https://career.huawei.com/cn/campus-recruitment-job-list';
+
 /** 仅模拟已捕获的列表和分页，不启动浏览器或访问真实企业。 */
 function request(responseShape: SourceJsonResponseShape): SourcePageCollectionRequest {
   return {
-    sourceKey: 'fixture.intern',
+    sourceKey: responseShape === 'huawei-campus' ? 'huawei.campus' : 'fixture.intern',
     requestId: 'browser-json',
-    url: 'https://example.org/jobs/list',
+    url: responseShape === 'huawei-campus' ? huaweiCampus : 'https://example.org/jobs/list',
     allowedHosts: ['example.org'],
     signal: new AbortController().signal,
     timeoutMs: 1000,
@@ -48,7 +50,7 @@ describe('浏览器 JSON 企业协议', () => {
     ],
     [
       'huawei-campus',
-      { curPage: 2, pageSize: 10 },
+      { curPage: 2, pageSize: 10, jobType: 'CR', recruitmentType: [] },
       { data: { result: [], pageVO: { totalRows: '10' } } },
       200,
     ],
@@ -62,7 +64,11 @@ describe('浏览器 JSON 企业协议', () => {
     ['xiaomi-jobs', {}, { data: { list: [], total: 10 } }, 0],
     ['netease-jobs', { currentPage: 2, pageSize: 10 }, { data: { list: [], total: 10 } }, 200],
   ] as const)('%s 重放后校验分页和空集合成功证据', (shape, expected, data, code) => {
-    const replay = buildBrowserPageRequest(template, shape, 2, 10, 10);
+    const captured =
+      shape === 'huawei-campus'
+        ? { ...template, body: { jobType: 'CR', recruitmentType: [] } }
+        : template;
+    const replay = buildBrowserPageRequest(captured, shape, 2, 10, 10);
     const method = shape === 'xiaomi-jobs' ? 'GET' : 'POST';
     expect(browserListMethod(shape)).toBe(method);
     expect(replay.method).toBe(method);
@@ -78,6 +84,95 @@ describe('浏览器 JSON 企业协议', () => {
     expect(() => read({ ...data, code: -1 })).toThrow(SourceError);
     if (shape === 'netease-jobs') expect(() => read({ ...data, code: 0 })).toThrow(SourceError);
     if (shape === 'xiaomi-jobs') expect(() => read({ ...data, code: 200 })).toThrow(SourceError);
+  });
+
+  it('飞书只接受 URL 和请求体均明确且一致的分页，防止误认空列表', () => {
+    const read = (query: string, requestBody: Record<string, unknown>): BrowserListPage =>
+      readListResponse(
+        {
+          url: template.url + '?' + query,
+          requestBody,
+          status: 200,
+          body: { code: 0, data: { job_post_list: [], count: 0 } },
+        },
+        request('ats-job-posts'),
+        1,
+        0,
+      );
+    const valid = 'offset=0&limit=100';
+    expect(read(valid, { offset: '0', limit: 100 })).toMatchObject({ total: 0, offset: 0 });
+    for (const query of [
+      'limit=100',
+      'offset=&limit=100',
+      valid + '&offset=0',
+      valid + '&limit=10',
+    ])
+      expect(() => read(query, { offset: 0, limit: 100 })).toThrow(/pagination/);
+    for (const body of [
+      { offset: 0 },
+      { limit: 100 },
+      { offset: null, limit: 100 },
+      { offset: false, limit: 100 },
+      { offset: 100, limit: 100 },
+      { offset: 0, limit: 10 },
+    ])
+      expect(() => read(valid, body)).toThrow(/pagination/);
+  });
+
+  it('华为官网默认校招只提交校园场景，实习入口还必须明确限定 INTERN', () => {
+    const read = (intern: boolean, extra: Record<string, unknown>): BrowserListPage =>
+      readListResponse(
+        {
+          url: template.url,
+          status: 200,
+          requestBody: {
+            curPage: 1,
+            pageSize: 10,
+            jobType: 'CR',
+            recruitScenarioTag: 'CAMPUS',
+            ...extra,
+          },
+          body: { code: 200, data: { result: [], pageVO: { totalRows: 0, curPage: 1 } } },
+        },
+        {
+          ...request('huawei-campus'),
+          sourceKey: intern ? 'huawei.intern' : 'huawei.campus',
+          url: intern ? huaweiCampus + '?recruitmentType=INTERN' : huaweiCampus,
+        },
+        1,
+        0,
+      );
+    expect(read(false, {})).toMatchObject({ total: 0 });
+    expect(read(true, { recruitmentType: ['INTERN'] })).toMatchObject({ total: 0 });
+    expect(() => read(true, {})).toThrow(/招聘入口/);
+    expect(() => read(false, { recruitmentType: null })).toThrow(/招聘入口/);
+    expect(() => read(false, { recruitScenarioTag: 'SOCIAL', recruitmentType: [] })).toThrow(
+      /招聘入口/,
+    );
+  });
+
+  it.each([
+    ['huawei.intern', huaweiCampus + '?recruitmentType=INTERN', ['INTERN'], []],
+    ['huawei.campus', huaweiCampus, [], ['INTERN']],
+  ] as const)('华为 %s 空页也要验证实际请求范围和回传页码', (sourceKey, url, valid, other) => {
+    const source = { ...request('huawei-campus'), sourceKey, url };
+    const read = (recruitmentType: unknown, jobType = 'CR', curPage = 1): BrowserListPage =>
+      readListResponse(
+        {
+          url: template.url,
+          status: 200,
+          requestBody: { curPage: 1, pageSize: 10, recruitmentType, jobType },
+          body: { code: 200, data: { result: [], pageVO: { totalRows: 0, curPage } } },
+        },
+        source,
+        1,
+        0,
+      );
+    expect(read(valid)).toMatchObject({ total: 0 });
+    for (const scope of [other, undefined, 'INTERN', ['INTERN', 'OTHER']])
+      expect(() => read(scope)).toThrow(/招聘入口/);
+    expect(() => read(valid, 'SR')).toThrow(/招聘入口/);
+    expect(() => read(valid, 'CR', 2)).toThrow(/页码/);
   });
 
   it.each(['bilibili-campus', 'bilibili-social', 'bilibili-intern'] as const)(

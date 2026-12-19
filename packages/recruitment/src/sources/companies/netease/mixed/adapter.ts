@@ -65,6 +65,7 @@ export function createNeteaseAdapter(): JobSourceAdapter<NeteaseConfig, never> {
     browser: {
       listEndpointPath: '/api/hr163/position/queryPage',
       responseShape: 'netease-jobs',
+      useDefaultPageInterval: true,
     },
     pageSize: (config) => config.pageSize,
     request: ({ config, page, requestId, signal, timeoutMs }) => ({

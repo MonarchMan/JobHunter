@@ -3,6 +3,7 @@ import {
   SourceError,
   type AdapterRegistry,
   type SourcePageCollectionPage,
+  type SourcePageCollectionRequest,
   type SourceRequestContext,
 } from '@jobhunter/recruitment/source-contracts';
 import type { CompanySourceMember } from '../../catalog/industry-package.js';
@@ -96,7 +97,7 @@ export async function collectMokaPage(
   key: string,
   hosts: readonly string[],
   url: string,
-  expandedCards = false,
+  expandedCards?: SourcePageCollectionRequest['mokaExpandedCards'],
 ): Promise<SourcePageCollectionPage> {
   if (!context.page?.collect)
     throw new SourceError('access_blocked', 'Moka public pages require an anonymous browser.');
@@ -109,7 +110,7 @@ export async function collectMokaPage(
     maximumPages: 1,
     maximumResponseBytes: 2 * 1024 * 1024,
     responseShape: 'moka-public-page',
-    ...(expandedCards ? { mokaExpandedCards: true } : {}),
+    ...(expandedCards ? { mokaExpandedCards: expandedCards } : {}),
     listEndpointPath: '/api/outer/ats-apply/website/jobs/v2',
     signal: context.signal,
   });
@@ -122,6 +123,14 @@ export async function collectMokaPage(
   return page;
 }
 
+/** 标题栏分流须显式提供判定规则，正文核验模式则沿用已确认的门户性质。 */
+type MokaCards =
+  | { readonly mode: 'verify-body' }
+  | {
+      readonly mode: 'headers';
+      readonly category: (card: unknown, expectedUrl: string) => 'internship' | 'campus' | 'social';
+    };
+
 /** Moka 仅通过普通浏览器查看公开职位列表及正文，交由宿主管理访问间隔与页面生命周期。 */
 export function createMokaAdapter(
   company: { slug: string; name: string },
@@ -130,7 +139,7 @@ export function createMokaAdapter(
   entry: string,
   expectedEmployer?: string,
   firstHeaderIsLocation = false,
-  cardCategory?: (card: unknown, expectedUrl: string) => 'internship' | 'campus' | 'social',
+  cards?: MokaCards,
 ): ReturnType<typeof createRequiredJsonAdapter> {
   const site = new URL(entry);
   const hosts = [site.hostname];
@@ -157,7 +166,7 @@ export function createMokaAdapter(
         key,
         hosts,
         `${base}#/jobs?${params}`,
-        cardCategory !== undefined,
+        cards?.mode,
       );
       if (page.page !== number || page.hasNext === undefined)
         throw new SourceError('parse_changed', 'Moka page identity changed.');
@@ -169,7 +178,10 @@ export function createMokaAdapter(
           // 分流前核对所有卡片，避免整页误入另一租户后因无目标性质而被判定为空。
           return {
             id,
-            category: cardCategory ? cardCategory(row.expandedCard, detailUrl(id)) : category,
+            category:
+              cards?.mode === 'headers'
+                ? cards.category(row.expandedCard, detailUrl(id))
+                : category,
             ...(row.expandedCard ? { expandedCard: row.expandedCard } : {}),
           };
         }),
@@ -177,7 +189,13 @@ export function createMokaAdapter(
     },
     async readDetail(context, id) {
       const url = detailUrl(id);
-      const page = await collectMokaPage(context, key, hosts, url);
+      const page = await collectMokaPage(
+        context,
+        key,
+        hosts,
+        url,
+        cards?.mode === 'verify-body' ? cards.mode : undefined,
+      );
       return parseMokaDetail(page.records, url, category, expectedEmployer, firstHeaderIsLocation);
     },
   });

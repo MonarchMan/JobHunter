@@ -4,8 +4,11 @@ import {
   type SqliteDatabaseHandle,
 } from '@jobhunter/common/persistence/connection';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
+import { utcInstant } from '@jobhunter/common/domain';
+import { SqliteSettingsStore } from '../src/persistence/settings.js';
 import {
   assertSourceCatalogAvailable,
+  initializeSourceCatalog,
   seedSourceCatalog,
   type SourceCatalogSeedRecord,
 } from '../src/persistence/source-catalog-seed.js';
@@ -63,6 +66,59 @@ function seedChanges(
   seedSourceCatalog(db, entries, { now });
   return Number(total.get()) - before;
 }
+
+describe('首次对账保留原活动渠道的手动停用（LSM-016）', () => {
+  it('先读旧支持状态，忽略健康更新时间，不导入其他招聘类型或新开通的入口', async () => {
+    await withDatabase((db) => {
+      const campusSeed = sample('non-active', 3);
+      const campus = {
+        ...campusSeed,
+        channel: { ...campusSeed.channel, type: 'campus' as const },
+      };
+      const added = sample('new', 4);
+      const settings = new SqliteSettingsStore(db);
+      // 1、模拟旧实现上次应用实习类型，随后用户停用第一家公司，物理入口发生健康更新。
+      seedSourceCatalog(
+        db,
+        [
+          active,
+          campus,
+          {
+            ...other,
+            sources: other.sources.map((entry) => ({ ...entry, supportStatus: 'blocked' })),
+          },
+        ],
+        { now: 1 },
+      );
+      db.exec(`UPDATE application_settings SET updated_at = 5 WHERE key = 'sources.activeChannel';
+               UPDATE source_channels SET enabled = 0, updated_at = 6;
+               UPDATE job_sources SET health_status = 'healthy', updated_at = 7;`);
+      const expanded = [active, other, campus, added];
+      // 2、旧 blocked 本次才转为支持；新增渠道并未参与旧类型选择。
+      initializeSourceCatalog(db, expanded, utcInstant(8));
+      expect(settings.get('sources.disabledChannels')).toEqual([active.channel.id]);
+      settings.setSourceSyncChannel('campus', utcInstant(9));
+      const enabled = db.prepare('SELECT id FROM source_channels WHERE enabled = 1 ORDER BY id');
+      expect(enabled.pluck().all()).toEqual([campus.channel.id]);
+      settings.setSourceSyncChannel('intern', utcInstant(10));
+      expect(enabled.pluck().all()).toEqual([other.channel.id, added.channel.id]);
+    });
+  });
+
+  it('空偏好也只初始化一次，之后不再从有效状态推断停用', async () => {
+    await withDatabase((db) => {
+      initializeSourceCatalog(db, [active], utcInstant(1));
+      const settings = new SqliteSettingsStore(db);
+      expect(settings.get('sources.disabledChannels')).toEqual([]);
+      db.exec(`UPDATE application_settings SET updated_at = 2 WHERE key = 'sources.activeChannel';
+               UPDATE source_channels SET enabled = 0, updated_at = 3;`);
+      initializeSourceCatalog(db, [active], utcInstant(4));
+      settings.setSourceSyncChannel('intern', utcInstant(5));
+      expect(db.prepare('SELECT enabled FROM source_channels').pluck().get()).toBe(1);
+      expect(settings.get('sources.disabledChannels')).toEqual([]);
+    });
+  });
+});
 
 describe('官网目录增量播种（IND-019）', () => {
   it('同一公司只尝试插入一次，改变渠道顺序或复用等价副本不会写入任何行', async () => {

@@ -432,7 +432,7 @@ describe('JobSyncService', () => {
           calls.push(discovered.externalJobId);
           return fail && discovered.externalJobId === 'job-2'
             ? Promise.reject(new SourceError('not_found', '详情未找到'))
-            : Promise.resolve();
+            : Promise.resolve('enriched' as const);
         },
       }),
     );
@@ -887,7 +887,11 @@ describe('JobSyncService', () => {
     await service.run(latest, signal);
     pending.resolve({ description: '过期详情' });
     failure.reject(new SourceError('temporary', '迟到的错误'));
-    await Promise.all([first, second, service.run(queued, signal)]);
+    expect(await Promise.all([first, second, service.run(queued, signal)])).toEqual([
+      'superseded',
+      'superseded',
+      'superseded',
+    ]);
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(
       db
@@ -1426,7 +1430,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     });
     fixture.scenario.detailError = (closedJobId) =>
       new SourceError('not_found', '下架', { closedJobId });
-    await details.run(target, new AbortController().signal);
+    expect(await details.run(target, new AbortController().signal)).toBe('closed');
     const db = fixture.handle.client;
     expect(
       db

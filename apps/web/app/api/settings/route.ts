@@ -34,7 +34,6 @@ export async function PATCH(request: Request): Promise<Response> {
     const mutation = webSettingsMutationSchema.parse(body);
     const container = await getWebMutationContainer();
     const settings = container.services.settings.update(mutation);
-    container.services.sourceSchedules.reconcile();
     return dataResponse(webSettingsSchema.parse(settings));
   } catch (error) {
     if (error instanceof AnalysisModelRequiredError) return badRequestResponse(error.message);

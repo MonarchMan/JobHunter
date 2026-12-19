@@ -21,26 +21,39 @@ const itemSchema = z
   })
   .strict();
 
-/** 位置对应冻结列表的顺序，重试只继承已完成位置。 */
+/** 跳过原因只关联冻结列表位置，不复制原始职位或响应。 */
+const skippedSchema = z.array(
+  z.object({
+    index: z.number().int().nonnegative(),
+    reason: z.enum(['missing_official_body', 'superseded', 'closed']),
+  }),
+);
+
+/** 位置对应冻结列表的顺序，重试继承已完成位置和其中的跳过原因。 */
 export const sourceJobDetailTaskPayloadSchema = z
   .object({
     sourceId: z.string().min(1),
     runId: z.string().min(1),
     items: z.array(itemSchema).min(1),
     completed: z.array(z.number().int().nonnegative()).optional(),
+    skipped: skippedSchema.optional(),
   })
   .strict();
 const progressSchema = z.object({
   completed: z.array(z.number().int().nonnegative()),
+  skipped: skippedSchema.optional(),
   failures: z.array(z.object({ index: z.number().int().nonnegative(), message: z.string() })),
 });
 
 /** 重试与租约恢复共用检查点，丢弃旧错误。 */
 function resume(value: unknown, result: unknown): unknown {
   const progress = progressSchema.safeParse(result);
-  return progress.success
-    ? { ...sourceJobDetailTaskPayloadSchema.parse(value), completed: progress.data.completed }
-    : value;
+  if (!progress.success) return value;
+  // 旧输入损坏时交给准入校验逐条拒绝，不能在合并检查点时中断整批租约恢复。
+  const payload = sourceJobDetailTaskPayloadSchema.safeParse(value);
+  if (!payload.success) return value;
+  const { completed, skipped } = progress.data;
+  return { ...payload.data, completed, ...(skipped?.length ? { skipped } : {}) };
 }
 
 /** 批次内按来源限流策略依次补全职位。 */
@@ -58,9 +71,11 @@ export function createSourceJobDetailTaskHandler(
     concurrencyKey: detailConcurrencyKey,
     async execute(context, payload) {
       const completed = new Set(payload.completed);
+      const skipped = [...(payload.skipped ?? [])];
       const failures: z.infer<typeof progressSchema>['failures'] = [];
       const snapshot = (): z.infer<typeof progressSchema> => ({
         completed: [...completed],
+        ...(skipped.length ? { skipped: [...skipped] } : {}),
         failures: [...failures],
       });
       let failure: TaskExecutionError | undefined;
@@ -68,7 +83,7 @@ export function createSourceJobDetailTaskHandler(
         if (completed.has(index)) continue;
         context.signal.throwIfAborted();
         try {
-          await service.run(
+          const outcome = await service.run(
             {
               ...item,
               sourceId: parseId(payload.sourceId, 'JobSource'),
@@ -77,6 +92,7 @@ export function createSourceJobDetailTaskHandler(
             },
             context.signal,
           );
+          if (outcome !== 'enriched') skipped.push({ index, reason: outcome });
           completed.add(index);
         } catch (error) {
           context.signal.throwIfAborted();

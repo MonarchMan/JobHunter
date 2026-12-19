@@ -17,6 +17,7 @@ import {
   createDewuInternAdapter,
   createDewuSocialAdapter,
   createHuaweiAdapter,
+  createHuaweiCampusAdapter,
   createInlineChannelViewAdapter,
   createAlibabaSocialAdapter,
   createXiaohongshuAdapter,
@@ -158,6 +159,122 @@ describe('script-reference source adapters', () => {
         applyUrl: 'https://career.huawei.com/cn/job-details?advertisementId=30859',
       },
     });
+  });
+
+  it.each([
+    [createHuaweiAdapter, 'internship', 'CAMPUS'],
+    [createHuaweiCampusAdapter, 'campus', 'INTERN'],
+  ] as const)('华为 %s 核对入口与职位性质', async (create, category, conflict) => {
+    const adapter = create();
+    const collection = await collectionFixture('huawei');
+    const sample = collection.pages[0];
+    if (!sample) throw new Error('Missing Huawei fixture.');
+    const entry = adapter.metadata.canonicalEntryUrl;
+    const raw = {
+      ...sample.records[0],
+      jobName: 'International 软件开发工程师',
+      ...(category === 'campus' ? { scenarioName: '应届生' } : {}),
+    };
+    const config = scriptedConfigSchema.parse({
+      recruitmentType: category === 'internship' ? ['INTERN'] : [],
+    });
+    const collect = vi.fn<NonNullable<SourcePageClient['collect']>>().mockResolvedValue({
+      ...collection,
+      pages: [{ ...sample, url: entry, records: [raw] }],
+    });
+    const ctx = context({ request: () => Promise.reject(new Error('Unexpected HTTP')) }, config, {
+      snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
+      collect,
+    });
+    const discover = async (): Promise<DiscoveryEvent[]> => {
+      const events: DiscoveryEvent[] = [];
+      for await (const event of adapter.discover(ctx)) events.push(event);
+      return events;
+    };
+    const events = await discover();
+    const job = events.find((event) => event.type === 'job');
+    if (!job) throw new Error('Missing Huawei job.');
+    expect(job.category).toBe(category);
+    await expect(
+      adapter.normalize({ discovered: job.job, detail: null }, { sourceId, companyId, config }),
+    ).resolves.toMatchObject({ job: { recruitmentCategory: category } });
+
+    collect.mockResolvedValueOnce({
+      ...collection,
+      pages: [{ ...sample, url: entry, records: [{ ...raw, recruitmentType: conflict }] }],
+    });
+    await expect(discover()).rejects.toThrow(/职位性质/);
+    const scenarioName = category === 'campus' ? '实习生' : '应届生';
+    collect.mockResolvedValueOnce({
+      ...collection,
+      pages: [{ ...sample, url: entry, records: [{ ...raw, scenarioName }] }],
+    });
+    if (category === 'campus') {
+      const excluded = await discover();
+      expect(excluded.at(-1)).toMatchObject({
+        discoveredCount: 0,
+        diagnostics: { absenceReliable: false },
+      });
+    } else {
+      await expect(discover()).rejects.toThrow(/职位性质/);
+    }
+    const other = category === 'campus' ? createHuaweiAdapter() : createHuaweiCampusAdapter();
+    collect.mockResolvedValueOnce({
+      ...collection,
+      pages: [{ ...sample, url: other.metadata.canonicalEntryUrl, records: [], total: 0 }],
+    });
+    await expect(discover()).rejects.toThrow(/入口筛选/);
+  });
+
+  it('华为按未筛选的校园总表核对分页，过滤实习与营地活动，拒绝未知及冲突场景', async () => {
+    const adapter = createHuaweiCampusAdapter();
+    const collection = await collectionFixture('huawei');
+    const sample = collection.pages[0];
+    if (!sample) throw new Error('Missing Huawei fixture.');
+    const ctx = context(
+      { request: () => Promise.reject(new Error('Unexpected HTTP')) },
+      scriptedConfigSchema.parse({ recruitmentType: [] }),
+      {
+        snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
+        collect: () =>
+          Promise.resolve({
+            ...collection,
+            pages: [{ ...sample, url: adapter.metadata.canonicalEntryUrl, total: 3, records }],
+          }),
+      },
+    );
+    const records = ['应届生', '实习生', '夏令营/冬令营'].map((scenarioName, index) => ({
+      ...sample.records[0],
+      id: String(index + 1),
+      jobName: '软件开发工程师',
+      scenarioCode: String(index),
+      scenarioName,
+    }));
+    const discover = async (): Promise<DiscoveryEvent[]> => {
+      const events: DiscoveryEvent[] = [];
+      for await (const event of adapter.discover(ctx)) events.push(event);
+      return events;
+    };
+    const events = await discover();
+    expect(events.filter((event) => event.type === 'job')).toMatchObject([
+      { category: 'campus', job: { externalJobId: '1' } },
+    ]);
+    expect(events.at(-1)).toMatchObject({ coverage: 'complete', discoveredCount: 1 });
+    const row = records[0];
+    if (!row) throw new Error('Missing Huawei scenario.');
+    records.reverse();
+    await expect(adapter.healthCheck(ctx)).resolves.toMatchObject({ status: 'healthy' });
+    records.pop();
+    await expect(adapter.healthCheck(ctx)).resolves.toMatchObject({ status: 'healthy' });
+    records.push(row);
+    row.scenarioCode = '1';
+    await expect(discover()).rejects.toThrow(/场景/);
+    row.scenarioCode = '3';
+    row.scenarioName = '未知';
+    await expect(discover()).rejects.toThrow(/场景/);
+    Reflect.deleteProperty(row, 'scenarioCode');
+    Reflect.deleteProperty(row, 'scenarioName');
+    await expect(discover()).rejects.toThrow(/缺少职位场景/);
   });
 
   it('reports missing provider-issued signatures as access blocked', async () => {

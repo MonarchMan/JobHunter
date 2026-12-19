@@ -3,6 +3,9 @@ import { createAiReplyHandler } from '@jobhunter/user/ai/handler';
 import { SqliteProfileDerivedDataManager } from '@jobhunter/matching/persistence/profile-derived-data-manager';
 import { agentDefinitionHash } from '@jobhunter/common/agent';
 import { ExtensionService } from '@jobhunter/recruitment/extensions';
+import { platformProviderKeys } from '@jobhunter/recruitment/contracts/platform';
+import { createPlatformTaskHandler } from '@jobhunter/recruitment/platform-application/platforms';
+import { createPlatformRetentionTaskHandler } from '@jobhunter/recruitment/platform-application/platform-retention';
 import { SqliteExtensionPreferences } from '@jobhunter/recruitment/persistence/extension-preferences';
 import { SqliteMatchingJobReader } from '@jobhunter/recruitment/persistence/matching-job-reader';
 import { SqliteProfileIdentityReader } from '@jobhunter/user/persistence/profile-identity-reader';
@@ -54,6 +57,8 @@ import {
 import { SourceScheduleReconciliationService } from '@jobhunter/recruitment/sync/source-schedule-reconciliation-service';
 import { SystemSettingsService } from '@jobhunter/recruitment/settings';
 import { createSourceSyncTaskHandler } from '@jobhunter/recruitment/sync/job-sync-handler';
+import { createSourceJobDetailTaskHandler } from '@jobhunter/recruitment/sync/job-detail-handler';
+import { createSourceHealthTaskHandler } from '@jobhunter/recruitment/sync/source-health-handler';
 import { collectionRetryGuards } from '@jobhunter/recruitment/sync/collection-retry';
 import { SqliteSyncRepository } from '@jobhunter/recruitment/persistence/sync-repository';
 import type { SourceChannelOverview } from '@jobhunter/recruitment/ports/source-management';
@@ -225,7 +230,6 @@ export function createLocalCliContainer(
       clock: { now: () => utcInstant(Date.now()) },
       analysisModelAvailable: hasConfiguredModel(config.model),
     });
-    systemSettings.applySourceSyncChannelSelection();
     const extensions = new ExtensionService(
       new SqliteExtensionPreferences(database.client),
       options.sourcePackages ?? firstPartyIndustryPackages,
@@ -236,13 +240,19 @@ export function createLocalCliContainer(
     );
     const registry = new HandlerRegistry();
     const queue = SqliteTaskRepository.forRegistry(database.client, registry);
-    registry.register(
-      createSourceSyncTaskHandler({
-        run: () =>
-          Promise.reject(new Error('CLI process does not execute source synchronization.')),
-      }),
-      guards.sync,
-    );
+    // CLI 只复用处理器的载荷校验、检查点转换和准入逻辑，执行仍由 Worker 负责。
+    const workerRequired = (): never => {
+      throw new Error('CLI process does not execute collection tasks.');
+    };
+    registry.register(createSourceSyncTaskHandler({ run: workerRequired }), guards.sync);
+    registry.register(createSourceJobDetailTaskHandler({ run: workerRequired }), guards.detail);
+    registry.register(createSourceHealthTaskHandler({ check: workerRequired }), guards.health);
+    for (const provider of platformProviderKeys)
+      registry.register(
+        createPlatformTaskHandler(provider, { execute: workerRequired }),
+        guards.platform(provider),
+      );
+    registry.register(createPlatformRetentionTaskHandler({ execute: workerRequired }));
     registry.register(createCleanupTaskHandler({ unavailable: true }));
     registry.register(createResumeProfileTaskHandler({ unavailable: true }));
     registry.register(createResumePolishTaskHandler({ unavailable: true }));
@@ -294,7 +304,7 @@ export function createLocalCliContainer(
       automation: () => systemSettings.get().sourceAutomation,
       overrides: () => systemSettings.sourceScheduleOverrides(),
     });
-    sourceSchedules.reconcile();
+    sourceSchedules.changeAndReconcile(() => systemSettings.applySourceSyncChannelSelection());
     const jobRepository = new SqliteJobQueryRepository(
       database.client,
       new SqliteJobScoreReader(database.client),

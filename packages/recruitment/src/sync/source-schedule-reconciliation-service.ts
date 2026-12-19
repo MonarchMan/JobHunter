@@ -42,6 +42,15 @@ export class SourceScheduleReconciliationService {
     return this.#sources.withScheduleTransaction(() => this.#reconcileSchedules());
   }
 
+  /** 先取得写锁，再变更招聘偏好或来源开关，计划重组失败时一并回滚。 */
+  public changeAndReconcile<T>(change: () => T): T {
+    return this.#sources.withScheduleTransaction(() => {
+      const result = change();
+      this.#reconcileSchedules();
+      return result;
+    });
+  }
+
   /** 读取扩展和渠道的当前快照，统计实际启用的计划数。 */
   #reconcileSchedules(): { readonly total: number; readonly enabled: number } {
     const ready = this.#jobIntakePolicy.isReady();

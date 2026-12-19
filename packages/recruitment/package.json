@@ -249,10 +249,10 @@
       "types": "./dist/tasks/index.d.ts",
       "import": "./dist/tasks/index.js"
     },
-    "./tasks/*": {
-      "development": "./src/tasks/*.ts",
-      "types": "./dist/tasks/*.d.ts",
-      "import": "./dist/tasks/*.js"
+    "./tasks/browser-source": {
+      "development": "./src/tasks/browser-source.ts",
+      "types": "./dist/tasks/browser-source.d.ts",
+      "import": "./dist/tasks/browser-source.js"
     },
     "./persistence/scan-task-sql": {
       "development": "./src/persistence/scan-task-sql.ts",

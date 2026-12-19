@@ -77,6 +77,8 @@ export interface InlinePagedJsonDefinition<TConfig, TRecord> {
   readonly browser?: {
     readonly listEndpointPath: string;
     readonly responseShape: SourcePageCollectionResponseShape;
+    /** 开启后，翻页与重读首页都要保持本来源默认请求间隔。 */
+    readonly useDefaultPageInterval?: boolean;
     /** 需要逐条展开正文的浏览器门户使用独立的整批预算。 */
     readonly operationTimeoutMs?: number;
   };
@@ -163,8 +165,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
     maximumPages: 1_000,
     maximumResponseBytes: 2 * 1024 * 1024,
     pageSize: definition.pageSize(context.config),
-    // 支持重复页恢复的来源，其普通分页与重读遵循相同限流，避免密集重放。
-    ...(['xiaomi-jobs', 'netease-jobs'].includes(definition.browser?.responseShape ?? '')
+    ...(definition.browser?.useDefaultPageInterval
       ? {
           minimumRequestIntervalMs: Math.ceil(
             60_000 / definition.metadata.defaultRateLimit.requestsPerMinute,

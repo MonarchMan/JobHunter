@@ -13,6 +13,7 @@ import { webTaskAcceptedSchema, type WebTaskAccepted } from '@jobhunter/common/w
 import type { SourceScheduleOverride } from '../settings/source-schedule.js';
 import type { TaskService } from '@jobhunter/common/tasks';
 import type { SourceManagementService } from '@jobhunter/recruitment/source-management-service';
+import type { SourceScheduleReconciliationService } from './source-schedule-reconciliation-service.js';
 
 /** 应用层数据结构或端口契约。 */
 export interface WebSourceRepository {
@@ -20,7 +21,7 @@ export interface WebSourceRepository {
   companyNames(): readonly string[];
   list(): readonly WebSource[];
   get(id: JobSourceId): WebSource | null;
-  setEnabled(id: JobSourceId, enabled: boolean): WebSource;
+  setEnabled(id: JobSourceId, enabled: boolean): void;
   listChannels(): readonly WebSourceChannel[];
   /** 只计数可见公司，不装配运行和调度。 */
   countVisibleCompanies(keyword?: string): number;
@@ -29,7 +30,7 @@ export interface WebSourceRepository {
   /** 全目录中具备可执行物理来源的可见渠道，不受分页限制。 */
   listSyncableChannelIds(): readonly string[];
   getChannel(id: SourceChannelId): WebSourceChannel | null;
-  setChannelEnabled(id: SourceChannelId, enabled: boolean): WebSourceChannel;
+  setChannelEnabled(id: SourceChannelId, enabled: boolean): void;
 }
 
 /** 应用层使用的类型约束。 */
@@ -44,6 +45,7 @@ export class WebSourceService {
   readonly #repository: WebSourceRepository;
   readonly #sources: SourceManagementService;
   readonly #tasks: TaskService;
+  readonly #schedules: Pick<SourceScheduleReconciliationService, 'changeAndReconcile'>;
   readonly #configureSchedule: (id: string, value: SourceScheduleOverride | null) => void;
 
   /** 执行应用组件对外暴露的操作。 */
@@ -51,11 +53,13 @@ export class WebSourceService {
     readonly repository: WebSourceRepository;
     readonly sources: SourceManagementService;
     readonly tasks: TaskService;
+    readonly schedules: Pick<SourceScheduleReconciliationService, 'changeAndReconcile'>;
     readonly configureSchedule: (id: string, value: SourceScheduleOverride | null) => void;
   }) {
     this.#repository = input.repository;
     this.#sources = input.sources;
     this.#tasks = input.tasks;
+    this.#schedules = input.schedules;
     this.#configureSchedule = input.configureSchedule;
   }
 
@@ -102,12 +106,12 @@ export class WebSourceService {
     const channel = this.#repository.getChannel(channelId);
     if (!channel) throw new TypeError('Source channel not found.');
     if (mutation.kind === 'enable') {
-      if (mutation.enabled && channel.channel !== this.#sources.activeChannel()) {
-        throw new TypeError('请先在设置中切换同步招聘渠道。');
-      }
+      this.#schedules.changeAndReconcile(() => {
+        this.#repository.setChannelEnabled(channelId, mutation.enabled);
+      });
       return {
         kind: 'channel',
-        channel: this.#repository.setChannelEnabled(channelId, mutation.enabled),
+        channel: webSourceChannelSchema.parse(this.#repository.getChannel(channelId)),
       };
     }
     const results = this.#sources.enqueueChannelSync({
@@ -144,29 +148,36 @@ export class WebSourceService {
         return { kind: 'task', task: this.#task(result) };
       }
       case 'enable':
+        this.#schedules.changeAndReconcile(() => {
+          this.#repository.setEnabled(sourceId, mutation.enabled);
+        });
         return {
           kind: 'source',
-          source: webSourceSchema.parse(this.#repository.setEnabled(sourceId, mutation.enabled)),
+          source: webSourceSchema.parse(this.#repository.get(sourceId)),
         };
       case 'schedule':
-        if (
-          mutation.enabled &&
-          this.#sources.get(sourceId)?.channel !== this.#sources.activeChannel()
-        ) {
-          throw new TypeError('请先在设置中切换同步招聘渠道。');
-        }
-        if (mutation.enabled) this.#sources.requireSyncReady();
-        this.#configureSchedule(sourceId, {
-          cronExpression: mutation.cronExpression,
-          timezone: mutation.timezone,
-          enabled: mutation.enabled,
+        this.#schedules.changeAndReconcile(() => {
+          if (
+            mutation.enabled &&
+            this.#sources.get(sourceId)?.channel !== this.#sources.activeChannel()
+          ) {
+            throw new TypeError('请先在设置中切换同步招聘渠道。');
+          }
+          if (mutation.enabled) this.#sources.requireSyncReady();
+          this.#configureSchedule(sourceId, {
+            cronExpression: mutation.cronExpression,
+            timezone: mutation.timezone,
+            enabled: mutation.enabled,
+          });
         });
         return {
           kind: 'source',
           source: webSourceSchema.parse(this.#repository.get(sourceId)),
         };
       case 'schedule-reset':
-        this.#configureSchedule(sourceId, null);
+        this.#schedules.changeAndReconcile(() => {
+          this.#configureSchedule(sourceId, null);
+        });
         return { kind: 'source', source: webSourceSchema.parse(this.#repository.get(sourceId)) };
     }
   }

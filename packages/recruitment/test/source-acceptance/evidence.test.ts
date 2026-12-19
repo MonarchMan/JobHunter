@@ -1,3 +1,4 @@
+import { contentHash } from '@jobhunter/common/domain';
 import { SqliteRuntimeReferenceReader } from '@jobhunter/common/persistence/runtime-reference-reader';
 import {
   createTaskRuntime,
@@ -151,6 +152,12 @@ describe('逐轮同步证据（IND-018）', () => {
   it('详情成功还需核对完成位置、失败记录与列表身份', () => {
     const id = ctx.ids.generate();
     const db = ctx.database.client;
+    const raw = { title: '工程实习生' };
+    const hash = contentHash(raw);
+    const version = composition.registry.resolve(target.source.adapterKey, {}).metadata.version;
+    const inspect = (): ReturnType<typeof inspectRound> =>
+      inspectRound(ctx, target, taskId, undefined, version);
+    expect(inspect).toThrow(/缺少详情任务/);
     db.prepare(
       `INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key,available_at,created_at)
        VALUES(?,'source.job-detail',?,?,'succeeded','evidence-detail',0,0)`,
@@ -159,26 +166,55 @@ describe('逐轮同步证据（IND-018）', () => {
       JSON.stringify({
         runId: taskId,
         sourceId,
-        items: [{ discovered: { externalJobId: 'job-1' } }],
+        items: [
+          {
+            listContentHash: hash,
+            adapterVersion: version,
+            discovered: {
+              externalJobId: 'job-1',
+              sourceUrl: 'https://careers.example.com/jobs/job-1',
+              raw,
+            },
+          },
+        ],
       }),
       JSON.stringify({ completed: [0], failures: [] }),
     );
-    expect(inspectRound(ctx, target, taskId).summary.details).toEqual([
-      { taskId: id, completed: 1 },
-    ]);
+    expect(inspect).toThrow(/缺少本次输入/);
+    db.prepare(
+      `INSERT INTO source_job_details
+       (source_id,external_job_id,list_content_hash,adapter_version,status,detail_json,fetched_at,updated_at)
+       VALUES(?,'job-1',?,?,'succeeded','{}',0,0)`,
+    ).run(sourceId, hash, version);
+    expect(inspect().summary.details).toMatchObject([{ taskId: id, completed: 1 }]);
+    db.prepare('UPDATE source_job_details SET list_content_hash=?').run(contentHash({}));
+    expect(inspect).toThrow(/缺少本次输入/);
+    db.prepare('UPDATE source_job_details SET list_content_hash=?,adapter_version=?').run(
+      hash,
+      'other',
+    );
+    expect(inspect).toThrow(/缺少本次输入/);
+    const skip = db.prepare(
+      "UPDATE tasks SET public_state=json_set(public_state,'$.skipped',json(?)) WHERE id=?",
+    );
+    skip.run(JSON.stringify([{ index: 0, reason: 'superseded' }]), id);
+    expect(inspect).toThrow(/不能按过期/);
+    db.prepare('UPDATE jobs SET source_payload_hash=?').run(contentHash({}));
+    expect(inspect().summary.details).toMatchObject([{ completed: 0, superseded: 1 }]);
+    skip.run('[]', id);
     const changeId = db.prepare(
       "UPDATE tasks SET private_state=json_set(private_state,'$.items[0].discovered.externalJobId',?) WHERE id=?",
     );
     changeId.run('other', id);
-    expect(() => inspectRound(ctx, target, taskId)).toThrow(/职位观察/);
+    expect(inspect).toThrow(/职位观察/);
     changeId.run('job-1', id);
     db.prepare(
       "UPDATE tasks SET public_state=json_set(public_state,'$.completed[0]',1) WHERE id=?",
     ).run(id);
-    expect(() => inspectRound(ctx, target, taskId)).toThrow(/位置/);
+    expect(inspect).toThrow(/位置/);
     db.prepare(
       "UPDATE tasks SET public_state=json_set(public_state,'$.failures[0]',0) WHERE id=?",
     ).run(id);
-    expect(() => inspectRound(ctx, target, taskId)).toThrow(/详情任务失败/);
+    expect(inspect).toThrow(/详情任务失败/);
   });
 });

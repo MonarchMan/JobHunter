@@ -13,6 +13,7 @@ import type { SourceComposition } from '../../src/sources/catalog/runtime.js';
 import { createSourcePageClient } from '../../src/tasks/browser-source.js';
 import { createRecruitmentTasks } from '../../src/tasks/index.js';
 import { inspectRound, inspectScan, type RoundEvidence } from './evidence.js';
+import { checkPartitionIds } from './expectations.js';
 import { selectSources, type AcceptanceTarget, type parseSelection } from './selection.js';
 
 /** 仅领取一次。重试等待、验证与限流都终止本次验收，不在测试里继续请求。 */
@@ -35,6 +36,7 @@ async function runRound(
   worker: TaskApplication,
   ctx: TaskRuntimeContext,
   target: AcceptanceTarget,
+  deferredVersion: string | null,
   round: number,
   previous: RoundEvidence | undefined,
   report: (event: object) => void,
@@ -64,7 +66,7 @@ async function runRound(
     report({ event: 'detail', taskId });
     await execute(worker, ctx, 'source.job-detail', taskId);
   }
-  return inspectRound(ctx, target, task.id, previous);
+  return inspectRound(ctx, target, task.id, previous, deferredVersion);
 }
 
 /** 每次只接受一个父目录，内部强制新建空库。调用者无法指定已有数据库或覆盖用户的运行配置。 */
@@ -119,6 +121,8 @@ export async function runAcceptance(
     const owners = new Map<string, string>();
     for (const target of targets) {
       const { channel, source, industry, protocol } = target;
+      const { metadata } = composition.registry.resolve(source.adapterKey, source.config);
+      const deferredVersion = metadata.capabilities.detail === 'deferred' ? metadata.version : null;
       db.prepare('UPDATE source_channels SET enabled=1 WHERE id=?').run(channel.id);
       db.prepare('UPDATE job_sources SET enabled=1 WHERE id=?').run(source.id);
       let previous: RoundEvidence | undefined;
@@ -126,14 +130,16 @@ export async function runAcceptance(
         const report = (event: object): void => {
           write({ industry, protocol, source: source.adapterKey, round, ...event });
         };
-        const current = await runRound(worker, context, target, round, previous, report);
-        // 3.a、同渠道不同分区的外部身份不能重复写入，跨招聘性质允许重叠。
-        for (const externalId of current.observations) {
-          const identity = JSON.stringify([channel.id, round, externalId]);
-          const owner = owners.get(identity);
-          if (owner && owner !== source.id) throw new Error('同渠道的不同分区重复入库。');
-          owners.set(identity, source.id);
-        }
+        const current = await runRound(
+          worker,
+          context,
+          target,
+          deferredVersion,
+          round,
+          previous,
+          report,
+        );
+        checkPartitionIds(owners, target, round, current.observations);
         report({ event: 'passed', ...current.summary });
         previous = current;
       }

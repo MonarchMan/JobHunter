@@ -822,6 +822,49 @@ describe('RetryPolicy', () => {
 });
 
 describe('source.job-detail retry diagnostics', () => {
+  it('只继承已完成位置和跳过原因，恢复后不重抓跳过项', async () => {
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce('missing_official_body')
+      .mockResolvedValueOnce('superseded')
+      .mockResolvedValueOnce('closed')
+      .mockRejectedValueOnce(new SourceError('access_blocked', '验证请求'))
+      .mockResolvedValueOnce('enriched');
+    const handler = createSourceJobDetailTaskHandler({ run });
+    const payload = handler.payloadSchema.parse({
+      sourceId: '018f0000-0000-7000-8000-000000000211',
+      runId: '01a06074-96ee-7c4e-a89a-7027d4fc9c13',
+      items: ['1', '2', '3', '4'].map((externalJobId) => ({
+        listContentHash: 'a'.repeat(64),
+        adapterVersion: 'fixture',
+        discovered: { externalJobId, sourceUrl: 'https://example.com', raw: {} },
+      })),
+    });
+    const context = {
+      signal: new AbortController().signal,
+      clock: { now: () => utcInstant(1) },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      services: {},
+      checkpoint: vi.fn(),
+    };
+    await expect(handler.execute(context, payload)).rejects.toThrow('验证请求');
+    const checkpoint: unknown = context.checkpoint.mock.lastCall?.[0];
+    const skipped = [
+      { index: 0, reason: 'missing_official_body' },
+      { index: 1, reason: 'superseded' },
+      { index: 2, reason: 'closed' },
+    ];
+    const next = handler.payloadSchema.parse(handler.retryPayload?.(payload, checkpoint));
+    expect(next).toEqual({ ...payload, completed: [0, 1, 2], skipped });
+    expect(handler.manualRetryPayload?.(payload, checkpoint)).toEqual(next);
+    expect(await handler.execute(context, next)).toEqual({
+      completed: [0, 1, 2, 3],
+      skipped,
+      failures: [],
+    });
+    expect(run).toHaveBeenCalledTimes(5);
+  });
+
   it('访问受阻立即停止，取消信号也阻止下一个职位发起请求', async () => {
     const controller = new AbortController();
     const run = vi.fn(() => Promise.reject(new SourceError('access_blocked', '验证请求')));

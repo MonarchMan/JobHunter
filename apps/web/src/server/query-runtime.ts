@@ -32,7 +32,7 @@ import { SqliteSettingsStore } from '@jobhunter/recruitment/persistence/settings
 import { SqliteRecruitmentMailRepository } from '@jobhunter/recruitment/persistence/sqlite-recruitment-mail-repository';
 import {
   assertSourceCatalogAvailable,
-  seedSourceCatalog,
+  initializeSourceCatalog,
 } from '@jobhunter/recruitment/persistence/source-catalog-seed';
 import { SqliteWebSourceRepository } from '@jobhunter/recruitment/persistence/web-source-repository';
 import { SystemSettingsService } from '@jobhunter/recruitment/settings';
@@ -69,7 +69,7 @@ export function createWebQueryRuntime(
     const packages = options.sourcePackages ?? firstPartyIndustryPackages;
     const { catalog } = resolveIndustryDirectory(packages);
     if (options.sourcesInitializedByHost) assertSourceCatalogAvailable(client, catalog);
-    else seedSourceCatalog(client, catalog);
+    else initializeSourceCatalog(client, catalog);
     const ids = new SystemIdGenerator();
     const clock = { now: () => utcInstant(Date.now()) };
     const preferences = new SqliteExtensionPreferences(client);

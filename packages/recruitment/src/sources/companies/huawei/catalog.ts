@@ -65,8 +65,7 @@ export const companySourceMember: CompanySourceMember = {
             },
             enabledByDefault: true,
             supportStatus: 'supported',
-            supportNote:
-              '校园官网不带 recruitmentType 时返回正式校招岗位；匿名浏览器首页/中间页/末页、唯一 ID 与 campus 归一化已于 2026-08-28 通过。',
+            supportNote: '校园总表按官网招聘场景保留应届生岗位，排除实习和夏令营、冬令营活动。',
             coverageRole: 'required',
             defaultRateLimit: {
               requestsPerMinute: 12,

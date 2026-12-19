@@ -55,12 +55,60 @@ describe('官网行业同步验收入口', () => {
         { event: 'detail' },
         { event: 'passed', stored: 1, observed: 1, details: [{ completed: 1 }] },
         { event: 'start', round: 2 },
-        { event: 'passed', stats: { created: 0 }, details: [], changes: { retained: 1 } },
+        {
+          event: 'passed',
+          stats: { created: 0 },
+          details: [],
+          cachedDetails: 1,
+          changes: { retained: 1 },
+        },
         { event: 'complete' },
       ]);
       expect(readFileSync(first, 'utf8')).not.toContain('private-detail');
       expect(await runAcceptance(composition, selection, root.path)).not.toBe(first);
       expect(fetchDetail).toHaveBeenCalledTimes(2);
+    } finally {
+      await root.cleanup();
+    }
+  });
+
+  it.each(['missing', 'closed'] as const)('延后详情 %s 只计跳过', async (kind) => {
+    const root = await createTemporaryDataRoot('jh-acceptance-');
+    try {
+      const { composition, adapter } = fixture();
+      const fetchDetail = vi.fn(({ externalJobId }: { externalJobId: string }) =>
+        kind === 'missing'
+          ? Promise.resolve({ body: '暂无' })
+          : Promise.reject(new SourceError('not_found', '下架', { closedJobId: externalJobId })),
+      );
+      composition.registry.register({
+        ...adapter,
+        metadata: {
+          ...adapter.metadata,
+          capabilities: { ...adapter.metadata.capabilities, detail: 'deferred' },
+        },
+        fetchDetail,
+        async normalize(input, context) {
+          const result = await adapter.normalize(input, context);
+          return input.detail ? { ...result, missingOfficialBody: true } : result;
+        },
+      });
+      const path = await runAcceptance(composition, selection, root.path);
+      const report = events(path);
+      expect(fetchDetail).toHaveBeenCalledTimes(2);
+      for (const row of [report[3], report[6]]) {
+        expect(row).toMatchObject({
+          event: 'passed',
+          cachedDetails: 0,
+          details: [
+            {
+              completed: 0,
+              skippedMissingOfficialBody: kind === 'missing' ? 1 : 0,
+              closed: kind === 'closed' ? 1 : 0,
+            },
+          ],
+        });
+      }
     } finally {
       await root.cleanup();
     }

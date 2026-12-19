@@ -891,6 +891,9 @@ export class SqliteTaskRepository implements TaskQueue {
           previous.payload_json !== payload ||
           previous.cron_expression !== input.cronExpression ||
           previous.timezone !== input.timezone;
+        // 对账计算的候选时间随当前时间变化，配置未变时保留原执行游标和更新时间。
+        const enabled = input.enabled ? 1 : 0;
+        if (!resetNextRun && previous.enabled === enabled) return scheduleFromRow(previous);
         const row: ScheduleRow = {
           id: previous?.id ?? input.id,
           schedule_key: input.scheduleKey,
@@ -898,7 +901,7 @@ export class SqliteTaskRepository implements TaskQueue {
           payload_json: payload,
           cron_expression: input.cronExpression,
           timezone: input.timezone,
-          enabled: input.enabled ? 1 : 0,
+          enabled,
           next_run_at: resetNextRun ? input.nextRunAt : previous.next_run_at,
           last_enqueued_at: previous?.last_enqueued_at ?? null,
           created_at: previous?.created_at ?? input.now,

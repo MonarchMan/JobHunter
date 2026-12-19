@@ -136,7 +136,7 @@ export interface WebApplicationServices extends Readonly<
   readonly resumePolish: ResumePolishService;
   readonly resumeTemplates: ResumeTemplateService;
   readonly matches: MatchWorkflowService;
-  readonly settings: SystemSettingsService;
+  readonly settings: Pick<SystemSettingsService, 'get' | 'sourceScheduleOverrides' | 'update'>;
   readonly mailboxes: MailboxSettingsService;
   readonly calendar: WebCalendarQueryService;
   readonly applications: WebApplicationProgressService;
@@ -204,7 +204,6 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
   } = base;
   const { settings, extensions, webJobs, webProfiles } = base.services;
   const blockedSources = (): ReadonlySet<string> => extensions.blockedSources();
-  if (!options.sourcesInitializedByHost) settings.applySourceSyncChannelSelection();
   const mailboxStore = new FileMailboxConfigStore(config.bootstrap.mailboxConfigPath.value);
   const mailboxRuntimeState = new MailRuntimeStateStore(config.bootstrap.dataRoot.value);
   const fixtureIdentity = browserFixtureIdentity(process.env);
@@ -346,7 +345,8 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     automation: () => settings.get().sourceAutomation,
     overrides: () => settings.sourceScheduleOverrides(),
   });
-  if (!options.sourcesInitializedByHost) sourceSchedules.reconcile();
+  if (!options.sourcesInitializedByHost)
+    sourceSchedules.changeAndReconcile(() => settings.applySourceSyncChannelSelection());
   // 每个平台只装配本地投影和任务发布端口，读取快照不会创建浏览器会话。
   const platformProfiles = new ProfilePlatformSearchProvider(profileRepository);
   const platformServices = Object.fromEntries(
@@ -396,9 +396,9 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
       repository: base.services.webSources,
       sources,
       tasks,
+      schedules: sourceSchedules,
       configureSchedule: (sourceId, value) => {
         settings.setSourceSchedule(sourceId, value);
-        sourceSchedules.reconcile();
       },
     }),
     usage: new UsageService(
@@ -440,7 +440,11 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
       tasks,
       ids,
     }),
-    settings,
+    settings: {
+      get: () => settings.get(),
+      sourceScheduleOverrides: () => settings.sourceScheduleOverrides(),
+      update: (mutation) => sourceSchedules.changeAndReconcile(() => settings.update(mutation)),
+    },
     mailboxes,
     calendar: base.services.calendar,
     applications: new WebApplicationProgressService(

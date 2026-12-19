@@ -31,8 +31,9 @@ it('deduplicates Netease browser records through the channel view without downgr
     http: new FetchSourceHttpClient(),
     page: {
       snapshot: () => Promise.reject(new Error('No network in fixture')),
-      collect: () =>
-        Promise.resolve({
+      collect: (request) => {
+        expect(request.minimumRequestIntervalMs).toBe(5000);
+        return Promise.resolve({
           coverage: 'complete',
           pages: [1, 2].map((page) => ({
             page,
@@ -49,7 +50,8 @@ it('deduplicates Netease browser records through the channel view without downgr
             duplicateIds: 1,
             absenceReliable: false,
           },
-        }),
+        });
+      },
     },
   }))
     events.push(event);

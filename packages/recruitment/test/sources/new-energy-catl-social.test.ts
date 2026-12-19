@@ -30,6 +30,7 @@ function fixture(
 } {
   const detailReads: string[] = [];
   const collect: NonNullable<SourcePageClient['collect']> = (request) => {
+    expect(request.mokaExpandedCards).toBe('verify-body');
     const detail = request.url.includes('#/job/');
     if (detail) detailReads.push(request.url);
     return Promise.resolve({

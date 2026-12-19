@@ -940,7 +940,13 @@ describe('scheduler', () => {
       cronExpression: '0 9 * * *',
       timezone: 'Asia/Shanghai',
     };
-    scheduler.upsert({ ...plan, enabled });
+    const original = scheduler.upsert({ ...plan, enabled });
+    // 同配置对账不应更新数据库，停用状态和启用状态都要保留游标及更新时间。
+    const changes = input.handle.client.prepare('SELECT total_changes()').pluck();
+    const before = changes.get();
+    clock.advance(1);
+    expect(scheduler.upsert({ ...plan, id: input.ids.generate(), enabled })).toEqual(original);
+    expect(changes.get()).toBe(before);
     if (enabled) scheduler.upsert({ ...plan, enabled: false });
 
     // 1、停用跨过两个上海时间 09:00，重启后应用相同配置。
@@ -956,6 +962,10 @@ describe('scheduler', () => {
     expect(restarted.enqueueDue()).toHaveLength(1);
     expect(restarted.enqueueDue()).toEqual([]);
     expect(input.queue.list({})).toHaveLength(1);
+    // 改动表达式仍应重算下一次执行，不影响上次入队时间。
+    const changed = restarted.upsert({ ...plan, cronExpression: '0 10 * * *' });
+    expect(changed.nextRunAt).toBe(Date.parse('2026-01-03T02:00:00Z'));
+    expect(changed.lastEnqueuedAt).toBe(Date.parse('2026-01-03T01:00:00Z'));
   });
 
   it('enqueues only the latest missed occurrence and remains idempotent after restart', async () => {

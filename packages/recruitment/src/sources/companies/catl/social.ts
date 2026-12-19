@@ -43,6 +43,7 @@ const emptyCard = z.object({
 
 /** 社招展开卡片和独立详情使用相同正文，缺少地点等字段时按原路径获取完整详情。 */
 export function createCatlSocialAdapter(): ReturnType<typeof createMokaAdapter> {
+  const cards = { mode: 'verify-body' } as const;
   const base = createMokaAdapter(
     { slug: 'catl', name: '宁德时代' },
     'catl.social',
@@ -50,6 +51,7 @@ export function createCatlSocialAdapter(): ReturnType<typeof createMokaAdapter> 
     catlSocialEntry,
     undefined,
     true,
+    cards,
   );
   const readDetail = base.fetchDetail;
   if (!readDetail) throw new SourceError('invalid_config', 'CATL detail reader missing.');
@@ -70,6 +72,7 @@ export function createCatlSocialAdapter(): ReturnType<typeof createMokaAdapter> 
       base.metadata.key,
       base.metadata.officialHosts,
       job.sourceUrl,
+      cards.mode,
     );
     const [detail] = page.records;
     if (

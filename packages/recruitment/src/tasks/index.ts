@@ -62,7 +62,7 @@ import type { SourceComposition } from '../sources/catalog/runtime.js';
 import { physicalSourceCatalog } from '../sources/catalog/industry-package.js';
 import {
   assertSourceCatalogAvailable,
-  seedSourceCatalog,
+  initializeSourceCatalog,
 } from '../persistence/source-catalog-seed.js';
 import {
   createMailConnectorRegistry,
@@ -322,7 +322,7 @@ export function createRecruitmentTasks(
   // 2、所有处理器登记后再协调稳定计划，资源由宿主统一释放。
   return {
     initialize() {
-      seedSourceCatalog(database.client, catalog, { now: clock.now() });
+      initializeSourceCatalog(database.client, catalog, clock.now());
       // 仅调度宿主启动时重置旧会话；执行线程扩容不能作废其他线程的代次。
       for (const platform of platforms) platform.initialize();
       scheduleService.upsert({
@@ -347,7 +347,6 @@ export function createRecruitmentTasks(
         });
         reconcileMailboxes();
       }
-      settings.applySourceSyncChannelSelection();
       new SourceScheduleReconciliationService({
         sources: new SqliteSourceManagementRepository(database.client, blockedSources),
         schedules: scheduleService,
@@ -355,7 +354,7 @@ export function createRecruitmentTasks(
         activeChannel: () => settings.get().sourceSync.channel,
         automation: () => settings.get().sourceAutomation,
         overrides: () => settings.sourceScheduleOverrides(),
-      }).reconcile();
+      }).changeAndReconcile(() => settings.applySourceSyncChannelSelection());
     },
     async close() {
       removeMailboxReconciler();

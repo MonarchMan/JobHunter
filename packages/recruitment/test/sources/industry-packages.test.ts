@@ -186,6 +186,41 @@ describe('compiled industry plugins', () => {
     expect(reversed.registry.keys().filter((key) => key.startsWith('mihoyo.'))).toHaveLength(3);
   });
 
+  it('专用实现按行业裁剪到单个物理来源，组合顺序不改变共享实现和范围', () => {
+    const manifests = overlappingIndustries().map(({ manifest }) => structuredClone(manifest));
+    const [first] = manifests;
+    if (!first) throw new Error('缺少共享企业清单');
+    const single = createFirstPartySourceComposition([first]);
+    expect(single.registry.keys()).toEqual(['didi.campus']);
+    expect([...single.rateLimits.keys()]).toEqual(['didi.campus']);
+    for (const order of [manifests, manifests.toReversed()]) {
+      const combined = createFirstPartySourceComposition(order);
+      expect(combined.registry.keys()).toEqual(['didi.campus', 'didi.campus.elite']);
+      expect(combined.catalog).toHaveLength(1);
+      expect(combined.rateLimits.size).toBe(2);
+    }
+  });
+
+  it('子集不能篡改专用企业的任一层声明或将来源移动到其他渠道', () => {
+    const manifest = overlappingIndustries()[0]?.manifest;
+    const member = manifest?.companies[0];
+    const entry = member?.catalog[0];
+    const source = entry?.sources[0];
+    if (!manifest || !member || !entry || !source) throw new Error('缺少共享企业来源');
+    for (const changed of [
+      { ...entry, company: { ...entry.company, name: '其他企业' } },
+      { ...entry, channel: { ...entry.channel, type: 'social' as const } },
+      { ...entry, channel: { ...entry.channel, id: 'other' } },
+      { ...entry, sources: [{ ...source, id: 'other' }] },
+      { ...entry, sources: [{ ...source, config: { changed: true } }] },
+    ]) {
+      const modified = { ...member, catalog: [changed] };
+      expect(() =>
+        createFirstPartySourceComposition([{ ...manifest, companies: [modified] }]),
+      ).toThrow(/Company runtime mismatch: didi/);
+    }
+  });
+
   it('共享标准协议按参数合并，同一企业不能再注入另一套实现', () => {
     const first = { ...internetTechnologyIndustryPackage, companies: [pine] };
     const second = { ...first, key: 'second', companies: [structuredClone(pine)] };
@@ -342,12 +377,12 @@ describe('compiled industry plugins', () => {
     }
   });
 
-  it('保留修正华为校招链接后的互联网目录，并注册全部可执行来源', () => {
+  it('保留华为校园总表分流说明及互联网目录，并注册全部可执行来源', () => {
     expect(
       createHash('sha256')
         .update(JSON.stringify(stable(composeIndustryCatalog([internetTechnologyIndustryPackage]))))
         .digest('hex'),
-    ).toBe('a719cf53569de73b12c90702aff9ee4cbe4d93a5946044b15e68e98446be3e68');
+    ).toBe('33dd0860440f060b48c603ead2347618c91367c6b2eaf3560591137d3ab90a44');
     const runtime = createFirstPartySourceComposition();
     expect(runtime.catalog).toEqual(firstPartySourceCatalog);
     expect(runtime.registry.keys()).toEqual(

@@ -1,4 +1,4 @@
-import { canonicalJson, type UtcInstant } from '@jobhunter/common/domain';
+import { canonicalJson, type SourceChannelId, type UtcInstant } from '@jobhunter/common/domain';
 import type Database from 'better-sqlite3';
 import { activationSchema, extensionPreferenceKey } from '../contracts/extensions.js';
 import { z } from 'zod';
@@ -7,8 +7,14 @@ import { PersistenceError } from '@jobhunter/common/persistence/errors';
 import { sourceScheduleOverridesSchema } from '../settings/source-schedule.js';
 import {
   MATCHING_AUTOMATION_SETTING_KEY,
+  SOURCE_SYNC_CHANNEL_SETTING_KEY,
   matchingAutomationSettingSchema,
+  type SourceSyncChannel,
 } from '../ports/settings.js';
+
+const activeChannelSchema = z.object({ channel: z.enum(['intern', 'campus', 'social']) }).strict();
+const disabledChannelsKey = 'sources.disabledChannels';
+const disabledChannelsSchema = z.array(z.uuid());
 
 /** 数据库查询结果对应的行结构。 */
 export interface SettingDefinition<TValue> {
@@ -75,11 +81,8 @@ export const defaultSettingsRegistry = new SettingsRegistry([
       })
       .strict(),
   },
-  {
-    key: 'sources.activeChannel',
-    schemaVersion: '1',
-    schema: z.object({ channel: z.enum(['intern', 'campus', 'social']) }).strict(),
-  },
+  { key: SOURCE_SYNC_CHANNEL_SETTING_KEY, schemaVersion: '1', schema: activeChannelSchema },
+  { key: disabledChannelsKey, schemaVersion: '1', schema: disabledChannelsSchema },
   {
     key: 'sources.automation',
     schemaVersion: '1',
@@ -134,7 +137,9 @@ export class SqliteSettingsStore {
          ON CONFLICT(key) DO UPDATE SET
            value_json = excluded.value_json,
            schema_version = excluded.schema_version,
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at
+         WHERE application_settings.value_json IS NOT excluded.value_json
+            OR application_settings.schema_version IS NOT excluded.schema_version`,
       )
       .run(key, canonicalJson(parsed.value), parsed.schemaVersion, updatedAt);
   }
@@ -158,25 +163,82 @@ export class SqliteSettingsStore {
     return definition.schema.parse(JSON.parse(row.value_json) as unknown);
   }
 
-  /** 执行数据库组件对外暴露的操作。 */
-  public setSourceSyncChannel(
-    channel: 'intern' | 'campus' | 'social',
-    updatedAt: UtcInstant,
-  ): void {
-    this.#client.transaction(() => {
-      this.set('sources.activeChannel', { channel }, updatedAt);
-      this.#client
-        .prepare(
-          `UPDATE source_channels
-           SET enabled = CASE
-             WHEN channel = ? AND EXISTS (
+  /** 在目录更新或首次应用招聘类型的写事务内，从原活动类型提取仍可辨认的手动停用。 */
+  public initializeChannelPreferences(updatedAt: UtcInstant): void {
+    if (this.get(disabledChannelsKey) !== null) return;
+    // 原对账同时写入类型和所有渠道；此后被停用的渠道须在当时已有入口。
+    // 健康检查也会更新物理来源，故只以来源的创建时间判定是否为新入口。
+    const disabled = this.#client
+      .prepare(
+        `SELECT channel.id FROM source_channels channel
+         JOIN application_settings previous ON previous.key = ?
+         WHERE channel.channel = json_extract(previous.value_json, '$.channel')
+           AND channel.enabled = 0 AND channel.created_at <= previous.updated_at
+           AND channel.updated_at > previous.updated_at
+           AND EXISTS (
+             SELECT 1 FROM job_sources source
+             WHERE source.channel_id = channel.id AND source.support_status = 'supported'
+               AND source.created_at <= previous.updated_at
+           )
+         ORDER BY channel.id`,
+      )
+      .pluck()
+      .all(SOURCE_SYNC_CHANNEL_SETTING_KEY);
+    this.set(disabledChannelsKey, disabled, updatedAt);
+  }
+
+  /** 系统切换招聘类型时不写手动偏好，只有明确的渠道开关操作才能增删 UUID。 */
+  public setChannelEnabled(id: SourceChannelId, enabled: boolean, updatedAt: UtcInstant): void {
+    this.#client
+      .transaction(() => {
+        const { channel } = activeChannelSchema.parse(
+          this.get(SOURCE_SYNC_CHANNEL_SETTING_KEY) ?? { channel: 'intern' },
+        );
+        const row = this.#client
+          .prepare('SELECT channel FROM source_channels WHERE id = ?')
+          .get(id) as { channel: SourceSyncChannel } | undefined;
+        if (!row) throw new TypeError('Source channel not found.');
+        if (enabled && row.channel !== channel)
+          throw new TypeError('请先在设置中切换同步招聘渠道。');
+        this.initializeChannelPreferences(updatedAt);
+        const disabled = new Set(disabledChannelsSchema.parse(this.get(disabledChannelsKey)));
+        const wasEnabled = !disabled.has(id);
+        if (wasEnabled === enabled) return;
+        if (enabled) disabled.delete(id);
+        else disabled.add(id);
+        this.set(disabledChannelsKey, [...disabled].sort(), updatedAt);
+        this.#applyChannels(channel, updatedAt);
+      })
+      .immediate();
+  }
+
+  /** 根据当前招聘类型、可用入口及用户偏好更新有效开关，不从系统停用结果反推用户意图。 */
+  #applyChannels(channel: SourceSyncChannel, updatedAt: UtcInstant): void {
+    const disabled = this.get(disabledChannelsKey);
+    this.#client
+      .prepare(
+        `WITH desired AS MATERIALIZED (
+           SELECT id, channel = ? AND id NOT IN (SELECT value FROM json_each(?))
+             AND EXISTS (
                SELECT 1 FROM job_sources source
-               WHERE source.channel_id = source_channels.id
-                 AND source.support_status = 'supported'
-             ) THEN 1 ELSE 0 END,
-             updated_at = ?`,
-        )
-        .run(channel, updatedAt);
+               WHERE source.channel_id = source_channels.id AND source.support_status = 'supported'
+             ) AS enabled
+           FROM source_channels
+         )
+         UPDATE source_channels SET enabled = desired.enabled, updated_at = ?
+         FROM desired
+         WHERE source_channels.id = desired.id AND source_channels.enabled <> desired.enabled`,
+      )
+      .run(channel, JSON.stringify(disabled), updatedAt);
+  }
+
+  /** 在计划对账事务内应用招聘类型，同时停止不再适用的任务。 */
+  public setSourceSyncChannel(channel: SourceSyncChannel, updatedAt: UtcInstant): void {
+    const apply = this.#client.transaction(() => {
+      // CLI 可直接操作已有数据库，未必经过目录播种。
+      this.initializeChannelPreferences(updatedAt);
+      this.set(SOURCE_SYNC_CHANNEL_SETTING_KEY, { channel }, updatedAt);
+      this.#applyChannels(channel, updatedAt);
       // 计划只能由读取扩展偏好和来源独立设置的对账启用；这里先停用不再适用的计划。
       this.#client
         .prepare(
@@ -197,6 +259,7 @@ export class SqliteSettingsStore {
            )`,
         )
         .run(updatedAt, updatedAt, channel);
+      // 已完成的来源只需继续评分；与重试准入一致，仅撤销仍要采集旧渠道的任务。
       this.#client
         .prepare(
           `UPDATE tasks
@@ -211,9 +274,15 @@ export class SqliteSettingsStore {
                  OR source.id IN (SELECT value FROM json_each(tasks.private_state, '$.sourceIds'))
                )
                  AND previous.channel != ?
+                 AND NOT EXISTS (
+                   SELECT 1 FROM json_each(tasks.private_state, '$.resume.runs') completed
+                   WHERE completed.type = 'object'
+                     AND json_extract(completed.value, '$.sourceId') = source.id
+                 )
              )`,
         )
         .run(updatedAt, channel);
-    })();
+    });
+    apply.immediate();
   }
 }

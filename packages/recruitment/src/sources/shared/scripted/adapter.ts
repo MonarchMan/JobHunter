@@ -41,6 +41,8 @@ export interface ScriptedAdapterDefinition {
     readonly responseShape: SourcePageCollectionResponseShape;
     /** 依赖门户分区的来源在消费每页记录前核对实际页面，空页及健康探针也须核对。 */
     readonly assertPageUrl?: (url: string) => void;
+    /** 已验证的混合列表按官方分区分流，分页和重复检测仍使用完整原始集合。 */
+    readonly includeRecord?: (record: RecordValue) => boolean;
     /** 官网页面后续分页请求沿用来源限流间隔。 */
     readonly minimumRequestIntervalMs?: number;
     /** 由正常浏览器会话重放时使用的列表容量与整轮预算。 */
@@ -354,6 +356,8 @@ export function createScriptedAdapter(
               continue;
             }
             seen.add(id);
+            if (definition.browser?.includeRecord && !definition.browser.includeRecord(value))
+              continue;
             discoveredCount += 1;
             const sourceUrl = canonicalizeOfficialUrl(
               firstText(value, ['detailUrl', 'sourceUrl', 'url']) ??
@@ -406,7 +410,7 @@ export function createScriptedAdapter(
                 : coverage === 'complete'
                   ? null
                   : 'incomplete_collection'),
-            expectedCount,
+            expectedCount: definition.browser?.includeRecord ? null : expectedCount,
             discoveredCount,
             fetchedPages: collection.fetchedPages,
             duplicateIds: Math.max(duplicateIds, collection.diagnostics?.duplicateIds ?? 0),
@@ -418,7 +422,8 @@ export function createScriptedAdapter(
               !collection.diagnostics?.totalChanged &&
               coverage === 'complete' &&
               !totalChanged &&
-              discoveredCount === expectedCount,
+              seen.size === expectedCount &&
+              (seen.size === 0 || discoveredCount > 0),
           },
         };
         return;
@@ -639,9 +644,12 @@ export function createScriptedAdapter(
             operationTimeoutMs: context.timeoutMs,
           });
           for (const page of collection.pages) definition.browser?.assertPageUrl?.(page.url);
-          const sample = collection.pages[0]?.records[0];
+          // 混合列表首条可能属于同一门户的其他场景，只用目标分区样本验证正文结构。
+          const records = collection.pages[0]?.records ?? [];
+          const include = definition.browser?.includeRecord;
+          const sample = include ? records.find(include) : records[0];
           if (sample !== undefined) parseRecord(sample);
-          const ok = sample !== undefined && validProbe(collection);
+          const ok = records.length > 0 && validProbe(collection);
           return {
             status: ok ? 'healthy' : 'degraded',
             checkedAt: Date.now(),

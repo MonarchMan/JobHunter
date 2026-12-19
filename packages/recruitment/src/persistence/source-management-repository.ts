@@ -84,7 +84,6 @@ interface ChannelRow {
   readonly slug: string;
   readonly channel: SourceChannelOverview['channel'];
   readonly enabled: number;
-  readonly company_enabled: number;
   readonly support_note: string | null;
 }
 
@@ -161,8 +160,7 @@ export class SqliteSourceManagementRepository
     const rows = this.#client
       .prepare(
         `SELECT channel.id, channel.company_id, company.name AS company_name,
-                channel.slug, channel.channel, channel.enabled,
-                company.enabled AS company_enabled, channel.support_note
+                channel.slug, channel.channel, channel.enabled, channel.support_note
          FROM source_channels channel
          JOIN companies company ON company.id = channel.company_id
          ORDER BY company.name, channel.channel`,
@@ -177,13 +175,8 @@ export class SqliteSourceManagementRepository
         slug: row.slug,
         channel: row.channel,
         enabled: row.enabled === 1,
-        effectiveEnabled:
-          row.enabled === 1 &&
-          row.company_enabled === 1 &&
-          (members.length === 0 ||
-            members.some(
-              (source) => !source.extensionDisabled && source.supportStatus !== 'blocked',
-            )),
+        // 成员有效性已包含公司、渠道、物理开关、扩展和支持状态。
+        effectiveEnabled: members.some((source) => source.effectiveEnabled),
         supportNote: row.support_note,
         supportStatus: aggregateSupport(members),
         healthStatus: aggregateHealth(members),

@@ -19,6 +19,7 @@ function fixture(
     onClose?: (aborted: boolean) => void;
     status?: number;
     replayStatus?: number;
+    redirectReplayToFirst?: boolean;
     beforeRequest?: () => Promise<void>;
     maximumResponseBytes?: number;
     sharedJob?: boolean;
@@ -117,7 +118,7 @@ function fixture(
         : Number(new URL(input.target.url).searchParams.get('pageNum'));
       calls.push(number);
       return Promise.resolve({
-        url: input.target.url,
+        url: options.redirectReplayToFirst ? url : input.target.url,
         status: options.replayStatus ?? 200,
         body: response(number),
       });
@@ -283,6 +284,11 @@ describe('浏览器分页交付', () => {
       diagnostics: batch.diagnostics,
       fetchedPages: 3,
     });
+  });
+  it('重放跳回同域首页时按实际地址拒绝错页', async () => {
+    const h = fixture({ redirectReplayToFirst: true });
+    await expect(h.run()).rejects.toMatchObject({ category: 'parse_changed' });
+    expect(h.calls).toEqual([2]);
   });
   it('后页失败保留已交付的第一页，不返回完整覆盖', async () => {
     const h = fixture({ businessFailure: 2 });

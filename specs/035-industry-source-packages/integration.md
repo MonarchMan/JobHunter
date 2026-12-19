@@ -36,6 +36,10 @@ pnpm test:sync --industry banking --protocol dayee --company gzcb --rounds 2
 
 每次创建独立的 `var/source-acceptance/run-*/`，保留 SQLite 与逐行 JSON 报告 `report.jsonl`。只有写出 `complete` 且命令成功退出才代表整组通过。见到验证、限流、重试等待、覆盖异常或数据不一致时停止，按最后一个来源、轮次和任务 ID 查库复核。每轮观察、累计库存、跨轮增减分开核对，官网参考总数不作为验收门槛。
 
+混合入口若允许多种招聘性质或官网未标性质，在 `test/source-acceptance/expectations.ts` 按来源键声明预期。分流后的实习等专属入口保持单一性质。不同系统默认可以重号，共用职位编号的同渠道分区须在 `sharedPartitions` 声明，验收按轮检查重复。
+
+延后详情的 `details[].completed` 仅计本次实际写入成功缓存的项。官网缺正文、过期跳过、确认关闭分别计入 `skippedMissingOfficialBody`、`superseded`、`closed`。本轮直接复用的成功缓存计入 `cachedDetails`，不再创建补全任务。
+
 ## 数据与执行边界
 
 - Web/CLI 读取 `@jobhunter/recruitment/catalog-data`；Worker 装配使用 `@jobhunter/recruitment/source-runtime`。目录模块不能导入 runtime、数据库或浏览器。

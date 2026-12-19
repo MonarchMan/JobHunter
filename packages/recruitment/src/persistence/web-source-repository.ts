@@ -7,7 +7,8 @@ import {
 } from '@jobhunter/recruitment/contracts/web';
 import type { WebSourceRepository } from '../sync/web-source-service.js';
 import type { IndustrySourceVisibility } from '../contracts/extensions.js';
-import type { JobSourceId } from '@jobhunter/common/domain';
+import { utcInstant, type JobSourceId } from '@jobhunter/common/domain';
+import { SqliteSettingsStore } from './settings.js';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import type { FirstPartySourceChannelSeed } from '../sources/catalog/types.js';
@@ -157,7 +158,6 @@ interface ChannelRow {
   readonly slug: string;
   readonly channel: WebSourceChannel['channel'];
   readonly enabled: number;
-  readonly company_enabled: number;
   readonly support_note: string | null;
 }
 
@@ -246,14 +246,13 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
       : null;
   }
 
-  /** 执行数据库组件对外暴露的操作。 */
-  public setEnabled(id: JobSourceId, enabled: boolean): WebSource {
-    const changed = this.#client
-      .prepare('UPDATE job_sources SET enabled = ?, updated_at = ? WHERE id = ?')
-      .run(enabled ? 1 : 0, Date.now(), id).changes;
-    const updated = this.get(id);
-    if (changed !== 1 || !updated) throw new TypeError('Source not found.');
-    return updated;
+  /** 仅修改该物理来源的开关；同值保存不触碰更新时间。 */
+  public setEnabled(id: JobSourceId, enabled: boolean): void {
+    this.#client
+      .prepare(
+        'UPDATE job_sources SET enabled = @enabled, updated_at = @now WHERE id = @id AND enabled <> @enabled',
+      )
+      .run({ enabled: enabled ? 1 : 0, now: Date.now(), id });
   }
 
   /** 为官网列表读取可见渠道；隐藏项不计入健康状态与分页。 */
@@ -352,8 +351,7 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
     const rows = this.#client
       .prepare(
         `SELECT channel.id, channel.company_id, company.name AS company_name,
-                channel.slug, channel.channel, channel.enabled,
-                company.enabled AS company_enabled, channel.support_note
+                channel.slug, channel.channel, channel.enabled, channel.support_note
          FROM source_channels channel
          JOIN companies company ON company.id = channel.company_id
          ${companyIds ? 'WHERE company.id IN (SELECT value FROM json_each(?))' : ''}
@@ -377,13 +375,8 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
         slug: row.slug,
         channel: row.channel,
         enabled: row.enabled === 1,
-        effectiveEnabled:
-          row.enabled === 1 &&
-          row.company_enabled === 1 &&
-          (sources.length === 0 ||
-            sources.some(
-              (source) => !source.extensionDisabled && source.supportStatus !== 'blocked',
-            )),
+        // 与批量同步资格一致，空渠道及没有可执行成员的渠道均无效。
+        effectiveEnabled: sources.some((source) => source.effectiveEnabled),
         supportNote: row.support_note,
         supportStatus: channelSupport(sources),
         healthStatus: channelHealth(sources),
@@ -397,16 +390,11 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
     return this.#readChannels(false).find((channel) => channel.id === id) ?? null;
   }
 
-  /** 执行数据库组件对外暴露的操作。 */
+  /** 和全局招聘类型复用同一个渠道投影，保留手动选择。 */
   public setChannelEnabled(
     id: Parameters<WebSourceRepository['setChannelEnabled']>[0],
     enabled: boolean,
-  ): WebSourceChannel {
-    const changed = this.#client
-      .prepare('UPDATE source_channels SET enabled = ?, updated_at = ? WHERE id = ?')
-      .run(enabled ? 1 : 0, Date.now(), id).changes;
-    const updated = this.getChannel(id);
-    if (changed !== 1 || !updated) throw new TypeError('Source channel not found.');
-    return updated;
+  ): void {
+    new SqliteSettingsStore(this.#client).setChannelEnabled(id, enabled, utcInstant(Date.now()));
   }
 }

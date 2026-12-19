@@ -360,7 +360,6 @@ describe('Web source management', () => {
         };
         schedule(sourceId, '0 9 * * *');
         schedule(secondSourceId, '0 9 * * *');
-        container.services.sourceSchedules.reconcile();
         const plans = (): unknown[] => {
           const handle = openSqliteDatabase({ dataRoot: root.path });
           try {
@@ -387,10 +386,98 @@ describe('Web source management', () => {
             .list()
             .filter((s) => s.channelId === channelId && s.schedule?.enabled),
         ).toHaveLength(2);
+        // 共享计划的首个来源退出后，剩余来源立即接管；恢复后重新合并。
+        expect(
+          container.services.webSources.mutate({ kind: 'enable', sourceId, enabled: false }),
+        ).toMatchObject({ source: { enabled: false, schedule: { enabled: false } } });
+        expect(plans()).toEqual([{ sourceId: secondSourceId, trigger: 'schedule' }]);
+        expect(
+          container.services.webSources.mutate({ kind: 'enable', sourceId, enabled: true }),
+        ).toMatchObject({ source: { enabled: true, schedule: { enabled: true } } });
+        expect(plans()).toEqual([{ sourceIds: [sourceId, secondSourceId], trigger: 'schedule' }]);
         schedule(secondSourceId, '0 10 * * *');
-        container.services.sourceSchedules.reconcile();
         expect(plans()).toHaveLength(2);
       } finally {
+        container.close();
+      }
+    } finally {
+      await root.cleanup();
+    }
+  });
+
+  it('手动停用跨设置保存、招聘类型切换和重启生效，计划写入失败时一起回滚', async () => {
+    const root = await createTemporaryDataRoot('jobhunter-manual-channel-');
+    try {
+      seedSource(root.path);
+      const bootstrap = resolveBootstrapConfig({
+        cli: { dataRoot: root.path },
+        environment: {},
+        cwd: root.path,
+      });
+      const config = resolveAppConfig({ bootstrap, environment: {} });
+      let container = createLocalWebContainer(config, { sourcePackages });
+      const database = openSqliteDatabase({ dataRoot: root.path });
+      try {
+        const toggle = (enabled: boolean): unknown =>
+          container.services.webSources.mutateChannel({ kind: 'enable', channelId, enabled });
+        const channel = (): unknown =>
+          container.services.webSources.listChannels().find((item) => item.id === channelId);
+        const active = {
+          enabled: true,
+          sources: [{ enabled: true, effectiveEnabled: true, schedule: { enabled: true } }],
+        };
+        const disabled = {
+          enabled: false,
+          sources: [{ enabled: true, effectiveEnabled: false, schedule: { enabled: false } }],
+        };
+        const update = {
+          sourceSyncChannel: 'intern',
+          sourceAutomationEnabled: true,
+          sourceAutomationFrequency: 'daily',
+          sourceAutomationTime: '03:00',
+          automaticRuleScoringEnabled: true,
+          automaticModelScoringEnabled: false,
+          automaticAdviceEnabled: false,
+          defaultJobSort: 'updated_desc',
+          rememberJobFilters: true,
+        } as const;
+        // 1、在最后的计划写入阶段注入失败，确保开关、手动偏好和全局设置均未提交。
+        expect(channel()).toMatchObject(active);
+        database.client.exec(`CREATE TRIGGER reject_plan BEFORE UPDATE ON application_settings
+          WHEN NEW.key='task.periodic:source.sync:${sourceId}'
+          BEGIN SELECT RAISE(ABORT, 'schedule failure'); END;`);
+        expect(() => toggle(false)).toThrow('schedule failure');
+        expect(() =>
+          container.services.webSources.mutate({ kind: 'enable', sourceId, enabled: false }),
+        ).toThrow('schedule failure');
+        expect(() =>
+          container.services.settings.update({ ...update, sourceAutomationTime: '06:00' }),
+        ).toThrow('schedule failure');
+        expect(channel()).toMatchObject(active);
+        expect(container.services.settings.get().sourceAutomation.time).toBe('03:00');
+        expect(new SqliteSettingsStore(database.client).get('sources.disabledChannels')).toEqual(
+          [],
+        );
+        database.client.exec('DROP TRIGGER reject_plan');
+
+        // 2、单个渠道停用后，其他实习渠道和切换后的校招正常工作。
+        expect(toggle(false)).toMatchObject({ channel: disabled });
+        container.services.settings.update(update);
+        expect(channel()).toMatchObject(disabled);
+        expect(container.services.webSources.listSyncableChannelIds()).not.toContain(channelId);
+        expect(container.services.webSources.listSyncableChannelIds().length).toBeGreaterThan(0);
+        container.services.settings.update({ ...update, sourceSyncChannel: 'campus' });
+        expect(() => toggle(true)).toThrow('请先在设置中切换同步招聘渠道');
+        expect(container.services.webSources.listSyncableChannelIds().length).toBeGreaterThan(0);
+        container.services.settings.update(update);
+        expect(channel()).toMatchObject(disabled);
+        container.close();
+        container = createLocalWebContainer(config, { sourcePackages });
+        expect(channel()).toMatchObject(disabled);
+        expect(toggle(true)).toMatchObject({ channel: active });
+        expect(container.services.webSources.listSyncableChannelIds()).toContain(channelId);
+      } finally {
+        database.close();
         container.close();
       }
     } finally {
@@ -751,6 +838,14 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
           enabled: false,
         });
         expect(disabled).toMatchObject({ kind: 'source', source: { enabled: false } });
+        // 只有一个物理入口，停用后渠道总开关保留，Web 和 CLI 均不能再将其标记为有效。
+        for (const service of [container.services.webSources, container.services.sources]) {
+          expect(service.listChannels().find((channel) => channel.id === channelId)).toMatchObject({
+            enabled: true,
+            effectiveEnabled: false,
+          });
+        }
+        expect(container.services.webSources.listSyncableChannelIds()).not.toContain(channelId);
 
         const scheduled = container.services.webSources.mutate({
           kind: 'schedule',
@@ -837,7 +932,6 @@ it('persists individual schedules across reconciliation and restart, then replac
         rememberJobFilters: !current.jobListPreferences.rememberFilters,
       };
       container.services.settings.update(mutation);
-      container.services.sourceSchedules.reconcile();
       expect(container.services.settings.sourceScheduleOverrides()[sourceId]?.cronExpression).toBe(
         '15 8 * * 1,3',
       );
@@ -854,7 +948,6 @@ it('persists individual schedules across reconciliation and restart, then replac
         '15 8 * * 1,3',
       );
       container.services.settings.update({ ...mutation, sourceAutomationTime: '10:20' });
-      container.services.sourceSchedules.reconcile();
       expect(container.services.settings.sourceScheduleOverrides()).toEqual({});
       expect(
         container.services.webSources.list().find((source) => source.id === sourceId)?.schedule

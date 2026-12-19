@@ -1,5 +1,5 @@
 import { parseId, type JobSourceId } from '@jobhunter/common/domain';
-import type { z } from 'zod';
+import { ZodError, type z } from 'zod';
 import type { ExtensionService } from '../extensions/catalog.js';
 import type { PlatformProviderKey } from '../platform/contracts/catalog.js';
 import type { PlatformCommand } from '../platform/contracts/commands.js';
@@ -24,7 +24,14 @@ export function collectionRetryGuards(
     } catch {
       return '来源标识无效。';
     }
-    const source = sources.getSource(id);
+    let source: ReturnType<SyncRepository['getSource']>;
+    try {
+      source = sources.getSource(id);
+    } catch (error) {
+      // 单条来源的 JSON 或策略结构损坏只阻止该任务。数据库故障仍向上抛出并回滚。
+      if (error instanceof ZodError || error instanceof SyntaxError) return '来源配置无效。';
+      throw error;
+    }
     if (!source) return '来源不存在。';
     if (source.extensionDisabled) return '所属扩展已禁用。';
     if (!healthOnly && !source.enabled) return '来源或所属渠道已停用。';

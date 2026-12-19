@@ -1,5 +1,24 @@
 import { SourceError } from '@jobhunter/recruitment/source-contracts';
-import { isRecord, type BrowserJsonProtocol } from '../browser/json-protocol.js';
+import { isRecord, listTotal, type BrowserJsonProtocol } from '../browser/json-protocol.js';
+
+/** 飞书同时在 URL 和 POST 声明分页，不能让缺失的首页偏移被隐式转换为零。 */
+function readCursor(
+  query: URLSearchParams,
+  body: Record<string, unknown>,
+  name: 'offset' | 'limit',
+): number {
+  const values = query.getAll(name);
+  const value = listTotal(values[0]);
+  if (
+    values.length !== 1 ||
+    !Number.isSafeInteger(value) ||
+    value < (name === 'offset' ? 0 : 1) ||
+    value !== listTotal(body[name])
+  ) {
+    throw new SourceError('parse_changed', `Feishu list pagination has invalid ${name}.`);
+  }
+  return value;
+}
 
 /** 飞书 ATS 同时在 URL 和请求体传偏移，缺少显式详情地址时使用列表入口还原。 */
 export const atsBrowserJson: BrowserJsonProtocol = {
@@ -13,9 +32,9 @@ export const atsBrowserJson: BrowserJsonProtocol = {
       body.limit = pageSize;
     }
   },
-  pagination(_body, query) {
-    const limit = Number(query.get('limit'));
-    const offset = Number(query.get('offset'));
+  pagination(body, query) {
+    const limit = readCursor(query, body, 'limit');
+    const offset = readCursor(query, body, 'offset');
     return { limit, offset, currentPage: Math.floor(offset / limit) + 1 };
   },
   parse(body) {

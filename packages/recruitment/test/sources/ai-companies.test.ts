@@ -51,7 +51,7 @@ async function discover(
   const collect: NonNullable<SourcePageClient['collect']> = (request) => {
     const detail = request.url.includes('#/job/');
     if (detail) detailReads.push(request.url);
-    else expect(request.mokaExpandedCards).toBe(true);
+    else expect(request.mokaExpandedCards).toBe('headers');
     return Promise.resolve({
       coverage: 'complete',
       pages: [

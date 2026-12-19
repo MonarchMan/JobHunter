@@ -1,7 +1,12 @@
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { SqliteTaskRepository } from '@jobhunter/common/persistence/tasks';
-import { parseId, utcInstant } from '@jobhunter/common/domain';
+import { parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
+import { resolveAppConfig, resolveBootstrapConfig } from '@jobhunter/common/config/index';
+import { SqliteExtensionPreferences } from '@jobhunter/recruitment/persistence/extension-preferences';
+import { firstPartySourceCatalog } from '@jobhunter/recruitment/catalog-data';
+import { seedSourceCatalog } from '@jobhunter/recruitment/persistence/source-catalog-seed';
+import { createLocalCliContainer } from '../src/container.js';
 import path from 'node:path';
 import { vi, describe, expect, it } from 'vitest';
 import { runLocalCli, type CliIo } from '../src/index.js';
@@ -43,6 +48,80 @@ async function command(
 }
 
 describe('source and task commands', () => {
+  it('CLI 使用详情、探活和各平台的重试规则，拒绝停用扩展并允许断开旧连接', async () => {
+    const root = await createTemporaryDataRoot('jobhunter-cli-collection-retry-');
+    const bootstrap = resolveBootstrapConfig({
+      cli: { dataRoot: root.path },
+      environment: {},
+      cwd: root.path,
+    });
+    const container = createLocalCliContainer(resolveAppConfig({ bootstrap, environment: {} }));
+    const database = openSqliteDatabase({ dataRoot: root.path });
+    const db = database.client;
+    const preferences = new SqliteExtensionPreferences(db);
+    const ids = new SystemIdGenerator();
+    try {
+      seedSourceCatalog(db, firstPartySourceCatalog);
+      const sourceId = db
+        .prepare("SELECT id FROM job_sources WHERE adapter_key='tencent.intern'")
+        .pluck()
+        .get();
+      const service = container.task;
+      if (!service) throw new Error('Missing CLI task service');
+      const failed = db.prepare(
+        `INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key,available_at,created_at,finished_at)
+         VALUES (?,?,?,?,'failed',?,1,1,2)`,
+      );
+      const detail = {
+        sourceId,
+        runId: ids.generate(),
+        items: [
+          {
+            listContentHash: 'a'.repeat(64),
+            adapterVersion: 'fixture',
+            discovered: { externalJobId: 'job', sourceUrl: 'https://example.com/job', raw: {} },
+          },
+        ],
+      };
+      const industry = 'industry.internet-technology';
+      const acquisition = { action: 'acquire', generation: 1 };
+      for (const [taskType, extension, payload] of [
+        ['source.job-detail', industry, detail],
+        ['source.health-check', industry, { sourceId }],
+        ['platform.boss', 'platform.boss', acquisition],
+        ['platform.51job', 'platform.51job', acquisition],
+        ['platform.liepin', 'platform.liepin', acquisition],
+        ['platform.zhilian', 'platform.zhilian', acquisition],
+      ] as const) {
+        const id = ids.generate();
+        const checkpoint = payload === detail ? { completed: [0], failures: [] } : null;
+        failed.run(id, taskType, JSON.stringify(payload), JSON.stringify(checkpoint), id);
+        preferences.set(extension, false, () => undefined);
+        await expect(service.retry(id)).rejects.toThrow('扩展已禁用');
+        expect(service.get(id)).toMatchObject({ status: 'failed', result: checkpoint });
+        preferences.set(extension, true, () => undefined);
+        await expect(service.retry(id)).resolves.toMatchObject({
+          kind: 'enqueued',
+          task: { id, status: 'pending', payload: checkpoint ? { completed: [0] } : payload },
+        });
+      }
+      preferences.set('platform.boss', false, () => undefined);
+      const id = ids.generate();
+      failed.run(
+        id,
+        'platform.boss',
+        JSON.stringify({ action: 'disconnect', generation: 1 }),
+        null,
+        id,
+      );
+      await expect(service.retry(id)).resolves.toMatchObject({ kind: 'enqueued' });
+    } finally {
+      await container.close();
+      database.close();
+      await root.cleanup();
+    }
+  });
+
   it('lists sources and manages a queued source synchronization', async () => {
     const root = await createTemporaryDataRoot('jobhunter-cli-source-');
     const dataRoot = path.join(root.path, '中文 数据');
@@ -225,6 +304,38 @@ VALUES (?, 'interview.experience-research',json_object('research',json_object(
       await root.cleanup();
     }
   }, 90_000);
+});
+
+it('CLI 读取来源时保留手动停用的实习渠道', async () => {
+  const root = await createTemporaryDataRoot('jobhunter-cli-manual-channel-');
+  const bootstrap = resolveBootstrapConfig({
+    cli: { dataRoot: root.path },
+    environment: {},
+    cwd: root.path,
+  });
+  const database = openSqliteDatabase({ dataRoot: root.path });
+  const container = createLocalCliContainer(resolveAppConfig({ bootstrap, environment: {} }));
+  try {
+    seedSourceCatalog(database.client, firstPartySourceCatalog, { now: 1 });
+    const channelId = parseId('018f0000-0000-7000-8200-000000010101', 'SourceChannel');
+    // CLI 可直接打开原数据库，未必经过新版 Web 或 Worker 的目录初始化。
+    database.client.exec(
+      "UPDATE application_settings SET updated_at = 2 WHERE key = 'sources.activeChannel'",
+    );
+    database.client
+      .prepare('UPDATE source_channels SET enabled = 0, updated_at = 3 WHERE id = ?')
+      .run(channelId);
+    expect(container.source?.list().find((item) => item.id === channelId)).toMatchObject({
+      slug: 'tencent-intern',
+      enabled: false,
+      effectiveEnabled: false,
+      sources: [{ enabled: true, effectiveEnabled: false }],
+    });
+  } finally {
+    await container.close();
+    database.close();
+    await root.cleanup();
+  }
 });
 
 // 命令契约测试不启动网络执行器；中央服务真实生命周期由 embedded-tasks 覆盖。

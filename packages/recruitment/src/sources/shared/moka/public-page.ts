@@ -91,7 +91,7 @@ export async function readMokaPublicPage(
       }
       // 社招展开卡片核实及标准详情的整段占位词都须检查正文内的附件，不能把图片职位判为空。
       const bodyMedia =
-        request.sourceKey === 'catl.social' || text.trim() === '暂无'
+        request.mokaExpandedCards === 'verify-body' || text.trim() === '暂无'
           ? { hasEmbeddedBody: (await description.locator(embeddedBodySelector).count()) > 0 }
           : {};
       const record = {
@@ -161,8 +161,8 @@ export async function readMokaPublicPage(
           };
         }),
       {
-        expanded: request.sourceKey === 'catl.social' || request.mokaExpandedCards === true,
-        includeHeaders: request.mokaExpandedCards === true,
+        expanded: request.mokaExpandedCards !== undefined,
+        includeHeaders: request.mokaExpandedCards === 'headers',
         embeddedBodySelector,
       },
     );
