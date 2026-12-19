@@ -118,6 +118,28 @@ test('桌面侧栏折叠后扩展正文，保留菜单行高、键盘名称和�
   await expect(toggle).toHaveAccessibleName('收起侧栏');
 });
 
+test('手机底栏的更多按钮与四个主入口等高，图标和文字居中对齐', async ({ page }, testInfo) => {
+  await page.goto('/extensions');
+  const nav = page.getByRole('navigation', { name: '主导航' });
+  const items = nav.locator(':scope > a:visible, :scope > details > summary');
+  for (const width of [320, 390, 496, 600]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(items).toHaveCount(5);
+    expect(await nav.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(width);
+    await nav.screenshot({ path: testInfo.outputPath(`mobile-nav-${String(width)}.png`) });
+    // 同时检查实际点击区域和图标位置，避免更多菜单的外层 details 拉伸按钮。
+    const boxes = await items.evaluateAll((elements) =>
+      elements.map((element) => {
+        const { top, height } = element.getBoundingClientRect();
+        const icon = element.querySelector('svg')?.getBoundingClientRect();
+        if (!icon) throw new Error('底栏入口缺少图标');
+        return { top, height, iconY: icon.top + icon.height / 2 };
+      }),
+    );
+    for (const box of boxes) expect(box).toEqual(boxes[0]);
+  }
+});
+
 test('平板与手机继续使用原有导航，回到桌面后恢复折叠偏好', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 600 });
   await page.goto('/extensions');
