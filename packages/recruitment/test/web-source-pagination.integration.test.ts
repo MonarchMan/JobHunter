@@ -70,6 +70,12 @@ it('分离轻量目录、当前页诊断与跨页同步范围', async () => {
     expect(repository.listCompanyChannels(1, 1, 'shared')).toEqual(original.slice(1, 2));
     expect(repository.countVisibleCompanies('不存在')).toBe(0);
     expect(repository.listCompanyChannels(0, 10, '不存在')).toEqual([]);
+    const industry = [channelId('manufacturing'), channelId('shipping')];
+    expect(repository.countVisibleCompanies('SHARED', industry)).toBe(1);
+    expect(repository.listCompanyChannels(0, 1, 'shared', industry)).toEqual(original.slice(1, 2));
+    expect(repository.listCompanyChannels(1, 1, 'shared', industry)).toEqual([]);
+    expect(repository.countVisibleCompanies('', [])).toBe(0);
+    expect(repository.listCompanyChannels(0, 10, '', [])).toEqual([]);
     expect(repository.listSyncableChannelIds()).toEqual([
       channelId('energy'),
       channelId('manufacturing'),

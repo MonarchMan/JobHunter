@@ -17,14 +17,20 @@ export function readOfficialSources(
   sourcePage: WebPagination;
   pageRows: number;
   keyword: string;
+  industries: ReturnType<typeof services.extensions.sourceIndustryFilter>['industries'];
   channelIds: readonly string[];
   search: string;
 } {
-  const { pageNumber, pageRows, pageSize, keyword, search } = readOfficialSourceParameters({
-    get: (name) => firstSearchParameter(parameters, name) ?? null,
-  });
+  const { pageNumber, pageRows, pageSize, keyword, industryKeys, search } =
+    readOfficialSourceParameters({
+      get: (name) => firstSearchParameter(parameters, name) ?? null,
+    });
+  const { industries, channelIds: industryChannelIds } =
+    services.extensions.sourceIndustryFilter(industryKeys);
   const sourcePage = webPagination(
-    keyword ? services.webSources.countVisibleCompanies(keyword) : total,
+    keyword || industryChannelIds !== undefined
+      ? services.webSources.countVisibleCompanies(keyword, industryChannelIds)
+      : total,
     pageNumber,
     pageSize,
   );
@@ -35,6 +41,7 @@ export function readOfficialSources(
     (sourcePage.current - 1) * sourcePage.pageSize,
     sourcePage.pageSize,
     keyword,
+    industryChannelIds,
   )) {
     const channels = companies.get(channel.companyId) ?? [];
     channels.push(channel);
@@ -49,6 +56,7 @@ export function readOfficialSources(
     sourcePage,
     pageRows,
     keyword,
+    industries,
     channelIds: total ? services.webSources.listSyncableChannelIds() : [],
     search,
   };

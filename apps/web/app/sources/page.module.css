@@ -21,6 +21,14 @@
   gap: 0.75rem;
 }
 
+.actions[data-official-source-actions] {
+  justify-content: flex-start;
+}
+
+.actions [data-authored-select-trigger] {
+  flex: 0 0 auto;
+}
+
 .search {
   flex: 0 1 18rem;
   min-width: 0;
@@ -29,6 +37,7 @@
 
 .syncAll {
   flex: 0 0 auto;
+  margin-inline-start: auto;
 }
 
 .panel {

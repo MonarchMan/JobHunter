@@ -24,6 +24,27 @@ const companySearch = `AND (
     WHERE alias.type = 'text' AND instr(lower(alias.value), @keyword) > 0)
 )`;
 
+/** 计数与分页先按可见渠道取行业并集，再与公司关键词求交集。空行业集合不匹配任何渠道。 */
+function companyFilter(
+  visibility: IndustrySourceVisibility | undefined,
+  keyword: string,
+  industryChannelIds: readonly string[] | undefined,
+): { where: string; parameters: Record<string, string> } {
+  const parameters: Record<string, string> = {
+    blocked: JSON.stringify([...(visibility?.blockedChannels ?? [])]),
+  };
+  let where = 'WHERE channel.id NOT IN (SELECT value FROM json_each(@blocked))';
+  if (industryChannelIds !== undefined) {
+    where += ' AND channel.id IN (SELECT value FROM json_each(@industryChannels))';
+    parameters.industryChannels = JSON.stringify(industryChannelIds);
+  }
+  if (keyword) {
+    where += ' ' + companySearch;
+    parameters.keyword = keyword.toLowerCase();
+  }
+  return { where, parameters };
+}
+
 /** 数据库查询结果对应的行结构。 */
 interface SourceRow {
   readonly id: string;
@@ -283,22 +304,18 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
   }
 
   /** 只统计有可见渠道的公司，停用但仍在目录中的渠道照常计入。 */
-  public countVisibleCompanies(keyword = ''): number {
-    const visibility = this.extensionVisibility?.();
+  public countVisibleCompanies(keyword = '', industryChannelIds?: readonly string[]): number {
+    const filter = companyFilter(this.extensionVisibility?.(), keyword, industryChannelIds);
     return z.number().parse(
       this.#client
         .prepare(
           `SELECT count(DISTINCT channel.company_id)
            FROM source_channels channel
            ${keyword ? 'JOIN companies company ON company.id = channel.company_id' : ''}
-           WHERE channel.id NOT IN (SELECT value FROM json_each(@blocked))
-           ${keyword ? companySearch : ''}`,
+           ${filter.where}`,
         )
         .pluck()
-        .get({
-          blocked: JSON.stringify([...(visibility?.blockedChannels ?? [])]),
-          ...(keyword ? { keyword: keyword.toLowerCase() } : {}),
-        }),
+        .get(filter.parameters),
     );
   }
 
@@ -307,26 +324,22 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
     offset: number,
     limit: number,
     keyword = '',
+    industryChannelIds?: readonly string[],
   ): readonly WebSourceChannel[] {
     const visibility = this.extensionVisibility?.();
+    const filter = companyFilter(visibility, keyword, industryChannelIds);
     const ids = z.array(z.string()).parse(
       this.#client
         .prepare(
           `SELECT company.id FROM source_channels channel
            JOIN companies company ON company.id = channel.company_id
-           WHERE channel.id NOT IN (SELECT value FROM json_each(@blocked))
-           ${keyword ? companySearch : ''}
+           ${filter.where}
            GROUP BY company.id
            ORDER BY company.name, company.id
            LIMIT @limit OFFSET @offset`,
         )
         .pluck()
-        .all({
-          blocked: JSON.stringify([...(visibility?.blockedChannels ?? [])]),
-          limit,
-          offset,
-          ...(keyword ? { keyword: keyword.toLowerCase() } : {}),
-        }),
+        .all({ ...filter.parameters, limit, offset }),
     );
     return ids.length > 0 ? this.#readChannels(true, JSON.stringify(ids), visibility) : [];
   }

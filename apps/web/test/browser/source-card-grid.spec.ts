@@ -4,6 +4,8 @@ test('官网公司实时搜索覆盖全部分页，宽窄屏工具栏位于页�
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/sources?page=2&pageSize=9&pageRows=3');
   const search = page.getByRole('searchbox', { name: '搜索公司' });
+  const industry = page.getByRole('combobox', { name: '行业' });
+  await expect(industry).toHaveText('全部行业');
   const cards = page.locator('[data-company-source-card]');
   const tabs = page.getByRole('navigation', { name: '招聘来源分类' });
   const sync = page.getByRole('button', { name: '全部同步 全部官网来源' });
@@ -36,13 +38,17 @@ test('官网公司实时搜索覆盖全部分页，宽窄屏工具栏位于页�
   await expect(search).toHaveValue('HUAWEI');
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    const [header, input, button] = await Promise.all([
+    const [header, filter, input, button] = await Promise.all([
       tabs.boundingBox(),
+      industry.boundingBox(),
       search.boundingBox(),
       sync.boundingBox(),
     ]);
-    if (!header || !input || !button) throw new Error('来源工具栏未显示');
+    if (!header || !filter || !input || !button) throw new Error('来源工具栏未显示');
     expect(input.y).toBeGreaterThan(header.y + header.height);
+    expect(Math.abs(input.y - filter.y)).toBeLessThan(1);
+    expect(filter.x + filter.width).toBeLessThan(input.x);
+    expect(input.width).toBeGreaterThan(100);
     expect(Math.abs(input.y - button.y)).toBeLessThan(1);
     expect(input.x + input.width).toBeLessThan(button.x);
     expect(button.x + button.width).toBeLessThanOrEqual(width);
@@ -74,6 +80,63 @@ test('官网公司实时搜索覆盖全部分页，宽窄屏工具栏位于页�
     'page',
   );
   expect(new URL(page.url()).searchParams.get('q')).toBe('i');
+});
+
+test('行业扩展直达对应公司，多选与公司搜索、翻页及窄屏换算共用筛选条件', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/extensions');
+  const lookup = page.getByRole('searchbox', { name: '搜索扩展' });
+  await lookup.fill('半导体');
+  const sources = page.locator('#extension-detail').getByRole('link', { name: /来源.*公司官网/ });
+  await expect(sources).toHaveAttribute('href', '/sources?industry=semiconductor');
+  await sources.click();
+  const industry = page.getByRole('combobox', { name: '行业' });
+  const search = page.getByRole('searchbox', { name: '搜索公司' });
+  const pagination = page.getByRole('navigation', { name: '招聘来源分页' });
+  const cards = page.locator('[data-company-source-card]');
+  await expect(industry).toHaveText('半导体');
+  await expect(pagination.getByText('共 10 条')).toBeVisible();
+  const second = pagination.getByRole('link', { name: '2', exact: true });
+  await second.click();
+  await expect(cards).toHaveCount(1);
+  await industry.click();
+  await expect(page.getByRole('option', { name: '新能源' })).toHaveCount(0);
+  await page.getByRole('option', { name: '互联网/科技' }).click();
+  await expect(industry).toHaveText('已选 2 项');
+  await page.keyboard.press('Escape');
+  await expect(cards).toHaveCount(9);
+  expect(new URL(page.url()).searchParams.get('page')).toBe('1');
+  await page.setViewportSize({ width: 390, height: 900 });
+  await expect(pagination.getByRole('combobox')).toHaveText('3 条/页');
+  await second.click();
+  await expect(second).toHaveAttribute('aria-current', 'page');
+  expect(new URL(page.url()).searchParams.get('industry')).toBe(
+    'internet-technology,semiconductor',
+  );
+  await search.fill('HUAWEI');
+  await expect(cards.getByRole('heading', { name: '华为', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(search).toHaveValue('HUAWEI');
+  await expect(industry).toHaveText('已选 2 项');
+  await industry.click();
+  await page.getByRole('option', { name: '互联网/科技' }).click();
+  await expect(page.getByRole('heading', { name: '没有匹配的公司' })).toBeVisible();
+  await page.getByRole('option', { name: '全部行业' }).click();
+  await expect(industry).toHaveText('全部行业');
+  await expect(cards).toHaveCount(1);
+  await expect(search).toHaveValue('HUAWEI');
+  expect(new URL(page.url()).searchParams.has('industry')).toBe(false);
+});
+
+test('停用行业的链接保留行业名并允许清空，不回退到全量公司', async ({ page }) => {
+  await page.goto('/sources?industry=new-energy');
+  const industry = page.getByRole('combobox', { name: '行业' });
+  await expect(industry).toHaveText('新能源');
+  await expect(page.getByRole('heading', { name: /行业扩展已停用/ })).toBeVisible();
+  await expect(page.locator('[data-company-source-card]')).toHaveCount(0);
+  await industry.click();
+  await page.getByRole('option', { name: '全部行业' }).click();
+  await expect(page.locator('[data-company-source-card]').first()).toBeVisible();
 });
 
 /** 按实际卡片边界验证列数，同时检查最窄列仍容得下标题、健康标签和同步操作。 */

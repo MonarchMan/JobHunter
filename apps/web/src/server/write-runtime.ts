@@ -115,7 +115,10 @@ import type { ExtensionService } from '@jobhunter/recruitment/extensions';
 export interface WebApplicationServices extends Readonly<
   Record<PlatformProviderKey, WebPlatformService>
 > {
-  readonly extensions: Pick<ExtensionService, 'list' | 'enabledPlatforms'> & {
+  readonly extensions: Pick<
+    ExtensionService,
+    'list' | 'enabledPlatforms' | 'sourceIndustryFilter'
+  > & {
     set(id: string, enabled: boolean): void;
   };
   readonly platformActivity: PlatformActivityService;
@@ -366,6 +369,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     extensions: {
       list: () => extensions.list(),
       enabledPlatforms: () => extensions.enabledPlatforms(),
+      sourceIndustryFilter: (keys) => extensions.sourceIndustryFilter(keys),
       set: (id, enabled) => {
         extensions.set(id, enabled, () => {
           // 行业开关与计划同事务提交；平台断开在 Worker 同平台队列中串行执行。

@@ -12,6 +12,7 @@ export async function GET(request: Request): Promise<Response> {
         page: query.get('page') ?? undefined,
         pageSize: query.get('pageSize') ?? undefined,
         pageRows: query.get('pageRows') ?? undefined,
+        industry: query.get('industry') ?? undefined,
         q: query.get('q') ?? undefined,
       }),
     );

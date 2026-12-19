@@ -9,6 +9,7 @@ import { JobSyncService } from '@jobhunter/recruitment/sync/job-sync-service';
 import { SqliteUnitOfWork } from '@jobhunter/recruitment/persistence/unit-of-work';
 import { fixtureIndustry } from '../../../packages/recruitment/test/fixtures/industry-packages.js';
 import { createLocalWebContainer } from '../src/server/container.js';
+import { readOfficialSources } from '../src/server/official-sources.js';
 import { sourceName } from '../app/sources/source-name.js';
 
 describe('host industry selection', () => {
@@ -129,10 +130,22 @@ describe('host industry selection', () => {
       ] as const) {
         const channels = (): ReturnType<typeof webSources.listChannels> =>
           webSources.listChannels().filter((row) => row.companyName === company);
+        const filtered = (industry: string): ReturnType<typeof readOfficialSources> =>
+          readOfficialSources(web.services, { industry, q: company });
+        // 共享公司在停用行业的定向链接中不可见，合并已启用的归属后仅占一个名额。
+        expect(filtered(added).sourcePage.total).toBe(0);
         extensions.set(`industry.${added}`, true);
         expect(channels()).toHaveLength(3);
+        const combined = filtered(`${original},${added},${original}`);
+        expect(combined.sourcePage.total).toBe(1);
+        expect(combined.companies).toHaveLength(1);
+        expect(combined.companies[0]?.[1]).toHaveLength(3);
+        expect(combined.channelIds).toEqual(webSources.listSyncableChannelIds());
+        expect(combined.search).toBe(filtered(`${added},${original}`).search);
         extensions.set(`industry.${original}`, false);
         expect(channels()).toHaveLength(3);
+        expect(filtered(original).companies).toEqual([]);
+        expect(filtered(added).sourcePage.total).toBe(1);
         extensions.set(`industry.${added}`, false);
         expect(channels()).toEqual([]);
         extensions.set(`industry.${original}`, true);

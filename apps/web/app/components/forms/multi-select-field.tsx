@@ -12,6 +12,7 @@ import styles from './multi-select-field.module.css';
 interface MultiSelectFieldProperties {
   readonly name: string;
   readonly label: string;
+  readonly allLabel?: string;
   readonly options: readonly Omit<SelectFieldOption, 'children'>[];
   readonly defaultValue?: readonly string[];
   readonly value?: readonly string[];
@@ -49,6 +50,7 @@ function positionPopup(trigger: HTMLButtonElement, popup: HTMLDivElement): void 
 export function MultiSelectField({
   name,
   label,
+  allLabel = '全部',
   options,
   defaultValue = [],
   value,
@@ -69,9 +71,9 @@ export function MultiSelectField({
   const selected = selectedOptions.map((option) => option.value);
   const summary =
     selectedOptions.length === 0
-      ? '全部'
+      ? allLabel
       : selectedOptions.length === 1
-        ? (selectedOptions[0]?.label ?? '全部')
+        ? (selectedOptions[0]?.label ?? allLabel)
         : `已选 ${String(selectedOptions.length)} 项`;
 
   useEffect(() => {
@@ -143,7 +145,7 @@ export function MultiSelectField({
         aria-expanded={open}
         aria-autocomplete="none"
         disabled={disabled}
-        title={selectedOptions.map((option) => option.label).join('、') || '全部'}
+        title={selectedOptions.map((option) => option.label).join('、') || allLabel}
         popoverTarget={popupId}
         data-authored-select-trigger
         data-state={open ? 'open' : 'closed'}
@@ -166,7 +168,7 @@ export function MultiSelectField({
           options={[
             ...options,
             { value: '', label: `已选 ${String(options.length)} 项` },
-            { value: '', label: '全部' },
+            { value: '', label: allLabel },
           ]}
           label={label}
           className={styles.sizer}
@@ -222,7 +224,7 @@ export function MultiSelectField({
         }}
       >
         {prepared
-          ? [{ value: null, label: '全部' }, ...options].map((option) => {
+          ? [{ value: null, label: allLabel }, ...options].map((option) => {
               const checked =
                 option.value === null ? selected.length === 0 : selected.includes(option.value);
               return (

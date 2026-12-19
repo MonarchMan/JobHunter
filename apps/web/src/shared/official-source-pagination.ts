@@ -11,12 +11,21 @@ export function readOfficialSourceParameters(query: Pick<URLSearchParams, 'get'>
   pageSize: number;
   pageRows: number;
   keyword: string;
+  industryKeys: readonly string[];
   legacySize: boolean;
   search: string;
 } {
   const requestedPage = Number(query.get('page') ?? '1');
   const pageNumber = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const keyword = query.get('q')?.trim().slice(0, sourceSearchMaxLength) ?? '';
+  const industryKeys = [
+    ...new Set(
+      (query.get('industry') ?? '')
+        .split(',')
+        .map((key) => key.trim())
+        .filter(Boolean),
+    ),
+  ];
   const requestedSize = Number(query.get('pageSize'));
   const requestedRows = query.get('pageRows');
   const gridRows = sourcePageRowOptions.find((rows) => rows === Number(requestedRows));
@@ -34,8 +43,15 @@ export function readOfficialSourceParameters(query: Pick<URLSearchParams, 'get'>
     pageRows,
     pageSize,
     keyword,
+    industryKeys,
     legacySize,
-    search: officialSourceSearch(pageNumber, pageSize, legacySize ? undefined : pageRows, keyword),
+    search: officialSourceSearch(
+      pageNumber,
+      pageSize,
+      legacySize ? undefined : pageRows,
+      keyword,
+      industryKeys,
+    ),
   };
 }
 
@@ -45,9 +61,12 @@ export function officialSourceSearch(
   pageSize: number,
   pageRows?: number,
   keyword = '',
+  industryKeys: readonly string[] = [],
 ): string {
   const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
   if (pageRows !== undefined) query.set('pageRows', String(pageRows));
+  // 同一组行业按不同顺序选择时复用同一份列表快照。
+  if (industryKeys.length) query.set('industry', industryKeys.toSorted().join(','));
   if (keyword) query.set('q', keyword);
   return query.toString();
 }

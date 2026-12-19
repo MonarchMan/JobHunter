@@ -27,9 +27,14 @@ export interface WebSourceRepository {
   setEnabled(id: JobSourceId, enabled: boolean): void;
   listChannels(): readonly WebSourceChannel[];
   /** 只计数可见公司，不装配运行和调度。 */
-  countVisibleCompanies(keyword?: string): number;
+  countVisibleCompanies(keyword?: string, industryChannelIds?: readonly string[]): number;
   /** 先分页公司，再返回该页公司的全部可见渠道。 */
-  listCompanyChannels(offset: number, limit: number, keyword?: string): readonly WebSourceChannel[];
+  listCompanyChannels(
+    offset: number,
+    limit: number,
+    keyword?: string,
+    industryChannelIds?: readonly string[],
+  ): readonly WebSourceChannel[];
   /** 全目录中具备可执行物理来源的可见渠道，不受分页限制。 */
   listSyncableChannelIds(): readonly string[];
   getChannel(id: SourceChannelId): WebSourceChannel | null;
@@ -82,8 +87,8 @@ export class WebSourceService {
   }
 
   /** 为来源页签读取可见公司数量。 */
-  public countVisibleCompanies(keyword?: string): number {
-    return this.#repository.countVisibleCompanies(keyword);
+  public countVisibleCompanies(keyword?: string, industryChannelIds?: readonly string[]): number {
+    return this.#repository.countVisibleCompanies(keyword, industryChannelIds);
   }
 
   /** 为官网面板读取该页公司的渠道详情。 */
@@ -91,9 +96,10 @@ export class WebSourceService {
     offset: number,
     limit: number,
     keyword?: string,
+    industryChannelIds?: readonly string[],
   ): readonly WebSourceChannel[] {
     return this.#repository
-      .listCompanyChannels(offset, limit, keyword)
+      .listCompanyChannels(offset, limit, keyword, industryChannelIds)
       .map((channel) => webSourceChannelSchema.parse(channel));
   }
 

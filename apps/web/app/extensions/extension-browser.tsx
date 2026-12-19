@@ -52,7 +52,7 @@ function ExtensionTags({
 /** 从平台与行业插件的同一份清单派生详情、属性和操作入口。 */
 function Details({ item }: { readonly item: ExtensionItem }): ReactElement {
   const platform = item.kind === 'platform';
-  const provider = platform ? encodeURIComponent(item.id.slice('platform.'.length)) : '';
+  const key = encodeURIComponent(item.id.slice(item.kind.length + 1));
   return (
     <>
       <div className={styles.heading}>
@@ -75,14 +75,14 @@ function Details({ item }: { readonly item: ExtensionItem }): ReactElement {
           <dt>使用位置</dt>
           <dd className={styles.links}>
             <NavigationLink
-              href={platform ? `/sources?channel=platform&provider=${provider}` : '/sources'}
+              href={
+                platform ? `/sources?channel=platform&provider=${key}` : `/sources?industry=${key}`
+              }
             >
               来源 › {platform ? '招聘平台' : '公司官网'}
             </NavigationLink>
             <NavigationLink
-              href={
-                platform ? `/jobs?source=platform&provider=${provider}` : '/jobs?source=official'
-              }
+              href={platform ? `/jobs?source=platform&provider=${key}` : '/jobs?source=official'}
             >
               职位 › {platform ? '平台职位' : '官网职位'}
             </NavigationLink>

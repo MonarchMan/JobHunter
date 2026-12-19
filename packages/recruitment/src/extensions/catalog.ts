@@ -102,6 +102,30 @@ export class ExtensionService {
     };
   }
 
+  /** 行业筛选只限定候选公司，命中任一已启用归属即可，不改变公司的其他可见渠道。 */
+  public sourceIndustryFilter(keys: readonly string[]): {
+    industries: { key: string; name: string; enabled: boolean }[];
+    channelIds: string[] | undefined;
+  } {
+    const states = this.preferences.states();
+    const selected = new Set<string>();
+    const industries = this.#items
+      .filter((item) => item.kind === 'industry')
+      .map(({ id, name }) => {
+        const key = id.slice('industry.'.length);
+        const enabled = this.#enabled(id, states);
+        if (enabled && keys.includes(key)) selected.add(id);
+        return { key, name, enabled };
+      });
+    // 未筛选与指定的行业全部失效需要区分，后者不能回退到完整目录。
+    if (!keys.length) return { industries, channelIds: undefined };
+    const channelIds: string[] = [];
+    for (const [channelId, owners] of this.#channelOwners) {
+      if ([...owners].some((id) => selected.has(id))) channelIds.push(channelId);
+    }
+    return { industries, channelIds };
+  }
+
   /** 按清单顺序列出已启用的平台，不读取采集任务或连接状态。 */
   public enabledPlatforms(): readonly PlatformProviderKey[] {
     const states = this.preferences.states();

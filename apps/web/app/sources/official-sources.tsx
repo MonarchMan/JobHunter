@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation.js';
 import type { readOfficialSources } from '../../src/server/official-sources.js';
 import { usePageSnapshot } from '../../src/client/use-page-snapshot.js';
@@ -11,6 +11,7 @@ import {
 } from '../../src/shared/official-source-pagination.js';
 import { pageSizes } from '../../src/shared/page-size.js';
 import { EmptyStateIcon } from '../components/empty-state-icon.js';
+import { MultiSelectField } from '../components/forms/multi-select-field.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { Pagination } from '../components/lists/pagination.js';
 import { CompanySourceCard } from './company-source-card.js';
@@ -33,8 +34,10 @@ export function OfficialSources({
   }
   const navigationSuffix = navigation.size ? `&${navigation.toString()}` : '';
   const active = usePathname() === '/sources' && parameters.get('channel') !== 'platform';
-  const { keyword, pageSize, pageRows, legacySize, search } =
-    readOfficialSourceParameters(parameters);
+  const { keyword, industryKeys, pageSize, pageRows, legacySize, search } = useMemo(
+    () => readOfficialSourceParameters(parameters),
+    [parameters],
+  );
   const snapshot = usePageSnapshot(
     'sources',
     search,
@@ -44,7 +47,15 @@ export function OfficialSources({
     active,
   );
   const data = snapshot.data ?? initial;
-  const { syncReady, activeSyncChannel, companies, sourcePage, total, channelIds } = data;
+  const { syncReady, activeSyncChannel, companies, sourcePage, total, channelIds, industries } =
+    data;
+  // 保留从扩展页或历史地址带入的停用项，用户仍可通过“全部行业”清空。
+  const industryOptions = industries
+    .filter(({ key, enabled }) => enabled || industryKeys.includes(key))
+    .map(({ key, name }) => ({ value: key, label: name }));
+  const industryUnavailable =
+    industryKeys.length > 0 &&
+    !industries.some(({ key, enabled }) => enabled && industryKeys.includes(key));
   const loading = data.search !== search || snapshot.isPlaceholderData;
   const layoutRequest = useRef<string | null>(null);
   // 自动换算列数只调整同一批公司所占页数，仍可按稳定的来源身份操作已展示卡片。
@@ -68,33 +79,31 @@ export function OfficialSources({
     else setDraft(keyword);
   }, [keyword]);
 
-  useEffect(() => {
-    if (!active || composing || nextKeyword === keyword) return;
-    const timer = setTimeout(() => {
-      requestedKeyword.current = nextKeyword;
+  /** 行业立即生效，搜索防抖结束后沿用最新行业；两者都从当前网格的第一页开始。 */
+  const applyFilters = useCallback(
+    (term: string, keys: readonly string[]) => {
+      requestedKeyword.current = term === keyword ? null : term;
       layoutRequest.current = null;
       const size = layoutColumns ? layoutColumns * pageRows : pageSize;
       const rows = layoutColumns || !legacySize ? pageRows : undefined;
       window.history.replaceState(
         null,
         '',
-        `/sources?${officialSourceSearch(1, size, rows, nextKeyword)}${navigationSuffix}`,
+        `/sources?${officialSourceSearch(1, size, rows, term, keys)}${navigationSuffix}`,
       );
+    },
+    [keyword, layoutColumns, pageRows, pageSize, legacySize, navigationSuffix],
+  );
+
+  useEffect(() => {
+    if (!active || composing || nextKeyword === keyword) return;
+    const timer = setTimeout(() => {
+      applyFilters(nextKeyword, industryKeys);
     }, 200);
     return () => {
       clearTimeout(timer);
     };
-  }, [
-    active,
-    composing,
-    keyword,
-    nextKeyword,
-    layoutColumns,
-    pageRows,
-    pageSize,
-    legacySize,
-    navigationSuffix,
-  ]);
+  }, [active, composing, keyword, nextKeyword, industryKeys, applyFilters]);
 
   useEffect(() => {
     const element = grid.current;
@@ -125,7 +134,7 @@ export function OfficialSources({
       return;
     // 自动适配时保留当前页的首项所在位置，且不增加一条浏览器历史。
     const page = Math.floor(((current - 1) * pageSize) / size) + 1;
-    const nextSearch = officialSourceSearch(page, size, pageRows, keyword);
+    const nextSearch = officialSourceSearch(page, size, pageRows, keyword, industryKeys);
     layoutRequest.current = nextSearch;
     window.history.replaceState(null, '', `/sources?${nextSearch}${navigationSuffix}`);
   }, [
@@ -136,6 +145,7 @@ export function OfficialSources({
     pageRows,
     pageSize,
     keyword,
+    industryKeys,
     nextKeyword,
     navigationSuffix,
     loading,
@@ -148,6 +158,16 @@ export function OfficialSources({
   return (
     <div className={styles.panel}>
       <div className={styles.actions} data-official-source-actions>
+        <MultiSelectField
+          name="industry"
+          label="行业"
+          allLabel="全部行业"
+          options={industryOptions}
+          value={industryKeys}
+          onValueChange={(keys) => {
+            applyFilters(composing ? keyword : nextKeyword, keys);
+          }}
+        />
         <input
           type="search"
           aria-label="搜索公司"
@@ -210,13 +230,20 @@ export function OfficialSources({
         aria-busy={loading && !snapshot.isError && !adaptingLayout}
         inert={loading && !adaptingLayout}
       >
-        {!hasCompanies && data.keyword ? (
+        {!hasCompanies && (data.keyword || industryKeys.length > 0) ? (
           <section
             className="empty-state page-empty-state"
             aria-labelledby="sources-search-empty-title"
           >
             <EmptyStateIcon name="search" />
-            <h2 id="sources-search-empty-title">没有匹配的公司</h2>
+            <h2 id="sources-search-empty-title">
+              {industryUnavailable ? '所选行业扩展已停用或不可用' : '没有匹配的公司'}
+            </h2>
+            {industryUnavailable ? (
+              <NavigationLink className="button-primary" href="/extensions">
+                管理扩展
+              </NavigationLink>
+            ) : null}
           </section>
         ) : !hasCompanies ? (
           <section className="empty-state page-empty-state" aria-labelledby="sources-empty-title">
@@ -259,10 +286,10 @@ export function OfficialSources({
                 totalPages={sourcePage.totalPages}
                 label="招聘来源分页"
                 createHref={(page) =>
-                  `/sources?${officialSourceSearch(page, pageSize, legacySize ? undefined : pageRows, keyword)}${navigationSuffix}`
+                  `/sources?${officialSourceSearch(page, pageSize, legacySize ? undefined : pageRows, keyword, industryKeys)}${navigationSuffix}`
                 }
                 createPageSizeHref={(size) =>
-                  `/sources?${officialSourceSearch(1, size, sourcePageRowOptions[sizeOptions.indexOf(size)], keyword)}${navigationSuffix}`
+                  `/sources?${officialSourceSearch(1, size, sourcePageRowOptions[sizeOptions.indexOf(size)], keyword, industryKeys)}${navigationSuffix}`
                 }
               />
             </div>
