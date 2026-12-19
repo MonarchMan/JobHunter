@@ -96,6 +96,7 @@ export async function collectMokaPage(
   key: string,
   hosts: readonly string[],
   url: string,
+  expandedCards = false,
 ): Promise<SourcePageCollectionPage> {
   if (!context.page?.collect)
     throw new SourceError('access_blocked', 'Moka public pages require an anonymous browser.');
@@ -108,12 +109,16 @@ export async function collectMokaPage(
     maximumPages: 1,
     maximumResponseBytes: 2 * 1024 * 1024,
     responseShape: 'moka-public-page',
+    ...(expandedCards ? { mokaExpandedCards: true } : {}),
     listEndpointPath: '/api/outer/ats-apply/website/jobs/v2',
     signal: context.signal,
   });
   const page = value.pages[0];
   if (value.coverage !== 'complete' || value.pages.length !== 1 || !page)
     throw new SourceError('parse_changed', 'Moka public page content was incomplete.');
+  // 同域名有不同租户和招聘项目，空页也必须与请求的分区、筛选和页码相符。
+  if (page.url !== url)
+    throw new SourceError('parse_changed', 'Moka public page differs from the requested portal.');
   return page;
 }
 
@@ -125,6 +130,7 @@ export function createMokaAdapter(
   entry: string,
   expectedEmployer?: string,
   firstHeaderIsLocation = false,
+  cardCategory?: (card: unknown, expectedUrl: string) => 'internship' | 'campus' | 'social',
 ): ReturnType<typeof createRequiredJsonAdapter> {
   const site = new URL(entry);
   const hosts = [site.hostname];
@@ -146,17 +152,27 @@ export function createMokaAdapter(
       const params = new URLSearchParams(site.hash.split('?')[1]);
       params.set('page', String(number));
       params.set('pageSize', '30');
-      const page = await collectMokaPage(context, key, hosts, `${base}#/jobs?${params}`);
+      const page = await collectMokaPage(
+        context,
+        key,
+        hosts,
+        `${base}#/jobs?${params}`,
+        cardCategory !== undefined,
+      );
       if (page.page !== number || page.hasNext === undefined)
         throw new SourceError('parse_changed', 'Moka page identity changed.');
       return {
         total: page.total,
         hasNext: page.hasNext,
-        records: page.records.map((row) => ({
-          id: parsePublic(z.uuid(), row.id),
-          category,
-          ...(row.expandedCard ? { expandedCard: row.expandedCard } : {}),
-        })),
+        records: page.records.map((row) => {
+          const id = parsePublic(z.uuid(), row.id);
+          // 分流前核对所有卡片，避免整页误入另一租户后因无目标性质而被判定为空。
+          return {
+            id,
+            category: cardCategory ? cardCategory(row.expandedCard, detailUrl(id)) : category,
+            ...(row.expandedCard ? { expandedCard: row.expandedCard } : {}),
+          };
+        }),
       };
     },
     async readDetail(context, id) {

@@ -98,11 +98,18 @@ describe('smart-auto industry (AUTO-001..005)', () => {
     ).toBe(true);
     const all = createFirstPartySourceComposition();
     expect([...all.companyIdsByIndustry.keys()]).toEqual([
+      'artificial-intelligence',
+      'banking',
+      'embodied-intelligence',
+      'fintech',
+      'gaming',
       'internet-technology',
       'new-energy',
+      'quant-securities',
       'semiconductor',
       'smart-auto',
       'smart-manufacturing',
+      'telecom',
     ]);
     expect(all.companyIdsByIndustry.get('smart-auto')).toEqual(
       runtime.companyIdsByIndustry.get('smart-auto'),

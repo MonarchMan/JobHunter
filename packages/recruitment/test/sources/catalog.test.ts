@@ -148,7 +148,8 @@ describe('first-party source catalog', () => {
   });
 
   it('defines exactly three logical channels for every company with variable physical sources', () => {
-    const companyCount = 42 + 41;
+    // 原有四行业、新能源及三个接入阶段。具身智能和游戏各复用一家原有企业。
+    const companyCount = 42 + 41 + (15 + 14) + (10 + 10) + (14 + 13 + 12);
     expect(firstPartySourceCatalog).toHaveLength(companyCount * 3);
     expect(new Set(firstPartySourceCatalog.map((record) => record.company.slug)).size).toBe(
       companyCount,
@@ -279,7 +280,10 @@ describe('first-party source catalog', () => {
     for (const record of firstPartyPhysicalSourceCatalog.filter(
       (candidate) => candidate.source.supportStatus !== 'blocked',
     )) {
-      expect(() => registry.resolve(record.source.adapterKey, record.source.config)).not.toThrow();
+      const resolved = registry.resolve(record.source.adapterKey, record.source.config);
+      expect(resolved.metadata.recruitmentType, record.source.adapterKey).toBe(
+        record.source.recruitmentType,
+      );
     }
   });
 
@@ -346,7 +350,10 @@ describe('first-party source catalog', () => {
     const socialSources = firstPartyPhysicalSourceCatalog.filter(
       (record) => record.channel.type === 'social',
     );
-    expect(socialSources.filter((record) => record.company.industry !== '新能源')).toHaveLength(42);
+    const initialIndustries = new Set(['互联网/科技', '智能汽车', '智能制造', '半导体']);
+    expect(
+      socialSources.filter(({ company }) => initialIndustries.has(company.industry ?? '')),
+    ).toHaveLength(42);
     for (const record of socialSources) {
       if (record.company.industry === '新能源')
         expect(['social', 'mixed']).toContain(record.source.recruitmentType);

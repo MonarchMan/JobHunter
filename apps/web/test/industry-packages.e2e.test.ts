@@ -11,6 +11,65 @@ import { createLocalWebContainer } from '../src/server/container.js';
 import { sourceName } from '../app/sources/source-name.js';
 
 describe('host industry selection', () => {
+  it('七个新增行业默认关闭，独立启停时共享公司只显示一份渠道', async () => {
+    const root = await createTemporaryDataRoot('jh-web-industry-expansion-');
+    const config = resolveAppConfig({
+      bootstrap: resolveBootstrapConfig({
+        cli: { dataRoot: root.path },
+        environment: {},
+        cwd: root.path,
+      }),
+      environment: {},
+    });
+    const web = createLocalWebContainer(config);
+    try {
+      const { extensions, webSources } = web.services;
+      const expected = [
+        ['artificial-intelligence', '人工智能', 15, '深度求索'],
+        ['embodied-intelligence', '具身智能', 15, '银河通用机器人'],
+        ['fintech', '金融科技', 10, '东方财富'],
+        ['telecom', '通信', 10, '新华三'],
+        ['gaming', '游戏', 15, '莉莉丝游戏'],
+        ['banking', '银行', 13, '北京银行'],
+        ['quant-securities', '量化与证券', 12, '磐松资产'],
+      ] as const;
+      const visible = (): Set<string> =>
+        new Set(webSources.listChannels().map((row) => row.companyName));
+      const before = visible();
+      for (const [key, name, count, company] of expected) {
+        const id = `industry.${key}`;
+        const item = extensions.list().find((entry) => entry.id === id);
+        expect(item).toMatchObject({ name, version: '0.1.0', enabled: false });
+        expect(item?.values).toHaveLength(count);
+        expect(item?.values).toContain(company);
+        expect(before.has(company)).toBe(false);
+        extensions.set(id, true);
+        expect(visible()).toEqual(new Set([...before, ...(item?.values ?? [])]));
+        extensions.set(id, false);
+        expect(visible()).toEqual(before);
+      }
+      // 两个所有者任意一个启用就保留三类渠道，仅当全部关闭时隐藏。
+      for (const [original, added, company] of [
+        ['smart-manufacturing', 'embodied-intelligence', '宇树科技'],
+        ['internet-technology', 'gaming', '米哈游'],
+      ] as const) {
+        const channels = (): ReturnType<typeof webSources.listChannels> =>
+          webSources.listChannels().filter((row) => row.companyName === company);
+        extensions.set(`industry.${added}`, true);
+        expect(channels()).toHaveLength(3);
+        extensions.set(`industry.${original}`, false);
+        expect(channels()).toHaveLength(3);
+        extensions.set(`industry.${added}`, false);
+        expect(channels()).toEqual([]);
+        extensions.set(`industry.${original}`, true);
+        expect(channels()).toHaveLength(3);
+      }
+    } finally {
+      web.close();
+      await root.cleanup();
+    }
+  });
+
   it('默认扩展展示接入矩阵中的 41 家新能源企业，并按插件启停其来源', async () => {
     const root = await createTemporaryDataRoot('jh-web-new-energy-');
     const config = resolveAppConfig({

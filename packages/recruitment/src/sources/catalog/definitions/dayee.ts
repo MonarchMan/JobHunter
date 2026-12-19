@@ -27,6 +27,7 @@ export interface DayeeCompany {
   slug: string;
   name: string;
   aliases: string[];
+  industry?: string;
   employer?: { orgCode: string; name: string; includeDescendants?: true };
   partitions: DayeePartition[];
   links?: CompanyChannelLinks;
@@ -70,7 +71,7 @@ export function createDayeeCompanyMember(input: DayeeCompany): CompanySourceMemb
     slug: input.slug,
     name: input.name,
     aliases: input.aliases,
-    industry: '新能源',
+    industry: input.industry ?? '新能源',
     sizeTag: 'other' as const,
   };
   const catalog: FirstPartySourceChannelSeed[] = [];

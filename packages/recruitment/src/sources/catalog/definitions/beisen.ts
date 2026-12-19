@@ -27,6 +27,7 @@ export function defineBeisenCompany(input: {
   readonly slug: string;
   readonly name: string;
   readonly aliases: readonly string[];
+  readonly industry?: string;
   readonly supportStatus?: SourceSupportStatus;
   readonly sources: readonly BeisenPortalSource[];
   readonly links?: CompanyChannelLinks;
@@ -36,7 +37,7 @@ export function defineBeisenCompany(input: {
     slug: input.slug,
     name: input.name,
     aliases: input.aliases,
-    industry: '新能源',
+    industry: input.industry ?? '新能源',
     sizeTag: 'other' as const,
   };
   const channelCodes = { intern: 1, campus: 2, social: 3 };

@@ -58,6 +58,8 @@ export interface SourcePageCollectionRequest {
   /** Official list endpoint path observed from the rendered page session. */
   readonly listEndpointPath: string;
   readonly responseShape: SourcePageCollectionResponseShape;
+  /** 经核实提供完整展开正文的 Moka 站点，同时采集职位卡片的招聘性质和地点。 */
+  readonly mokaExpandedCards?: boolean;
   /** 需要重放首页的 JSON 门户仅接收本站核实的职类编码。 */
   readonly categoryIds?: readonly string[];
 }

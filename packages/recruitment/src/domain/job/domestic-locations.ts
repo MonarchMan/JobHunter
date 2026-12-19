@@ -37,7 +37,7 @@ const provinceCities = {
   新疆: '乌鲁木齐 克拉玛依 吐鲁番 哈密 昌吉 博尔塔拉 巴音郭楞 阿克苏 克孜勒苏 喀什 和田 伊犁 塔城 阿勒泰 石河子 阿拉尔 图木舒克 五家渠 北屯 铁门关 双河 可克达拉 昆玉 胡杨河 新星 白杨市',
 } as const;
 
-/** 展开为共享识别词表，运行时不访问网络或行政区划服务。 */
+/** 官网地址字段识别与同步地域判定共用一份词表，不访问网络或行政区划服务。 */
 export const domesticLocationTerms: readonly string[] = [
   ...new Set(
     Object.entries(provinceCities).flatMap(([province, cities]) => [

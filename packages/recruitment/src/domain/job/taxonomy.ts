@@ -9,6 +9,16 @@ import { smartAutoDirections } from './industries/smart-auto.js';
 import { smartManufacturingDirections } from './industries/smart-manufacturing.js';
 import { semiconductorDirections } from './industries/semiconductor.js';
 import { newEnergyDirections } from './industries/new-energy.js';
+import {
+  artificialIntelligenceDirections,
+  trainingResearchQualifier,
+} from './industries/artificial-intelligence.js';
+import { embodiedIntelligenceDirections } from './industries/embodied-intelligence.js';
+import { fintechDirections } from './industries/fintech.js';
+import { telecomDirections } from './industries/telecom.js';
+import { gamingDirections } from './industries/gaming.js';
+import { bankingDirections } from './industries/banking.js';
+import { quantSecuritiesDirections } from './industries/quant-securities.js';
 
 export { canonicalJobFamilies, type CanonicalJobFamily };
 
@@ -19,6 +29,13 @@ export const jobDirections = composeJobDirections([
   smartManufacturingDirections,
   semiconductorDirections,
   newEnergyDirections,
+  artificialIntelligenceDirections,
+  embodiedIntelligenceDirections,
+  fintechDirections,
+  telecomDirections,
+  gamingDirections,
+  bankingDirections,
+  quantSecuritiesDirections,
 ]);
 export const canonicalJobSubfamilies = jobDirections.map((item) => item.name);
 export type CanonicalJobSubfamily = (typeof canonicalJobSubfamilies)[number];
@@ -37,11 +54,13 @@ const responsibilities: readonly [CanonicalJobFamily, readonly string[]][] = [
   ['测试', ['测试开发工程师', '软件测试工程师', '硬件测试工程师']],
   ['质量', ['质量工程师', '品质工程师', 'sqe', 'pqe', 'qe']],
   ['工艺', ['工艺工程师', '制程工程师']],
-  ['销售', ['销售', '商务拓展', '客户成功', '采销']],
+  ['销售', ['销售', '商务拓展', '客户成功', '采销', '售前解决方案']],
   ['职能', ['人力资源', '招聘专员', '招聘经理', '财务', '法务', '行政', 'hr', 'hrbp']],
+  ['职能', ['招聘负责人', '交付项目经理', '交付项目管理', '算法项目经理']],
   ['市场', ['市场营销', '市场推广', '公关', '品牌营销']],
   ['产品', ['产品经理', '产品策划']],
-  ['运营', ['产品运营', '内容运营', '用户运营', '增长运营']],
+  ['运营', ['产品运营', '内容运营', '用户运营', '增长运营', '策略运营']],
+  ['运营', ['运营经理', '运营总监', '基础设施运营']],
   ['供应链', ['采购', '供应链', '供应商管理']],
   ['质量', ['质量', '品质', '品控', '质检', 'qa', 'qc']],
   ['测试', ['测试']],
@@ -80,6 +99,7 @@ const familyRules: readonly [CanonicalJobFamily, readonly string[]][] = [
 
 /** 专业词也可能指产品、服务对象或所属团队。明确的非研发岗位保留原职责判定。 */
 const otherRole = [
+  /运营总监|基础设施运营|招聘负责人|交付项目(?:经理|管理)|算法项目经理|售前解决方案/u,
   /产品(?:经理|策划|实习生|专家)|运营(?:专员|经理|实习生|专家)|管理经理|销售(?:经理|工程师|专家)|客户销售|采购|招聘(?:专员|经理)|财务bp|hrbp|市场营销|设计师/u,
   /数据(?:标注|分析师|科学家|开发)|质量(?:工程师|管理|控制)|测试(?:工程师|开发|实习生|负责人|软件开发)|开发(?:和|与)?测试|(?:工艺|设备)工程师/u,
   /用户研究|市场研究|行业研究|业务\s*bp/u,
@@ -103,6 +123,7 @@ const technicalRoles = [
 export const jobTaxonomyRules = {
   canonicalJobFamilies,
   jobDirections,
+  trainingResearchQualifier: trainingResearchQualifier.source,
   responsibilities,
   familyRules,
   otherRole: otherRole.map((pattern) => pattern.source),
@@ -144,6 +165,7 @@ export function normalizeJobTaxonomy(value: string | null | undefined): JobTaxon
   const text = value
     ?.trim()
     .toLowerCase()
+    .replace(trainingResearchQualifier, '')
     .replace(/([\u4e00-\u9fff])\s+(?=[a-z])/gu, '$1');
   if (!text) return { jobFamily: '其他', jobSubfamily: null };
   // 资料和已归一化字段可直接传入一级名称，避免将其当作任意标题中的子串。

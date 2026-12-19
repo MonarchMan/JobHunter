@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
 import { describe, expect, it } from 'vitest';
@@ -6,7 +7,10 @@ import {
   composeIndustryCatalog,
   physicalSourceCatalog,
 } from '../../src/sources/catalog/industry-package.js';
-import { firstPartySourceCatalog } from '../../src/sources/catalog/industry-packages.js';
+import {
+  firstPartyIndustryPackages,
+  firstPartySourceCatalog,
+} from '../../src/sources/catalog/industry-packages.js';
 import { isChannelLink } from '../../src/sources/catalog/channel-link.js';
 import { internetTechnologyIndustryPackage } from '../../src/sources/catalog/industries/internet-technology.js';
 import { composeSourceRuntime } from '../../src/sources/catalog/runtime.js';
@@ -27,6 +31,35 @@ function stable(value: unknown): unknown {
 }
 
 describe('compiled industry plugins', () => {
+  it.each([
+    ['artificial-intelligence', 39, 44],
+    ['embodied-intelligence', 37, 38],
+    ['fintech', 20, 20],
+    ['telecom', 25, 25],
+    ['gaming', 41, 44],
+    ['banking', 30, 30],
+    ['quant-securities', 26, 26],
+  ] as const)('核对 %s 的已验收渠道、物理来源和本地图片', (key, channels, sources) => {
+    const industry = firstPartyIndustryPackages.find((item) => item.key === key);
+    if (!industry) throw new Error('找不到行业插件');
+    const catalog = composeIndustryCatalog([industry]);
+    const physical = physicalSourceCatalog(catalog);
+    expect(catalog.filter((row) => row.sources.length)).toHaveLength(channels);
+    expect(physical).toHaveLength(sources);
+    for (const { source } of physical) {
+      expect(source.supportStatus, source.adapterKey).toBe('supported');
+      expect(source.enabledByDefault, source.adapterKey).toBe(true);
+    }
+    // 宇树科技和米哈游复用原有公司图片，按宿主装配顺序解析媒体。
+    const media = composePluginMedia(firstPartyIndustryPackages);
+    const keys = ['industry.' + key, ...industry.companies.map((item) => 'company.' + item.key)];
+    for (const id of keys) {
+      const path = media.files.get(id);
+      if (!path) throw new Error('缺少图片声明 ' + id);
+      expect(statSync(new URL('../../src/' + path, import.meta.url)).size, id).toBeGreaterThan(0);
+    }
+  });
+
   it('validates activity links and requires a real expiration date with a time zone', () => {
     const link = {
       label: '春招',

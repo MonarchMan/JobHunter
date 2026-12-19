@@ -1,4 +1,4 @@
-import { domesticLocationTerms } from './domestic-locations.js';
+import { domesticLocationTerms } from '../domain/job/domestic-locations.js';
 
 /** 应用层使用的类型约束。 */
 export type JobRegionDecision = 'domestic' | 'non_domestic' | 'unknown';

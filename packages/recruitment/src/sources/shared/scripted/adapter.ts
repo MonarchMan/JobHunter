@@ -39,6 +39,8 @@ export interface ScriptedAdapterDefinition {
     readonly direction?: 'category' | 'functionCategory';
     readonly listEndpointPath: string;
     readonly responseShape: SourcePageCollectionResponseShape;
+    /** 依赖门户分区的来源在消费每页记录前核对实际页面，空页及健康探针也须核对。 */
+    readonly assertPageUrl?: (url: string) => void;
     /** 官网页面后续分页请求沿用来源限流间隔。 */
     readonly minimumRequestIntervalMs?: number;
     /** 由正常浏览器会话重放时使用的列表容量与整轮预算。 */
@@ -334,6 +336,7 @@ export function createScriptedAdapter(
         let unidentified = false;
 
         for await (const collectedPage of stream) {
+          definition.browser?.assertPageUrl?.(collectedPage.url);
           if (collectedPage.total !== null) {
             expectedCount ??= collectedPage.total;
             totalChanged ||= expectedCount !== collectedPage.total;
@@ -384,6 +387,8 @@ export function createScriptedAdapter(
           yield { type: 'page', page: collectedPage.page, discoveredCount };
         }
         const collection = stream.summary;
+        if (definition.browser?.assertPageUrl && collection.fetchedPages === 0)
+          throw new SourceError('parse_changed', 'Browser collection has no verified list page.');
         const coverage = unidentified ? 'partial' : collection.coverage;
         yield {
           type: 'complete',
@@ -633,6 +638,7 @@ export function createScriptedAdapter(
             probe: true,
             operationTimeoutMs: context.timeoutMs,
           });
+          for (const page of collection.pages) definition.browser?.assertPageUrl?.(page.url);
           const sample = collection.pages[0]?.records[0];
           if (sample !== undefined) parseRecord(sample);
           const ok = sample !== undefined && validProbe(collection);

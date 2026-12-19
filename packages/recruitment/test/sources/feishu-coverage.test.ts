@@ -1,7 +1,13 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { parseId } from '@jobhunter/common/domain';
-import type { DiscoveryEvent, SourcePageCollection } from '@jobhunter/recruitment/source-contracts';
+import {
+  AdapterRegistry,
+  type DiscoveryEvent,
+  type SourcePageCollection,
+} from '@jobhunter/recruitment/source-contracts';
+import { companySourceRuntime as pine } from '../../src/sources/companies/pine/runtime.js';
+import { companySourceRuntime as waterdrop } from '../../src/sources/companies/waterdrop/runtime.js';
 import { createFeishuChannelAdapter } from '../../src/sources/shared/feishu/adapter.js';
 import { autoFixtures } from '../fixtures/smart-auto.js';
 
@@ -75,6 +81,64 @@ async function discover(
 }
 
 describe('Feishu logical channel coverage (AUTO-011)', () => {
+  it('水滴社招门户的实习性质优先于社招父类，磐松只在性质缺失时按项目分流', async () => {
+    const registry = new AdapterRegistry();
+    for (const runtime of [pine, waterdrop])
+      for (const register of Object.values(runtime.adapters)) register(registry);
+    /** 使用真实企业注册的适配器，回放单页混合职位并提取分流后的官方 ID。 */
+    async function read(key: string, rows: Record<string, unknown>[]): Promise<string[]> {
+      const { adapter, config, metadata } = registry.resolve(key, {});
+      const url = metadata.canonicalEntryUrl;
+      const records = rows.map((row, index) => ({
+        ...autoFixtures.feishu,
+        id: String(index + 1),
+        detailUrl: url.replace(/list$/u, String(index + 1) + '/detail'),
+        ...row,
+      }));
+      const results: string[] = [];
+      for await (const event of adapter.discover({
+        companyId: parseId('018f0000-0000-7000-8000-000000000601', 'Company'),
+        sourceId: parseId('018f0000-0000-7000-8000-000000002201', 'JobSource'),
+        requestId: 'finance-coverage',
+        config,
+        cursor: null,
+        signal: new AbortController().signal,
+        timeoutMs: 1000,
+        http: { request: () => Promise.reject(new Error('Unexpected HTTP')) },
+        page: {
+          snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
+          collect: () =>
+            Promise.resolve({
+              coverage: 'complete',
+              pages: [{ page: 1, url, records, total: records.length, capturedAt: 0 }],
+            }),
+        },
+      })) {
+        if (event.type === 'job') results.push(event.job.externalJobId);
+      }
+      return results;
+    }
+    const social = [
+      { recruit_type: { ...types.social, id: '301', name: '实习' } },
+      { recruit_type: types.social, title: '带教实习生的全职岗位' },
+    ];
+    await expect(read('waterdrop.intern', social)).resolves.toEqual(['1']);
+    await expect(read('waterdrop.social', social)).resolves.toEqual(['2']);
+    const campus = ['日常实习', '暑期实习', '校园招聘'].map((name) => ({
+      recruit_type: null,
+      job_subject: { name: { zh_cn: name } },
+    }));
+    await expect(read('pine.intern', campus)).resolves.toEqual(['1', '2']);
+    await expect(read('pine.campus', campus)).resolves.toEqual(['3']);
+    await expect(
+      read('pine.campus', [{ ...campus[0], recruit_type: types.campus }]),
+    ).resolves.toEqual(['1']);
+    await expect(read('pine.campus', [{ recruit_type: null }])).rejects.toMatchObject({
+      category: 'parse_changed',
+    });
+    await expect(read('pine.social', campus)).rejects.toMatchObject({ category: 'parse_changed' });
+  });
+
   it.each([
     ['xpeng', 'category'],
     ['momenta', 'category'],

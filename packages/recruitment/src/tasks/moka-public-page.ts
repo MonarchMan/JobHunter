@@ -81,7 +81,14 @@ export async function readMokaPublicPage(
           text.trim(),
         ),
       );
-      const text = await description.innerText();
+      let text = await description.innerText();
+      // 完美世界的空富文本是已渲染的换行段落。只有详情元数据和该结构同时存在时，
+      // 才按既有「暂无」占位处理；加载中的空容器和只含图片的正文仍须报告解析异常。
+      if (!text.trim()) {
+        if (!metadata['职位性质'] || (await description.innerHTML()).trim() !== '<p><br></p>')
+          throw new SourceError('parse_changed', 'Moka detail body is not confirmed.');
+        text = '暂无';
+      }
       // 社招展开卡片核实及标准详情的整段占位词都须检查正文内的附件，不能把图片职位判为空。
       const bodyMedia =
         request.sourceKey === 'catl.social' || text.trim() === '暂无'
@@ -120,12 +127,12 @@ export async function readMokaPublicPage(
       if (!(await empty.first().isVisible())) throw error;
     }
     const records = await anchors.evaluateAll(
-      (links, { expanded, embeddedBodySelector }) =>
+      (links, { expanded, includeHeaders, embeddedBodySelector }) =>
         links.map((link) => {
           const href = link.getAttribute('href');
           const id = href?.slice(6);
           if (!expanded || !href) return { id };
-          // 宁德时代社招把完整正文放在展开区域；卡片外的推荐和折叠预览不能代替正文。
+          // 仅读取展开区域的正文。标题栏保留独立字段，供已核实的企业协议判断招聘性质。
           const body = link.parentElement?.querySelector(
             '[class^="expand-area-"] [class^="job-description-"]',
           );
@@ -134,6 +141,14 @@ export async function readMokaPublicPage(
             expandedCard: {
               url: new URL(href, link.baseURI).href,
               title: link.querySelector('span[class^="title-"]')?.textContent.trim() ?? null,
+              ...(includeHeaders
+                ? {
+                    headers: Array.from(
+                      link.querySelectorAll('[class^="info-"] [class*="Ellipsis-hiddenContent-"]'),
+                      (field: { textContent: string }) => field.textContent.trim(),
+                    ),
+                  }
+                : {}),
               location:
                 link.querySelector('[class^="info-"] .no-adaptive-tooltip')?.textContent.trim() ??
                 null,
@@ -145,7 +160,11 @@ export async function readMokaPublicPage(
             },
           };
         }),
-      { expanded: request.sourceKey === 'catl.social', embeddedBodySelector },
+      {
+        expanded: request.sourceKey === 'catl.social' || request.mokaExpandedCards === true,
+        includeHeaders: request.mokaExpandedCards === true,
+        embeddedBodySelector,
+      },
     );
     const pager = page.locator('button[class*="Pagination-is-active-"]');
     const hasPager = (await pager.count()) === 1;
