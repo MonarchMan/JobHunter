@@ -278,6 +278,7 @@ const JobCells = memo(function JobCells({
           rel="noopener noreferrer"
         >
           {job.title}
+          <span data-tooltip-container />
         </a>
         <span className={styles.jobMeta}>
           {job.department ? (

@@ -6,6 +6,12 @@ for (const width of [1280, 768, 390]) {
     page,
     context,
   }) => {
+    const tooltipErrors: string[] = [];
+    page.on('console', (message) => {
+      if (message.type() === 'error' && message.text().includes('as a container to `createRoot`')) {
+        tooltipErrors.push(message.text());
+      }
+    });
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await context.route('https://careers.tencent.com/**', async (route) => {
@@ -126,6 +132,7 @@ for (const width of [1280, 768, 390]) {
     await detailLink.focus();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(new URL(href, listUrl).href);
+    expect(tooltipErrors).toEqual([]);
   });
 }
 

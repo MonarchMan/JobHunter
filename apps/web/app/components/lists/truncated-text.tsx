@@ -33,6 +33,7 @@ export function TruncatedText({
           {value}
         </span>
       )}
+      <span data-tooltip-container />
     </span>
   );
 }
@@ -132,7 +133,9 @@ export function TextTooltipHost(): ReactElement | null {
       document.removeEventListener('keydown', escape, true);
     };
   }, []);
-  return panel ? createPortal(<TextTooltip {...panel} />, panel.anchor) : null;
+  // Portal 使用独立的空节点，避免与 React 管理的触发文字争用子节点。
+  const container = panel?.anchor.querySelector('[data-tooltip-container]');
+  return panel && container ? createPortal(<TextTooltip {...panel} />, container) : null;
 }
 
 /** 挂在触发值内以保留弹窗和可访问语义，只有当前提示参与测量。 */
