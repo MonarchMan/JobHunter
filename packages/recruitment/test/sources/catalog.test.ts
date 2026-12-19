@@ -148,8 +148,8 @@ describe('first-party source catalog', () => {
   });
 
   it('defines exactly three logical channels for every company with variable physical sources', () => {
-    // 原有四行业、新能源及三个接入阶段。具身智能和游戏各复用一家原有企业。
-    const companyCount = 42 + 41 + (15 + 14) + (10 + 10) + (14 + 13 + 12);
+    // 首批四行业扩充五家企业。具身智能和游戏各复用一家原有企业。
+    const companyCount = 42 + 5 + 41 + (15 + 14) + (10 + 10) + (14 + 13 + 12);
     expect(firstPartySourceCatalog).toHaveLength(companyCount * 3);
     expect(new Set(firstPartySourceCatalog.map((record) => record.company.slug)).size).toBe(
       companyCount,
@@ -173,79 +173,37 @@ describe('first-party source catalog', () => {
     for (const channels of channelsByCompany.values()) {
       expect([...channels].sort()).toEqual(['campus', 'intern', 'social']);
     }
-    expect(
-      firstPartyPhysicalSourceCatalog
-        .filter(
-          (record) => record.company.industry === '互联网/科技' && record.source.enabledByDefault,
-        )
-        .map((record) => record.company.slug)
-        .sort(),
-    ).toEqual(
-      [
-        'tencent',
-        'alibaba',
-        'tencent',
-        'baidu',
-        'bytedance',
-        'bytedance',
-        'pinduoduo',
-        'meituan',
-        'meituan',
-        'dewu',
-        'xiaohongshu',
-        'jd',
-        'huawei',
-        'xiaomi',
-        'vivo',
-        'oppo',
-        'qihoo360',
-        'netease',
-        'alibaba',
-        'alibaba',
-        'baidu',
-        'baidu',
-        'bytedance',
-        'pinduoduo',
-        'meituan',
-        'dewu',
-        'dewu',
-        'xiaohongshu',
-        'xiaohongshu',
-        'jd',
-        'jd',
-        'huawei',
-        'huawei',
-        'xiaomi',
-        'xiaomi',
-        'vivo',
-        'vivo',
-        'oppo',
-        'oppo',
-        'qihoo360',
-        'qihoo360',
-        'netease',
-        'netease',
-        'netease',
-        'netease',
-        'tencent',
-        'bilibili',
-        'bilibili',
-        'bilibili',
-        'kuaishou',
-        'kuaishou',
-        'kuaishou',
-        'kuaishou',
-        'didi',
-        'didi',
-        'didi',
-        'ctrip',
-        'ctrip',
-        'ctrip',
-        'mihoyo',
-        'mihoyo',
-        'mihoyo',
-      ].sort(),
-    );
+    // 按公司统计默认可用的物理入口，同一渠道可以有多个独立分区。
+    const counts = new Map<string, number>();
+    for (const { company, source } of firstPartyPhysicalSourceCatalog) {
+      if (company.industry === '互联网/科技' && source.enabledByDefault)
+        counts.set(company.slug, (counts.get(company.slug) ?? 0) + 1);
+    }
+    expect(Object.fromEntries(counts)).toEqual({
+      tencent: 3,
+      alibaba: 3,
+      baidu: 3,
+      bytedance: 3,
+      pinduoduo: 2,
+      meituan: 3,
+      dewu: 3,
+      xiaohongshu: 3,
+      jd: 3,
+      huawei: 3,
+      xiaomi: 3,
+      vivo: 3,
+      oppo: 3,
+      qihoo360: 3,
+      netease: 5,
+      bilibili: 3,
+      kuaishou: 4,
+      didi: 3,
+      ctrip: 3,
+      mihoyo: 3,
+      honor: 4,
+      lenovo: 4,
+      transsion: 3,
+    });
     for (const record of firstPartyPhysicalSourceCatalog) {
       expect(record.source.enabledByDefault).toBe(record.source.supportStatus === 'supported');
       expect(['http:', 'https:']).toContain(new URL(record.source.baseUrl).protocol);
@@ -353,7 +311,7 @@ describe('first-party source catalog', () => {
     const initialIndustries = new Set(['互联网/科技', '智能汽车', '智能制造', '半导体']);
     expect(
       socialSources.filter(({ company }) => initialIndustries.has(company.industry ?? '')),
-    ).toHaveLength(42);
+    ).toHaveLength(47);
     for (const record of socialSources) {
       if (record.company.industry === '新能源')
         expect(['social', 'mixed']).toContain(record.source.recruitmentType);

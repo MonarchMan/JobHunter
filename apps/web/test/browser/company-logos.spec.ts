@@ -10,6 +10,11 @@ test('renders official company logos from local files (UIR-016, SEM-006)', async
     ['米哈游', 'mihoyo'],
     ['中芯国际', 'smic'],
     ['长江存储', 'ymtc'],
+    ['荣耀', 'honor'],
+    ['联想', 'lenovo'],
+    ['传音', 'transsion'],
+    ['影石', 'insta360'],
+    ['石头科技', 'roborock'],
   ] as const;
   // 1、访问实际来源页面；不请求任何外部品牌资源。
   const externalImages: string[] = [];

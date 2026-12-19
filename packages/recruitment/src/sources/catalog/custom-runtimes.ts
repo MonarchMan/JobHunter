@@ -30,6 +30,7 @@ export { companySourceRuntime as jcet } from '../companies/jcet/runtime.js';
 export { companySourceRuntime as jd } from '../companies/jd/runtime.js';
 export { companySourceRuntime as kuaishou } from '../companies/kuaishou/runtime.js';
 export { companySourceRuntime as lead } from '../companies/lead/runtime.js';
+export { companySourceRuntime as lenovo } from '../companies/lenovo/runtime.js';
 export { companySourceRuntime as lixiang } from '../companies/lixiang/runtime.js';
 export { companySourceRuntime as meituan } from '../companies/meituan/runtime.js';
 export { companySourceRuntime as mihoyo } from '../companies/mihoyo/runtime.js';

@@ -3,6 +3,7 @@ import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { resolveAppConfig, resolveBootstrapConfig } from '@jobhunter/common/config/index';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
+import { firstPartyIndustryPackages } from '@jobhunter/recruitment/catalog-data';
 import { composeSourceRuntime } from '@jobhunter/recruitment/source-runtime';
 import { JobSyncService } from '@jobhunter/recruitment/sync/job-sync-service';
 import { SqliteUnitOfWork } from '@jobhunter/recruitment/persistence/unit-of-work';
@@ -11,6 +12,79 @@ import { createLocalWebContainer } from '../src/server/container.js';
 import { sourceName } from '../app/sources/source-name.js';
 
 describe('host industry selection', () => {
+  it('同版本插件补齐五家企业，保留旧库的行业开关、渠道偏好和手动停用状态', async () => {
+    const root = await createTemporaryDataRoot('jh-web-industry-upgrade-');
+    const config = resolveAppConfig({
+      bootstrap: resolveBootstrapConfig({
+        cli: { dataRoot: root.path },
+        environment: {},
+        cwd: root.path,
+      }),
+      environment: {},
+    });
+    const added = new Set(['honor', 'lenovo', 'transsion', 'insta360', 'roborock']);
+    const internet = 'industry.internet-technology';
+    const manufacturing = 'industry.smart-manufacturing';
+    try {
+      // 1、用新增企业前的清单创建用户库，保存和默认值不同的设置。
+      const previous = createLocalWebContainer(config, {
+        sourcePackages: firstPartyIndustryPackages.map((pack) => ({
+          ...pack,
+          companies: pack.companies.filter((member) => !added.has(member.key)),
+        })),
+      });
+      try {
+        const { settings, webSources, extensions } = previous.services;
+        settings.update({
+          sourceSyncChannel: 'campus',
+          sourceAutomationEnabled: false,
+          sourceAutomationFrequency: 'daily',
+          sourceAutomationTime: '03:00',
+          automaticRuleScoringEnabled: false,
+          automaticModelScoringEnabled: false,
+          automaticAdviceEnabled: false,
+          defaultJobSort: 'published_desc',
+          rememberJobFilters: false,
+        });
+        const channel = webSources.listChannels().find((row) => row.slug === 'tencent-campus');
+        if (!channel) throw new Error('旧目录缺少腾讯校招');
+        webSources.mutateChannel({ kind: 'enable', channelId: channel.id, enabled: false });
+        extensions.set(internet, false);
+      } finally {
+        previous.close();
+      }
+      // 2、使用完整目录重启。关闭的行业不展示新成员，多个入口仍然归入同一渠道。
+      const current = createLocalWebContainer(config);
+      try {
+        const { settings, webSources, extensions } = current.services;
+        const names = ['荣耀', '联想', '传音', '影石', '石头科技'];
+        const channels = (): ReturnType<typeof webSources.listChannels> =>
+          webSources.listChannels().filter((row) => names.includes(row.companyName));
+        expect(settings.get().sourceSync.channel).toBe('campus');
+        expect(new Set(channels().map((row) => row.companyName))).toEqual(
+          new Set(['影石', '石头科技']),
+        );
+        extensions.set(internet, true);
+        const rows = channels();
+        expect(rows.flatMap((row) => row.sources)).toHaveLength(18);
+        for (const name of names) {
+          const company = rows.filter((row) => row.companyName === name);
+          expect(company.map((row) => row.channel).sort()).toEqual(['campus', 'intern', 'social']);
+          for (const row of company) expect(row.supportStatus, row.slug).toBe('supported');
+        }
+        expect(
+          webSources.listChannels().find((row) => row.slug === 'tencent-campus')?.enabled,
+        ).toBe(false);
+        extensions.set(manufacturing, false);
+        expect(channels()).toHaveLength(9);
+      } finally {
+        current.close();
+      }
+    } finally {
+      await root.cleanup();
+    }
+  });
+
   it('七个新增行业默认关闭，独立启停时共享公司只显示一份渠道', async () => {
     const root = await createTemporaryDataRoot('jh-web-industry-expansion-');
     const config = resolveAppConfig({

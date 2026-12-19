@@ -60,6 +60,7 @@
 | `041-source-family-filter` | [官网岗位方向预筛选](./041-source-family-filter/spec.md) | 004, 013 |
 | `042-industry-job-taxonomy` | [行业岗位分类](./042-industry-job-taxonomy/spec.md) | 013, 035, 041 |
 | `043-industry-expansion` | [招聘行业插件扩展](./043-industry-expansion/spec.md) | 035, 038, 040, 041, 042 |
+| `044-consumer-electronics` | [智能终端与智能制造企业招聘接入](./044-consumer-electronics/spec.md) | 004, 005, 035, 038, 041, 042 |
 
 ## 首期里程碑
 

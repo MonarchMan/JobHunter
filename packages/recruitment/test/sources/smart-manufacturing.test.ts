@@ -64,12 +64,44 @@ function hik(data: unknown): { status: number; success: boolean; data: unknown }
   return { status: 200, success: true, data };
 }
 
-describe('smart manufacturing public source contracts (MFG-001..007)', () => {
-  it('registers six companies and preserves full bodies, verified categories and company-scoped details', async () => {
-    expect(runtime.catalog).toHaveLength(18);
-    expect(runtime.registry.keys()).toHaveLength(20);
+/** 影石两个门户均返回实习与正式职位，合成样本使用相同标题，避免以名称猜测性质。 */
+function insta360Page(portal: 'campus' | 'social'): NonNullable<DiscoverContext<unknown>['page']> {
+  const root = `https://arashivision.jobs.feishu.cn/${portal}/position`;
+  const types =
+    portal === 'campus'
+      ? [
+          { id: '202', name: '实习', parent: { id: '2', name: '校招' } },
+          { id: '201', name: '正式', parent: { id: '2', name: '校招' } },
+        ]
+      : [
+          { id: '301', name: '实习', parent: { id: '1', name: '社招' } },
+          { id: '101', name: '全职', parent: { id: '1', name: '社招' } },
+        ];
+  return {
+    snapshot: () => Promise.reject(new Error('不应读取网页快照')),
+    collect(request) {
+      expect(request.url).toBe(root + '/list');
+      expect(request.responseShape).toBe('ats-job-posts');
+      const records = types.map((type) => ({
+        ...f.insta360,
+        id: '900' + type.id,
+        recruit_type: type,
+        detailUrl: `${root}/900${type.id}/detail`,
+      }));
+      return Promise.resolve({
+        coverage: 'complete',
+        pages: [{ page: 1, url: request.url, records, total: records.length, capturedAt: 1 }],
+      });
+    },
+  };
+}
+
+describe('smart manufacturing public source contracts (MFG-001..007, CEH-001..003)', () => {
+  it('registers eight companies and preserves full bodies, verified categories and company-scoped details', async () => {
+    expect(runtime.catalog).toHaveLength(24);
+    expect(runtime.registry.keys()).toHaveLength(27);
     expect(new Set(runtime.catalog.map((entry) => entry.company.slug))).toEqual(
-      new Set(['dji', 'inovance', 'hikrobot', 'estun', 'lead', 'unitree']),
+      new Set(['dji', 'inovance', 'hikrobot', 'estun', 'lead', 'unitree', 'insta360', 'roborock']),
     );
     expect(
       runtime.catalog
@@ -80,9 +112,10 @@ describe('smart manufacturing public source contracts (MFG-001..007)', () => {
       const adapter = runtime.registry.resolve(key, {}).adapter;
       expect(adapter.metadata.defaultRateLimit).toEqual({ requestsPerMinute: 60, burst: 1 });
       const channel = key.split('.')[1];
+      if (!channel) throw new Error(`缺少渠道标识：${key}`);
       const expected = channel === 'intern' ? 'internship' : channel;
       let ctx = context(key, (request) => {
-        if (/^(estun|lead)\./.test(key) || key.endsWith('.beisen')) {
+        if (/^(estun|lead|roborock)\./.test(key) || key.endsWith('.beisen')) {
           const categoryId = channel === 'intern' ? '3' : channel === 'campus' ? '2' : '1';
           expect(request.sourceKey).toBe(key);
           expect(new URL(request.url).hostname).toBe(adapter.metadata.officialHosts[0]);
@@ -131,6 +164,10 @@ describe('smart manufacturing public source contracts (MFG-001..007)', () => {
           return hik([{ needDeptName: '海康机器人' }]);
         return hik({ ...row, adNeedDept: undefined });
       });
+      if (key.startsWith('insta360.')) {
+        const portal = key.endsWith('.social') ? 'social' : 'campus';
+        ctx = { ...ctx, page: insta360Page(portal) };
+      }
       if (key.startsWith('dji.'))
         ctx = {
           ...ctx,
@@ -158,6 +195,29 @@ describe('smart manufacturing public source contracts (MFG-001..007)', () => {
       expect(normalized.job.description, key).toContain('任职要求');
       expect(normalized.job.recruitmentCategory, key).toBe(expected);
       expect(normalized.job.detailUrl).toMatch(/^https:\/\//);
+      if (key.startsWith('insta360.')) {
+        const expectedJobs: Record<string, [string, string]> = {
+          'insta360.intern': ['campus', '900202'],
+          'insta360.intern.social': ['social', '900301'],
+          'insta360.campus': ['campus', '900201'],
+          'insta360.social': ['social', '900101'],
+        };
+        const row = expectedJobs[key];
+        if (!row) throw new Error(`缺少影石门户预期值：${key}`);
+        const [portal, id] = row;
+        expect(normalized.job.externalJobId).toBe(id);
+        expect(normalized.job.detailUrl).toBe(
+          `https://arashivision.jobs.feishu.cn/${portal}/position/${id}/detail`,
+        );
+        expect(normalized.job.locations).toEqual(['南京', '深圳']);
+        expect(complete?.discoveredCount).toBe(1);
+        expect(adapter.categoryId).toBeUndefined();
+      }
+      if (key.startsWith('roborock.')) {
+        expect(normalized.job.detailUrl).toBe(
+          `https://roborock.zhiye.com/${channel}/detail?jobAdId=${f.beisen.Id}`,
+        );
+      }
       if (key.endsWith('.beisen')) {
         expect(adapter.metadata.company.slug).toBe('unitree');
         expect(normalized.job.externalJobId).toBe(f.beisen.Id);
@@ -215,6 +275,40 @@ describe('smart manufacturing public source contracts (MFG-001..007)', () => {
       locations: ['杭州市'],
     });
     expect(JSON.stringify(detail)).not.toMatch(/其他主体正文|关闭分支正文/);
+  });
+
+  it('石头科技通过职位类型字典下推职类，不能串用招聘类别或限制城市', async () => {
+    const key = 'roborock.campus';
+    const ctx = context(key, (request) => {
+      const body: unknown = JSON.parse(request.body ?? '{}');
+      expect(body).toMatchObject({ Category: ['2'], PortalId: '' });
+      expect(body).not.toHaveProperty('LocId');
+      if (request.url.endsWith('/GetJobAdSearchConditions')) {
+        expect(body).toMatchObject({ displayFilters: ['ClassificationOne'] });
+        return {
+          Code: 200,
+          Data: [
+            {
+              Name: '职位类型',
+              Value: 'ClassificationOne',
+              Data: [{ Value: 17, Text: '研发类' }],
+            },
+          ],
+        };
+      }
+      expect(body).toMatchObject({ ClassificationOne: [17] });
+      return { Code: 200, Count: 1, Data: [{ ...f.beisen, ClassificationOne: '研发类' }] };
+    });
+    const result = await discover(key, { ...ctx, categoryIds: ['研发类'] });
+    expect(runtime.registry.resolve(key, {}).adapter.categoryId?.(result.jobs[0]?.raw)).toBe(
+      '研发类',
+    );
+    const wrong = context(key, () => ({
+      Code: 200,
+      Count: 1,
+      Data: [{ ...f.beisen, CategoryId: '3' }],
+    }));
+    await expect(discover(key, wrong)).rejects.toThrow(/category/);
   });
 
   it('stops on a full Hikrobot last page and rejects an incorrect page echo', async () => {

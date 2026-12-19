@@ -68,7 +68,7 @@ describe('compiled industry plugins', () => {
     expect(resolveIndustryDirectory([internetTechnologyIndustryPackage]).catalog).toEqual(
       composeIndustryCatalog([internetTechnologyIndustryPackage]),
     );
-    expect(resolveIndustryDirectory().catalog).toHaveLength(513);
+    expect(resolveIndustryDirectory().catalog).toHaveLength(528);
   });
 
   it('标准协议从纯目录独立装配，保留企业分区、身份、配置和请求频率', () => {
@@ -81,16 +81,16 @@ describe('compiled industry plugins', () => {
       if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1);
     }
     expect(Object.fromEntries(counts)).toEqual({
-      beisen: 40,
-      dayee: 17,
-      feishu: 39,
+      beisen: 42,
+      dayee: 18,
+      feishu: 40,
       moka: 3,
       'moka-card': 10,
       xym: 2,
     });
     const manifest = { ...internetTechnologyIndustryPackage, companies };
     const standard = createFirstPartySourceComposition([manifest]);
-    expect(standard.registry.keys()).toHaveLength(274);
+    expect(standard.registry.keys()).toHaveLength(288);
     expect(standard.registry.resolve('pine.intern', {}).metadata.canonicalEntryUrl).toBe(
       'https://vb4gv9levr.jobs.feishu.cn/690551/position/list',
     );
@@ -120,6 +120,9 @@ describe('compiled industry plugins', () => {
       'horizon',
       'huayou',
       'unisoc',
+      'honor',
+      'transsion',
+      'roborock',
     ];
     for (const slug of verified) {
       const keys = registry.keys().filter((key) => key.startsWith(`${slug}.`));
@@ -178,9 +181,9 @@ describe('compiled industry plugins', () => {
     expect(single.registry.keys().some((key) => key.startsWith('lianlian.'))).toBe(false);
 
     const reversed = createFirstPartySourceComposition(firstPartyIndustryPackages.toReversed());
-    expect(reversed.registry.keys()).toHaveLength(433);
-    expect(reversed.catalog).toHaveLength(513);
-    expect(reversed.rateLimits.size).toBe(435);
+    expect(reversed.registry.keys()).toHaveLength(451);
+    expect(reversed.catalog).toHaveLength(528);
+    expect(reversed.rateLimits.size).toBe(453);
     expect(reversed.catalog).toEqual(firstPartySourceCatalog);
     expect(reversed.registry.keys().filter((key) => key.startsWith('unitree.'))).toHaveLength(4);
     expect(reversed.registry.keys().filter((key) => key.startsWith('mihoyo.'))).toHaveLength(3);
@@ -265,7 +268,7 @@ describe('compiled industry plugins', () => {
           .map((m) => m.key),
       ),
     );
-    expect(expected.size).toBe(59);
+    expect(expected.size).toBe(60);
     expect(
       Object.values(customRuntimes)
         .map((r) => r.member.key)
@@ -377,10 +380,52 @@ describe('compiled industry plugins', () => {
     }
   });
 
-  it('保留华为校园总表分流说明及互联网目录，并注册全部可执行来源', () => {
+  it('五家新增企业的行业归属、分区身份和中英文名称对应同一份本地资源', () => {
+    const runtime = createFirstPartySourceComposition();
+    const { companyLogos } = composePluginMedia(firstPartyIndustryPackages);
+    const internet = 'internet-technology';
+    const manufacturing = 'smart-manufacturing';
+    const standard = ['intern', 'campus', 'social'];
+    for (const [owner, id, slug, name, alias, partitions] of [
+      [internet, 801, 'honor', '荣耀', 'HONOR', ['intern', 'campus', 'phd', 'social']],
+      [internet, 802, 'lenovo', '联想', 'Lenovo', ['intern', 'campus', 'campus.leaders', 'social']],
+      [internet, 803, 'transsion', '传音', 'Transsion', standard],
+      [
+        manufacturing,
+        804,
+        'insta360',
+        '影石',
+        'Insta360',
+        ['intern', 'intern.social', 'campus', 'social'],
+      ],
+      [manufacturing, 805, 'roborock', '石头科技', 'Roborock', standard],
+    ] as const) {
+      const entries = runtime.catalog.filter((entry) => entry.company.slug === slug);
+      const companyId = `018f0000-0000-7000-8000-000000000${String(id)}`;
+      expect(entries.map(({ company }) => company.id)).toEqual([companyId, companyId, companyId]);
+      const owners = [...runtime.companyIdsByIndustry]
+        .filter(([, ids]) => ids.some((value) => value === companyId))
+        .map(([key]) => key);
+      expect(owners).toEqual([owner]);
+      expect(entries.flatMap((entry) => entry.sources.map((s) => [s.id, s.adapterKey]))).toEqual(
+        partitions.map((key, index) => [
+          `018f0000-0000-7000-8000-00000000${String(id * 10 + index + 1)}`,
+          `${slug}.${key}`,
+        ]),
+      );
+      expect(companyLogos[name]).toBe(`/plugin-media/company.${slug}`);
+      expect(companyLogos[alias]).toBe(companyLogos[name]);
+    }
+  });
+
+  it('保留华为校园总表分流说明及原互联网目录，并注册全部可执行来源', () => {
+    // 扩展公司单独验证，旧目录保留原有身份、配置和调度策略的快照。
+    const original = composeIndustryCatalog([internetTechnologyIndustryPackage]).filter(
+      ({ company }) => !['honor', 'lenovo', 'transsion'].includes(company.slug),
+    );
     expect(
       createHash('sha256')
-        .update(JSON.stringify(stable(composeIndustryCatalog([internetTechnologyIndustryPackage]))))
+        .update(JSON.stringify(stable(original)))
         .digest('hex'),
     ).toBe('33dd0860440f060b48c603ead2347618c91367c6b2eaf3560591137d3ab90a44');
     const runtime = createFirstPartySourceComposition();
