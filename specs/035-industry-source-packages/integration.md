@@ -5,8 +5,8 @@
 标准企业优先使用 `catalog/definitions` 中的构造函数。显式填写行业、公司编号和来源编号。北森使用 `defineBeisenCompany`，一个渠道需要多类职位时填写同一个门户的 `categories`。大易使用 `createDayeeCompanyMember`，同渠道其他分区需分配独立后缀。飞书、Moka 详情、Moka 展开卡片及前程无忧校招专题使用 `defineOfficialPortalCompany` 的 `protocol`，在公司目录内提供实际需要的招聘性质回退、项目、雇主或网申编号。
 
 1. 在 `packages/recruitment/src/sources/companies/<company>/catalog.ts` 导出 `companySourceMember: CompanySourceMember`，声明公司、逻辑渠道、物理来源、配置和默认限流。ID 和 slug 一经使用保持稳定。
-2. 在同目录 `runtime.ts` 导出 `companySourceRuntime: CompanySourceRuntime`。`member` 指向纯目录，`adapters` 按 adapter key 提供注册函数，每个函数只注册一个适配器。blocked 来源可只有目录。
-3. 各行业可直接引用同一成员及其运行时，也可选择该公司的部分来源并加入专属入口。对于共享来源，引用原注册函数，不要另写包装函数；行业运行时的成员顺序与纯清单一致。
+2. 标准协议或纯人工入口只需声明目录。确有定制采集逻辑时，在同目录 `runtime.ts` 导出 `companySourceRuntime: CompanySourceRuntime`，在 `catalog/custom-runtimes.ts` 静态导出一次。`member` 指向纯目录，`adapters` 按 adapter key 提供注册函数，每个函数只注册一个适配器。blocked 来源可只有目录。
+3. 在各所属行业清单引用同一公司成员。跨行业的同一物理来源须使用相同协议配置或同一专用注册函数。标准协议的工厂在 `catalog/protocol-runtime.ts`，共享来源会自动去重。
 4. 添加离线协议样本与同步测试；通过线上验收前使用 experimental 或 blocked，不声明已经支持。
 
 ## 新增行业
@@ -14,13 +14,12 @@
 接入时主动完成[岗位方向核验](../042-industry-job-taxonomy/spec.md)，无需等用户另行提出。
 
 - 从官网选取代表性职位，对照标题、职类与职责确定所属一级分类。先核对公共和其他行业的二级方向，同义名称补别名，缺少专业方向时再新增。若已有方向完全覆盖，直接复用，避免为每个行业重复命名。
-- 在 `packages/recruitment/src/domain/job/industries/<key>.ts` 声明行业键和非空的 `jobDirections`。行业 manifest 与 `domain/job/taxonomy.ts` 的编译期列表引用同一份声明。
+- 在 `packages/recruitment/src/domain/job/industries/<key>.ts` 声明行业键和非空的 `jobDirections`，将声明加入 `domain/job/directions.ts` 的 `firstPartyIndustryDirections`。行业清单和岗位分类复用同一份声明。
 - 在 `packages/recruitment/test/sources/job-taxonomy.test.ts` 增加典型职位和易混淆职位的独立预期值，覆盖专业方向、别名及部门名称干扰。核对个人资料、职位筛选、同步与评分使用相同的分类。
 
 1. 提供 `IndustrySourcePackage`：稳定包 key、显示名称及公司成员数组。同一公司在一个包内声明一次，可被其他包按原公司 ID 引用。用 `composeIndustryDirectory(packages).companyIdsByIndustry.get(key)` 查询成员，不以 `company.industry` 判断归属。
-2. 提供 `IndustrySourceRuntime`：引用纯 manifest，并按相同顺序组合公司 runtime。
-3. 在 `industry-packages.ts` 的 `firstPartyIndustryPackages` 加入 manifest；在 `default-runtime.ts` 的 `availableRuntimes` 加入运行时供应。装配范围由 manifest 清单决定，扩展启停偏好单独控制运行准入。Web、CLI 和生产 Worker 共用这份选择。
-4. 执行公司目录、行业组合、真实 Worker 同步及来源页面查询回归。测试也可直接调用 `composeSourceRuntime` 并通过 `sourceComposition` 注入 Worker，Web/CLI 通过 `sourcePackages` 注入同一组 manifest。
+2. 在 `industry-packages.ts` 的 `packagesByKey` 注册对应清单。Web、CLI 和 Worker 共用同一行业选择，扩展启停偏好单独控制运行准入。
+3. 执行公司目录、行业组合、真实 Worker 同步及来源页面查询回归。可用 `createFirstPartySourceComposition([manifest])` 单独装配行业。合成测试可向 `composeSourceRuntime` 传入纯清单及专用实现，通过 `sourceComposition` 注入 Worker，Web/CLI 通过 `sourcePackages` 注入同一组清单。
 
 ## 数据与执行边界
 

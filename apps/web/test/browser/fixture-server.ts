@@ -244,11 +244,10 @@ async function seedFixture(dataRoot: string): Promise<void> {
            updated_at = excluded.updated_at`,
       )
       .run();
-    // 1、播种和页面容器使用同一插件声明，禁止用孤立 SQL 来源绕过装配契约。
+    // 1、用目录默认的完整同步策略，确保详情重试能在事务中读取并校验该来源。
     seedSourceCatalog(database.client, composeIndustryCatalog([browserSourcePackage]), {
       now: 1,
       syncPolicyVersion: 'fake-v1',
-      syncPolicy: {},
     });
     database.client
       .prepare("UPDATE job_sources SET health_status='healthy', last_success_at=2 WHERE id=?")

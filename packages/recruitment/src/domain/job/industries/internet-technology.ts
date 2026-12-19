@@ -1,4 +1,4 @@
-import type { IndustryDirections } from '../directions.js';
+import type { IndustryDirections } from '../direction-contract.js';
 
 /** 互联网行业专用方向，算法等通用能力由公共目录提供。 */
 export const internetTechnologyDirections = {

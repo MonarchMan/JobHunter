@@ -1,4 +1,4 @@
-import type { IndustryDirections } from '../directions.js';
+import type { IndustryDirections } from '../direction-contract.js';
 
 /** 支行柜面、客户服务与风险管理依据具体职称区分。 */
 export const bankingDirections = {

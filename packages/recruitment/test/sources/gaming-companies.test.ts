@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseId } from '@jobhunter/common/domain';
 import { AdapterRegistry } from '@jobhunter/recruitment/source-contracts';
-import { companySourceRuntime as kurogame } from '../../src/sources/companies/kurogame/runtime.js';
+import { createProtocolRuntime } from '../../src/sources/catalog/protocol-runtime.js';
+import { companySourceMember as kurogame } from '../../src/sources/companies/kurogame/catalog.js';
 import { companySourceMember as papegames } from '../../src/sources/companies/papegames/catalog.js';
 import { companySourceMember as centurygame } from '../../src/sources/companies/centurygame/catalog.js';
 import { companySourceMember as bingchuan } from '../../src/sources/companies/bingchuan/catalog.js';
@@ -9,7 +10,8 @@ import { companySourceMember as bingchuan } from '../../src/sources/companies/bi
 /** 在同一个校园门户内用合成职位验证项目映射，标题故意不携带招聘性质。 */
 async function readKuroProjects(channel: string, projects: string[]): Promise<string[]> {
   const registry = new AdapterRegistry();
-  for (const register of Object.values(kurogame.adapters)) register(registry);
+  for (const register of Object.values(createProtocolRuntime(kurogame).adapters))
+    register(registry);
   const { adapter, config } = registry.resolve('kurogame.' + channel, {});
   const results: string[] = [];
   const base = 'https://kurogame.jobs.feishu.cn/campus/position/';

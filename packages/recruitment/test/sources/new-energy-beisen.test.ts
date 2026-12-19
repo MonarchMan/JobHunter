@@ -6,15 +6,21 @@ import {
   type SourceHttpResponse,
   type SourceHttpRequest,
 } from '@jobhunter/recruitment/source-contracts';
-import { companySourceRuntime as sunwoda } from '../../src/sources/companies/sunwoda/runtime.js';
+import { createProtocolRuntime } from '../../src/sources/catalog/protocol-runtime.js';
+import { companySourceMember as sunwoda } from '../../src/sources/companies/sunwoda/catalog.js';
 import { companySourceRuntime as cxtc } from '../../src/sources/companies/cxtc/runtime.js';
 import { companySourceRuntime as wanxiang } from '../../src/sources/companies/wanxiang/runtime.js';
-import { companySourceRuntime as qingtao } from '../../src/sources/companies/qingtao/runtime.js';
+import { companySourceMember as qingtao } from '../../src/sources/companies/qingtao/catalog.js';
 import { manufacturingFixtures } from '../fixtures/smart-manufacturing.js';
 import { createBeisenManufacturingAdapter } from '../../src/sources/shared/beisen/adapter.js';
 
 const registry = new AdapterRegistry();
-for (const company of [sunwoda, cxtc, wanxiang, qingtao])
+for (const company of [
+  createProtocolRuntime(sunwoda),
+  cxtc,
+  wanxiang,
+  createProtocolRuntime(qingtao),
+])
   for (const register of Object.values(company.adapters)) register(registry);
 
 /** 通过实际注册入口归一化完全合成的两种门户响应。 */

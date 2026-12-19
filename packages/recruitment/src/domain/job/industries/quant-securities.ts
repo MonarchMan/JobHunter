@@ -1,4 +1,4 @@
-import type { IndustryDirections } from '../directions.js';
+import type { IndustryDirections } from '../direction-contract.js';
 
 /** 区分策略研究与工程实现，避免单独的“量化”命中神经网络模型压缩。 */
 export const quantSecuritiesDirections = {

@@ -6,8 +6,9 @@ import {
   type DiscoveryEvent,
   type SourcePageCollection,
 } from '@jobhunter/recruitment/source-contracts';
-import { companySourceRuntime as pine } from '../../src/sources/companies/pine/runtime.js';
-import { companySourceRuntime as waterdrop } from '../../src/sources/companies/waterdrop/runtime.js';
+import { createProtocolRuntime } from '../../src/sources/catalog/protocol-runtime.js';
+import { companySourceMember as pine } from '../../src/sources/companies/pine/catalog.js';
+import { companySourceMember as waterdrop } from '../../src/sources/companies/waterdrop/catalog.js';
 import { createFeishuChannelAdapter } from '../../src/sources/shared/feishu/adapter.js';
 import { autoFixtures } from '../fixtures/smart-auto.js';
 
@@ -83,8 +84,9 @@ async function discover(
 describe('Feishu logical channel coverage (AUTO-011)', () => {
   it('水滴社招门户的实习性质优先于社招父类，磐松只在性质缺失时按项目分流', async () => {
     const registry = new AdapterRegistry();
-    for (const runtime of [pine, waterdrop])
-      for (const register of Object.values(runtime.adapters)) register(registry);
+    for (const member of [pine, waterdrop])
+      for (const register of Object.values(createProtocolRuntime(member).adapters))
+        register(registry);
     /** 使用真实企业注册的适配器，回放单页混合职位并提取分流后的官方 ID。 */
     async function read(key: string, rows: Record<string, unknown>[]): Promise<string[]> {
       const { adapter, config, metadata } = registry.resolve(key, {});

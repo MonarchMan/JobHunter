@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { parseId } from '@jobhunter/common/domain';
 import { AdapterRegistry, type DiscoverContext } from '@jobhunter/recruitment/source-contracts';
-import { companySourceRuntime as h3c } from '../../src/sources/companies/h3c/runtime.js';
-import { companySourceRuntime as eoptolink } from '../../src/sources/companies/eoptolink/runtime.js';
-import { companySourceRuntime as haige } from '../../src/sources/companies/haige/runtime.js';
-import { companySourceRuntime as cudt } from '../../src/sources/companies/cudt/runtime.js';
+import { createProtocolRuntime } from '../../src/sources/catalog/protocol-runtime.js';
+import { companySourceMember as h3c } from '../../src/sources/companies/h3c/catalog.js';
+import { companySourceMember as eoptolink } from '../../src/sources/companies/eoptolink/catalog.js';
+import { companySourceMember as haige } from '../../src/sources/companies/haige/catalog.js';
+import { companySourceMember as cudt } from '../../src/sources/companies/cudt/catalog.js';
 import { companySourceMember as sunwave } from '../../src/sources/companies/sunwave/catalog.js';
 import { companySourceMember as xztechai } from '../../src/sources/companies/xztechai/catalog.js';
 import { manufacturingFixtures } from '../fixtures/smart-manufacturing.js';
 
 const registry = new AdapterRegistry();
-for (const company of [h3c, eoptolink, haige, cudt])
-  for (const register of Object.values(company.adapters)) register(registry);
+for (const member of [h3c, eoptolink, haige, cudt])
+  for (const register of Object.values(createProtocolRuntime(member).adapters)) register(registry);
 
 describe('通信招聘门户', () => {
   it.each([

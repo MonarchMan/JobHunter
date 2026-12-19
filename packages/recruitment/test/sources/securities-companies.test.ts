@@ -3,11 +3,12 @@ import { parseId } from '@jobhunter/common/domain';
 import { AdapterRegistry, type DiscoverContext } from '@jobhunter/recruitment/source-contracts';
 import { companySourceMember as csc108 } from '../../src/sources/companies/csc108/catalog.js';
 import { companySourceMember as guosen } from '../../src/sources/companies/guosen/catalog.js';
-import { companySourceRuntime as cicc } from '../../src/sources/companies/cicc/runtime.js';
+import { companySourceMember as cicc } from '../../src/sources/companies/cicc/catalog.js';
+import { createProtocolRuntime } from '../../src/sources/catalog/protocol-runtime.js';
 import { manufacturingFixtures } from '../fixtures/smart-manufacturing.js';
 
 const registry = new AdapterRegistry();
-for (const register of Object.values(cicc.adapters)) register(registry);
+for (const register of Object.values(createProtocolRuntime(cicc).adapters)) register(registry);
 
 describe('券商招聘门户', () => {
   it('中信建投不将人才库视为职位，国信证券实习与校招分区独立', () => {
@@ -24,7 +25,7 @@ describe('券商招聘门户', () => {
   });
 
   it('中金公司暑期实习和校招只有人工入口，项目实习仍有公开来源', () => {
-    const [intern, campus] = cicc.member.catalog;
+    const [intern, campus] = cicc.catalog;
     expect(intern?.channel.links?.['summer-intern']?.url).toBe(
       'https://cicc.zhiye.com/custom/summer',
     );

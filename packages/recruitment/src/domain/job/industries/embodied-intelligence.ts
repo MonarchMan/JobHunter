@@ -1,4 +1,4 @@
-import type { IndustryDirections } from '../directions.js';
+import type { IndustryDirections } from '../direction-contract.js';
 
 /** 复用智能制造的控制方向，补充机器人感知、决策和交互的专业职责。 */
 export const embodiedIntelligenceDirections = {

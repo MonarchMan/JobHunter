@@ -1,4 +1,4 @@
-import type { IndustryDirections } from '../directions.js';
+import type { IndustryDirections } from '../direction-contract.js';
 
 /** 智能制造专业方向。 */
 export const smartManufacturingDirections = {

@@ -1,35 +1,51 @@
-/** 跨行业唯一的岗位大类。未知类别只用于保留无法判定的结果。 */
-export const canonicalJobFamilies = [
-  '研发',
-  '产品',
-  '设计',
-  '运营',
-  '销售',
-  '职能',
-  '市场',
-  '数据',
-  '测试',
-  '工艺',
-  '生产',
-  '设备',
-  '质量',
-  '供应链',
-  '其他',
-] as const;
+import {
+  canonicalJobFamilies,
+  type IndustryDirections,
+  type JobDirection,
+} from './direction-contract.js';
+import { internetTechnologyDirections } from './industries/internet-technology.js';
+import { smartAutoDirections } from './industries/smart-auto.js';
+import { smartManufacturingDirections } from './industries/smart-manufacturing.js';
+import { semiconductorDirections } from './industries/semiconductor.js';
+import { newEnergyDirections } from './industries/new-energy.js';
+import { artificialIntelligenceDirections } from './industries/artificial-intelligence.js';
+import { embodiedIntelligenceDirections } from './industries/embodied-intelligence.js';
+import { fintechDirections } from './industries/fintech.js';
+import { telecomDirections } from './industries/telecom.js';
+import { gamingDirections } from './industries/gaming.js';
+import { bankingDirections } from './industries/banking.js';
+import { quantSecuritiesDirections } from './industries/quant-securities.js';
 
-export type CanonicalJobFamily = (typeof canonicalJobFamilies)[number];
+export * from './direction-contract.js';
 
-/** 行业插件的纯岗位贡献。方向名称同时是可匹配的标准词，别名不作为额外选项。 */
-export interface JobDirection {
-  readonly family: Exclude<CanonicalJobFamily, '其他'>;
-  readonly name: string;
-  readonly aliases?: readonly string[];
-}
+/** 首方行业顺序只在纯领域中定义，决定方向展示和同长度词项的匹配优先级。 */
+export const firstPartyIndustryDirections = [
+  internetTechnologyDirections,
+  smartAutoDirections,
+  smartManufacturingDirections,
+  semiconductorDirections,
+  newEnergyDirections,
+  artificialIntelligenceDirections,
+  embodiedIntelligenceDirections,
+  fintechDirections,
+  telecomDirections,
+  gamingDirections,
+  bankingDirections,
+  quantSecuritiesDirections,
+] as const satisfies readonly IndustryDirections[];
 
-/** 仅包含纯数据，供行业目录和不加载企业适配器的客户端复用。 */
-export interface IndustryDirections {
-  readonly key: string;
-  readonly jobDirections?: readonly JobDirection[];
+/** 来源清单按这个键集合逐项配对，新增或删除首方行业时静态检查覆盖范围。 */
+export type FirstPartyIndustryKey = (typeof firstPartyIndustryDirections)[number]['key'];
+
+const industryOrder = new Map<string, number>(
+  firstPartyIndustryDirections.map(({ key }, index) => [key, index]),
+);
+
+/** 内置行业遵循目录顺序，其他行业随后按稳定键排序，避免依赖宿主的传入顺序和语言环境。 */
+function compareIndustries(a: IndustryDirections, b: IndustryDirections): number {
+  const left = industryOrder.get(a.key) ?? industryOrder.size;
+  const right = industryOrder.get(b.key) ?? industryOrder.size;
+  return left - right || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 }
 
 /** 跨行业共享的方向。 */
@@ -77,11 +93,19 @@ const commonDirections: readonly JobDirection[] = [
 export function composeJobDirections(
   packages: readonly IndustryDirections[],
 ): readonly JobDirection[] {
+  // 1、独立组合也要拒绝重复行业键，避免同名行业依赖输入先后合并别名。
+  const keys = new Set<string>();
+  for (const { key } of packages) {
+    if (!key.trim() || key.trim() !== key || keys.has(key))
+      throw new TypeError(`Duplicate or empty industry package key: ${key}`);
+    keys.add(key);
+  }
+  // 2、按行业排好顺序后再合并，只使用传入的行业，保留每个行业内部的声明顺序。
   const directions = new Map<string, JobDirection>();
   const owners = new Map<string, string>();
   for (const item of [
     ...commonDirections,
-    ...packages.flatMap((pack) => pack.jobDirections ?? []),
+    ...packages.toSorted(compareIndustries).flatMap((pack) => pack.jobDirections ?? []),
   ]) {
     const previous = directions.get(item.name);
     if (

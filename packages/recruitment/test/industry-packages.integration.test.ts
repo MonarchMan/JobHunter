@@ -11,12 +11,13 @@ import { assertSourceCatalogAvailable } from '../src/persistence/source-catalog-
 import { composeSourceRuntime } from '../src/sources/catalog/runtime.js';
 import { createRecruitmentTasks } from '../src/tasks/index.js';
 import { fixtureIndustry, overlappingIndustries } from './fixtures/industry-packages.js';
-import { smartAutoRuntime } from '../src/sources/catalog/industries/smart-auto-runtime.js';
+import { smartAutoIndustryPackage } from '../src/sources/catalog/industries/smart-auto.js';
+import { createFirstPartySourceComposition } from '../src/sources/catalog/default-runtime.js';
 
 describe('industry plugin worker loop', () => {
   it('seeds the real smart-auto plugin and enables its supported internship channels', async () => {
     const root = await createTemporaryDataRoot('jh-auto-industry-');
-    const composition = composeSourceRuntime([smartAutoRuntime]);
+    const composition = createFirstPartySourceComposition([smartAutoIndustryPackage]);
     const worker = createTaskRuntime({ dataRoot: root.path, periodicEnabled: false }, [
       (context) =>
         createRecruitmentTasks(context, {

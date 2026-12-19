@@ -2,41 +2,15 @@ import type { NormalizedJob } from './normalized-job.js';
 import {
   canonicalJobFamilies,
   composeJobDirections,
+  firstPartyIndustryDirections,
   type CanonicalJobFamily,
 } from './directions.js';
-import { internetTechnologyDirections } from './industries/internet-technology.js';
-import { smartAutoDirections } from './industries/smart-auto.js';
-import { smartManufacturingDirections } from './industries/smart-manufacturing.js';
-import { semiconductorDirections } from './industries/semiconductor.js';
-import { newEnergyDirections } from './industries/new-energy.js';
-import {
-  artificialIntelligenceDirections,
-  trainingResearchQualifier,
-} from './industries/artificial-intelligence.js';
-import { embodiedIntelligenceDirections } from './industries/embodied-intelligence.js';
-import { fintechDirections } from './industries/fintech.js';
-import { telecomDirections } from './industries/telecom.js';
-import { gamingDirections } from './industries/gaming.js';
-import { bankingDirections } from './industries/banking.js';
-import { quantSecuritiesDirections } from './industries/quant-securities.js';
+import { trainingResearchQualifier } from './industries/artificial-intelligence.js';
 
 export { canonicalJobFamilies, type CanonicalJobFamily };
 
 /** 编译期行业声明独立于采集开关，保证历史职位、个人资料和评分使用相同语义。 */
-export const jobDirections = composeJobDirections([
-  internetTechnologyDirections,
-  smartAutoDirections,
-  smartManufacturingDirections,
-  semiconductorDirections,
-  newEnergyDirections,
-  artificialIntelligenceDirections,
-  embodiedIntelligenceDirections,
-  fintechDirections,
-  telecomDirections,
-  gamingDirections,
-  bankingDirections,
-  quantSecuritiesDirections,
-]);
+export const jobDirections = composeJobDirections(firstPartyIndustryDirections);
 export const canonicalJobSubfamilies = jobDirections.map((item) => item.name);
 export type CanonicalJobSubfamily = (typeof canonicalJobSubfamilies)[number];
 

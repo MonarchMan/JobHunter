@@ -1,4 +1,4 @@
-import type { IndustryDirections } from '../directions.js';
+import type { IndustryDirections } from '../direction-contract.js';
 
 /** 新能源研发、制造及测试方向。 */
 export const newEnergyDirections = {

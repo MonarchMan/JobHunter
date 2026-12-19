@@ -1,4 +1,4 @@
-import type { IndustryDirections } from '../directions.js';
+import type { IndustryDirections } from '../direction-contract.js';
 
 /** 区分游戏设计、研发和发行，沿用互联网行业的游戏开发方向。 */
 export const gamingDirections = {

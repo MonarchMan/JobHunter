@@ -1,4 +1,4 @@
-import type { IndustryDirections } from '../directions.js';
+import type { IndustryDirections } from '../direction-contract.js';
 
 /** 按协议实现、射频电路和光通信设计职责区分，不将数通产品名当作职责。 */
 export const telecomDirections = {

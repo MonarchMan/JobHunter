@@ -40,8 +40,8 @@ import {
 import { SqliteSourceManagementRepository } from '../src/persistence/source-management-repository.js';
 import { SqliteUnitOfWork } from '@jobhunter/recruitment/persistence/unit-of-work';
 import { SqliteWebSourceRepository } from '@jobhunter/recruitment/persistence/web-source-repository';
-import { semiconductorRuntime } from '../src/sources/catalog/industries/semiconductor-runtime.js';
-import { composeSourceRuntime } from '../src/sources/catalog/runtime.js';
+import { semiconductorIndustryPackage } from '../src/sources/catalog/industries/semiconductor.js';
+import { createFirstPartySourceComposition } from '../src/sources/catalog/default-runtime.js';
 import { SourceScheduleReconciliationService } from '../src/sync/source-schedule-reconciliation-service.js';
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
@@ -861,7 +861,7 @@ describe('first-party source seed and sync', () => {
   it('blocks legacy JCET campus sync without deleting jobs or scan history', async () => {
     const { handle } = await database();
     const db = handle.client;
-    const { catalog, registry } = composeSourceRuntime([semiconductorRuntime]);
+    const { catalog, registry } = createFirstPartySourceComposition([semiconductorIndustryPackage]);
     const jcet = catalog.filter((record) => record.company.slug === 'jcet');
     const campus = jcet.find((record) => record.channel.type === 'campus');
     const campusSource = campus?.sources[0];

@@ -1,4 +1,4 @@
-import type { IndustryDirections } from '../directions.js';
+import type { IndustryDirections } from '../direction-contract.js';
 
 /** 金融科技方向按交付职责划分。银行、信贷等客户与业务领域本身不决定技术方向。 */
 export const fintechDirections = {

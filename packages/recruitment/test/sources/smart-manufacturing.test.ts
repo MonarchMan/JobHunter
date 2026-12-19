@@ -9,13 +9,13 @@ import type {
   SourceHttpResponse,
   SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
-import { composeSourceRuntime } from '../../src/sources/catalog/runtime.js';
-import { smartManufacturingRuntime } from '../../src/sources/catalog/industries/smart-manufacturing-runtime.js';
+import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
+import { smartManufacturingIndustryPackage } from '../../src/sources/catalog/industries/smart-manufacturing.js';
 import { collectDjiPages } from '../../src/tasks/dji-browser.js';
 import { djiSites, parseDjiPage } from '../../src/sources/companies/dji/protocol.js';
 import { manufacturingFixtures as f } from '../fixtures/smart-manufacturing.js';
 
-const runtime = composeSourceRuntime([smartManufacturingRuntime]);
+const runtime = createFirstPartySourceComposition([smartManufacturingIndustryPackage]);
 
 /** 使用实际注册的适配器与合成响应，不访问官网或用户数据库。 */
 function context(

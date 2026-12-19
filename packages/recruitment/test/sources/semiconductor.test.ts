@@ -7,8 +7,8 @@ import type {
   SourceHttpRequest,
   SourceHttpResponse,
 } from '@jobhunter/recruitment/source-contracts';
-import { composeSourceRuntime } from '../../src/sources/catalog/runtime.js';
-import { semiconductorRuntime } from '../../src/sources/catalog/industries/semiconductor-runtime.js';
+import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
+import { semiconductorIndustryPackage } from '../../src/sources/catalog/industries/semiconductor.js';
 import { firstPartyIndustryPackages } from '../../src/sources/catalog/industry-packages.js';
 import {
   parseSmicDetail,
@@ -18,7 +18,7 @@ import {
 import { composePluginMedia } from '../../src/extensions/media.js';
 import { smicDetailFixture, smicListFixture, ymtcFixture } from '../fixtures/semiconductor.js';
 
-const runtime = composeSourceRuntime([semiconductorRuntime]);
+const runtime = createFirstPartySourceComposition([semiconductorIndustryPackage]);
 
 /** 使用真实注册与合成响应校验请求边界，不访问官网或用户数据库。 */
 function context(
@@ -124,11 +124,11 @@ describe('semiconductor official source contracts (SEM-001..006)', () => {
       channel: { enabledByDefault: false },
       sources: [],
     });
-    const media = composePluginMedia([semiconductorRuntime.manifest]);
+    const media = composePluginMedia([semiconductorIndustryPackage]);
     expect(media.companyLogos.SMIC).toBe(media.companyLogos['中芯国际']);
     expect(media.companyLogos.YMTC).toBe(media.companyLogos['长江存储']);
     expect(media.files.get('industry.semiconductor')).toContain('/semiconductor/media/chip.svg');
-    for (const member of semiconductorRuntime.manifest.companies) {
+    for (const member of semiconductorIndustryPackage.companies) {
       const company = member.catalog[0]?.company;
       if (!company) throw new Error('Missing semiconductor company');
       expect(media.files.has(`company.${company.slug}`)).toBe(true);

@@ -1,4 +1,4 @@
-import type { IndustryDirections } from '../directions.js';
+import type { IndustryDirections } from '../direction-contract.js';
 
 /** 部分模型企业在训练研究员职称中插入并列研究方向，只有完整职称才可省略该括注。 */
 export const trainingResearchQualifier = /(?<=[预后]训练)[（(]数据[/／]算法[）)](?=研究员)/gu;

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { parseId } from '@jobhunter/common/domain';
 import type { DiscoverContext } from '@jobhunter/recruitment/source-contracts';
-import { composeSourceRuntime } from '../../src/sources/catalog/runtime.js';
-import { bankingRuntime } from '../../src/sources/catalog/industries/banking-runtime.js';
+import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
+import { bankingIndustryPackage } from '../../src/sources/catalog/industries/banking.js';
 
-const banking = composeSourceRuntime([bankingRuntime]);
+const banking = createFirstPartySourceComposition([bankingIndustryPackage]);
 
 describe('银行招聘门户', () => {
   it('仅开放已核实的实习分区，信用卡中心使用独立招聘主体', () => {

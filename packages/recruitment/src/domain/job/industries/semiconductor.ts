@@ -1,4 +1,4 @@
-import type { IndustryDirections } from '../directions.js';
+import type { IndustryDirections } from '../direction-contract.js';
 
 /** 芯片设计和验证与量产测试分别归类。 */
 export const semiconductorDirections = {

@@ -18,6 +18,7 @@ import { createFirstPartySourceComposition } from '../../src/sources/catalog/def
 import { fixtureIndustry, overlappingIndustries } from '../fixtures/industry-packages.js';
 import { composePluginMedia } from '../../src/extensions/media.js';
 import { createProtocolRuntime } from '../../src/sources/catalog/protocol-runtime.js';
+import * as customRuntimes from '../../src/sources/catalog/custom-runtimes.js';
 import { companySourceMember as pine } from '../../src/sources/companies/pine/catalog.js';
 import { companySourceMember as qingtao } from '../../src/sources/companies/qingtao/catalog.js';
 
@@ -52,9 +53,7 @@ describe('compiled industry plugins', () => {
       xym: 2,
     });
     const manifest = { ...internetTechnologyIndustryPackage, companies };
-    const standard = composeSourceRuntime([
-      { manifest, companies: companies.map(createProtocolRuntime) },
-    ]);
+    const standard = createFirstPartySourceComposition([manifest]);
     expect(standard.registry.keys()).toHaveLength(274);
     expect(standard.registry.resolve('pine.intern', {}).metadata.canonicalEntryUrl).toBe(
       'https://vb4gv9levr.jobs.feishu.cn/690551/position/list',
@@ -62,6 +61,79 @@ describe('compiled industry plugins', () => {
     expect(standard.registry.resolve('atl.intern', {}).metadata.canonicalEntryUrl).toContain(
       'orgCode=0%2F9',
     );
+  });
+
+  it('首方行业只需选择清单，空集合、人工入口和共享来源均不扩大执行范围', () => {
+    const empty = createFirstPartySourceComposition([]);
+    expect(empty.registry.keys()).toEqual([]);
+    expect(empty.catalog).toEqual([]);
+    expect(empty.rateLimits.size).toBe(0);
+    const fintech = firstPartyIndustryPackages.find((pack) => pack.key === 'fintech');
+    if (!fintech) throw new Error('缺少金融科技插件');
+    const single = createFirstPartySourceComposition([fintech]);
+    expect(single.registry.keys()).toHaveLength(20);
+    expect(single.catalog.filter((entry) => entry.company.slug === 'lianlian')).toHaveLength(3);
+    expect(single.registry.keys().some((key) => key.startsWith('lianlian.'))).toBe(false);
+
+    const reversed = createFirstPartySourceComposition(firstPartyIndustryPackages.toReversed());
+    expect(reversed.registry.keys()).toHaveLength(433);
+    expect(reversed.catalog).toHaveLength(513);
+    expect(reversed.rateLimits.size).toBe(435);
+    expect(reversed.catalog).toEqual(firstPartySourceCatalog);
+    expect(reversed.registry.keys().filter((key) => key.startsWith('unitree.'))).toHaveLength(4);
+    expect(reversed.registry.keys().filter((key) => key.startsWith('mihoyo.'))).toHaveLength(3);
+  });
+
+  it('共享标准协议按参数合并，同一企业不能再注入另一套实现', () => {
+    const first = { ...internetTechnologyIndustryPackage, companies: [pine] };
+    const second = { ...first, key: 'second', companies: [structuredClone(pine)] };
+    const shared = createFirstPartySourceComposition([first, second]);
+    expect(shared.registry.keys()).toEqual(['pine.campus', 'pine.intern', 'pine.social']);
+    expect(() =>
+      composeSourceRuntime([{ manifest: first, companies: [createProtocolRuntime(pine)] }]),
+    ).toThrow(/Company runtime mismatch: pine/);
+  });
+
+  it('专用实现只按企业键和完整声明绑定，拒绝重复、遗漏、错配与越界', () => {
+    const a = fixtureIndustry('alpha', 80).companies[0];
+    const b = fixtureIndustry('beta', 81).companies[0];
+    if (!a || !b) throw new Error('缺少合成企业');
+    const manifest = {
+      ...internetTechnologyIndustryPackage,
+      companies: [structuredClone(a.member), b.member],
+    };
+    const valid = composeSourceRuntime([{ manifest, companies: [b, a] }]);
+    expect(valid.registry.keys()).toEqual(['alpha.intern', 'beta.intern']);
+    expect(() => composeSourceRuntime([{ manifest, companies: [a, a] }])).toThrow(
+      /Duplicate company runtime: alpha/,
+    );
+    expect(() => composeSourceRuntime([{ manifest, companies: [a] }])).toThrow(
+      /No adapter is registered for key: beta.intern/,
+    );
+    const changed = { ...a, member: { ...a.member, catalog: [] } };
+    expect(() => composeSourceRuntime([{ manifest, companies: [changed, b] }])).toThrow(
+      /Company runtime mismatch: alpha/,
+    );
+    const extra = { ...a, adapters: { ...a.adapters, ...b.adapters } };
+    expect(() => composeSourceRuntime([{ manifest, companies: [extra, b] }])).toThrow(
+      /Undeclared adapter: beta.intern/,
+    );
+  });
+
+  it('执行侧的静态专用实现全部来自已安装公司，不保留标准协议或纯人工包装', () => {
+    const expected = new Set(
+      firstPartyIndustryPackages.flatMap((pack) =>
+        pack.companies
+          .filter((m) => !m.protocol && m.catalog.some((entry) => entry.sources.length))
+          .map((m) => m.key),
+      ),
+    );
+    expect(expected.size).toBe(59);
+    expect(
+      Object.values(customRuntimes)
+        .map((r) => r.member.key)
+        .sort(),
+    ).toEqual([...expected].sort());
   });
 
   it('共享来源不能通过相同目录和不同项目参数改变采集范围', () => {

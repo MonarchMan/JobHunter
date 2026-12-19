@@ -1,5 +1,11 @@
+import { fileURLToPath } from 'node:url';
+import { buildSync } from 'esbuild';
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
+import {
+  composeJobDirections,
+  firstPartyIndustryDirections,
+} from '../../src/domain/job/directions.js';
 import {
   canonicalJobFamilies,
   canonicalizeJobTaxonomy,
@@ -114,10 +120,70 @@ describe('job taxonomy', () => {
     expect(normalizeJobTaxonomy(input)).toEqual({ jobFamily: family, jobSubfamily: subfamily });
   });
 
-  it('每个首方行业插件都显式声明适用的二级岗位方向', () => {
+  it('首方行业清单和二级方向按键一一对应，复用同一份声明', () => {
+    expect(firstPartyIndustryPackages.map((pack) => pack.key)).toEqual(
+      firstPartyIndustryDirections.map((item) => item.key),
+    );
     for (const pack of firstPartyIndustryPackages) {
       expect(pack.jobDirections?.length ?? 0, pack.key).toBeGreaterThan(0);
+      const declaration = firstPartyIndustryDirections.find(({ key }) => key === pack.key);
+      expect(pack.jobDirections, pack.key).toBe(declaration?.jobDirections);
     }
+  });
+
+  it('交换行业顺序后保留既有方向与别名次序，子集只带入实际声明', () => {
+    const reversed = firstPartyIndustryPackages.toReversed();
+    expect(composeJobDirections(reversed)).toEqual(jobDirections);
+    expect(composeIndustryDirectory(reversed).jobDirections).toEqual(jobDirections);
+    const common = composeJobDirections([]);
+    expect(composeIndustryDirectory([]).jobDirections).toEqual(common);
+    expect(common.map(({ name }) => name)).not.toContain('模型推理');
+    const subset = reversed.filter(({ key }) => ['gaming', 'smart-auto'].includes(key));
+    const directions = composeJobDirections(subset);
+    expect(directions.slice(0, common.length)).toEqual(common);
+    expect(directions[common.length]?.name).toBe('自动驾驶');
+    expect(directions.map(({ name }) => name)).toContain('游戏美术');
+    expect(directions.map(({ name }) => name)).not.toContain('模型推理');
+  });
+
+  it('非内置行业按键合并方向，保留先声明的别名位置', () => {
+    const first = {
+      key: 'a-example',
+      jobDirections: [
+        { family: '工艺', name: '合成工艺', aliases: ['工艺甲', '共同别名'] },
+        { family: '设计', name: '合成设计' },
+      ],
+    } as const;
+    const second = {
+      key: 'z-example',
+      jobDirections: [
+        { family: '运营', name: '合成运营' },
+        { family: '工艺', name: '合成工艺', aliases: ['共同别名', '工艺乙'] },
+      ],
+    } as const;
+    const directions = composeJobDirections([second, ...firstPartyIndustryPackages, first]);
+    expect(directions).toEqual([
+      ...jobDirections,
+      { family: '工艺', name: '合成工艺', aliases: ['工艺甲', '共同别名', '工艺乙'] },
+      { family: '设计', name: '合成设计', aliases: [] },
+      { family: '运营', name: '合成运营', aliases: [] },
+    ]);
+    expect(composeJobDirections([first, second])).toEqual(composeJobDirections([second, first]));
+    expect(() => composeJobDirections([first, first])).toThrow(/a-example/);
+  });
+
+  it('岗位分类可单独打包到浏览器，不加载企业清单和执行端', () => {
+    const { metafile } = buildSync({
+      entryPoints: [fileURLToPath(new URL('../../src/domain/job/taxonomy.ts', import.meta.url))],
+      bundle: true,
+      write: false,
+      metafile: true,
+      platform: 'browser',
+      format: 'esm',
+    });
+    expect(Object.keys(metafile.inputs).filter((file) => !file.includes('/domain/job/'))).toEqual(
+      [],
+    );
   });
 
   it('uses the same direction catalog for profiles and every installed industry', () => {

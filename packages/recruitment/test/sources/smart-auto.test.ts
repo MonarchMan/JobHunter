@@ -12,8 +12,7 @@ import {
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
 import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
-import { smartAutoRuntime } from '../../src/sources/catalog/industries/smart-auto-runtime.js';
-import { composeSourceRuntime } from '../../src/sources/catalog/runtime.js';
+import { smartAutoIndustryPackage } from '../../src/sources/catalog/industries/smart-auto.js';
 import { createBydAdapter, bydDetailUrl } from '../../src/sources/companies/byd/adapter.js';
 import {
   createLixiangAdapter,
@@ -78,7 +77,7 @@ function requireValue<T>(value: T | undefined): T {
 
 describe('smart-auto industry (AUTO-001..005)', () => {
   it('composes six independent companies and 18 supported channels without Xiaomi or Huawei', () => {
-    const runtime = composeSourceRuntime([smartAutoRuntime]);
+    const runtime = createFirstPartySourceComposition([smartAutoIndustryPackage]);
     expect(runtime.catalog).toHaveLength(18);
     expect(runtime.registry.keys()).toHaveLength(19);
     expect([...new Set(runtime.catalog.map((e) => e.company.slug))]).toEqual([
@@ -120,7 +119,7 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       expect(() => publicData(value)).toThrow();
   });
   it('limits all smart-auto sources to one request per second without bursts', () => {
-    const runtime = composeSourceRuntime([smartAutoRuntime]);
+    const runtime = createFirstPartySourceComposition([smartAutoIndustryPackage]);
     for (const entry of runtime.catalog) {
       for (const source of entry.sources) {
         expect(source.defaultRateLimit).toEqual({ requestsPerMinute: 60, burst: 1 });
@@ -225,7 +224,7 @@ describe('smart-auto industry (AUTO-001..005)', () => {
     }
   });
   it('registers two required physical sources under Li Auto internship (AUTO-010)', () => {
-    const runtime = composeSourceRuntime([smartAutoRuntime]);
+    const runtime = createFirstPartySourceComposition([smartAutoIndustryPackage]);
     const entry = requireValue(runtime.catalog.find((e) => e.channel.slug === 'lixiang-intern'));
     expect(entry.sources.map((s) => [s.id, s.adapterKey, s.coverageRole])).toEqual([
       ['018f0000-0000-7000-8000-000000000309', 'lixiang.intern', 'required'],
