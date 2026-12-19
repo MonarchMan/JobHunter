@@ -27,6 +27,6 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     const exported = await container.services.resumeTemplates.export({ id, ...input });
     return dataResponse(exported, { status: input.format === 'pdf' ? 202 : 201 });
   } catch (error) {
-    return resumeErrorResponse(error);
+    return resumeErrorResponse(error, request);
   }
 }

@@ -31,6 +31,12 @@ const adviceStatusLabels = {
   failed: '生成失败',
 } as const;
 
+/** 未提供或仅含空白的职位属性统一显示占位符。 */
+function formatJobFact(value: string | null): string {
+  const text = value?.trim() ?? '';
+  return text.length > 0 ? text : '—';
+}
+
 /** 求职建议可随评分显示，也可在仅生成建议时独立显示。 */
 function JobAdviceBlock({
   advice,
@@ -161,15 +167,15 @@ async function JobDetailContent({
           <dl className="facts">
             <div>
               <dt>经验</dt>
-              <dd>{job.experienceText?.trim() || '—'}</dd>
+              <dd>{formatJobFact(job.experienceText)}</dd>
             </div>
             <div>
               <dt>学历</dt>
-              <dd>{job.educationText?.trim() || '—'}</dd>
+              <dd>{formatJobFact(job.educationText)}</dd>
             </div>
             <div>
               <dt>用工类型</dt>
-              <dd>{job.employmentType?.trim() || '—'}</dd>
+              <dd>{formatJobFact(job.employmentType)}</dd>
             </div>
             <div>
               <dt>最近确认</dt>

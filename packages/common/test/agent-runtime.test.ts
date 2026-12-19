@@ -1,4 +1,5 @@
 import { assertExamples } from '../../../scripts/test/examples.js';
+import { createSafeLogger, withLogContext } from '../src/logging/index.js';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
@@ -6,6 +7,7 @@ import {
   agentDefinitionHash,
   AgentRuntimeError,
   ModelClientError,
+  ModelRequestPersistenceError,
   PromptRegistry,
   SkillRegistry,
   skillToolId,
@@ -386,27 +388,158 @@ describe('agent runtime', () => {
     expect(store.runs.size).toBe(3);
     expect([...store.runs.values()].every((record) => record.output === null)).toBe(true);
   });
+  const base = {
+    model: 'deepseek-flash',
+    requestedAt: Date.parse('2026-10-30T03:59:59Z'),
+    inputTokens: 3,
+    outputTokens: 2,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    uncachedInputTokens: null,
+    inputCostMicros: 1,
+    outputCostMicros: 2,
+    cacheReadCostMicros: 0,
+    cacheWriteCostMicros: 0,
+    totalCostMicros: 3,
+    currency: 'USD' as const,
+    pricingVersion: 'peak',
+    period: 'peak' as const,
+    precision: 'cache-miss-assumed' as const,
+    rates: null,
+  };
+  it('links rejected output to its completed request without exposing the response', async () => {
+    const lines: string[] = [];
+    const logger = createSafeLogger({ stderr: { write: (line) => lines.push(line) } });
+    const runtime = runner(
+      new MemoryStore(),
+      new QueueModel([
+        {
+          ...unparsed('private-body'),
+          usage: { ...usage, billing: { ...base, requestId: 'rejected' } },
+        },
+        output('ok'),
+      ]),
+    );
+    await withLogContext(
+      {},
+      () =>
+        runtime.run({
+          definition: definition(),
+          value: { text: 'test' },
+          signal: new AbortController().signal,
+        }),
+      logger,
+    );
+    await logger.close();
+    const rejected = lines.find((line) => line.includes('model.output.rejected'));
+    expect(rejected).toContain('"modelRequestId":"rejected"');
+    expect(lines.join('')).not.toContain('private-body');
+  });
+  it('keeps ledger failure terminal when the Agent timeout fires first', async () => {
+    const model = new QueueModel([
+      (_request, signal) =>
+        new Promise<ModelResponse>((_resolve, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              reject(new ModelRequestPersistenceError('req', 'completed'));
+            },
+            { once: true },
+          );
+        }),
+    ]);
+    await expect(
+      runner(new MemoryStore(), model).run({
+        definition: definition({ limits: { ...definition().limits, timeoutMs: 10 } }),
+        value: { text: 'test' },
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ category: 'storage', retryable: false, requestId: 'req' });
+    expect(model.requests).toHaveLength(1);
+  });
+  it('logs negotiation and terminal requests at default verbosity with ledger IDs', async () => {
+    const lines: string[] = [];
+    const logger = createSafeLogger({ stderr: { write: (line) => lines.push(line) } });
+    const failure = new ModelClientError('temporary', 'unavailable', true);
+    failure.usage = { ...usage, billingCalls: [{ ...base, requestId: 'failed' }] };
+    const runtime = runner(
+      new MemoryStore(),
+      new QueueModel([
+        {
+          ...output('ok'),
+          usage: {
+            ...usage,
+            billingCalls: [
+              { ...base, requestId: 'retry', statusCode: 400 },
+              { ...base, requestId: 'ok', statusCode: 200 },
+            ],
+          },
+        },
+        failure,
+      ]),
+    );
+    const call = (): Promise<unknown> =>
+      withLogContext(
+        {},
+        () =>
+          runtime.run({
+            definition: definition(),
+            value: { text: 'private-input' },
+            signal: new AbortController().signal,
+          }),
+        logger,
+      );
+    await call();
+    await expect(call()).rejects.toBe(failure);
+    await logger.close();
+    const rows = lines
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((row) => row.modelRequestId);
+    expect(rows.map((row) => [row.event, row.modelRequestId, row.level])).toEqual([
+      ['model.request.retry', 'retry', 40],
+      ['model.request.completed', 'ok', 30],
+      ['model.request.failed', 'failed', 50],
+    ]);
+    expect(lines.join('')).not.toContain('private-input');
+  });
+  it.each(['transport', 'validation'])(
+    'preserves %s alongside a failed ledger update',
+    async (phase) => {
+      const store = new MemoryStore();
+      const storage = new Error('write failed');
+      let writes = 0;
+      store.saveModelRequest = () => {
+        if (++writes === (phase === 'transport' ? 1 : 2)) throw storage;
+      };
+      const transport = new ModelClientError('temporary', 'connection lost', true);
+      transport.usage = { ...usage, billing: { ...base, requestId: 'req' } };
+      const model = new QueueModel([
+        phase === 'transport' ? transport : { ...output(42), usage: transport.usage },
+      ]);
+      const failure: unknown = await runner(store, model)
+        .run({
+          definition: definition(),
+          value: { text: 'test' },
+          signal: new AbortController().signal,
+        })
+        .catch((error: unknown) => error);
+      expect(failure).toMatchObject({
+        category: 'storage',
+        retryable: false,
+        requestId: 'req',
+        phase: 'completed',
+      });
+      if (!(failure instanceof Error && failure.cause instanceof AggregateError))
+        throw new Error('Missing causes');
+      expect(failure.cause.errors[0]).toMatchObject({
+        category: phase === 'transport' ? 'temporary' : 'invalid_output',
+      });
+      expect(failure.cause.errors[1]).toBe(storage);
+      expect(model.requests).toHaveLength(1);
+    },
+  );
   it('sums independently priced calls across a repair without losing unknown cache counts', async () => {
     const store = new MemoryStore();
-    const base = {
-      model: 'deepseek-flash',
-      requestedAt: Date.parse('2026-10-30T03:59:59Z'),
-      inputTokens: 3,
-      outputTokens: 2,
-      cacheReadTokens: null,
-      cacheWriteTokens: null,
-      uncachedInputTokens: null,
-      inputCostMicros: 1,
-      outputCostMicros: 2,
-      cacheReadCostMicros: 0,
-      cacheWriteCostMicros: 0,
-      totalCostMicros: 3,
-      currency: 'USD' as const,
-      pricingVersion: 'peak',
-      period: 'peak' as const,
-      precision: 'cache-miss-assumed' as const,
-      rates: null,
-    };
     const second = {
       ...base,
       requestedAt: Date.parse('2026-10-30T04:00:01Z'),

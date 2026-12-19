@@ -107,7 +107,9 @@ export async function queryLogFiles(
               )
             )
               continue;
-            events.push(redactLogValue(row) as Record<string, unknown>);
+            const safe = redactLogValue(row) as Record<string, unknown>;
+            if (safe.truncated === true) truncated = true;
+            events.push(safe);
             if (events.length > query.limit * 2) {
               events.sort(compareTime);
               events.splice(0, events.length - query.limit);

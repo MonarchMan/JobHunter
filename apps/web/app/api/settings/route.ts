@@ -22,7 +22,7 @@ export async function GET(request: Request): Promise<Response> {
     const container = await getWebContainer();
     return dataResponse(webSettingsSchema.parse(container.services.settings.get()));
   } catch (error) {
-    return errorResponse(error);
+    return errorResponse(error, request);
   }
 }
 

@@ -23,7 +23,7 @@ export async function GET(_request: Request, context: RouteContext): Promise<Res
     const container = await getWebContainer();
     return dataResponse(await container.services.resumeTemplates.detail(id));
   } catch (error) {
-    return resumeErrorResponse(error);
+    return resumeErrorResponse(error, _request);
   }
 }
 
@@ -38,6 +38,6 @@ export async function PATCH(request: Request, context: RouteContext): Promise<Re
       await container.services.resumeTemplates.save(id, input.expectedRevision, input.content),
     );
   } catch (error) {
-    return resumeErrorResponse(error);
+    return resumeErrorResponse(error, request);
   }
 }

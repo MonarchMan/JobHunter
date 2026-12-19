@@ -32,6 +32,6 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       }),
     );
   } catch (error) {
-    return resumeErrorResponse(error);
+    return resumeErrorResponse(error, request);
   }
 }

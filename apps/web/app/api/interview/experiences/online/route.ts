@@ -19,6 +19,6 @@ export async function POST(request: Request): Promise<Response> {
       { status: result.deduplicated ? 200 : 201 },
     );
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, request);
   }
 }

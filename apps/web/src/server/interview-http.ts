@@ -9,13 +9,7 @@ import {
 import { type TaskRecord, TaskExecutionError } from '@jobhunter/common/tasks';
 import { DomainError } from '@jobhunter/common/domain';
 import { ZodError } from 'zod';
-import {
-  badRequestResponse,
-  conflictResponse,
-  errorResponse,
-  notFoundResponse,
-  serviceUnavailableResponse,
-} from './http.js';
+import { badRequestResponse, conflictResponse, errorResponse, notFoundResponse } from './http.js';
 
 /** 将应用层任务入队结果转换为 HTTP 响应载荷。 */
 export function presentInterviewTask(result: {
@@ -36,7 +30,10 @@ export function presentInterviewTask(result: {
 }
 
 /** 将面试准备领域错误映射为稳定的 HTTP 状态和消息。 */
-export function interviewErrorResponse(error: unknown): Response | Promise<Response> {
+export function interviewErrorResponse(
+  error: unknown,
+  request: Request,
+): Response | Promise<Response> {
   if (error instanceof ExperienceDocumentNotFoundError) {
     return notFoundResponse('个人面经文档不存在。');
   }
@@ -62,7 +59,9 @@ export function interviewErrorResponse(error: unknown): Response | Promise<Respo
     if (error.category === 'cancelled') {
       return conflictResponse('QUESTION_CANCELLED', '问题生成已取消，可以重新生成。', {});
     }
-    return serviceUnavailableResponse(
+    return errorResponse(
+      error,
+      request,
       error.category === 'invalid_config'
         ? 'AI 模型尚未配置，暂时无法生成问题。'
         : 'AI 模型暂时不可用，请稍后重试。',
@@ -83,5 +82,5 @@ export function interviewErrorResponse(error: unknown): Response | Promise<Respo
   if (error instanceof ZodError || error instanceof TypeError) {
     return badRequestResponse('面试准备请求无效，请检查填写内容。');
   }
-  return errorResponse(error);
+  return errorResponse(error, request);
 }

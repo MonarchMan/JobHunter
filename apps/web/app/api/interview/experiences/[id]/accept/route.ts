@@ -21,6 +21,6 @@ export async function POST(
       }),
     );
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, request);
   }
 }

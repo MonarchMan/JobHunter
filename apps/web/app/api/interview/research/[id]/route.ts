@@ -12,6 +12,6 @@ export async function GET(
   try {
     return dataResponse((await getWebContainer()).services.research.get((await context.params).id));
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, _request);
   }
 }

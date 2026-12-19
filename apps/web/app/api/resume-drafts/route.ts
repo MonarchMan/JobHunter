@@ -22,6 +22,6 @@ export async function POST(request: Request): Promise<Response> {
       { status: 201 },
     );
   } catch (error) {
-    return resumeErrorResponse(error);
+    return resumeErrorResponse(error, request);
   }
 }

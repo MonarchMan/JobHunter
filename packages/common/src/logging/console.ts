@@ -1,4 +1,5 @@
 import type { DestinationStream } from 'pino';
+import { redactLogValue } from './redaction.js';
 
 /** 仅显示标量，禁止把未知对象隐式转换成无意义文本。 */
 function scalar(value: unknown): string {
@@ -6,7 +7,32 @@ function scalar(value: unknown): string {
     ? String(value)
     : '';
 }
-/** 终端只展示摘要和定位身份；不把完整堆栈与业务正文铺满控制台。 */
+/** 读取脱敏后的原因链，兼容线程诊断包装和聚合错误的首个分支。 */
+function failureDetails(record: Readonly<Record<string, unknown>>): string[] {
+  let current = record.error;
+  let message = scalar(current);
+  let code = scalar(record.code);
+  for (let depth = 0; depth < 9 && current && typeof current === 'object'; depth++) {
+    const error = current as Record<string, unknown>;
+    message = scalar(error.message) || message;
+    code = scalar(error.code) || code;
+    current =
+      error.cause ?? error.error ?? (Array.isArray(error.errors) ? error.errors[0] : undefined);
+  }
+  const details = [];
+  if (record.errorCategory) details.push(`category=${scalar(record.errorCategory)}`);
+  if (code) details.push(`code=${code}`);
+  if (record.statusCode) details.push(`status=${scalar(record.statusCode)}`);
+  if (message) {
+    const [firstLine = ''] = String(redactLogValue(message)).split(/[\r\n]/u);
+    if (firstLine) details.push(`message=${firstLine.slice(0, 240)}`);
+  }
+  if (typeof record.retryAt === 'number' && Number.isFinite(new Date(record.retryAt).getTime()))
+    details.push(`retryAt=${new Date(record.retryAt).toISOString().replace(/\.\d+Z$/u, 'Z')}`);
+  return details;
+}
+
+/** 控制台与 CLI 时间线共用单行展示，保留受限的失败原因。 */
 export function formatLogLine(record: Readonly<Record<string, unknown>>): string {
   const level =
     Number(record.level) >= 50
@@ -29,8 +55,9 @@ export function formatLogLine(record: Readonly<Record<string, unknown>>): string
     .filter((key) => record[key] !== undefined)
     .map((key) => `${key}=${String(record[key])}`);
   const parts = [time, level, event, ...identity];
+  if (level === 'warn' || level === 'error') parts.push(...failureDetails(record));
   if (record.suppressed) parts.push(`suppressed=${scalar(record.suppressed)}`);
-  return `${parts.join(' - ')}\n`;
+  return `${parts.join(' - ').replace(/[\r\n\t\u2028\u2029]+/gu, ' ')}\n`;
 }
 /** 仅对反复锁忙告警合并；上限与关闭汇总避免静默丢失和无界状态。 */
 export function consoleDestination(

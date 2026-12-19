@@ -26,7 +26,7 @@ export async function GET(request: Request): Promise<Response> {
       accepted: service.listAccepted(filter),
     });
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, request);
   }
 }
 
@@ -40,6 +40,6 @@ export async function POST(request: Request): Promise<Response> {
     const result = await (await getWebMutationContainer()).services.research.create(brief);
     return dataResponse(result, { status: result.deduplicated ? 200 : 201 });
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, request);
   }
 }

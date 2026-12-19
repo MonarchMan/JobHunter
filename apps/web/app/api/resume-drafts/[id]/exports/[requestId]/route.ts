@@ -16,6 +16,6 @@ export async function GET(_request: Request, context: RouteContext): Promise<Res
       headers: { 'cache-control': 'no-store' },
     });
   } catch (error) {
-    return resumeErrorResponse(error);
+    return resumeErrorResponse(error, _request);
   }
 }

@@ -2,6 +2,8 @@
 
 > 状态：Implemented
 
+按真实请求身份记录开始、完成、失败和协商重试，包含模型、状态与耗时，排除请求及响应正文。（OPS-018、OPS-020、OPS-021）
+
 ## 计量与聚合
 
 common 在实际 HTTP 请求开始时创建 model_requests，完成时以同一请求 ID 更新状态、已知用量和价格；重试与协商产生各自记录。可空运行关联支持独立清理。列表、总计、候选与趋势同样排除 transportError=network；诊断保留原记录，未知费用不补造。[ADR-0059](../../docs/adr/0059-model-request-ledger.md)

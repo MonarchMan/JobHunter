@@ -6,3 +6,4 @@ export * from './context.js';
 export * from './console.js';
 export * from './thread-channel.js';
 export * from './query.js';
+export * from './web-retention.js';

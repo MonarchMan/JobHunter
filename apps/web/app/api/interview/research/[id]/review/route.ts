@@ -18,6 +18,6 @@ export async function POST(
     });
     return dataResponse(detail);
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, request);
   }
 }

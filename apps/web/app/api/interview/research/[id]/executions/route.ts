@@ -22,6 +22,6 @@ export async function POST(
     });
     return dataResponse(presentInterviewTask(result), { status: 202 });
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, request);
   }
 }

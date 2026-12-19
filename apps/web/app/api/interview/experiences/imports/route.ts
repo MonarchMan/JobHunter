@@ -38,6 +38,6 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof ResumeMediaError || error instanceof TypeError) {
       return badRequestResponse('文件格式无效，请使用 UTF-8 Markdown/TXT、PDF 或 DOCX。');
     }
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, request);
   }
 }

@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { createSafeLogger } from '@jobhunter/common/logging';
 import { getWebLogger } from '../src/server/logging.js';
 import { errorResponse } from '../src/server/http.js';
+import { interviewErrorResponse } from '../src/server/interview-http.js';
+import { TaskExecutionError } from '@jobhunter/common/tasks';
 vi.mock('../src/server/logging.js', () => ({ getWebLogger: vi.fn() }));
 
 describe('HTTP diagnostic correlation', () => {
@@ -23,8 +25,11 @@ describe('HTTP diagnostic correlation', () => {
       for (const [error, status] of [
         [new Error('token=private'), 500],
         [Object.assign(new Error('database busy'), { code: 'SQLITE_BUSY' }), 503],
+        [new TaskExecutionError('network_temporary', 'test'), 503],
       ] as const) {
-        const response = await errorResponse(
+        const respond =
+          error instanceof TaskExecutionError ? interviewErrorResponse : errorResponse;
+        const response = await respond(
           error,
           new Request('http://localhost/api/jobs?token=private'),
         );

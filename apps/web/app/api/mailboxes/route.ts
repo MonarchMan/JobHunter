@@ -13,11 +13,11 @@ import {
 import { verifyMutationRequest } from '../../../src/server/csrf.js';
 
 /** 读取邮箱配置和最近同步状态的脱敏投影。 */
-export async function GET(): Promise<Response> {
+export async function GET(request: Request): Promise<Response> {
   try {
     return dataResponse(await (await getWebContainer()).services.mailboxes.snapshot());
   } catch (error) {
-    return errorResponse(error);
+    return errorResponse(error, request);
   }
 }
 

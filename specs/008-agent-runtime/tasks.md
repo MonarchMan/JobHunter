@@ -2,6 +2,8 @@
 
 > 状态：Implemented
 
+- [x] 验证超时并发、补记与校验写入失败。（OPS-018、OPS-020、OPS-021）
+
 - [x] **AGT-T001** 定义 ModelClient DTO、错误分类、FakeModelClient 和契约测试。（AGT-001、AGT-Q03）
 - [x] **AGT-T002** 实现 AgentDefinition、ToolDefinition、Registry 与唯一性校验。（AGT-002、AGT-006、AGT-Q01）
 - [x] **AGT-T003** 实现输入、定义与模型身份校验及任务步骤恢复。（AGT-003、AGT-008）

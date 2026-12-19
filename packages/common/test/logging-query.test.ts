@@ -5,6 +5,31 @@ import { describe, expect, it } from 'vitest';
 import { queryLogFiles } from '../src/logging/index.js';
 
 describe('bounded diagnostic timeline', () => {
+  it('keeps envelope fields when re-redaction trims a wide record', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'jobhunter-query-'));
+    try {
+      await mkdir(join(root, 'logs'));
+      const envelope = {
+        time: new Date().toISOString(),
+        level: 50,
+        event: 'task.failed',
+        component: 'host',
+        taskId: 'a',
+      };
+      await writeFile(
+        join(root, 'logs/jobhunter.log'),
+        JSON.stringify({
+          ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => ['field' + String(i), i])),
+          ...envelope,
+        }),
+      );
+      const result = await queryLogFiles(root, { taskId: 'a' });
+      expect(result.truncated).toBe(true);
+      expect(result.events[0]).toMatchObject(envelope);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('merges rotated and web logs, filters identities and redacts exported records', async () => {
     const root = await mkdtemp(join(tmpdir(), 'jobhunter-query-'));
     try {

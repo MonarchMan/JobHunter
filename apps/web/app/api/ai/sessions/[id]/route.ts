@@ -14,7 +14,7 @@ export async function GET(_request: Request, context: Context): Promise<Response
       (await getWebContainer()).services.aiSessions.detail((await context.params).id),
     );
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, _request);
   }
 }
 /** 保存用户消息并原子发布独立回复任务。 */
@@ -33,7 +33,7 @@ export async function POST(request: Request, context: Context): Promise<Response
       { status: 202 },
     );
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, request);
   }
 }
 /** 覆盖当前回答，不自动重写已经生成的后续回复。 */
@@ -52,7 +52,7 @@ export async function PATCH(request: Request, context: Context): Promise<Respons
     );
     return dataResponse({ saved: true });
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, request);
   }
 }
 /** 删除会话解除账本关联，不删除模型调用统计。 */
@@ -62,6 +62,6 @@ export async function DELETE(request: Request, context: Context): Promise<Respon
     (await getWebMutationContainer()).services.aiSessions.delete((await context.params).id);
     return dataResponse({ deleted: true });
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, request);
   }
 }

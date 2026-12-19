@@ -21,6 +21,6 @@ export async function PUT(
       }),
     );
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, request);
   }
 }

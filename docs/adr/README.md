@@ -39,6 +39,7 @@
 | 0076 | [有界页面缓存与宿主变更通知](./0076-web-query-cache.md) |
 | 0077 | [渠道同步与详情批次的调度边界](./0077-sync-task-granularity.md) |
 | 0078 | [数据目录独立保存 TOML 运行参数](./0078-data-root-toml.md) |
+| 0079 | [日志诊断与跨进程保留](./0079-log-diagnostics.md) |
 
 ## 历史编号
 

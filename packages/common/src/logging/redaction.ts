@@ -13,7 +13,7 @@ function normalizedKey(key: string): string {
 function isSensitiveKey(key: string): boolean {
   const normalized = normalizedKey(key);
   return (
-    normalized === 'authorization' ||
+    normalized.endsWith('authorization') ||
     normalized.includes('cookie') ||
     normalized.endsWith('apikey') ||
     normalized.endsWith('token') ||
@@ -60,14 +60,32 @@ function redactString(value: string): string {
 function redactStack(value: string): string {
   return value
     .split('\n')
+    .filter((line) => /^\s+at\s/u.test(line))
     .slice(0, 16)
-    .map((line) => redactString(line.slice(0, 512)))
+    .map((line) => redactString(line).slice(0, 512))
     .join('\n');
 }
 
 /** 错误字段优先于普通附件，避免字段数量上限先吃掉诊断内容。 */
 function* diagnosticKeys(value: object): Generator<string> {
   const priority = [
+    'time',
+    'originTime',
+    'level',
+    'event',
+    'schemaVersion',
+    'component',
+    'hostRunId',
+    'pid',
+    'threadId',
+    'originPid',
+    'originThreadId',
+    'taskType',
+    'errorCategory',
+    'retryAt',
+    'statusCode',
+    'method',
+    'path',
     'taskId',
     'attempt',
     'correlationId',
@@ -133,11 +151,16 @@ export function redactLogValue(value: unknown): unknown {
           // JSON/Schema 异常消息可能嵌入模型原文，只公开结构诊断与调用帧。
           if (hidesInput && key === 'message')
             field = schemaFailure ? 'Schema validation failed.' : 'Syntax parsing failed.';
-          if (hidesInput && key === 'stack' && typeof field === 'string')
-            field = field
-              .split('\n')
-              .filter((line) => /^\s+at\s/u.test(line))
-              .join('\n');
+          // V8 会把多行 message 原样拼入 stack，先移除整段再挑选调用帧。
+          if (key === 'stack' && typeof field === 'string') {
+            const message: unknown = Object.getOwnPropertyDescriptor(item, 'message')?.value;
+            if (
+              typeof message === 'string' &&
+              message &&
+              field.startsWith(`${String(output.name)}: ${message}\n`)
+            )
+              field = field.slice(String(output.name).length + message.length + 3);
+          }
           output[key] =
             key === 'stack' && typeof field === 'string'
               ? redactStack(field)

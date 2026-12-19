@@ -27,6 +27,8 @@ export function createSafeLogger(
     readonly logFile?: string;
     readonly maxFileBytes?: number;
     readonly maxFiles?: number;
+    /** 通知持有者在下次请求时重建不可用的文件写入者。 */
+    readonly onDegraded?: () => void;
   } = {},
 ): SafeLogger {
   const fileLevel = input.level ?? 'info';
@@ -40,6 +42,11 @@ export function createSafeLogger(
   const degrade = (): void => {
     if (degraded) return;
     degraded = true;
+    try {
+      input.onDegraded?.();
+    } catch {
+      /* 降级通知失败仍需告警。 */
+    }
     try {
       terminal.write(
         JSON.stringify({ level: 50, time: new Date().toISOString(), event: 'logging.degraded' }),

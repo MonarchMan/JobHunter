@@ -2,6 +2,8 @@
 
 > 状态：Ready
 
+- [x] 验证查询字段预算和终端摘要。（OPS-018、OPS-020、OPS-021）
+
 - [x] **CLI-T001** 建立 Commander 入口、容器装配、结果 DTO、双 Renderer 和退出码。（CLI-009、CLI-012、CLI-Q01）
 - [x] **CLI-T002** 实现 init、doctor 和全局配置/数据路径参数。（CLI-001、CLI-008）
 - [x] **CLI-T003** 接入来源查询、同步和任务管理命令。（CLI-002、CLI-003、CLI-007、CLI-011）

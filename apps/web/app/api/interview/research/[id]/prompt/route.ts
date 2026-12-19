@@ -19,6 +19,6 @@ export async function GET(
       },
     });
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, request);
   }
 }

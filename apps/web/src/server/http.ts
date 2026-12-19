@@ -22,7 +22,11 @@ export function dataResponse(data: unknown, init?: ResponseInit): NextResponse {
 }
 
 /** 将未知异常映射为统一 JSON 错误响应。 */
-export async function errorResponse(error: unknown, request?: Request): Promise<NextResponse> {
+export async function errorResponse(
+  error: unknown,
+  request?: Request,
+  unavailableMessage?: string,
+): Promise<NextResponse> {
   const correlationId = randomUUID();
   const logger = await getWebLogger();
   let requestFields = {};
@@ -37,6 +41,7 @@ export async function errorResponse(error: unknown, request?: Request): Promise<
     logger.warn('web.request_failed', { correlationId, ...requestFields, statusCode: 503, error });
     return serviceUnavailableResponse(message, correlationId);
   };
+  if (unavailableMessage) return unavailable(unavailableMessage);
   if (
     error instanceof Error &&
     'code' in error &&
@@ -125,10 +130,7 @@ export function conflictResponse(
 }
 
 /** 返回 503 临时能力不可用响应，客户端可以保留上下文后重试。 */
-export function serviceUnavailableResponse(
-  message: string,
-  correlationId = randomUUID(),
-): NextResponse {
+function serviceUnavailableResponse(message: string, correlationId: string): NextResponse {
   return NextResponse.json(
     {
       error: {

@@ -12,6 +12,39 @@ import { sanitizeTaskErrorSummary } from '../src/tasks/scheduling/retry-policy.j
 
 const temporaryDirectories: string[] = [];
 
+it('summarizes retries in one line with masked credentials and a UTC deadline', async () => {
+  const lines: string[] = [];
+  const logger = createSafeLogger({
+    format: 'pretty',
+    stderr: { write: (line) => lines.push(line) },
+  });
+  logger.warn('task.retry_scheduled', {
+    errorCategory: 'network_temporary',
+    retryAt: Date.parse('2026-10-01T12:00:00.123Z'),
+    error: new Error('timeout token=private\nextra'),
+  });
+  await logger.close();
+  expect(lines[0]).toContain(
+    'category=network_temporary - message=timeout token=[REDACTED] - retryAt=2026-10-01T12:00:00Z',
+  );
+  expect(lines.join('')).not.toMatch(/private|extra|\.test\.ts/);
+});
+
+it('removes complete authentication headers and multiline error bodies before clipping', () => {
+  const headers =
+    'Authorization: Basic PRIVATE1\r\nCookie: first=x; second=PRIVATE2\nSet-Cookie: session=PRIVATE3; Path=/\nBearer test!PRIVATE4';
+  for (const text of [
+    sanitizeAgentErrorSummary(headers),
+    sanitizeTaskErrorSummary(headers),
+    JSON.stringify(redactLogValue(new Error(headers))),
+  ])
+    expect(text).not.toContain('PRIVATE');
+  const error = new Error('PRIVATE5'.repeat(400) + '\nPRIVATE6\n    at PRIVATE7');
+  const result = JSON.stringify(redactLogValue(error));
+  expect(result).not.toContain('PRIVATE');
+  expect(result).toContain('logging.test.ts');
+});
+
 it('rotates missing backups and retains only the configured newest files', async () => {
   const root = await mkdtemp(join(tmpdir(), 'jobhunter-rotation-'));
   temporaryDirectories.push(root);
@@ -261,14 +294,23 @@ describe('logging failure isolation and diagnostic evidence', () => {
     });
     logger.debug('fixture.detail');
     logger.info('task.finished');
-    logger.error('task.failed', { taskId: 'task-1', error: new Error('secret details') });
+    logger.error('task.failed', {
+      taskId: 'task-1',
+      error: new Error('outer', {
+        cause: {
+          error: Object.assign(new Error('Connection reset\nsecret details'), {
+            code: 'ECONNRESET',
+          }),
+        },
+      }),
+    });
     await logger.close();
     const file = await readFile(join(root, 'app.log'), 'utf8');
     expect(file).toContain('fixture.detail');
     expect(file).toContain('secret details');
     expect(lines).toEqual([
       expect.stringMatching(
-        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z - error - task\.failed - taskId=task-1\n$/u,
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z - error - task\.failed - taskId=task-1 - code=ECONNRESET - message=Connection reset\n$/u,
       ) as unknown,
     ]);
     expect(lines.join('')).not.toContain('secret details');

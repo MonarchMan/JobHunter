@@ -6,6 +6,8 @@ import { agentDefinitionHash, type AgentDefinition } from './definition.js';
 import {
   AgentRuntimeError,
   ModelClientError,
+  ModelRequestPersistenceError,
+  hasModelRequestPersistenceError,
   classifyAgentError,
   sanitizeAgentErrorSummary,
 } from './errors.js';
@@ -267,6 +269,9 @@ export class AgentRunner {
       return { run: completion.record, output: winnerOutput, cacheHit: completion.kind === 'race' };
     } catch (error) {
       logDiagnostic('error', 'agent.failed', {
+        ...(error instanceof ModelRequestPersistenceError
+          ? { modelRequestId: error.requestId }
+          : {}),
         agentRunId: runId,
         agentKey: definition.key,
         durationMs: this.#now() - startedAt,
@@ -275,7 +280,7 @@ export class AgentRunner {
       // 4、将异常分类、脱敏并持久化，再把稳定错误交给上层重试策略。
       if (error instanceof ModelClientError && error.usage) addUsage(totals, error.usage);
       let classified = classifyAgentError(error);
-      if (timeout.aborted && !input.signal.aborted) {
+      if (timeout.aborted && !input.signal.aborted && !hasModelRequestPersistenceError(error)) {
         classified = new AgentRuntimeError('timeout', 'Agent run exceeded its timeout.', true, {
           cause: error,
         });
@@ -493,14 +498,42 @@ export class AgentRunner {
   #recordOutputFailure(runId: string, usage: ModelUsage, summary: string): void {
     const billing = usage.billingCalls?.at(-1) ?? usage.billing;
     if (!billing?.requestId) return;
-    this.#store.saveModelRequest(runId, {
-      id: billing.requestId,
-      state: 'completed',
-      billing: {
-        ...billing,
-        failureReason: sanitizeAgentErrorSummary('输出校验未通过：' + summary),
-      },
+    // HTTP 已完成，应用层校验仍可失败，关联同一请求并仅记录结构化分类。
+    logDiagnostic('warn', 'model.output.rejected', {
+      agentRunId: runId,
+      modelRequestId: billing.requestId,
+      model: billing.model,
+      statusCode: billing.statusCode,
+      durationMs: billing.durationMs,
+      errorCategory: 'invalid_output',
     });
+    this.#saveCompleted(
+      runId,
+      {
+        id: billing.requestId,
+        state: 'completed',
+        billing: {
+          ...billing,
+          failureReason: sanitizeAgentErrorSummary('输出校验未通过：' + summary),
+        },
+      },
+      new AgentRuntimeError('invalid_output', summary),
+    );
+  }
+
+  /** 补记与校验写入也可能发生在模型已计费之后，禁止因存储故障重发。 */
+  #saveCompleted(
+    runId: string,
+    record: Parameters<AgentRunStore['saveModelRequest']>[1],
+    original?: Error,
+  ): void {
+    try {
+      this.#store.saveModelRequest(runId, record);
+    } catch (error) {
+      throw new ModelRequestPersistenceError(record.id, 'completed', {
+        cause: original ? new AggregateError([original, error], 'Model and ledger failed.') : error,
+      });
+    }
   }
 
   /** 传输逐次通知即时落库；未实现观测的客户端仍在每轮返回/失败时保存明细。 */
@@ -509,21 +542,56 @@ export class AgentRunner {
     signal: AbortSignal,
     runId: string,
   ): Promise<ModelResponse> {
-    const recordUsage = (usage: ModelUsage): ModelUsage => {
+    const recordUsage = (usage: ModelUsage, original?: Error): ModelUsage => {
       const calls = (usage.billingCalls ?? (usage.billing ? [usage.billing] : [])).map((call) => ({
         ...call,
         requestId: call.requestId ?? randomUUID(),
       }));
-      for (const billing of calls)
-        this.#store.saveModelRequest(runId, { id: billing.requestId, state: 'completed', billing });
+      // 只在整轮返回后判断协商重试，避免把流式用量快照当成多个请求。
+      for (const billing of calls) {
+        this.#saveCompleted(
+          runId,
+          { id: billing.requestId, state: 'completed', billing },
+          original,
+        );
+        const retry = billing !== calls.at(-1);
+        const failed =
+          original !== undefined ||
+          Boolean(billing.transportError) ||
+          (billing.statusCode ?? 0) >= 400;
+        logDiagnostic(
+          retry ? 'warn' : failed ? 'error' : 'info',
+          retry
+            ? 'model.request.retry'
+            : failed
+              ? 'model.request.failed'
+              : 'model.request.completed',
+          {
+            agentRunId: runId,
+            modelRequestId: billing.requestId,
+            model: billing.model,
+            statusCode: billing.statusCode,
+            durationMs: billing.durationMs,
+            errorCategory: retry
+              ? 'negotiation'
+              : original instanceof ModelClientError
+                ? original.category
+                : billing.transportError,
+            ...(original && !retry ? { error: original } : {}),
+          },
+        );
+      }
       const last = calls.at(-1);
       return { ...usage, billingCalls: calls, ...(last ? { billing: last } : {}) };
     };
+    const started = new Set<string>();
     try {
       const response = await this.#model.complete(request, signal, {
         save: (record) => {
           this.#store.saveModelRequest(runId, record);
-          logDiagnostic('debug', 'model.request', {
+          if (record.state !== 'running' || started.has(record.id)) return;
+          started.add(record.id);
+          logDiagnostic('debug', 'model.request.started', {
             agentRunId: runId,
             modelRequestId: record.id,
             state: record.state,
@@ -534,7 +602,8 @@ export class AgentRunner {
       });
       return { ...response, usage: recordUsage(response.usage) };
     } catch (error) {
-      if (error instanceof ModelClientError && error.usage) error.usage = recordUsage(error.usage);
+      if (error instanceof ModelClientError && error.usage)
+        error.usage = recordUsage(error.usage, error);
       throw error;
     }
   }

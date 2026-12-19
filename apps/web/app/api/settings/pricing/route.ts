@@ -9,11 +9,11 @@ import {
 } from '../../../../src/server/http.js';
 
 /** 定价配置独立于用量筛选，首次打开面板才加载。 */
-export async function GET(): Promise<Response> {
+export async function GET(request: Request): Promise<Response> {
   try {
     return dataResponse((await getWebContainer()).pricing.list());
   } catch (error) {
-    return errorResponse(error);
+    return errorResponse(error, request);
   }
 }
 /** 只写当前模型的覆盖，保存不启动调度器。 */

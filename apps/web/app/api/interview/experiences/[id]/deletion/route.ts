@@ -19,7 +19,7 @@ export async function GET(
       (await getWebContainer()).services.experiences.previewDeletion((await context.params).id),
     );
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, _request);
   }
 }
 
@@ -40,6 +40,6 @@ export async function DELETE(
       }),
     );
   } catch (error) {
-    return interviewErrorResponse(error);
+    return interviewErrorResponse(error, request);
   }
 }

@@ -21,6 +21,6 @@ export async function GET(_request: Request, context: RouteContext): Promise<Res
       },
     });
   } catch (error) {
-    return resumeErrorResponse(error);
+    return resumeErrorResponse(error, _request);
   }
 }
