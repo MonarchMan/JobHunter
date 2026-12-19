@@ -537,12 +537,9 @@ describe('JobSyncService', () => {
     const registry = new AdapterRegistry();
     const host = 'careers.example.com';
     registry.register(
-      createBeisenManufacturingAdapter(
-        { slug: 'fixture', name: 'Fixture' },
-        host,
-        'social',
-        'fixture.sync',
-      ),
+      createBeisenManufacturingAdapter({ slug: 'fixture', name: 'Fixture' }, host, 'social', {
+        sourceKey: 'fixture.sync',
+      }),
     );
     const row = {
       Id: '00000000-0000-4000-8000-000000000001',

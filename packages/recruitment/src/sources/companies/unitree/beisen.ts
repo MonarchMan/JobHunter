@@ -9,6 +9,6 @@ export function createUnitreeBeisenAdapter(
     { slug: 'unitree', name: '宇树科技' },
     'unitree.zhiye.com',
     channel,
-    `unitree.${channel}.beisen`,
+    { sourceKey: `unitree.${channel}.beisen`, direction: 'ClassificationOne' },
   );
 }

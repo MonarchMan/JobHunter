@@ -17,24 +17,6 @@ import {
   type RequiredJsonConfig,
 } from '../required-json/adapter.js';
 
-/** 仅启用已核实 postTypeCode 并集查询的租户。列表与详情一致性单独验证。 */
-const verifiedPortals = new Set([
-  'atl',
-  'changhong-energy',
-  'cngr',
-  'eve',
-  'fegroup',
-  'goodwe',
-  'horizon',
-  'huayou',
-  'unisoc',
-]);
-const verifiedSummaries = new Set([
-  'atl.intern',
-  'fegroup.intern',
-  'horizon.intern',
-  'unisoc.intern',
-]);
 const direction = z.string().regex(/^0(?:\/\d+)+$/);
 const summary = z.object({
   direction: direction.optional(),
@@ -138,7 +120,7 @@ export function createDayeeAdapter(
           recruitType: String(site.type),
           pageSize: String(pageSize),
           currentPage: String(page),
-          ...(ids?.length ? { postTypeCode: ids.join(',') } : {}),
+          ...(site.direction && ids?.length ? { postTypeCode: ids.join(',') } : {}),
           ...(site.employer ? { orgCode: site.employer.orgCode } : {}),
         }),
       );
@@ -162,8 +144,8 @@ export function createDayeeAdapter(
         records: data.pageForm.pageData.map((r) => ({
           id: r.postId,
           category,
-          ...(r.postType && verifiedPortals.has(company.slug) ? { direction: r.postType } : {}),
-          ...(r.postTypeName && verifiedSummaries.has(key)
+          ...(r.postType && site.direction ? { direction: r.postType } : {}),
+          ...(r.postTypeName && site.summaryFamily
             ? {
                 family: canonicalizeJobTaxonomy({
                   title: r.postName,
@@ -228,11 +210,11 @@ export function createDayeeAdapter(
   });
   const scoped = {
     ...adapter,
-    ...(verifiedPortals.has(company.slug)
-      ? {
-          categoryId: (raw: unknown) => summary.safeParse(raw).data?.direction ?? null,
-          listFamily: (raw: unknown) => summary.safeParse(raw).data?.family ?? null,
-        }
+    ...(site.direction
+      ? { categoryId: (raw: unknown) => summary.safeParse(raw).data?.direction ?? null }
+      : {}),
+    ...(site.summaryFamily
+      ? { listFamily: (raw: unknown) => summary.safeParse(raw).data?.family ?? null }
       : {}),
   };
   if (!checkPlaceholderBody) return scoped;

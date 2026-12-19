@@ -6,7 +6,7 @@ import type {
 } from '@jobhunter/recruitment/source-contracts';
 import { didiSites, didiMokaRuntimeReady, invokeDidiMoka } from '@jobhunter/recruitment';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { collectDidiMoka } from '@jobhunter/recruitment/tasks/didi-browser';
+import { collectDidiMoka } from '../../src/sources/companies/didi/browser.js';
 
 vi.mock('node:timers/promises', () => ({ setTimeout: vi.fn().mockResolvedValue(undefined) }));
 /** 释放每个合成样本独立使用的夹具状态。 */

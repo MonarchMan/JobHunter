@@ -1,4 +1,4 @@
-/** 在前程无忧企业专题的浏览器上下文中，调用官网自己的公开分页或职位详情方法。 */
+/** 在前程无忧企业专题的匿名页面中，按项目参数或职位 ID 调用公开方法。 */
 export function read51JobProject(
   input: string | { ctmid: string; pagesize?: number; pagenum?: number },
 ): Promise<unknown> {

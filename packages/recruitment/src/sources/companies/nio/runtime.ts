@@ -14,6 +14,7 @@ export const companySourceRuntime: CompanySourceRuntime = {
       registry.register(
         createFeishuChannelAdapter({
           company: { slug: 'nio', name: '蔚来' },
+          direction: 'functionCategory',
           channel: 'campus',
           entryUrl: 'https://nio.jobs.feishu.cn/campus/position/list',
         }),
@@ -23,6 +24,7 @@ export const companySourceRuntime: CompanySourceRuntime = {
       registry.register(
         createFeishuChannelAdapter({
           company: { slug: 'nio', name: '蔚来' },
+          direction: 'functionCategory',
           channel: 'social',
           entryUrl: 'https://nio.jobs.feishu.cn/index/position/list',
         }),

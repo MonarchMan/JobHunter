@@ -10,6 +10,7 @@ export const companySourceRuntime: CompanySourceRuntime = {
       registry.register(
         createFeishuChannelAdapter({
           company: { slug: 'xpeng', name: '小鹏' },
+          direction: 'category',
           channel: 'intern',
           entryUrl: 'https://xiaopeng.jobs.feishu.cn/campus/position/list',
         }),
@@ -19,6 +20,7 @@ export const companySourceRuntime: CompanySourceRuntime = {
       registry.register(
         createFeishuChannelAdapter({
           company: { slug: 'xpeng', name: '小鹏' },
+          direction: 'category',
           channel: 'campus',
           entryUrl: 'https://xiaopeng.jobs.feishu.cn/campus/position/list',
         }),
@@ -28,6 +30,7 @@ export const companySourceRuntime: CompanySourceRuntime = {
       registry.register(
         createFeishuChannelAdapter({
           company: { slug: 'xpeng', name: '小鹏' },
+          direction: 'category',
           channel: 'social',
           entryUrl: 'https://xiaopeng.jobs.feishu.cn/index/position/list',
         }),

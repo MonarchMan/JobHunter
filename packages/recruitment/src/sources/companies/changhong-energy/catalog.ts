@@ -6,6 +6,7 @@ const suite = 'SU6886eae30287e94ac767de53';
 const site: DayeeCompany = {
   id: 281,
   slug: 'changhong-energy',
+  direction: 'postTypeCode',
   name: '长虹能源',
   industry: '新能源',
   aliases: ['四川长虹新能源科技股份有限公司'],

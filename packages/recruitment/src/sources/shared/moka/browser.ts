@@ -8,13 +8,12 @@ import {
 import {
   mokaSites,
   mokaEntry,
-  mokaRuntimeReady,
-  invokeMoka,
   parseMokaPage,
   parseMokaJob,
   validateMokaCollection,
   type MokaKey,
-} from '@jobhunter/recruitment';
+} from './protocol.js';
+import { mokaRuntimeReady, invokeMoka } from './native.js';
 
 /** 在单个隔离匿名页面串行采集官方列表及必需正文，网络和详情调用均有截止时间。 */
 export async function collectMokaJobs(

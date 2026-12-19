@@ -4,6 +4,7 @@ import { defineBeisenCompany } from '../../catalog/definitions/beisen.js';
 export const companySourceMember = defineBeisenCompany({
   id: 205,
   slug: 'highstar',
+  direction: 'ClassificationOne',
   supportStatus: 'supported',
   name: '海四达',
   industry: '新能源',

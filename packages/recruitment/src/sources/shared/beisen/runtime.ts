@@ -9,6 +9,7 @@ export function createBeisenCompanyRuntime(member: CompanySourceMember): Company
     throw new TypeError(`Expected Beisen protocol: ${member.key}`);
   // 1、校验直接传入的协议声明，避免同一栏目后出现的门户覆盖前一项。
   const portals = new Map(member.protocol.portals.map((portal) => [portal.channel, portal]));
+  const { direction } = member.protocol;
   if (portals.size !== member.protocol.portals.length)
     throw new TypeError(`Duplicate Beisen channel: ${member.key}`);
   // 2、只为与目录身份和网址一致的栏目注册。未开放的展示渠道不需要协议参数。
@@ -29,8 +30,7 @@ export function createBeisenCompanyRuntime(member: CompanySourceMember): Company
           { slug: company.slug, name: company.name },
           portal.host,
           portal.channel,
-          adapterKey,
-          portal,
+          { sourceKey: adapterKey, portal, ...(direction ? { direction } : {}) },
         ),
       );
     };

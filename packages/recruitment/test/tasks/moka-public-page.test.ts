@@ -4,7 +4,7 @@ import type {
   SourcePageCollection,
   SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
-import { readMokaPublicPage } from '../../src/tasks/moka-public-page.js';
+import { readMokaPublicPage } from '../../src/sources/shared/moka/public-page.js';
 
 /** 模拟已取得标题的详情页，独立控制职位信息与空白富文本的渲染结果。 */
 function readBlankDetail(html: string, employment: string): Promise<SourcePageCollection> {

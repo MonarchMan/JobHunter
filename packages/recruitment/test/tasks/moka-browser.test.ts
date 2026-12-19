@@ -4,7 +4,7 @@ import type {
   SourcePageCollectionRequest,
   SourcePageCollection,
 } from '@jobhunter/recruitment/source-contracts';
-import { collectMokaJobs } from '../../src/tasks/moka-browser.js';
+import { collectMokaJobs } from '../../src/sources/shared/moka/browser.js';
 import { mokaEntry } from '../../src/sources/shared/moka/protocol.js';
 import { mokaSemiconductorFixture as fixture } from '../fixtures/semiconductor.js';
 vi.mock('node:timers/promises', () => ({ setTimeout: vi.fn().mockResolvedValue(undefined) }));

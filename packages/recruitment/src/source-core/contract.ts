@@ -4,9 +4,8 @@ import { z } from 'zod';
 import type { SourceErrorCategory } from './errors.js';
 import type { SourceHttpClient } from './http-client.js';
 
-/** Browser-backed implementations expose only a neutral snapshot, never Playwright objects. */
-/** 来源适配器使用的类型约束。 */
-export type SourcePageCollectionResponseShape =
+/** 捕获列表响应、复用匿名页面重放 JSON 请求的协议键。 */
+export type SourceJsonResponseShape =
   | 'ats-job-posts'
   | 'alibaba-campus'
   | 'huawei-campus'
@@ -16,6 +15,11 @@ export type SourcePageCollectionResponseShape =
   | 'bilibili-social'
   | 'bilibili-campus'
   | 'bilibili-intern'
+  | 'netease-jobs';
+
+/** 仅允许首方静态协议，页面对象不跨越来源契约。 */
+export type SourcePageCollectionResponseShape =
+  | SourceJsonResponseShape
   | 'kuaishou-jobs'
   | 'didi-moka'
   | 'didi-moka-detail'
@@ -25,8 +29,7 @@ export type SourcePageCollectionResponseShape =
   | 'moka-public-page'
   | 'cxtc-campus'
   | '51job-campus-project'
-  | 'wanxiang-jobs'
-  | 'netease-jobs';
+  | 'wanxiang-jobs';
 
 /** 来源适配器使用的数据结构或契约。 */
 export interface SourcePageCollectionRequest {

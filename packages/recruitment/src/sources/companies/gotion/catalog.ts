@@ -7,6 +7,7 @@ const portalId = '03791637-1b40-4bb0-a12e-63545b45f982';
 export const companySourceMember = defineBeisenCompany({
   id: 240,
   slug: 'gotion',
+  direction: 'ClassificationOne',
   supportStatus: 'supported',
   name: '国轩高科',
   industry: '新能源',

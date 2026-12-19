@@ -4,7 +4,7 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 260,
   slug: 'ecoflow',
-  protocol: { kind: 'feishu' },
+  protocol: { kind: 'feishu', direction: 'functionCategory' },
   name: '正浩创新',
   links: {
     intern: {

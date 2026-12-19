@@ -6,7 +6,7 @@ import {
   type SourcePageCollection,
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
-import { xymDetail, xymSummary } from '../sources/shared/official-portal/xym.js';
+import { xymDetail, xymSummary } from './xym.js';
 
 /** 前程无忧网申公开搜索组件以累计列表显示岗位，以 loaded 表示已到末页。 */
 interface ProjectList {

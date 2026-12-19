@@ -11,6 +11,7 @@ export const companySourceRuntime: CompanySourceRuntime = {
       registry.register(
         createFeishuChannelAdapter({
           company: { slug: 'momenta', name: 'Momenta' },
+          direction: 'category',
           channel: 'intern',
           entryUrl: 'https://momenta.jobs.feishu.cn/intern/position/list',
           portalCategory: 'internship',
@@ -24,6 +25,7 @@ export const companySourceRuntime: CompanySourceRuntime = {
       registry.register(
         createFeishuChannelAdapter({
           company: { slug: 'momenta', name: 'Momenta' },
+          direction: 'category',
           channel: 'social',
           entryUrl: 'https://momenta.jobs.feishu.cn/talent/position/list',
           portalCategory: 'social',

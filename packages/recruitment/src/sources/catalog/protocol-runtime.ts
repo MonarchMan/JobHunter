@@ -17,11 +17,7 @@ export function createProtocolRuntime(member: CompanySourceMember): CompanySourc
     case 'dayee':
       return createDayeeRuntime(member);
     case 'feishu':
-      return createFeishuCompanyRuntime(
-        member,
-        protocol.fallback,
-        protocol.subjects && new Map(Object.entries(protocol.subjects)),
-      );
+      return createFeishuCompanyRuntime(member);
     case 'moka':
       return createMokaCompanyRuntime(member, protocol.employer);
     case 'moka-card':

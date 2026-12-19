@@ -4,6 +4,7 @@ import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/defin
 const site: DayeeCompany = {
   id: 220,
   slug: 'atl',
+  direction: 'postTypeCode',
   name: '宁德新能源',
   industry: '新能源',
   aliases: ['宁德新能源科技有限公司', '宁德新能源（ATL-ND）'],
@@ -13,6 +14,7 @@ const site: DayeeCompany = {
       id: 660,
       supported: true,
       channel: 'intern',
+      summaryFamily: 'postTypeName',
       type: 12,
       host: 'zhaopin.atlbattery.com',
       suite: 'SU5ff30f5b9b0d78e6f4283a0b',

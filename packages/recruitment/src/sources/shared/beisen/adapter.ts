@@ -8,18 +8,6 @@ import { parsePublic } from '../required-json/adapter.js';
 import type { BeisenPortalSource } from '../../catalog/definitions/beisen.js';
 
 const configSchema = z.object({}).strict();
-/** 仅使用逐租户确认是职位类型的字段。例如厦钨的同名字段实际表示招聘单位。 */
-const directionSites = new Set([
-  'estun',
-  'unitree',
-  'cosmx',
-  'ronbay',
-  'btrchina',
-  'highstar',
-  'highpowertech',
-  'gotion',
-  'svolt',
-]);
 const directionGroup = z.object({
   Name: z.literal('职位类型'),
   Value: z.literal('ClassificationOne'),
@@ -50,9 +38,13 @@ export function createBeisenManufacturingAdapter(
   company: { slug: string; name: string },
   host: string,
   channel: SourceChannel,
-  sourceKey = `${company.slug}.${channel}`,
-  portal?: BeisenPortalSource,
+  options: {
+    sourceKey?: string;
+    portal?: BeisenPortalSource;
+    direction?: 'ClassificationOne';
+  } = {},
 ): JobSourceAdapter<Record<string, never>, never> {
+  const { sourceKey = `${company.slug}.${channel}`, portal } = options;
   const categoryId = channel === 'intern' ? '3' : channel === 'campus' ? '2' : '1';
   // 实习由社会职位页面的官方招聘类别筛选，不能伪造不存在的 /intern 页面。
   const categories = portal?.categories ?? [categoryId];
@@ -60,7 +52,7 @@ export function createBeisenManufacturingAdapter(
   const entryUrl = `https://${host}${portal?.entryPath ?? `/${route}/jobs`}`;
   const detailUrl = (row: z.infer<typeof identitySchema>): string =>
     `https://${host}/${portal?.detailRouteByCategory?.[row.CategoryId] ?? route}/detail?jobAdId=${row.Id}`;
-  const supportsDirection = directionSites.has(company.slug);
+  const supportsDirection = options.direction === 'ClassificationOne';
   const base = createInlinePagedJsonAdapter({
     metadata: {
       key: sourceKey,

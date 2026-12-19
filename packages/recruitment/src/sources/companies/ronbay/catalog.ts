@@ -4,6 +4,7 @@ import { defineBeisenCompany } from '../../catalog/definitions/beisen.js';
 export const companySourceMember = defineBeisenCompany({
   id: 203,
   slug: 'ronbay',
+  direction: 'ClassificationOne',
   supportStatus: 'supported',
   name: '容百',
   industry: '新能源',

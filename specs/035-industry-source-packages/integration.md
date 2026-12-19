@@ -9,6 +9,8 @@
 3. 在各所属行业清单引用同一公司成员。跨行业的同一物理来源须使用相同协议配置或同一专用注册函数。标准协议的工厂在 `catalog/protocol-runtime.ts`，共享来源会自动去重。
 4. 添加离线协议样本与同步测试；通过线上验收前使用 experimental 或 blocked，不声明已经支持。
 
+岗位方向下推须在企业目录或专用工厂显式声明已核实的映射。浏览器列表可复用 JSON 重放时，在企业目录提供协议策略并注册到 `catalog/browser-json.ts`。需要官网客户端或页面操作时，将专用驱动注册到 `sources/browser-collectors.ts`。新增协议键同步更新 `source-core/contract.ts`，只在匿名页面中执行，不在 Worker 按企业分支。
+
 ## 新增行业
 
 接入时主动完成[岗位方向核验](../042-industry-job-taxonomy/spec.md)，无需等用户另行提出。

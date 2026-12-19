@@ -12,7 +12,7 @@ import type {
   SourcePageCollection,
 } from '@jobhunter/recruitment/source-contracts';
 import type { BrowserSourceOptions } from '@jobhunter/recruitment/tasks/browser-source';
-import { collectKuaishouPages } from '@jobhunter/recruitment/tasks/kuaishou-browser';
+import { collectKuaishouPages } from '../../src/sources/companies/kuaishou/browser.js';
 
 vi.mock('node:timers/promises', () => ({ setTimeout: vi.fn().mockResolvedValue(undefined) }));
 

@@ -36,6 +36,7 @@ export function defineBeisenCompany(input: {
   readonly aliases: readonly string[];
   readonly industry: string;
   readonly supportStatus?: SourceSupportStatus;
+  readonly direction?: 'ClassificationOne';
   readonly sources: readonly BeisenPortalSource[];
   readonly links?: CompanyChannelLinks;
 }): BeisenCompanyMember {
@@ -43,7 +44,11 @@ export function defineBeisenCompany(input: {
   return {
     key: company.slug,
     company,
-    protocol: { kind: 'beisen', portals: input.sources },
+    protocol: {
+      kind: 'beisen',
+      portals: input.sources,
+      ...(input.direction ? { direction: input.direction } : {}),
+    },
     catalog: completeCompanyChannels(
       company,
       input.id,

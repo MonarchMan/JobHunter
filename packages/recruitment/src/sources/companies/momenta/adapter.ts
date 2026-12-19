@@ -11,6 +11,7 @@ export function createMomentaCampusAdapter(): JobSourceAdapter<ScriptedConfig, n
   const create = (portal: 'campus' | 'intern'): JobSourceAdapter<ScriptedConfig, never> =>
     createFeishuChannelAdapter({
       company: { slug: 'momenta', name: 'Momenta' },
+      direction: 'category',
       channel: 'campus',
       portalCategory: portal === 'campus' ? 'campus' : 'internship',
       entryUrl: `https://momenta.jobs.feishu.cn/${portal}/position/list`,

@@ -4,6 +4,7 @@ import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/defin
 const site: DayeeCompany = {
   id: 223,
   slug: 'cngr',
+  direction: 'postTypeCode',
   name: '中伟新材料',
   industry: '新能源',
   links: {

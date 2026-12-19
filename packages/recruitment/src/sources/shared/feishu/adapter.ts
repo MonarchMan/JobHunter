@@ -65,15 +65,6 @@ function recruitmentCategory(
   return category;
 }
 
-/** 同一 ATS 的职能和职位类别控件并不通用。未核实的租户仍走原入口。 */
-const directions = new Map<string, 'category' | 'functionCategory'>([
-  ['xpeng', 'category'],
-  ['momenta', 'category'],
-  ['dewu', 'functionCategory'],
-  ['ecoflow', 'functionCategory'],
-  ['nio', 'functionCategory'],
-]);
-
 /** 正常浏览器生成官网请求签名；按官方招聘性质筛选，独立门户仅在类型缺失时提供分区依据。 */
 export function createFeishuChannelAdapter(input: {
   /** 同一逻辑渠道跨多个官网分区时使用各自的稳定来源键。 */
@@ -81,13 +72,14 @@ export function createFeishuChannelAdapter(input: {
   company: { slug: string; name: string };
   channel: SourceChannel;
   entryUrl: string;
+  direction?: 'category' | 'functionCategory';
   portalCategory?: 'internship' | 'campus' | 'social';
   subjects?: ReadonlyMap<string, 'internship' | 'campus'>;
   /** 官网共用同一列表时按每条官方类型入库，只采一次。 */
   mixedList?: boolean;
 }): JobSourceAdapter<ScriptedConfig, never> {
   const key = input.key ?? `${input.company.slug}.${input.channel}`;
-  const direction = directions.get(input.company.slug);
+  const { direction } = input;
   const portal = new URL(input.entryUrl);
   // 分区依赖路径，职位类别筛选、页码和末尾斜杠不会改变门户归属。
   const assertPageUrl = (url: string): void => {

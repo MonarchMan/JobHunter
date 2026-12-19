@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Page } from 'playwright';
 import { z } from 'zod';
-import { read51JobProject } from './coapi-project.js';
+import { read51JobProject } from '../../shared/official-portal/coapi-project.js';
 import {
   SourceError,
   isSourceError,

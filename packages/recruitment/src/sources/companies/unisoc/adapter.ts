@@ -15,5 +15,7 @@ export function createUnisocAdapter(channel: SourceChannel): ReturnType<typeof c
     entryUrl: `https://wecruit.hotjob.cn/${site.suite}/pb/${site.path}.html`,
     type: site.type,
     postType: channel === 'intern' ? 'intern' : channel === 'campus' ? 'campus' : 'society',
+    direction: 'postTypeCode',
+    ...(channel === 'intern' ? { summaryFamily: 'postTypeName' } : {}),
   });
 }

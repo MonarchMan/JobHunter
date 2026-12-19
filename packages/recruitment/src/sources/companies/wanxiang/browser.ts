@@ -7,8 +7,8 @@ import {
   type SourcePageCollection,
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
-import { groupEntry, projectEntry } from '../sources/companies/wanxiang/catalog.js';
-import { read51JobProject } from './coapi-project.js';
+import { groupEntry, projectEntry } from './catalog.js';
+import { read51JobProject } from '../../shared/official-portal/coapi-project.js';
 
 const identity = z.object({
   ctmid: z.literal('3770'),

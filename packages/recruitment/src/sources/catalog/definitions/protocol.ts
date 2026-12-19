@@ -18,6 +18,9 @@ export interface DayeeSite {
   readonly entryUrl: string;
   readonly type: number;
   readonly postType: string;
+  /** 列表支持编码并集查询与摘要可用于提前分类须分别核实。 */
+  readonly direction?: 'postTypeCode';
+  readonly summaryFamily?: 'postTypeName';
   readonly employer?: {
     readonly orgCode: string;
     readonly name: string;
@@ -29,6 +32,8 @@ export interface DayeeSite {
 export type PortalProtocol =
   | {
       readonly kind: 'feishu';
+      /** 官网职位类别与职能使用不同的请求参数和结果字段。 */
+      readonly direction?: 'category' | 'functionCategory';
       readonly fallback?: Readonly<
         Partial<Record<SourceChannel, 'internship' | 'campus' | 'social'>>
       >;
@@ -41,7 +46,12 @@ export type PortalProtocol =
 /** 标准协议仅携带纯数据。执行工厂由 Worker 静态选择，目录不导入适配器。 */
 export type CompanyProtocol =
   | PortalProtocol
-  | { readonly kind: 'beisen'; readonly portals: readonly BeisenPortalSource[] }
+  | {
+      readonly kind: 'beisen';
+      readonly portals: readonly BeisenPortalSource[];
+      /** 同名字段也可能表示招聘单位，仅声明已核实的职位类型。 */
+      readonly direction?: 'ClassificationOne';
+    }
   | { readonly kind: 'dayee'; readonly sites: Readonly<Record<string, DayeeSite>> };
 
 /** 共享入口只比较该物理来源实际使用的参数，允许另一行业另有专属分区。 */
@@ -58,7 +68,7 @@ export function sourceProtocolSettings(
       const portal = portals[0];
       if (!portal || portals.length !== 1 || !portal.categories.length)
         throw new TypeError(`Invalid Beisen portal: ${key}`);
-      return { kind: protocol.kind, portal };
+      return { kind: protocol.kind, portal, direction: protocol.direction };
     }
     case 'dayee': {
       const site = protocol.sites[key];
@@ -68,6 +78,7 @@ export function sourceProtocolSettings(
     case 'feishu':
       return {
         kind: protocol.kind,
+        direction: protocol.direction,
         fallback: protocol.fallback?.[channel],
         subjects: source.recruitmentType === 'campus' ? protocol.subjects : undefined,
       };

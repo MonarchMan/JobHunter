@@ -26,7 +26,7 @@ export * from './companies/vivo/social/index.js';
 export * from './companies/vivo/campus/index.js';
 export * from './companies/xiaomi/intern/index.js';
 export * from './shared/browser/browser-pool.js';
-export * from './shared/browser/json-protocol.js';
+export * from './catalog/browser-json.js';
 export * from './shared/channel-view/index.js';
 export * from './shared/paged-json/index.js';
 export * from './shared/scripted/index.js';

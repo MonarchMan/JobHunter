@@ -22,6 +22,7 @@ interface DayeePartition {
   suite: string;
   host?: string;
   suffix?: string;
+  summaryFamily?: 'postTypeName';
   supported?: boolean;
 }
 
@@ -33,6 +34,7 @@ export interface DayeeCompany {
   aliases: string[];
   industry: string;
   employer?: NonNullable<DayeeSite['employer']>;
+  direction?: 'postTypeCode';
   partitions: DayeePartition[];
   links?: CompanyChannelLinks;
 }
@@ -55,6 +57,8 @@ function dayeeSource(
       entryUrl: url.href,
       type: part.type,
       postType: site.postType,
+      ...(company.direction ? { direction: company.direction } : {}),
+      ...(part.summaryFamily ? { summaryFamily: part.summaryFamily } : {}),
       ...(company.employer ? { employer: company.employer } : {}),
     },
   };

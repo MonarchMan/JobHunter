@@ -46,13 +46,14 @@ async function discover(
   channel: keyof typeof types,
   data: SourcePageCollection,
   fail = false,
-  probe?: { slug: string; urls: string[] },
+  probe?: { slug: string; urls: string[]; direction?: 'category' | 'functionCategory' },
 ): Promise<{
   complete: Extract<DiscoveryEvent, { type: 'complete' }>;
   jobs: Extract<DiscoveryEvent, { type: 'job' }>[];
 }> {
   const adapter = createFeishuChannelAdapter({
     company: { slug: probe?.slug ?? 'nio', name: '测试企业' },
+    ...(probe?.direction ? { direction: probe.direction } : {}),
     channel,
     entryUrl: 'https://nio.jobs.feishu.cn/campus/position/list?project=123&limit=100',
   });
@@ -142,15 +143,17 @@ describe('Feishu logical channel coverage (AUTO-011)', () => {
   });
 
   it.each([
-    ['xpeng', 'category'],
-    ['momenta', 'category'],
-    ['nio', 'functionCategory'],
-    ['ecoflow', 'functionCategory'],
-    ['dewu', 'functionCategory'],
-    ['unknown', null],
-  ] as const)('preserves project and limit without city restrictions for %s', async (slug, key) => {
+    ['sample', 'category'],
+    ['sample', 'functionCategory'],
+    ['xpeng', null],
+    ['sample', null],
+  ] as const)('仅按声明下推 %s 的 %s，保留项目与页长且不限城市', async (slug, key) => {
     const urls: string[] = [];
-    await discover('intern', collection(), false, { slug, urls });
+    await discover('intern', collection(), false, {
+      slug,
+      urls,
+      ...(key ? { direction: key } : {}),
+    });
     expect(urls).toHaveLength(1);
     expect(Object.fromEntries(new URL(urls[0] ?? '').searchParams)).toEqual({
       project: '123',

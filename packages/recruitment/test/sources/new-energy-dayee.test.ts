@@ -67,10 +67,12 @@ async function discover(
 
 describe('大易企业分区与主体核对', () => {
   it('大易保留组织与实习条件，列表证据足够时按标题和职类共同判断', async () => {
-    const source = createDayeeAdapter({ slug: 'atl', name: '样本' }, 'intern', {
+    const source = createDayeeAdapter({ slug: 'sample', name: '样本' }, 'intern', {
       entryUrl: 'https://example.com/SUabc123/pb/interns.html',
       type: 12,
       postType: 'intern',
+      direction: 'postTypeCode',
+      summaryFamily: 'postTypeName',
       employer,
     });
     const ctx = context((r) => {
@@ -98,6 +100,21 @@ describe('大易企业分区与主体核对', () => {
     if (event?.type !== 'job') throw new Error('未发现样本职位');
     expect(source.categoryId?.(event.job.raw)).toBe('0/2');
     expect(source.listFamily?.(event.job.raw)).toBe('测试');
+  });
+  it('未声明能力的同名入口忽略外部类别编码，不提前判断岗位方向', async () => {
+    const source = createDayeeAdapter({ slug: 'atl', name: '样本' }, 'intern', {
+      entryUrl: 'https://example.com/SUabc123/pb/interns.html',
+      type: 12,
+      postType: 'intern',
+    });
+    const ctx = context((r) => {
+      expect(new URLSearchParams(r.body).has('postTypeCode')).toBe(false);
+      return { pageForm: { currentPage: 1, pageSize: 12, dataCount: 1, pageData: [row] } };
+    });
+    const [event] = await discover({ ...ctx, categoryIds: ['0/1'] }, source);
+    expect(event?.type).toBe('job');
+    expect(source.categoryId).toBeUndefined();
+    expect(source.listFamily).toBeUndefined();
   });
   it('新能源大易按官网职责和要求标记缺正文，同时识别既有详情缓存中的原包装', async () => {
     const source = createDayeeAdapter(

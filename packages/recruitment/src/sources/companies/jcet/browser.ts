@@ -5,12 +5,7 @@ import {
   type SourcePageCollection,
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
-import {
-  jcetSapEntry,
-  jcetSapReady,
-  invokeJcetSap,
-  parseJcetSapPage,
-} from '@jobhunter/recruitment';
+import { jcetSapEntry, jcetSapReady, invokeJcetSap, parseJcetSapPage } from './protocol.js';
 
 /** 正常匿名 SAP 页面仅采集公开列表，原始身份总数在详情处理前验证。 */
 export async function collectJcetSap(

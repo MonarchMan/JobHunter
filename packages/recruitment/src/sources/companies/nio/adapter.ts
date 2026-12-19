@@ -11,6 +11,7 @@ export function createNioInternAdapter(): JobSourceAdapter<ScriptedConfig, never
   const create = (portal: string): JobSourceAdapter<ScriptedConfig, never> =>
     createFeishuChannelAdapter({
       company: { slug: 'nio', name: '蔚来' },
+      direction: 'functionCategory',
       channel: 'intern',
       entryUrl: `https://nio.jobs.feishu.cn/${portal}/position/list`,
     });

@@ -11,7 +11,7 @@ import type {
 } from '@jobhunter/recruitment/source-contracts';
 import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
 import { smartManufacturingIndustryPackage } from '../../src/sources/catalog/industries/smart-manufacturing.js';
-import { collectDjiPages } from '../../src/tasks/dji-browser.js';
+import { collectDjiPages } from '../../src/sources/companies/dji/browser.js';
 import { djiSites, parseDjiPage } from '../../src/sources/companies/dji/protocol.js';
 import { manufacturingFixtures as f } from '../fixtures/smart-manufacturing.js';
 

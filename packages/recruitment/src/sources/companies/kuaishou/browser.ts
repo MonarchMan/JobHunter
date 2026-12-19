@@ -6,8 +6,6 @@ import {
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
 import {
-  invokeKuaishouRuntime,
-  kuaishouRuntimeReady,
   kuaishouSite,
   parseKuaishouDictionaries,
   parseKuaishouPage,
@@ -15,15 +13,16 @@ import {
   validateKuaishouCollection,
   type KuaishouParsedPage,
   type KuaishouKey,
-} from '@jobhunter/recruitment';
+} from './protocol.js';
+import { invokeKuaishouRuntime, kuaishouRuntimeReady } from './native.js';
 import type { Page } from 'playwright';
-import type { BrowserSourceOptions } from './browser-source.js';
+import type { BrowserCollectionOptions } from '../../shared/browser/collector.js';
 
-/** Worker 持有浏览器生命周期，来源包只提供无浏览器依赖的官网协议函数。 */
+/** 借用宿主隔离页面调用快手官网运行时，原始请求参数不进入日志。 */
 export async function collectKuaishouPages(
   page: Page,
   request: SourcePageCollectionRequest,
-  options: BrowserSourceOptions,
+  options: BrowserCollectionOptions,
 ): Promise<SourcePageCollection> {
   // 1、限定站点/来源/接口组合，加载不会自动发出职位列表请求的公开首页。
   const site = kuaishouSite(request.sourceKey);

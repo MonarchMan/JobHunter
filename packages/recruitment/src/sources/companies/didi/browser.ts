@@ -6,21 +6,20 @@ import {
 } from '@jobhunter/recruitment/source-contracts';
 import {
   didiSites,
-  didiMokaRuntimeReady,
-  invokeDidiMoka,
   didiPageNumbers,
   parseDidiPage,
   parseDidiMokaJob,
   validateDidiCollection,
-} from '@jobhunter/recruitment';
+} from './protocol.js';
+import { didiMokaRuntimeReady, invokeDidiMoka } from './native.js';
 import type { Page } from 'playwright';
-import type { BrowserSourceOptions } from './browser-source.js';
+import type { BrowserCollectionOptions } from '../../shared/browser/collector.js';
 
 /** 只驱动滴滴官方 Moka 公开列表/详情；页面、超时与清理由 Worker 管理。 */
 export async function collectDidiMoka(
   page: Page,
   request: SourcePageCollectionRequest,
-  options: BrowserSourceOptions,
+  options: BrowserCollectionOptions,
 ): Promise<SourcePageCollection> {
   if (
     request.sourceKey !== 'didi.intern' &&

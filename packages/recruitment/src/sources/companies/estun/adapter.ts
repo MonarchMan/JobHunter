@@ -9,5 +9,6 @@ export function createEstunAdapter(
     { slug: 'estun', name: '埃斯顿' },
     'estun1.zhiye.com',
     channel,
+    { direction: 'ClassificationOne' },
   );
 }

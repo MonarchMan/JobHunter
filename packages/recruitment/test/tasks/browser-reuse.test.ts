@@ -2,6 +2,11 @@ import { EventEmitter } from 'node:events';
 import { chromium, type Browser } from 'playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSourcePageClient } from '@jobhunter/recruitment/tasks/browser-source';
+import type { SourcePageCollectionResponseShape } from '@jobhunter/recruitment/source-contracts';
+import { resolveBrowserCollector } from '../../src/sources/browser-collectors.js';
+import { collectJsonPages } from '../../src/sources/browser-json-collector.js';
+import { collectDidiMoka } from '../../src/sources/companies/didi/browser.js';
+import { collectMokaJobs } from '../../src/sources/shared/moka/browser.js';
 
 /** 使用可观察的假浏览器验证进程与上下文所有权，不访问外部网站。 */
 function fakeBrowser(): {
@@ -50,6 +55,32 @@ const request = {
 afterEach(() => vi.restoreAllMocks());
 
 describe('Worker source browser ownership', () => {
+  it('公共 JSON、共享 ATS 和同站点列表及详情按协议分派', () => {
+    expect(resolveBrowserCollector('ats-job-posts')).toBe(collectJsonPages);
+    expect(resolveBrowserCollector('bilibili-intern')).toBe(collectJsonPages);
+    expect(resolveBrowserCollector('moka-public-jobs')).toBe(collectMokaJobs);
+    expect(resolveBrowserCollector('didi-moka')).toBe(collectDidiMoka);
+    expect(resolveBrowserCollector('didi-moka-detail')).toBe(collectDidiMoka);
+  });
+
+  it.each(['unknown-protocol', 'toString', '__proto__'])(
+    '启动前拒绝非法采集协议 %s',
+    async (shape) => {
+      const launch = vi.spyOn(chromium, 'launch').mockResolvedValue(fakeBrowser().browser);
+      const client = createSourcePageClient();
+      await expect(
+        client.collect?.({
+          ...request,
+          maximumPages: 1,
+          listEndpointPath: '/jobs',
+          responseShape: shape as SourcePageCollectionResponseShape,
+        }),
+      ).rejects.toMatchObject({ category: 'invalid_config' });
+      await client.close();
+      expect(launch).not.toHaveBeenCalled();
+    },
+  );
+
   it('导航忽略取消时仍按整轮预算释放上下文', async () => {
     const fake = fakeBrowser();
     vi.spyOn(chromium, 'launch').mockResolvedValue(fake.browser);

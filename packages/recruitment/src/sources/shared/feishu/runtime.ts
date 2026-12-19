@@ -1,15 +1,13 @@
 import type { AdapterRegistry } from '@jobhunter/recruitment/source-contracts';
 import type { CompanySourceMember } from '../../catalog/industry-package.js';
 import type { CompanySourceRuntime } from '../../catalog/runtime.js';
-import type { SourceChannel } from '../../catalog/types.js';
 import { createFeishuChannelAdapter } from './adapter.js';
 
 /** 按目录装配飞书官网。只有已核实的独立分区可以在官网缺少招聘性质时回退。 */
-export function createFeishuCompanyRuntime(
-  member: CompanySourceMember,
-  fallback: Partial<Record<SourceChannel, 'internship' | 'campus' | 'social'>> = {},
-  subjects?: ReadonlyMap<string, 'internship' | 'campus'>,
-): CompanySourceRuntime {
+export function createFeishuCompanyRuntime(member: CompanySourceMember): CompanySourceRuntime {
+  const protocol = member.protocol;
+  if (protocol?.kind !== 'feishu') throw new TypeError(`Expected Feishu protocol: ${member.key}`);
+  const subjects = protocol.subjects && new Map(Object.entries(protocol.subjects));
   return {
     member,
     adapters: Object.fromEntries(
@@ -17,13 +15,14 @@ export function createFeishuCompanyRuntime(
         sources.map((source) => [
           source.adapterKey,
           (registry: AdapterRegistry) => {
-            const portalCategory = fallback[channel.type];
+            const portalCategory = protocol.fallback?.[channel.type];
             const adapter = createFeishuChannelAdapter({
               key: source.adapterKey,
               company: { slug: company.slug, name: company.name },
               channel: channel.type,
               entryUrl: source.baseUrl,
               mixedList: source.recruitmentType === 'mixed',
+              ...(protocol.direction ? { direction: protocol.direction } : {}),
               ...(subjects && source.recruitmentType === 'campus' ? { subjects } : {}),
               ...(portalCategory ? { portalCategory } : {}),
             });

@@ -21,6 +21,8 @@ import { createProtocolRuntime } from '../../src/sources/catalog/protocol-runtim
 import * as customRuntimes from '../../src/sources/catalog/custom-runtimes.js';
 import { companySourceMember as pine } from '../../src/sources/companies/pine/catalog.js';
 import { companySourceMember as qingtao } from '../../src/sources/companies/qingtao/catalog.js';
+import { companySourceMember as cosmx } from '../../src/sources/companies/cosmx/catalog.js';
+import { companySourceMember as atl } from '../../src/sources/companies/atl/catalog.js';
 
 /** 固定键序后比较互联网行业完整目录，包含 ID、配置、默认启停和限流。 */
 function stable(value: unknown): unknown {
@@ -61,6 +63,72 @@ describe('compiled industry plugins', () => {
     expect(standard.registry.resolve('atl.intern', {}).metadata.canonicalEntryUrl).toContain(
       'orgCode=0%2F9',
     );
+  });
+
+  it('已核实的标准门户和专用实现保留各自的职类查询与列表分类范围', () => {
+    const { registry } = createFirstPartySourceComposition();
+    // 按企业核实的清单独立于协议参数，避免只测试配置回读。
+    const verified = [
+      'estun',
+      'cosmx',
+      'ronbay',
+      'btrchina',
+      'highstar',
+      'highpowertech',
+      'gotion',
+      'svolt',
+      'atl',
+      'changhong-energy',
+      'cngr',
+      'eve',
+      'fegroup',
+      'goodwe',
+      'horizon',
+      'huayou',
+      'unisoc',
+    ];
+    for (const slug of verified) {
+      const keys = registry.keys().filter((key) => key.startsWith(`${slug}.`));
+      expect(keys.length).toBeGreaterThan(0);
+      for (const key of keys) {
+        const { adapter } = registry.resolve(key, {});
+        expect(adapter.categoryId, key).toBeTypeOf('function');
+        expect(Boolean(adapter.listFamily), key).toBe(
+          ['atl.intern', 'fegroup.intern', 'horizon.intern', 'unisoc.intern'].includes(key),
+        );
+      }
+    }
+    for (const channel of ['intern', 'campus', 'social']) {
+      const key = `unitree.${channel}.beisen`;
+      expect(registry.resolve(key, {}).adapter.categoryId, key).toBeTypeOf('function');
+    }
+    const row = { job_category: { id: '1' }, job_function: { id: '2' } };
+    for (const slug of ['xpeng', 'momenta', 'nio', 'dewu', 'ecoflow']) {
+      const keys = registry.keys().filter((key) => key.startsWith(`${slug}.`));
+      expect(keys.length).toBeGreaterThan(0);
+      for (const key of keys)
+        expect(registry.resolve(key, {}).adapter.categoryId?.(row), key).toBe(
+          slug === 'xpeng' || slug === 'momenta' ? '1' : '2',
+        );
+    }
+  });
+
+  it('同一物理来源跨行业复用时拒绝相互冲突的职类查询声明', () => {
+    if (pine.protocol?.kind !== 'feishu' || atl.protocol?.kind !== 'dayee')
+      throw new Error('缺少测试企业协议');
+    const intern = atl.protocol.sites['atl.intern'];
+    if (!intern) throw new Error('缺少大易实习入口');
+    const { summaryFamily, ...withoutSummary } = intern;
+    expect(summaryFamily).toBe('postTypeName');
+    for (const [member, protocol] of [
+      [pine, { ...pine.protocol, direction: 'category' }],
+      [cosmx, { kind: 'beisen', portals: cosmx.protocol.portals }],
+      [atl, { ...atl.protocol, sites: { ...atl.protocol.sites, 'atl.intern': withoutSummary } }],
+    ] as const) {
+      const first = { ...internetTechnologyIndustryPackage, companies: [member] };
+      const second = { ...first, key: 'second', companies: [{ ...member, protocol }] };
+      expect(() => composeIndustryCatalog([first, second])).toThrow(/source protocol/);
+    }
   });
 
   it('首方行业只需选择清单，空集合、人工入口和共享来源均不扩大执行范围', () => {

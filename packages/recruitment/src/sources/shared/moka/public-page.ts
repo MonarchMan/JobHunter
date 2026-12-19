@@ -8,7 +8,7 @@ import {
 const embeddedBodySelector =
   'img, video, audio, a[href], iframe, object, embed, svg, canvas, table';
 
-/** 只读取网页呈现的公开字段，直接使用导航中的页码、职位链接和详情。 */
+/** 只读取 Moka 网页呈现的公开字段，直接使用导航中的页码、职位链接和详情。 */
 export async function readMokaPublicPage(
   page: Page,
   request: SourcePageCollectionRequest,

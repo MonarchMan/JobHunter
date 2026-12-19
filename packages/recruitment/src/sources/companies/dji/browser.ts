@@ -5,14 +5,15 @@ import {
   type SourcePageCollection,
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
-import { djiSites, djiRuntimeReady, invokeDjiList, parseDjiPage } from '@jobhunter/recruitment';
-import type { BrowserSourceOptions } from './browser-source.js';
+import { djiSites, parseDjiPage } from './protocol.js';
+import { djiRuntimeReady, invokeDjiList } from './native.js';
+import type { BrowserCollectionOptions } from '../../shared/browser/collector.js';
 
 /** 浏览器执行公开列表客户端，逐页保留容量/总数证据；页面生命周期由 Worker 管理。 */
 export async function collectDjiPages(
   page: Page,
   request: SourcePageCollectionRequest,
-  options: BrowserSourceOptions,
+  options: BrowserCollectionOptions,
 ): Promise<SourcePageCollection> {
   const channel =
     request.sourceKey === 'dji.intern'

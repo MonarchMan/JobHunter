@@ -4,6 +4,7 @@ import { defineBeisenCompany } from '../../catalog/definitions/beisen.js';
 export const companySourceMember = defineBeisenCompany({
   id: 207,
   slug: 'highpowertech',
+  direction: 'ClassificationOne',
   supportStatus: 'supported',
   name: '豪鹏',
   industry: '新能源',

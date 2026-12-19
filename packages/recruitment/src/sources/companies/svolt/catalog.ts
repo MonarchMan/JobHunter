@@ -7,6 +7,7 @@ const portalId = '3590cd97-f20e-41df-91fb-aafbc151a6c5';
 export const companySourceMember = defineBeisenCompany({
   id: 242,
   slug: 'svolt',
+  direction: 'ClassificationOne',
   supportStatus: 'supported',
   name: '蜂巢能源',
   industry: '新能源',

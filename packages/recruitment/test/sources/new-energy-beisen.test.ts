@@ -46,9 +46,10 @@ const context: DiscoverContext<unknown> = {
 describe('新能源官网招聘协议', () => {
   it('北森仅从职位类型字典解析编码，不把招聘单位当职类', async () => {
     const adapter = createBeisenManufacturingAdapter(
-      { slug: 'cosmx', name: '样本' },
+      { slug: 'sample', name: '样本' },
       'example.com',
       'campus',
+      { direction: 'ClassificationOne' },
     );
     for (const name of ['职位类型', '招聘单位']) {
       const bodies: unknown[] = [];
@@ -75,6 +76,16 @@ describe('新能源官网招聘协议', () => {
       expect(bodies[1]).toMatchObject({ Category: ['2'], KeyWords: '' });
       if (name === '职位类型') expect(bodies[1]).toHaveProperty('ClassificationOne', [7]);
       else expect(bodies[1]).not.toHaveProperty('ClassificationOne');
+      // 即使与已核实租户同名，未声明能力的入口也不能发起字典请求或附带筛选。
+      const undeclared = createBeisenManufacturingAdapter(
+        { slug: 'cosmx', name: '样本' },
+        'example.com',
+        'campus',
+      );
+      bodies.length = 0;
+      for await (const event of undeclared.discover(ctx)) expect(event.type).not.toBe('job');
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).not.toHaveProperty('ClassificationOne');
     }
   });
   it('北森职位只含占位或显式空正文时保留发现和分类，另一栏的有效短句正常归一化', async () => {

@@ -17,5 +17,7 @@ export function createHorizonAdapter(
     entryUrl: `https://wecruit.hotjob.cn/${site.suite}/pb/${site.path}.html`,
     type: site.type,
     postType: site.postType,
+    direction: 'postTypeCode',
+    ...(channel === 'intern' ? { summaryFamily: 'postTypeName' } : {}),
   });
 }
