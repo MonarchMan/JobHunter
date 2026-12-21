@@ -7,6 +7,7 @@ export interface JobSearchInput {
   readonly taskId?: string;
   readonly providerKey?: JobQueryFilter['providerKey'];
   readonly search?: string;
+  readonly companyIds?: JobQueryFilter['companyIds'];
   readonly companies?: readonly string[];
   readonly statuses?: readonly JobStatus[];
   readonly locations?: readonly string[];

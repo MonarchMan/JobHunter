@@ -233,13 +233,11 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
-  test('matches the shared job filter arrow and keeps the company clear button clickable', async ({
+  test('matches the shared job filter arrow and clears companies through the all option', async ({
     page,
   }) => {
     await page.goto('/jobs?company=示例公司');
-    const company = page.getByPlaceholder('选择或输入公司');
-    const toggle = page.getByRole('button', { name: /公司选项$/ });
-    const clear = page.getByRole('button', { name: '清除公司' });
+    const toggle = page.getByRole('combobox', { name: '公司', exact: true });
     const arrow = toggle.locator('svg');
     const sharedArrow = page.getByRole('combobox', { name: '状态', exact: true }).locator('svg');
 
@@ -251,18 +249,16 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(arrow).toHaveCSS('width', '18px');
     await expect(sharedArrow).toHaveCSS('width', '18px');
     await toggle.click();
-    await expect(page.getByRole('listbox', { name: '公司选项' })).toBeVisible();
-    await expect(arrow).toHaveCSS('transform', 'matrix(-1, 0, 0, -1, 0, 0)');
-    await company.press('Escape');
-    await expect(arrow).toHaveCSS('transform', 'none');
+    const options = page.getByRole('listbox', { name: '公司', exact: true });
+    await expect(options).toBeVisible();
+    await options.getByRole('option', { name: '全部公司', exact: true }).press('Escape');
+    await expect(options).toBeHidden();
 
-    // 2、只缩小图标，点击图标之外的按钮区域仍可清除。
-    await expect(clear.locator('svg')).toHaveCSS('width', '14px');
-    await expect(clear).toHaveCSS('width', '32px');
-    await expect(clear).toHaveCSS('height', '32px');
-    await clear.click({ position: { x: 4, y: 16 } });
-    await expect(company).toHaveValue('');
-    await expect(company).toBeFocused();
+    // 2、清空使用同一列表的全部选项，不保留隐藏公司条件。
+    await toggle.click();
+    await options.getByRole('option', { name: '全部公司', exact: true }).click();
+    await expect(toggle).toContainText('全部公司');
+    await expect(page.locator('input[name="company"]')).toHaveValue('');
   });
 
   test('opens authored job filters below their triggers and submits their values', async ({

@@ -6,6 +6,8 @@ import {
 import type { IndustrySourcePackage } from '../sources/catalog/industry-package.js';
 import { pluginMediaUrl, type IndustrySourceVisibility } from '../contracts/extensions.js';
 import { composePluginMedia } from './media.js';
+import { parseId, type CompanyId } from '@jobhunter/common/domain';
+import { composeJobDirections } from '../domain/job/directions.js';
 
 export { composePluginMedia, type PluginMediaDirectory } from './media.js';
 
@@ -42,10 +44,11 @@ export class ExtensionService {
   readonly #items: Omit<ExtensionItem, 'enabled' | 'stopping'>[];
   readonly #owners = new Map<string, Set<string>>();
   readonly #channelOwners = new Map<string, Set<string>>();
+  readonly #companyOwners = new Map<string, Set<string>>();
   readonly #defaultOff = new Set<string>();
   public constructor(
     private readonly preferences: ExtensionPreferences,
-    packages: readonly IndustrySourcePackage[],
+    private readonly packages: readonly IndustrySourcePackage[],
   ) {
     const { files } = composePluginMedia(packages);
     /** 页面只接收解析后的公开地址，文件名和资源归属留在插件目录中。 */
@@ -68,6 +71,9 @@ export class ExtensionService {
       const id = 'industry.' + pack.key;
       if (pack.enabledByDefault === false) this.#defaultOff.add(id);
       const companies = pack.companies.flatMap((member) => {
+        const companyId = member.catalog[0]?.company.id;
+        // 1、职位列表按公司归属判断；共享公司只要还有一个启用行业就保持可见。
+        if (companyId) this.#addOwner(this.#companyOwners, companyId, id);
         for (const channel of member.catalog) {
           // 即使渠道尚无可执行来源，也按其所属行业决定是否展示。
           this.#addOwner(this.#channelOwners, channel.channel.id, id);
@@ -99,7 +105,26 @@ export class ExtensionService {
     return {
       blockedSources: this.blockedSources(states),
       blockedChannels: this.#blocked(this.#channelOwners, states),
+      blockedCompanies: this.#blocked(this.#companyOwners, states),
     };
+  }
+
+  /** 官网职位查询只放行仍有启用行业归属的公司，平台职位不调用此条件。 */
+  public enabledCompanyIds(): readonly CompanyId[] {
+    const states = this.preferences.states();
+    const blocked = this.#blocked(this.#companyOwners, states);
+    return [...this.#companyOwners.keys()]
+      .filter((id) => !blocked.has(id))
+      .map((id) => parseId(id, 'Company'));
+  }
+
+  /** 官网职位类别取启用行业方向并集，组合函数负责公共方向、去重和稳定顺序。 */
+  public enabledJobSubfamilies(): readonly string[] {
+    const states = this.preferences.states();
+    const enabled = this.packages.filter((pack) => this.#enabled(`industry.${pack.key}`, states));
+    // 没有启用行业时官网职位和公司均为空，不能回退到公共方向全集。
+    if (!enabled.length) return [];
+    return composeJobDirections(enabled).map((direction) => direction.name);
   }
 
   /** 行业筛选只限定候选公司，命中任一已启用归属即可，不改变公司的其他可见渠道。 */

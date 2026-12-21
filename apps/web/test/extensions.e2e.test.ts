@@ -9,6 +9,7 @@ import { SqliteSyncRepository } from '@jobhunter/recruitment/persistence/sync-re
 import { SqlitePlatformRepository } from '@jobhunter/recruitment/persistence/platform-repository';
 import { overlappingIndustries } from '../../../packages/recruitment/test/fixtures/industry-packages.js';
 import { createLocalWebContainer } from '../src/server/container.js';
+import { firstPartyIndustryPackages } from '@jobhunter/recruitment/catalog-data';
 
 /** 两个 SQLite 连接分别模拟 Web 和 Worker，校验精确到物理来源的启停与事务回滚。 */
 it('共享来源保留另一行业的许可，旧数据与来源开关保持可用', async () => {
@@ -90,6 +91,49 @@ it('共享来源保留另一行业的许可，旧数据与来源开关保持可�
     expect(web.services.liepin.snapshot().extensionDisabled).toBeUndefined();
   } finally {
     worker.close();
+    web.close();
+    await root.cleanup();
+  }
+});
+
+it('按启用行业组合职位类别并保留公共方向', async () => {
+  const root = await createTemporaryDataRoot('jh-extension-job-directions-');
+  const config = resolveAppConfig({
+    bootstrap: resolveBootstrapConfig({
+      cli: { dataRoot: root.path },
+      environment: {},
+      cwd: root.path,
+    }),
+    environment: {},
+  });
+  const web = createLocalWebContainer(config, { sourcePackages: firstPartyIndustryPackages });
+  try {
+    const { extensions } = web.services;
+    const enableOnly = (enabled: readonly string[]): void => {
+      const selected = new Set(enabled);
+      for (const item of extensions.list())
+        if (item.kind === 'industry') extensions.set(item.id, selected.has(item.id));
+    };
+
+    enableOnly(['industry.internet-technology']);
+    const internet = extensions.enabledJobSubfamilies();
+    expect(internet).toEqual(expect.arrayContaining(['后端', '算法', '软件测试', '游戏开发']));
+    expect(internet).not.toContain('模型预训练');
+    expect(new Set(internet).size).toBe(internet.length);
+
+    enableOnly(['industry.internet-technology', 'industry.artificial-intelligence']);
+    expect(extensions.enabledJobSubfamilies()).toEqual(
+      expect.arrayContaining(['后端', '软件测试', '模型预训练', 'AI 基础设施']),
+    );
+
+    enableOnly(['industry.artificial-intelligence']);
+    const ai = extensions.enabledJobSubfamilies();
+    expect(ai).toEqual(expect.arrayContaining(['后端', '模型预训练']));
+    expect(ai).not.toContain('软件测试');
+
+    enableOnly([]);
+    expect(extensions.enabledJobSubfamilies()).toEqual([]);
+  } finally {
     web.close();
     await root.cleanup();
   }

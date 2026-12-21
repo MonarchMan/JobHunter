@@ -122,7 +122,7 @@ export interface WebApplicationServices extends Readonly<
 > {
   readonly extensions: Pick<
     ExtensionService,
-    'list' | 'enabledPlatforms' | 'sourceIndustryFilter'
+    'list' | 'enabledPlatforms' | 'sourceIndustryFilter' | 'enabledJobSubfamilies'
   > & {
     set(id: string, enabled: boolean): void;
   };
@@ -374,6 +374,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     extensions: {
       list: () => extensions.list(),
       enabledPlatforms: () => extensions.enabledPlatforms(),
+      enabledJobSubfamilies: () => extensions.enabledJobSubfamilies(),
       sourceIndustryFilter: (keys) => extensions.sourceIndustryFilter(keys),
       set: (id, enabled) => {
         extensions.set(id, enabled, () => {

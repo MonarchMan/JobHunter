@@ -34,6 +34,7 @@ it('分离轻量目录、当前页诊断与跨页同步范围', async () => {
       () => ({
         blockedChannels: new Set([channelId('shipping')]),
         blockedSources: new Set([hiddenSource.id]),
+        blockedCompanies: new Set(),
       }),
       catalog,
     );

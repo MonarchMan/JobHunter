@@ -17,6 +17,8 @@ interface MultiSelectFieldProperties {
   readonly defaultValue?: readonly string[];
   readonly value?: readonly string[];
   readonly onValueChange?: (values: readonly string[]) => void;
+  /** 指定后以单个隐藏字段提交拼接值，兼容使用逗号数组语法的既有查询。 */
+  readonly separator?: string;
   readonly disabled?: boolean;
   readonly compact?: boolean;
 }
@@ -55,6 +57,7 @@ export function MultiSelectField({
   defaultValue = [],
   value,
   onValueChange,
+  separator,
   disabled = false,
   compact = false,
 }: MultiSelectFieldProperties): ReactElement {
@@ -132,9 +135,13 @@ export function MultiSelectField({
 
   return (
     <>
-      {selected.map((item) => (
-        <input key={item} type="hidden" name={name} value={item} disabled={disabled} />
-      ))}
+      {separator === undefined ? (
+        selected.map((item) => (
+          <input key={item} type="hidden" name={name} value={item} disabled={disabled} />
+        ))
+      ) : (
+        <input type="hidden" name={name} value={selected.join(separator)} disabled={disabled} />
+      )}
       <button
         {...startupTrigger(trigger)}
         type="button"

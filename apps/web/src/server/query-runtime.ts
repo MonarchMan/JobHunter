@@ -125,7 +125,7 @@ export function createWebQueryRuntime(
       settings,
       extensions,
       webSources,
-      webJobs: new WebJobQueryService(jobs),
+      webJobs: new WebJobQueryService(jobs, () => extensions.enabledCompanyIds()),
       webProfiles,
     };
     return {
@@ -168,7 +168,7 @@ export interface WebQueries {
   usage: Pick<UsageService, 'today'>;
   calendar: Pick<WebCalendarQueryService, 'list'>;
   settings: Pick<SystemSettingsService, 'get'>;
-  extensions: Pick<ExtensionService, 'list'>;
+  extensions: Pick<ExtensionService, 'list' | 'enabledJobSubfamilies'>;
   webSources: Pick<SqliteWebSourceRepository, 'companyNames' | 'jobCounts'>;
   webJobs: Pick<WebJobQueryService, 'list'>;
   webProfiles: Pick<WebProfileService, 'list'>;

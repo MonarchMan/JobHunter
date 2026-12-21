@@ -61,13 +61,15 @@ export class JobQueryService {
   }
 
   #filter(input: JobSearchInput): JobQueryFilter {
-    const companyIds = input.sourceKind
-      ? undefined
-      : input.companies?.map((selector) => {
-          const company = this.#companies.findBySelector(selector);
-          if (!company) throw new CompanyNotFoundError(selector);
-          return company.id;
-        });
+    const companyIds =
+      input.companyIds ??
+      (input.sourceKind
+        ? undefined
+        : input.companies?.map((selector) => {
+            const company = this.#companies.findBySelector(selector);
+            if (!company) throw new CompanyNotFoundError(selector);
+            return company.id;
+          }));
     return {
       ...(input.sourceKind ? { sourceKind: input.sourceKind } : {}),
       ...(input.sourceSlug ? { sourceSlug: input.sourceSlug } : {}),

@@ -226,21 +226,22 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
     }
   }
 
-  /** 只读取官网来源关联公司；不按启用状态过滤，也不关联任务或调度表。 */
+  /** 只读取官网来源关联公司；按行业插件过滤，不按来源启停或任务历史过滤。 */
   public companyNames(): readonly string[] {
-    return z.array(z.string()).parse(
+    const visibility = this.extensionVisibility?.();
+    const rows = z.array(z.object({ id: z.string(), name: z.string() })).parse(
       this.#client
         .prepare(
-          `SELECT DISTINCT company.name
+          `SELECT DISTINCT company.id, company.name
            FROM job_sources source
            JOIN companies company ON company.id = source.company_id
            JOIN source_channels channel ON channel.id = source.channel_id
            WHERE source.source_kind = 'official'
            ORDER BY company.name`,
         )
-        .pluck()
         .all(),
     );
+    return rows.filter((row) => !visibility?.blockedCompanies.has(row.id)).map((row) => row.name);
   }
 
   /** 单次聚合读取同一物理来源的职位，左连接让尚未入库职位的来源返回全零。 */

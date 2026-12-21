@@ -210,6 +210,7 @@ describe('host industry selection', () => {
       extensions.set('industry.new-energy', true);
       expect(source()?.extensionDisabled).toBeFalsy();
       expect(visibleCompanies()).toEqual(new Set([...before, ...(item?.values ?? [])]));
+      expect(webSources.companyNames()).toContain('欣旺达');
       // 固定当前时刻验证展示边界，日期跨年和服务进程所在时区不影响结果。
       const readingTime = vi.spyOn(Date, 'now');
       try {
@@ -249,7 +250,7 @@ describe('host industry selection', () => {
       extensions.set('industry.new-energy', false);
       expect(source()?.extensionDisabled).toBe(true);
       expect(visibleCompanies()).toEqual(before);
-      expect(webSources.companyNames()).toContain('欣旺达');
+      expect(webSources.companyNames()).not.toContain('欣旺达');
     } finally {
       web.close();
       await root.cleanup();

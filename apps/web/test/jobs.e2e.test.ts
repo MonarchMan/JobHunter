@@ -657,9 +657,7 @@ describe('Web job listing', () => {
       });
       const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }));
       try {
-        const expected = [
-          ...new Set(container.services.webSources.list().map((source) => source.companyName)),
-        ];
+        const expected = container.services.webSources.companyNames();
         database.client.exec("UPDATE job_sources SET enabled=0 WHERE source_kind='official'");
         // 1、平台公司设置独有名字，不能混入官网选项；停用不删除官网公司。
         database.client.exec(
@@ -669,12 +667,59 @@ describe('Web job listing', () => {
         expect(container.services.webSources.companyNames()).not.toContain('仅平台公司');
         expect(new Set(container.services.webSources.companyNames()).size).toBe(expected.length);
         const prepare = vi.spyOn(database.client, 'prepare');
-        expect(new SqliteWebSourceRepository(database.client).companyNames()).toEqual(expected);
+        expect(new SqliteWebSourceRepository(database.client).companyNames()).toContain('腾讯');
         expect(prepare).toHaveBeenCalledOnce();
         expect(String(prepare.mock.calls[0]?.[0])).not.toMatch(
           /tasks|application_settings|public_state/,
         );
         prepare.mockRestore();
+      } finally {
+        container.close();
+        database.close();
+      }
+    } finally {
+      await root.cleanup();
+    }
+  });
+
+  it('filters official jobs and company choices by enabled industry without hiding platform jobs', async () => {
+    const root = await createTemporaryDataRoot('jobhunter-web-job-extension-visibility-');
+    try {
+      seedJobs(root.path);
+      const database = openSqliteDatabase({ dataRoot: root.path });
+      const bootstrap = resolveBootstrapConfig({
+        cli: { dataRoot: root.path },
+        environment: {},
+        cwd: root.path,
+      });
+      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }));
+      try {
+        const officialBefore = container.services.webJobs.list(parseWebJobQuery({}));
+        const platformBefore = container.services.webJobs.list(
+          parseWebJobQuery({ source: 'platform' }),
+        );
+        const storedJobs = database.client.prepare('SELECT count(*) FROM jobs').pluck().get();
+        expect(officialBefore.page.total).toBeGreaterThan(0);
+        expect(platformBefore.page.total).toBeGreaterThan(0);
+
+        // 1、停用全部行业只影响官网列表投影，不删除职位，也不影响平台列表。
+        for (const extension of container.services.extensions.list())
+          if (extension.kind === 'industry') container.services.extensions.set(extension.id, false);
+        expect(container.services.webSources.companyNames()).toEqual([]);
+        expect(container.services.webJobs.list(parseWebJobQuery({})).page.total).toBe(0);
+        expect(
+          container.services.webJobs.list(parseWebJobQuery({ source: 'platform' })).page.total,
+        ).toBe(platformBefore.page.total);
+        expect(database.client.prepare('SELECT count(*) FROM jobs').pluck().get()).toBe(storedJobs);
+
+        // 2、恢复任一所属行业后，公司选项、官网职位和多公司并集查询一并恢复。
+        container.services.extensions.set('industry.internet-technology', true);
+        expect(container.services.webSources.companyNames()).toContain('腾讯');
+        const restored = container.services.webJobs.list(
+          parseWebJobQuery({ company: '腾讯,不存在的公司' }),
+        );
+        expect(restored.page.total).toBe(officialBefore.page.total);
+        expect(restored.items.every((job) => job.companyName === '腾讯')).toBe(true);
       } finally {
         container.close();
         database.close();

@@ -17,20 +17,6 @@ function fieldValue(source: SearchParameterSource, name: string): string {
 
 /** URL 首次进入与列表局部查询共享默认画像、排序、平台范围和展示字段。 */
 export async function readJobsPage(parameters: SearchParameterSource): Promise<JobsPageData> {
-  const hasFilters =
-    [
-      'q',
-      'company',
-      'location',
-      'subfamily',
-      'status',
-      'sort',
-      'minScore',
-      'profile',
-      'sourceSlug',
-      'taskId',
-    ].some((name) => Boolean(firstSearchParameter(parameters, name))) ||
-    Boolean(firstSearchParameter(parameters, 'category'));
   const queries = await getWebQueries();
   const jobListPreferences = queries.settings.get().jobListPreferences;
   const effectiveParameters =
@@ -40,12 +26,30 @@ export async function readJobsPage(parameters: SearchParameterSource): Promise<J
       : { ...parameters, sort: jobListPreferences.defaultSort };
   const profiles = queries.webProfiles.list();
   const defaultProfileId = profiles[0]?.currentVersionId;
-  const query = parseWebJobQuery(
+  const parsedQuery = parseWebJobQuery(
     firstSearchParameter(parameters, 'profile') || !defaultProfileId
       ? effectiveParameters
       : { ...effectiveParameters, profile: defaultProfileId },
   );
-  // 1、平台沿用当前页公司；官网只读取名称，不为筛选栏加载来源历史与调度。
+  const subfamilies =
+    parsedQuery.sourceKind === 'platform'
+      ? canonicalJobSubfamilies
+      : queries.extensions.enabledJobSubfamilies();
+  const allowedSubfamilies = new Set(subfamilies);
+  const selectedSubfamilies = parsedQuery.jobSubfamilies?.filter((item) =>
+    allowedSubfamilies.has(item),
+  );
+  // 1、旧链接中的失效类别不再进入查询；只清理筛选投影，不改写全局职位分类。
+  const { jobSubfamilies: _requestedSubfamilies, ...queryWithoutSubfamilies } = parsedQuery;
+  const query =
+    parsedQuery.sourceKind === 'official' &&
+    selectedSubfamilies?.length !== parsedQuery.jobSubfamilies?.length
+      ? {
+          ...queryWithoutSubfamilies,
+          ...(selectedSubfamilies?.length ? { jobSubfamilies: selectedSubfamilies } : {}),
+        }
+      : parsedQuery;
+  // 2、平台沿用当前页公司；官网只读取名称，不为筛选栏加载来源历史与调度。
   const companies = query.sourceKind === 'platform' ? [] : queries.webSources.companyNames();
   const page = queries.webJobs.list({
     ...query,
@@ -71,7 +75,24 @@ export async function readJobsPage(parameters: SearchParameterSource): Promise<J
     const value = fieldValue(parameters, name);
     if (value) url.set(name, value);
   }
+  if (firstSearchParameter(parameters, 'subfamily')) {
+    if (query.jobSubfamilies?.length) url.set('subfamily', query.jobSubfamilies.join(','));
+    else url.delete('subfamily');
+  }
   url.sort();
+  const hasFilters =
+    [
+      'q',
+      'company',
+      'location',
+      'subfamily',
+      'status',
+      'sort',
+      'minScore',
+      'profile',
+      'sourceSlug',
+      'taskId',
+    ].some((name) => Boolean(url.get(name))) || Boolean(url.get('category'));
   return {
     search: url.toString(),
     generatedAt: Date.now(),
@@ -99,6 +120,7 @@ export async function readJobsPage(parameters: SearchParameterSource): Promise<J
           'returnTo',
         ].map((name) => [name, fieldValue(parameters, name)]),
       ),
+      subfamily: query.jobSubfamilies?.join(',') ?? '',
       category: query.recruitmentCategory,
       sort: query.sort,
       direction: query.direction ?? 'desc',
@@ -107,7 +129,7 @@ export async function readJobsPage(parameters: SearchParameterSource): Promise<J
     profiles: profiles
       .filter((profile) => profile.currentVersionId !== null)
       .map((profile) => ({ value: profile.currentVersionId ?? '', label: profile.name })),
-    subfamilies: canonicalJobSubfamilies,
+    subfamilies,
     companies:
       query.sourceKind === 'platform' ? page.items.map((job) => job.companyName) : companies,
     query,

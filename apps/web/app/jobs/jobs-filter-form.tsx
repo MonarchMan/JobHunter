@@ -13,8 +13,8 @@ import { SearchButton } from '../components/forms/search-button.js';
 import { NavigationForm } from '../components/forms/navigation-form.js';
 import { TableLink, useTablePending, useTableRouter } from '../components/lists/table-request.js';
 import { SelectField } from '../components/forms/select-field.js';
+import { MultiSelectField } from '../components/forms/multi-select-field.js';
 import { NumberField } from '../components/forms/number-field.js';
-import { CompanyCombobox } from '../components/forms/company-combobox.js';
 import type { JobsFilterFields } from '../../src/shared/jobs-list.js';
 import styles from './page.module.css';
 
@@ -177,7 +177,14 @@ function Fields({
         </label>
         <label className={styles.companyField}>
           公司
-          <CompanyCombobox companies={companies} defaultValue={values.company ?? ''} />
+          <MultiSelectField
+            name="company"
+            label="公司"
+            allLabel="全部公司"
+            separator=","
+            defaultValue={(values.company ?? '').split(',').filter(Boolean)}
+            options={companies.map((company) => ({ value: company, label: company }))}
+          />
         </label>
       </div>
       <div className={styles.inputRow}>

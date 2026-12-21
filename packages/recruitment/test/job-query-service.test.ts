@@ -44,6 +44,23 @@ describe('JobQueryService', () => {
     expect(() => service.list({ companies: ['missing'] })).toThrow(CompanyNotFoundError);
   });
 
+  it('combines enabled plugin company ids with official company selectors', () => {
+    const query = vi.fn((_filter: JobQueryFilter) => ({ items: [], nextCursor: null }));
+    const service = new JobQueryService({
+      jobs: { query, get: () => null },
+      companies: { findBySelector: () => null },
+    });
+
+    service.list({ sourceKind: 'official', companyIds: [companyId], companies: ['腾讯'] });
+
+    expect(query).toHaveBeenCalledWith({
+      sourceKind: 'official',
+      companyIds: [companyId],
+      companySelectors: ['腾讯'],
+      statuses: ['active', 'stale'],
+    });
+  });
+
   it('exports every cursor page as deterministic CSV through the file port', async () => {
     const query = vi
       .fn()

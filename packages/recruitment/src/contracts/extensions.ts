@@ -26,6 +26,7 @@ export interface ExtensionPresentation {
 export interface IndustrySourceVisibility {
   readonly blockedSources: ReadonlySet<string>;
   readonly blockedChannels: ReadonlySet<string>;
+  readonly blockedCompanies: ReadonlySet<string>;
 }
 
 export { pluginMediaUrl } from './presentation.js';
