@@ -32,6 +32,11 @@ export const mailboxConfigSchema = z.object({
   credentialRef: z.string().min(1).max(512),
   folders: z.array(z.string().min(1).max(512)).min(1),
   initialLookbackDays: z.number().int().min(1).max(365).default(30),
+  syncFrequency: z.enum(['daily', 'weekly']).optional(),
+  syncTime: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+    .optional(),
   enabled: z.boolean().default(true),
 });
 export type MailboxConfig = z.infer<typeof mailboxConfigSchema>;

@@ -41,6 +41,15 @@ it('reconciles live mailbox changes before publishing due occurrences', async ()
     expect(schedules.enqueueDue()).toEqual([]);
     const first = schedules.list('mailbox.sync:')[0];
     if (!first) throw new Error('Missing schedule');
+    expect(first.cronExpression).toBe('0 3 * * *');
+    configs = [{ ...mailbox, syncFrequency: 'weekly', syncTime: '04:30' }];
+    schedules.enqueueDue();
+    expect(schedules.list('mailbox.sync:')[0]).toMatchObject({
+      id: first.id,
+      cronExpression: '30 4 * * 1',
+    });
+    configs = [mailbox];
+    schedules.enqueueDue();
     schedules.enqueueDue();
     expect(schedules.list('mailbox.sync:')[0]?.nextRunAt).toBe(first.nextRunAt);
     now = first.nextRunAt;

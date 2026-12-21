@@ -18,7 +18,11 @@ test('平台职位清理通过统一保存启用、更新与停用', async ({ pa
   await page.route('**/api/settings/runtime', async (route) => {
     if (route.request().method() !== 'POST') return route.continue();
     const { action, days, token } = route.request().postDataJSON() as (typeof commands)[number];
-    commands.push({ action, days, token });
+    commands.push({
+      action,
+      ...(days === undefined ? {} : { days }),
+      ...(token === undefined ? {} : { token }),
+    });
     if (days !== undefined) retentionDays = days;
     await route.fulfill({ status: 202, json: { data: { taskId } } });
   });

@@ -84,6 +84,32 @@ describe('工作区启动参数与数据目录 TOML 配置', () => {
       expect(config.model.baseUrl.value).toBe(change.baseUrl);
       expect(config.platforms.batchesPerRun.value).toBe(2);
       expect(config.platforms.requestIntervalMsByProvider.value.liepin).toBe(1750);
+      saveEditableSettings(input, {
+        group: 'providerIntervals',
+        intervals: { liepin: null, boss: 1000, '51job': 1500 },
+      });
+      const intervals = (await loadRuntimeAppConfig(input)).platforms.requestIntervalMsByProvider
+        .value;
+      expect(intervals).toEqual({ boss: 1000, '51job': 1500 });
+      expect(await readFile(file, 'utf8')).not.toContain('liepin = 1750');
+      saveEditableSettings(input, { group: 'providerIntervals', intervals: { '51job': null } });
+      expect(
+        (await loadRuntimeAppConfig(input)).platforms.requestIntervalMsByProvider.value,
+      ).toEqual({ boss: 1000 });
+      expect(() =>
+        saveEditableSettings(
+          { ...input, environment: { PLATFORM_REQUEST_INTERVAL_MS_BOSS: '2000' } },
+          { group: 'providerIntervals', intervals: { boss: null } },
+        ),
+      ).toThrow('启动环境');
+      saveEditableSettings(input, { group: 'mail', modelMode: 'configured' });
+      expect((await loadRuntimeAppConfig(input)).mail.classification.modelMode.value).toBe(
+        'configured',
+      );
+      saveEditableSettings(input, { ...change, model: '' });
+      expect(() => saveEditableSettings(input, { group: 'mail', modelMode: 'configured' })).toThrow(
+        '有效的模型',
+      );
       saveEditableSettings(input, { ...change, model: '' });
       expect((await loadRuntimeAppConfig(input)).model.modelName.value).toBeNull();
     } finally {

@@ -5,6 +5,9 @@ import {
   type RuntimeAppConfigInput,
 } from '@jobhunter/common/config/index';
 import type { PlatformRetentionSummary } from '@jobhunter/recruitment/platform-application/platform-activity';
+import type { BackupListView } from '@jobhunter/common/operations/backup-service';
+import type { CleanupTaskPolicy } from '@jobhunter/common/operations/cleanup-handler';
+import type { CleanupOperationPlan } from '@jobhunter/common/operations/cleanup-service';
 import {
   readEditableSettings,
   type EditableSettings,
@@ -34,7 +37,12 @@ export interface SettingsOverview {
   dataRoot: string;
   directory: string;
   latest: string | null;
+  backups: readonly BackupListView[];
+  cleanupPolicy: CleanupTaskPolicy;
 }
+
+/** 页面只需要清理汇总与确认凭据，不读取候选文件清单。 */
+export type SystemCleanupPreview = Omit<CleanupOperationPlan, 'candidates'>;
 
 /** 页面只接收常用字段、清理摘要和最近的本地备份时间。 */
 export async function settingsOverview(): Promise<SettingsOverview> {
@@ -50,6 +58,8 @@ export async function settingsOverview(): Promise<SettingsOverview> {
     dataRoot,
     directory,
     latest: list[0]?.createdAt ?? null,
+    backups: list,
+    cleanupPolicy: container.services.maintenance.cleanupPolicy(),
   };
 }
 

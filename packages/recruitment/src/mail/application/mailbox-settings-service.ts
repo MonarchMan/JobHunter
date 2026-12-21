@@ -57,6 +57,11 @@ export const mailboxSettingsUpdateSchema = z
     enabled: z.boolean().optional(),
     folders: z.array(z.string().trim().min(1).max(512)).min(1).max(20).optional(),
     initialLookbackDays: z.number().int().min(1).max(365).optional(),
+    syncFrequency: z.enum(['daily', 'weekly']).optional(),
+    syncTime: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+      .optional(),
     newPassword: z.string().min(1).max(1024).optional(),
   })
   .strict();
@@ -83,6 +88,8 @@ export interface MailboxSettingsView {
   readonly maskedAddress: string;
   readonly folders: readonly string[];
   readonly initialLookbackDays: number;
+  readonly syncFrequency: 'daily' | 'weekly';
+  readonly syncTime: string;
   readonly enabled: boolean;
   readonly supportStatus: MailConnectorMetadata['supportStatus'];
   readonly syncStatus: 'not_synced' | 'ready' | 'auth_required' | 'failed';
@@ -115,6 +122,7 @@ export class MailboxSettingsService {
   readonly #runtimeState: MailboxRuntimeStatePort;
   readonly #metadata: ReadonlyMap<MailboxConfig['providerKey'], MailConnectorMetadata>;
   readonly #createMailboxKey: () => string;
+  readonly #onChange: () => void;
 
   public constructor(input: {
     readonly configs: MailboxConfigStorePort;
@@ -122,12 +130,14 @@ export class MailboxSettingsService {
     readonly runtimeState: MailboxRuntimeStatePort;
     readonly metadata: readonly MailConnectorMetadata[];
     readonly createMailboxKey: () => string;
+    readonly onChange?: () => void;
   }) {
     this.#configs = input.configs;
     this.#credentials = input.credentials;
     this.#runtimeState = input.runtimeState;
     this.#metadata = new Map(input.metadata.map((item) => [item.providerKey, item] as const));
     this.#createMailboxKey = input.createMailboxKey;
+    this.#onChange = input.onChange ?? (() => undefined);
   }
 
   /** 返回设置页所需的脱敏邮箱列表，不读取凭据正文。 */
@@ -193,6 +203,7 @@ export class MailboxSettingsService {
       await this.#credentials.revoke(credentialRef).catch(() => undefined);
       throw error;
     }
+    this.#onChange();
     return this.#view(config);
   }
 
@@ -225,6 +236,7 @@ export class MailboxSettingsService {
       await this.#credentials.revoke(credentialRef).catch(() => undefined);
       throw error;
     }
+    this.#onChange();
     return this.#view(config);
   }
 
@@ -242,6 +254,8 @@ export class MailboxSettingsService {
       ...(mutation.initialLookbackDays === undefined
         ? {}
         : { initialLookbackDays: mutation.initialLookbackDays }),
+      ...(mutation.syncFrequency === undefined ? {} : { syncFrequency: mutation.syncFrequency }),
+      ...(mutation.syncTime === undefined ? {} : { syncTime: mutation.syncTime }),
     });
     // 1、需要更新授权码时，仅在服务端读取并合并旧凭据，任何凭据值都不进入返回结果。
     let previousCredentials: Readonly<Record<string, string>> | null = null;
@@ -267,6 +281,7 @@ export class MailboxSettingsService {
       }
       throw error;
     }
+    this.#onChange();
     return this.#view(next);
   }
 
@@ -276,6 +291,7 @@ export class MailboxSettingsService {
     await this.#credentials.revoke(current.credentialRef);
     await this.#configs.remove(mailboxKey);
     await this.#runtimeState.remove?.(mailboxKey);
+    this.#onChange();
   }
 
   async #find(mailboxKey: string): Promise<MailboxConfig> {
@@ -292,6 +308,8 @@ export class MailboxSettingsService {
       maskedAddress: config.maskedAddress,
       folders: config.folders,
       initialLookbackDays: config.initialLookbackDays,
+      syncFrequency: config.syncFrequency ?? 'daily',
+      syncTime: config.syncTime ?? '03:00',
       enabled: config.enabled,
       supportStatus: this.#metadata.get(config.providerKey)?.supportStatus ?? 'experimental',
       syncStatus: syncStatus(runtime),

@@ -10,10 +10,13 @@ import { mutationHeaders } from '../../src/client/csrf.js';
 import { Icon } from '../components/ui-icon.js';
 import { NumberField } from '../components/forms/number-field.js';
 import { SelectField } from '../components/forms/select-field.js';
+import { TimePicker } from '../components/forms/time-picker.js';
+import type { EditableSettings } from '@jobhunter/common/config/editable-settings';
 import { useToast } from '../components/toast-provider.js';
 import { useSettingsForm } from './settings-save.js';
 import styles from './settings-details.module.css';
 import layout from './settings.module.css';
+import workflowStyles from './workflow-settings.module.css';
 
 interface MailboxSettingsProperties {
   readonly initial: MailboxSettingsSnapshot;
@@ -21,6 +24,8 @@ interface MailboxSettingsProperties {
     readonly gmail: boolean;
     readonly microsoftGraph: boolean;
   };
+  readonly mailModelMode: EditableSettings['mailModelMode'];
+  readonly modelAvailable: boolean;
 }
 
 type AddMailboxProvider = 'gmail' | 'microsoft-graph' | 'imap';
@@ -53,6 +58,8 @@ interface ApiResponse<T> {
 export function MailboxSettings({
   initial,
   oauthAvailability,
+  mailModelMode,
+  modelAvailable,
 }: MailboxSettingsProperties): ReactElement {
   const [mailboxes, setMailboxes] = useState<readonly MailboxSettingsView[]>(initial.mailboxes);
   const [showProviderPicker, setShowProviderPicker] = useState(false);
@@ -70,6 +77,10 @@ export function MailboxSettings({
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editFolders, setEditFolders] = useState('INBOX');
   const [editLookback, setEditLookback] = useState('30');
+  const [editFrequency, setEditFrequency] = useState<'daily' | 'weekly'>('daily');
+  const [editTime, setEditTime] = useState('03:00');
+  const [modelMode, setModelMode] = useState(mailModelMode);
+  const [savedModelMode, setSavedModelMode] = useState(mailModelMode);
   const [editPassword, setEditPassword] = useState('');
   const [showEditPassword, setShowEditPassword] = useState(false);
   const [savedPassword, setSavedPassword] = useState<string | null>(null);
@@ -219,6 +230,8 @@ export function MailboxSettings({
     setEditingKey(mailbox.mailboxKey);
     setEditFolders(mailbox.folders.join(', '));
     setEditLookback(String(mailbox.initialLookbackDays));
+    setEditFrequency(mailbox.syncFrequency);
+    setEditTime(mailbox.syncTime);
     setEditPassword('');
     setShowEditPassword(false);
   };
@@ -255,6 +268,8 @@ export function MailboxSettings({
     !!editing &&
     (editFolders !== editing.folders.join(', ') ||
       editLookback !== String(editing.initialLookbackDays) ||
+      editFrequency !== editing.syncFrequency ||
+      editTime !== editing.syncTime ||
       editPassword !== '');
   const editForm = useSettingsForm('编辑邮箱', editDirty, async () => {
     if (!editing) return;
@@ -267,6 +282,8 @@ export function MailboxSettings({
           .map((value) => value.trim())
           .filter((value) => value.length > 0),
         initialLookbackDays: Number(editLookback),
+        syncFrequency: editFrequency,
+        syncTime: editTime,
         ...(editing.providerKey === 'imap' && editPassword.length > 0
           ? { newPassword: editPassword }
           : {}),
@@ -281,9 +298,46 @@ export function MailboxSettings({
     setEditPassword('');
     setEditingKey(null);
   });
+  const aiForm = useSettingsForm(
+    '邮件 AI 处理',
+    modelMode !== savedModelMode,
+    async () => {
+      const response = await fetch('/api/settings/runtime', {
+        method: 'PATCH',
+        headers: await mutationHeaders(),
+        body: JSON.stringify({ group: 'mail', modelMode }),
+      });
+      const body = (await response.json()) as ApiResponse<EditableSettings>;
+      if (!response.ok || !body.data)
+        throw new Error(body.error?.message ?? '邮件 AI 设置保存失败。');
+      setSavedModelMode(body.data.mailModelMode);
+      setModelMode(body.data.mailModelMode);
+    },
+    true,
+  );
 
   return (
     <div className={styles.mailboxSettings} inert={addForm.inert}>
+      <form {...aiForm}>
+        <label className={workflowStyles.toggleRow}>
+          <span className={workflowStyles.rowCopy}>
+            使用 AI 分析招聘邮件
+            <small>开启后，候选邮件正文将发送给已配置的模型。</small>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={modelMode === 'configured'}
+            onChange={(event) => {
+              if (event.target.checked && !modelAvailable) {
+                showToast('请先保存有效的模型配置。', 'error');
+                return;
+              }
+              setModelMode(event.target.checked ? 'configured' : 'off');
+            }}
+          />
+        </label>
+      </form>
       <div className={layout.sectionHeading}>
         <h2 id="mailbox-title" className={layout.panelTitle}>
           邮箱连接
@@ -396,6 +450,9 @@ export function MailboxSettings({
                 <small>
                   {mailbox.providerKey === 'imap' ? '授权码：已保存' : 'OAuth 凭据：已保存'}
                 </small>
+                <small>
+                  {mailbox.syncFrequency === 'weekly' ? '每周一' : '每天'} {mailbox.syncTime} 同步
+                </small>
                 {mailbox.providerKey === 'imap' ? (
                   <span className={styles.savedCredential}>
                     <input
@@ -505,6 +562,27 @@ export function MailboxSettings({
                       }}
                     />
                   </label>
+                  <div className={styles.compactFields}>
+                    <label>
+                      同步频率
+                      <SelectField
+                        name="mailbox-sync-frequency"
+                        label="同步频率"
+                        value={editFrequency}
+                        options={[
+                          { value: 'daily', label: '每天' },
+                          { value: 'weekly', label: '每周一' },
+                        ]}
+                        onValueChange={(value) => {
+                          setEditFrequency(value as 'daily' | 'weekly');
+                        }}
+                      />
+                    </label>
+                    <label>
+                      同步时间
+                      <TimePicker label="同步时间" value={editTime} onChange={setEditTime} />
+                    </label>
+                  </div>
                   {mailbox.providerKey === 'imap' ? (
                     <label>
                       新授权码（不修改请留空）

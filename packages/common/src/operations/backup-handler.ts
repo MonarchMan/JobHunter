@@ -9,7 +9,7 @@ export function localBackupDirectory(dataRoot: string): string {
 }
 
 const command = z.object({ action: z.enum(['create', 'verify']) }).strict();
-const result = z.object({ createdAt: z.string() }).strict();
+const result = z.object({ createdAt: z.string(), directory: z.string().optional() }).strict();
 
 /** 备份路径及待校验快照由服务端确定，任务结果不包含文件清单。 */
 export function createBackupTaskHandler(storage?: {
@@ -32,7 +32,7 @@ export function createBackupTaskHandler(storage?: {
         const latest = (await storage.service.list(storage.directory))[0];
         if (!latest) throw new Error('暂无可校验的备份。');
         const manifest = await storage.service.verify(latest.directory);
-        return { createdAt: manifest.createdAt };
+        return { createdAt: manifest.createdAt, directory: latest.directory };
       }
       // 任务在发布快照后中断时，手动重试校验同一快照，不重复复制或覆盖。
       const destination = path.join(storage.directory, context.taskId);
@@ -42,7 +42,7 @@ export function createBackupTaskHandler(storage?: {
       const manifest = existing
         ? await storage.service.verify(destination)
         : await storage.service.create(destination);
-      return { createdAt: manifest.createdAt };
+      return { createdAt: manifest.createdAt, directory: destination };
     },
   };
 }

@@ -7,31 +7,7 @@
 }
 
 .runtimeGroup {
-  display: grid;
   min-width: 0;
-  margin: 0;
-  padding: 1rem 0 1.35rem;
-  gap: 0.75rem;
-  border: 0;
-}
-
-.runtimeGroup + .runtimeGroup {
-  margin-top: 0.5rem;
-}
-
-.runtimeGroup:not(:last-child) {
-  border-bottom: 1px solid var(--line);
-}
-
-.runtimeGroup:last-child {
-  padding-bottom: 0;
-}
-
-.runtimeGroup legend {
-  padding: 0;
-  color: var(--ink);
-  font-size: 0.97rem;
-  font-weight: var(--font-weight-strong);
 }
 
 .runtimeGroup form,
@@ -81,6 +57,13 @@
   font-weight: 400;
 }
 
+.runtimeGroup label.preferenceToggle {
+  display: flex;
+  align-items: center;
+  color: var(--ink);
+  font-size: 0.94rem;
+}
+
 .runtimeGroup form > p {
   flex-basis: 100%;
 }
@@ -98,13 +81,6 @@
 
 .feedback:empty {
   display: none;
-}
-
-.retentionSwitch,
-.retentionSwitch label {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
 }
 
 .retentionPreview {
@@ -380,6 +356,30 @@
 .configLocation code {
   display: block;
   padding-top: 0.35rem;
+}
+
+.backupList {
+  display: grid;
+  gap: 0.5rem;
+  padding-block: 0.75rem;
+}
+
+.backupList li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.backupList li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.retentionPreview code {
+  display: block;
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 
 @media (max-width: 760px) {

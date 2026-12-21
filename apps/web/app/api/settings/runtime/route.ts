@@ -5,6 +5,10 @@ import {
 } from '@jobhunter/common/config/editable-settings';
 import { parseId } from '@jobhunter/common/domain';
 import { platformRetentionResultSchema } from '@jobhunter/recruitment/platform-application/platform-retention';
+import {
+  cleanupPolicySchema,
+  cleanupTaskOutputSchema,
+} from '@jobhunter/common/operations/cleanup-handler';
 import { getWebContainer, getWebMutationContainer } from '../../../../src/server/container.js';
 import { verifyMutationRequest } from '../../../../src/server/csrf.js';
 import {
@@ -33,6 +37,20 @@ const operation = z.discriminatedUnion('action', [
     })
     .strict(),
   z.object({ action: z.literal('enable'), token: z.uuid(), requestId: z.uuid() }).strict(),
+  z
+    .object({
+      action: z.literal('cleanupPreview'),
+      policy: cleanupPolicySchema,
+      requestId: z.uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('cleanupConfirm'),
+      confirmationToken: z.string().min(1),
+      requestId: z.uuid(),
+    })
+    .strict(),
 ]);
 
 /** 只投影此页面发布的维护任务；模型密钥及任意任务载荷均不能通过此处读取。 */
@@ -43,7 +61,9 @@ export async function GET(request: Request): Promise<Response> {
     const task = (await getWebContainer()).services.tasks.get(parseId(id.data, 'Task'));
     if (
       !task ||
-      !['platform.retention', 'maintenance.backup'].includes(task.taskType) ||
+      !['platform.retention', 'maintenance.backup', 'maintenance.cleanup'].includes(
+        task.taskType,
+      ) ||
       !task.idempotencyKey.startsWith('settings:')
     )
       return notFoundResponse();
@@ -52,7 +72,17 @@ export async function GET(request: Request): Promise<Response> {
         ? null
         : task.taskType === 'platform.retention'
           ? platformRetentionResultSchema.parse(task.result)
-          : z.object({ createdAt: z.string() }).parse(task.result);
+          : task.taskType === 'maintenance.cleanup'
+            ? (() => {
+                const cleanup = cleanupTaskOutputSchema.parse(task.result);
+                if (!('kind' in cleanup)) return cleanup;
+                const { candidates: _candidates, ...preview } = cleanup;
+                void _candidates;
+                return preview;
+              })()
+            : z
+                .object({ createdAt: z.string(), directory: z.string().optional() })
+                .parse(task.result);
     return dataResponse(
       { status: task.status, result },
       { headers: { 'Cache-Control': 'no-store' } },
@@ -66,7 +96,18 @@ export async function GET(request: Request): Promise<Response> {
 export async function PATCH(request: Request): Promise<Response> {
   if (!verifyMutationRequest(request)) return forbiddenResponse();
   try {
-    return dataResponse(saveEditableSettings(runtimeSettingsInput(), await request.json()));
+    const input: unknown = await request.json();
+    const cleanup = z
+      .object({ group: z.literal('cleanupPolicy'), policy: cleanupPolicySchema })
+      .strict();
+    const cleanupChange = cleanup.safeParse(input);
+    if (cleanupChange.success)
+      return dataResponse(
+        (await getWebContainer()).services.maintenance.updateCleanupPolicy(
+          cleanupChange.data.policy,
+        ),
+      );
+    return dataResponse(saveEditableSettings(runtimeSettingsInput(), input));
   } catch (error) {
     if (error instanceof SettingsEditError) return badRequestResponse(error.message);
     if (error instanceof z.ZodError || error instanceof SyntaxError)
@@ -87,20 +128,29 @@ export async function POST(request: Request): Promise<Response> {
     }
     const { services } = await getWebMutationContainer();
     const backup = op.action === 'create' || op.action === 'verify';
+    const cleanup = op.action === 'cleanupPreview' || op.action === 'cleanupConfirm';
     const payload =
-      op.action === 'preview'
-        ? {
-            action: 'preview',
-            policy: {
-              retentionDays: op.days,
-              intervalHours: services.platformActivity.retentionSummary().policy.intervalHours,
-            },
-          }
-        : op.action === 'enable'
-          ? { action: 'enable', confirmationToken: op.token }
-          : { action: op.action };
+      op.action === 'cleanupPreview'
+        ? { action: 'preview', ...op.policy }
+        : op.action === 'cleanupConfirm'
+          ? { action: 'confirm', confirmationToken: op.confirmationToken }
+          : op.action === 'preview'
+            ? {
+                action: 'preview',
+                policy: {
+                  retentionDays: op.days,
+                  intervalHours: services.platformActivity.retentionSummary().policy.intervalHours,
+                },
+              }
+            : op.action === 'enable'
+              ? { action: 'enable', confirmationToken: op.token }
+              : { action: op.action };
     const task = services.tasks.enqueue({
-      taskType: backup ? 'maintenance.backup' : 'platform.retention',
+      taskType: backup
+        ? 'maintenance.backup'
+        : cleanup
+          ? 'maintenance.cleanup'
+          : 'platform.retention',
       payload,
       idempotencyKey: 'settings:' + op.action + ':' + op.requestId,
     });

@@ -9,6 +9,7 @@ import {
   runtimeTomlPath,
   type RuntimeAppConfigInput,
 } from './runtime-config.js';
+import { hasConfiguredModel } from './config.js';
 
 const singleLine = z
   .string()
@@ -43,6 +44,15 @@ export const runtimeSettingChange = z.discriminatedUnion('group', [
   z.object({ group: z.literal('worker'), concurrency: z.number().int().min(1).max(32) }).strict(),
   z
     .object({
+      group: z.literal('providerIntervals'),
+      intervals: z
+        .record(z.string().regex(/^[a-z0-9_-]+$/), z.number().int().min(0).max(60_000).nullable())
+        .refine((value) => Object.keys(value).length > 0),
+    })
+    .strict(),
+  z.object({ group: z.literal('mail'), modelMode: z.enum(['off', 'configured']) }).strict(),
+  z
+    .object({
       group: z.literal('model'),
       baseUrl: modelAddress,
       model: singleLine,
@@ -73,6 +83,8 @@ export interface EditableSettings {
   baseUrl: string;
   model: string;
   hasKey: boolean;
+  providerIntervals: Readonly<Record<string, number>>;
+  mailModelMode: 'off' | 'configured';
 }
 
 /** 投影可显示的当前值，不把任何凭据或整份配置交给浏览器。 */
@@ -89,6 +101,12 @@ export function readEditableSettings(input: RuntimeAppConfigInput): EditableSett
       : '',
     model: config.model.modelName.value ?? '',
     hasKey: config.model.apiKey.value !== null,
+    providerIntervals: Object.fromEntries(
+      Object.entries(config.platforms.requestIntervalMsByProvider.value).filter(
+        (entry): entry is [string, number] => typeof entry[1] === 'number',
+      ),
+    ),
+    mailModelMode: config.mail.classification.modelMode.value,
   };
 }
 
@@ -101,13 +119,13 @@ export function saveEditableSettings(input: RuntimeAppConfigInput, raw: unknown)
   const toml = readText(file);
   const config = resolveRuntimeText(input, original, toml);
   const environment = input.environment ?? process.env;
-  const edits: { group: string; key: string; value: string | number }[] = [];
+  const edits: { group: string; key: string; value: string | number | null }[] = [];
   const set = (
     variable: string,
     group: string,
     key: string,
-    value: string | number,
-    current: string | number,
+    value: string | number | null,
+    current: string | number | null,
   ): void => {
     if (value === current) return;
     if (environment[variable] !== undefined)
@@ -149,6 +167,28 @@ export function saveEditableSettings(input: RuntimeAppConfigInput, raw: unknown)
         'browser',
         change.browser,
         config.platforms.browser?.value ?? 'auto',
+      );
+      break;
+    case 'providerIntervals':
+      for (const [provider, intervalMs] of Object.entries(change.intervals)) {
+        set(
+          'PLATFORM_REQUEST_INTERVAL_MS_' + provider.toUpperCase(),
+          'platform.requestIntervalMsByProvider',
+          provider,
+          intervalMs,
+          config.platforms.requestIntervalMsByProvider.value[provider] ?? null,
+        );
+      }
+      break;
+    case 'mail':
+      if (change.modelMode === 'configured' && !hasConfiguredModel(config.model))
+        throw new SettingsEditError('请先保存有效的模型地址、名称和密钥。');
+      set(
+        'MAIL_MODEL_MODE',
+        'mail',
+        'modelMode',
+        change.modelMode,
+        config.mail.classification.modelMode.value,
       );
       break;
     case 'model': {
@@ -203,34 +243,46 @@ export function saveEditableSettings(input: RuntimeAppConfigInput, raw: unknown)
 }
 
 /** 只编辑标准表内的单行字段，保留注释、换行和未编辑的表，拒绝有歧义的布局。 */
-function editToml(text: string, group: string, key: string, value: string | number): string {
-  const document = parse(text);
-  const table = document[group] ?? parse('');
-  if (!table || typeof table !== 'object' || Array.isArray(table))
-    throw new SettingsEditError('配置分组无效。');
-  document[group] = table;
-  Object.assign(table, { [key]: value });
+function editToml(text: string, group: string, key: string, value: string | number | null): string {
+  const document: Record<string, unknown> = parse(text);
+  let table = document;
+  for (const segment of group.split('.')) {
+    const nested = table[segment] ?? parse('');
+    if (typeof nested !== 'object' || Array.isArray(nested))
+      throw new SettingsEditError('配置分组无效。');
+    table[segment] = nested;
+    table = nested as Record<string, unknown>;
+  }
+  if (value === null) Reflect.deleteProperty(table, key);
+  else Object.assign(table, { [key]: value });
   const newline = text.includes('\r\n') ? '\r\n' : '\n';
   const lines = text.split(newline);
-  const assignment = stringify({ [key]: value }).trim();
+  const assignment = value === null ? null : stringify({ [key]: value }).trim();
+  const serializedKey =
+    stringify({ [key]: 0 })
+      .split('=')[0]
+      ?.trim() ?? key;
   const start = lines.findIndex((line) => line.split('#')[0]?.trim() === '[' + group + ']');
-  if (start === -1) lines.push('[' + group + ']', assignment, '');
-  else {
+  if (start === -1) {
+    if (assignment !== null) lines.push('[' + group + ']', assignment, '');
+  } else {
     let i = start + 1;
     while (i < lines.length) {
       const line = lines[i] ?? '';
       if (line.trimStart().startsWith('[')) break;
-      if (line.split('=')[0]?.trim() === key) {
-        const match = /^(\s*)\w+\s*=\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^#]*?)(\s*(?:#.*)?)$/.exec(
-          line,
-        );
+      if ([key, serializedKey].includes(line.split('=')[0]?.trim() ?? '')) {
+        const match =
+          /^(\s*)(?:\w+|"[^"]+"|'[^']+')\s*=\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^#]*?)(\s*(?:#.*)?)$/.exec(
+            line,
+          );
         if (!match) throw new SettingsEditError('请在 config.toml 中手动修改复杂格式的字段。');
-        lines[i] = (match[1] ?? '') + assignment + (match[2] ?? '');
+        if (assignment === null) lines.splice(i, 1);
+        else lines[i] = (match[1] ?? '') + assignment + (match[2] ?? '');
         break;
       }
       i++;
     }
-    if (i === lines.length || lines[i]?.trimStart().startsWith('['))
+    if (assignment !== null && (i === lines.length || lines[i]?.trimStart().startsWith('[')))
       lines.splice(start + 1, 0, assignment);
   }
   const next = lines.join(newline);

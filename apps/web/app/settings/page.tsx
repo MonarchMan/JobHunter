@@ -6,7 +6,8 @@ import { SectionLoading } from '../components/layout/section-loading.js';
 import { renderSection } from '../components/layout/render-section.js';
 import { SettingsForm } from './settings-form.js';
 import { MailboxSettings } from './mailbox-settings.js';
-import { settingsOverview } from '../../src/server/settings-runtime.js';
+import { runtimeSettingsInput, settingsOverview } from '../../src/server/settings-runtime.js';
+import { readEditableSettings } from '@jobhunter/common/config/editable-settings';
 import { RuntimeSettings } from './runtime-settings.js';
 import { DevSettingsApiWarmup } from './dev-settings-api-warmup.js';
 import styles from './settings.module.css';
@@ -87,9 +88,12 @@ async function renderWorkflowSettings(): Promise<ReactElement> {
 async function MailboxSection(): Promise<ReactElement> {
   await browserTestRenderDelay('mailbox');
   const container = await getWebContainer();
+  const runtime = readEditableSettings(runtimeSettingsInput());
   return (
     <MailboxSettings
       initial={await container.services.mailboxes.snapshot()}
+      mailModelMode={runtime.mailModelMode}
+      modelAvailable={Boolean(runtime.baseUrl && runtime.model && runtime.hasKey)}
       oauthAvailability={{
         gmail: container.mailOAuth.gmail !== null,
         microsoftGraph: container.mailOAuth.microsoftGraph !== null,

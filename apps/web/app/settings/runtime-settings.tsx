@@ -1,12 +1,15 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import type {
   EditableSettings,
   RuntimeSettingChange,
 } from '@jobhunter/common/config/editable-settings';
 import type { PlatformRetentionResult } from '@jobhunter/recruitment/platform-application/platform-retention';
+import type { CleanupTaskPolicy } from '@jobhunter/common/operations/cleanup-handler';
+import type { BackupListView } from '@jobhunter/common/operations/backup-service';
 import type { SettingsOverview } from '../../src/server/settings-runtime.js';
+import type { SystemCleanupPreview } from '../../src/server/settings-runtime.js';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { useToast } from '../components/toast-provider.js';
@@ -22,6 +25,12 @@ const browsers = [
   { value: 'chrome', label: 'Chrome' },
   { value: 'edge', label: 'Edge' },
 ];
+const platforms = [
+  { key: 'boss', label: 'BOSS 直聘' },
+  { key: 'zhilian', label: '智联招聘' },
+  { key: '51job', label: '前程无忧' },
+  { key: 'liepin', label: '猎聘' },
+] as const;
 
 /** 设置写操作共用同源令牌和服务端错误摘要。 */
 async function changeSettings<T>(method: 'PATCH' | 'POST', payload: unknown): Promise<T> {
@@ -47,11 +56,18 @@ function Group({
   disabled?: boolean;
   children: ReactNode;
 }): ReactElement {
+  const titleId = useId();
   return (
-    <fieldset id={id} className={styles.runtimeGroup} disabled={disabled}>
-      <legend>{title}</legend>
-      {children}
-    </fieldset>
+    <div
+      id={id}
+      className={[workflowStyles.group, styles.runtimeGroup].join(' ')}
+      role="group"
+      aria-labelledby={titleId}
+      inert={disabled}
+    >
+      <h3 id={titleId}>{title}</h3>
+      <div className={workflowStyles.controls}>{children}</div>
+    </div>
   );
 }
 
@@ -109,6 +125,28 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
     (value) => ({ browser: value.browser }),
     ({ browser }) => ({ group: 'browser', browser }),
   );
+  const providerIntervals = useRuntimeGroup(
+    '平台独立等待',
+    initial,
+    (value) =>
+      Object.fromEntries(
+        platforms.map(({ key }) => [
+          key,
+          value.providerIntervals[key] === undefined
+            ? ''
+            : String(value.providerIntervals[key] / 1000),
+        ]),
+      ),
+    (fields) => ({
+      group: 'providerIntervals',
+      intervals: Object.fromEntries(
+        platforms.map(({ key }) => [
+          key,
+          fields[key] === '' ? null : Math.round(Number(fields[key]) * 1000),
+        ]),
+      ),
+    }),
+  );
   const model = useRuntimeGroup(
     'AI 模型',
     initial,
@@ -140,9 +178,9 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
           运行设置
         </h2>
       </div>
-      <div className={styles.groupList}>
+      <div className={[styles.groupList, workflowStyles.settingsForm].join(' ')}>
         <Group title="平台采集">
-          <form {...collection.form}>
+          <form {...collection.form} className={workflowStyles.schedule}>
             <label>
               每次采集批数
               <input
@@ -172,13 +210,39 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
                 }}
               />
             </label>
-            <p className={styles.fieldHelp}>
+            <p className={workflowStyles.fieldHelp}>
               填 0 表示不额外等待。已单独配置间隔的平台使用专属值。
             </p>
           </form>
         </Group>
+        <Group title="平台独立等待">
+          <details>
+            <summary>按平台覆盖默认等待（秒）</summary>
+            <form
+              {...providerIntervals.form}
+              className={[styles.compactFields, workflowStyles.schedule].join(' ')}
+            >
+              {platforms.map(({ key, label }) => (
+                <label key={key}>
+                  {label}
+                  <input
+                    type="number"
+                    min={0}
+                    max={60}
+                    step="0.001"
+                    placeholder="跟随默认"
+                    value={providerIntervals.draft[key]}
+                    onChange={(event) => {
+                      providerIntervals.update({ [key]: event.target.value });
+                    }}
+                  />
+                </label>
+              ))}
+            </form>
+          </details>
+        </Group>
         <Group title="浏览器连接">
-          <form {...connection.form}>
+          <form {...connection.form} className={workflowStyles.schedule}>
             <label>
               平台连接浏览器
               <SelectField
@@ -216,7 +280,7 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
           </form>
         </Group>
         <Group id="settings-model" title="AI 模型">
-          <form {...model.form} className={styles.modelFields}>
+          <form {...model.form} className={[styles.modelFields, workflowStyles.schedule].join(' ')}>
             <label>
               服务地址
               <input
@@ -270,7 +334,7 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
           </form>
         </Group>
         <Group title="后台任务并发">
-          <form {...worker.form}>
+          <form {...worker.form} className={workflowStyles.schedule}>
             <label>
               同时运行的网络任务上限
               <input
@@ -297,9 +361,16 @@ async function runMaintenance(
   command:
     | { action: 'preview'; days: number }
     | { action: 'enable'; token: string }
+    | { action: 'cleanupPreview'; policy: CleanupTaskPolicy }
+    | { action: 'cleanupConfirm'; confirmationToken: string }
     | { action: 'disable' | 'create' | 'verify' },
   signal: AbortSignal,
-): Promise<PlatformRetentionResult | { createdAt: string }> {
+): Promise<
+  | PlatformRetentionResult
+  | { createdAt: string; directory?: string }
+  | SystemCleanupPreview
+  | { deleted: number; bytes: number }
+> {
   signal.throwIfAborted();
   const { taskId } = await changeSettings<{ taskId: string }>('POST', {
     ...command,
@@ -309,7 +380,15 @@ async function runMaintenance(
     const response = await fetch(endpoint + '?task=' + taskId, { cache: 'no-store', signal });
     if (!response.ok) throw new Error('无法读取任务状态，请到任务页查看结果。');
     const { data } = (await response.json()) as {
-      data: { status: string; result: PlatformRetentionResult | { createdAt: string } | null };
+      data: {
+        status: string;
+        result:
+          | PlatformRetentionResult
+          | { createdAt: string; directory?: string }
+          | SystemCleanupPreview
+          | { deleted: number; bytes: number }
+          | null;
+      };
     };
     signal.throwIfAborted();
     if (data.status === 'succeeded' && data.result) return data.result;
@@ -330,6 +409,15 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
   );
   const [latest, setLatest] = useState(initial.latest);
   const [preview, setPreview] = useState<PlatformRetentionResult | null>(null);
+  const [cleanupPolicy, setCleanupPolicy] = useState(initial.cleanupPolicy);
+  const [cleanupDays, setCleanupDays] = useState({
+    sourceDetailsDays: String(initial.cleanupPolicy.sourceDetailsDays),
+    observationsDays: String(initial.cleanupPolicy.observationsDays),
+    failedAgentRunsDays: String(initial.cleanupPolicy.failedAgentRunsDays),
+  });
+  const [cleanupPreview, setCleanupPreview] = useState<SystemCleanupPreview | null>(null);
+  const [backups, setBackups] = useState(initial.backups);
+  const [restoreBackup, setRestoreBackup] = useState<BackupListView | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const lifetime = useRef<AbortController | null>(null);
@@ -337,7 +425,9 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+    };
   }, []);
   const form = useSettingsForm(
     '平台职位保留',
@@ -358,28 +448,94 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
         result = await runMaintenance({ action: 'disable' }, signal);
       }
       // 2、仅在任务完成后更新保存基准；失败时保留草稿。
-      if ('createdAt' in result) throw new Error('未收到清理设置，请重试。');
+      if (!('enabled' in result)) throw new Error('未收到清理设置，请重试。');
       setRetention({ enabled: result.enabled, policy: result.policy });
       setEnabled(result.enabled);
       setDays(result.enabled ? String(result.policy.retentionDays) : defaultRetentionDays);
       setPreview(null);
     },
   );
-  const submit = (action: 'create' | 'verify' | 'preview'): void => {
+  const cleanupDraft = {
+    sourceDetailsDays: Number(cleanupDays.sourceDetailsDays),
+    observationsDays: Number(cleanupDays.observationsDays),
+    failedAgentRunsDays: Number(cleanupDays.failedAgentRunsDays),
+  };
+  const cleanupForm = useSettingsForm(
+    '系统数据清理',
+    (Object.keys(cleanupDraft) as (keyof CleanupTaskPolicy)[]).some(
+      (key) => cleanupDraft[key] !== cleanupPolicy[key],
+    ),
+    async () => {
+      await independentTask.current;
+      const saved = await changeSettings<CleanupTaskPolicy>('PATCH', {
+        group: 'cleanupPolicy',
+        policy: cleanupDraft,
+      });
+      setCleanupPolicy(saved);
+      setCleanupDays({
+        sourceDetailsDays: String(saved.sourceDetailsDays),
+        observationsDays: String(saved.observationsDays),
+        failedAgentRunsDays: String(saved.failedAgentRunsDays),
+      });
+      setCleanupPreview(null);
+    },
+  );
+  const submit = (action: 'create' | 'verify' | 'preview' | 'cleanupPreview'): void => {
     const signal = lifetime.current?.signal;
     if (!signal || independentTask.current) return;
     setBusy(true);
     setMessage('');
     if (action === 'preview') setPreview(null);
+    if (action === 'cleanupPreview') setCleanupPreview(null);
     independentTask.current = runMaintenance(
-      action === 'preview' ? { action, days: Number(days) } : { action },
+      action === 'preview'
+        ? { action, days: Number(days) }
+        : action === 'cleanupPreview'
+          ? { action, policy: cleanupDraft }
+          : { action },
       signal,
     )
       .then((result) => {
         if ('createdAt' in result) {
           setLatest(result.createdAt);
+          if (action === 'create' && result.directory) {
+            const directory = result.directory;
+            setBackups((current) => [
+              {
+                directory,
+                createdAt: result.createdAt,
+                artifactCount: null,
+                totalArtifactBytes: null,
+                manifestValid: true,
+              },
+              ...current.filter((item) => item.directory !== directory),
+            ]);
+          }
           setMessage(action === 'create' ? '备份已完成。' : '最近备份校验通过。');
-        } else setPreview(result);
+        } else if ('kind' in result) setCleanupPreview(result);
+        else if ('enabled' in result) setPreview(result);
+      })
+      .catch((error: unknown) => {
+        if (!signal.aborted) setMessage(error instanceof Error ? error.message : '提交失败。');
+      })
+      .finally(() => {
+        independentTask.current = null;
+        if (!signal.aborted) setBusy(false);
+      });
+  };
+  const confirmCleanup = (): void => {
+    const signal = lifetime.current?.signal;
+    if (!signal || !cleanupPreview || independentTask.current) return;
+    setBusy(true);
+    setMessage('');
+    independentTask.current = runMaintenance(
+      { action: 'cleanupConfirm', confirmationToken: cleanupPreview.confirmationToken },
+      signal,
+    )
+      .then((result) => {
+        if (!('deleted' in result)) throw new Error('未收到清理结果，请到任务页查看。');
+        setCleanupPreview(null);
+        setMessage(`系统数据清理完成，共删除 ${String(result.deleted)} 项。`);
       })
       .catch((error: unknown) => {
         if (!signal.aborted) setMessage(error instanceof Error ? error.message : '提交失败。');
@@ -400,30 +556,120 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
           数据管理
         </h2>
       </div>
-      <div className={styles.groupList}>
-        <Group title="平台职位保留">
-          <div className={styles.retentionSwitch}>
-            <label className={workflowStyles.toggleRow}>
-              自动清理
+      <div className={[styles.groupList, workflowStyles.settingsForm].join(' ')}>
+        <Group title="系统数据清理" disabled={busy || cleanupForm.inert}>
+          <form
+            {...cleanupForm}
+            className={[styles.compactFields, workflowStyles.schedule].join(' ')}
+          >
+            <label>
+              来源详情保留天数
               <input
-                type="checkbox"
-                role="switch"
-                checked={enabled}
-                disabled={busy || form.inert}
+                type="number"
+                min={1}
+                max={3650}
+                step={1}
+                required
+                value={cleanupDays.sourceDetailsDays}
                 onChange={(event) => {
-                  setEnabled(event.target.checked);
-                  setDays(
-                    retention.enabled
-                      ? String(retention.policy.retentionDays)
-                      : defaultRetentionDays,
-                  );
-                  setPreview(null);
-                  setMessage('');
+                  setCleanupDays((current) => ({
+                    ...current,
+                    sourceDetailsDays: event.target.value,
+                  }));
+                  setCleanupPreview(null);
                 }}
               />
             </label>
+            <label>
+              观察记录保留天数
+              <input
+                type="number"
+                min={1}
+                max={3650}
+                step={1}
+                required
+                value={cleanupDays.observationsDays}
+                onChange={(event) => {
+                  setCleanupDays((current) => ({
+                    ...current,
+                    observationsDays: event.target.value,
+                  }));
+                  setCleanupPreview(null);
+                }}
+              />
+            </label>
+            <label>
+              失败 Agent 数据保留天数
+              <input
+                type="number"
+                min={1}
+                max={3650}
+                step={1}
+                required
+                value={cleanupDays.failedAgentRunsDays}
+                onChange={(event) => {
+                  setCleanupDays((current) => ({
+                    ...current,
+                    failedAgentRunsDays: event.target.value,
+                  }));
+                  setCleanupPreview(null);
+                }}
+              />
+            </label>
+          </form>
+          <div className="inline-actions">
+            <button
+              className="button-secondary"
+              type="button"
+              onClick={() => {
+                if (cleanupForm.ref.current?.reportValidity()) submit('cleanupPreview');
+              }}
+            >
+              预览系统清理
+            </button>
+            {cleanupPreview && (
+              <button className="button-secondary" type="button" onClick={confirmCleanup}>
+                确认清理{' '}
+                {Object.values(cleanupPreview.counts).reduce((sum, count) => sum + count, 0)} 项
+              </button>
+            )}
           </div>
-          <form ref={form.ref} inert={busy || form.inert} onSubmit={form.onSubmit}>
+          {cleanupPreview && (
+            <p role="status" className={styles.retentionPreview}>
+              来源详情 {cleanupPreview.counts.source_detail} 项，观察记录{' '}
+              {cleanupPreview.counts.observation} 项，失败 Agent 数据{' '}
+              {cleanupPreview.counts.agent_run} 项，孤立文件 {cleanupPreview.counts.orphan_file}{' '}
+              项；预计释放 {(cleanupPreview.bytes / 1024 / 1024).toFixed(1)} MiB。
+            </p>
+          )}
+        </Group>
+        <Group title="平台职位保留">
+          <label className={[workflowStyles.toggleRow, styles.preferenceToggle].join(' ')}>
+            <span className={workflowStyles.rowCopy}>
+              <strong>自动清理</strong>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={enabled}
+              disabled={busy || form.inert}
+              onChange={(event) => {
+                setEnabled(event.target.checked);
+                setDays(
+                  retention.enabled ? String(retention.policy.retentionDays) : defaultRetentionDays,
+                );
+                setPreview(null);
+                setMessage('');
+              }}
+            />
+          </label>
+          <form
+            ref={form.ref}
+            inert={busy || form.inert}
+            onSubmit={form.onSubmit}
+            className={workflowStyles.schedule}
+            hidden={!enabled}
+          >
             {enabled && (
               <>
                 <label>
@@ -481,18 +727,76 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
             </dd>
           </dl>
           <div className="inline-actions">
-            <button className="button-primary" type="button" onClick={() => void submit('create')}>
+            <button
+              className="button-primary"
+              type="button"
+              onClick={() => {
+                submit('create');
+              }}
+            >
               立即备份
             </button>
             <button
               className="button-secondary"
               type="button"
               disabled={!latest}
-              onClick={() => void submit('verify')}
+              onClick={() => {
+                submit('verify');
+              }}
             >
               校验最近备份
             </button>
           </div>
+          <details>
+            <summary>备份列表（{backups.length}）</summary>
+            {backups.length ? (
+              <ul className={styles.backupList}>
+                {backups.map((backup) => (
+                  <li key={backup.directory}>
+                    <span>
+                      {backup.createdAt
+                        ? new Date(backup.createdAt).toLocaleString('zh-CN', {
+                            timeZone: 'Asia/Shanghai',
+                            hour12: false,
+                          })
+                        : '备份信息无效'}
+                    </span>
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      disabled={!backup.manifestValid}
+                      onClick={() => {
+                        setRestoreBackup(backup);
+                      }}
+                    >
+                      恢复
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>暂无备份</p>
+            )}
+          </details>
+          {restoreBackup && (
+            <div className={styles.retentionPreview} role="status">
+              <p>关闭 Web、Worker 和其他 CLI 后，运行以下预检命令，再按输出令牌追加确认参数。</p>
+              <code>
+                node apps/cli/dist/main.js backup restore {JSON.stringify(restoreBackup.directory)}
+              </code>
+              <div className="inline-actions">
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={() => {
+                    setRestoreBackup(null);
+                  }}
+                >
+                  收起
+                </button>
+              </div>
+            </div>
+          )}
         </Group>
       </div>
       <p role="status" className={styles.feedback}>

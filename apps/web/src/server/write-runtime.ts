@@ -77,6 +77,7 @@ import { createBackupTaskHandler } from '@jobhunter/common/operations/backup-han
 import {
   createMailboxSyncRegistrationHandler,
   MailboxSettingsService,
+  reconcileMailboxSchedules,
 } from '@jobhunter/recruitment/mail-application';
 import type { AppConfig } from '@jobhunter/common/config/index';
 import { SqliteArtifactStore } from '@jobhunter/user/persistence/artifact-store';
@@ -115,6 +116,10 @@ import {
 } from '@jobhunter/common/task-host-runtime';
 import { pathToFileURL } from 'node:url';
 import type { ExtensionService } from '@jobhunter/recruitment/extensions';
+import {
+  createMaintenanceSettingsService,
+  type MaintenanceSettingsService,
+} from './maintenance-settings.js';
 
 /** 模块数据结构或契约。 */
 export interface WebApplicationServices extends Readonly<
@@ -146,6 +151,7 @@ export interface WebApplicationServices extends Readonly<
   readonly matches: MatchWorkflowService;
   readonly settings: Pick<SystemSettingsService, 'get' | 'sourceScheduleOverrides' | 'update'>;
   readonly mailboxes: MailboxSettingsService;
+  readonly maintenance: MaintenanceSettingsService;
   readonly calendar: WebCalendarQueryService;
   readonly applications: WebApplicationProgressService;
   readonly sourceSchedules: SourceScheduleReconciliationService;
@@ -230,6 +236,13 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     runtimeState: mailboxRuntimeState,
     metadata: mailConnectorMetadata,
     createMailboxKey: () => ids.generate().replaceAll('-', '').slice(0, 16).toLowerCase(),
+    onChange: () => {
+      reconcileMailboxSchedules({
+        configs: mailboxStore.listSnapshot(),
+        schedules,
+        createId: () => ids.generate(),
+      });
+    },
   });
   const registry = new HandlerRegistry();
   const guards = collectionRetryGuards(
@@ -345,6 +358,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     activeChannel: () => settings.get().sourceSync.channel,
   });
   const schedules = new ScheduleService({ queue, clock, ids }, registry);
+  const maintenance = createMaintenanceSettingsService(database.client, schedules);
   const sourceSchedules = new SourceScheduleReconciliationService({
     sources: sourceRepository,
     schedules,
@@ -453,6 +467,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
       update: (mutation) => sourceSchedules.changeAndReconcile(() => settings.update(mutation)),
     },
     mailboxes,
+    maintenance,
     calendar: base.services.calendar,
     applications: new WebApplicationProgressService(
       new ApplicationProgressQueryService(recruitmentMailRepository),

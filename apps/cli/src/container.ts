@@ -20,7 +20,11 @@ import {
   ResumeProfileWorkflow,
 } from '@jobhunter/user/profile';
 import { BackupService } from '@jobhunter/common/operations/backup-service';
-import { createCleanupTaskHandler } from '@jobhunter/common/operations/cleanup-handler';
+import {
+  cleanupPolicySchema,
+  createCleanupTaskHandler,
+  defaultCleanupPolicy,
+} from '@jobhunter/common/operations/cleanup-handler';
 import { createExperienceResearchTaskHandler } from '@jobhunter/user/interview';
 import {
   createMatchRevisionTaskHandler,
@@ -427,6 +431,8 @@ export function createLocalCliContainer(
           dataRoot: config.bootstrap.dataRoot.value,
         });
         const runtime = operational();
+        const client = database?.client;
+        if (!client) throw new Error('数据库尚未初始化。');
         const defaultResumePath = [
           path.join(workspaceRoot, 'docs', 'resumes', 'nowcoder_1787802316450.jpeg'),
           path.join(workspaceRoot, 'docs', 'resumes', 'agent简历 - 新.docx'),
@@ -452,7 +458,9 @@ export function createLocalCliContainer(
           id: '018f0000-0000-7000-8000-000000000401',
           scheduleKey: 'maintenance.cleanup:weekly',
           taskType: 'maintenance.cleanup',
-          payload: { sourceDetailsDays: 30, observationsDays: 90, failedAgentRunsDays: 30 },
+          payload: cleanupPolicySchema.parse(
+            new SqliteSettingsStore(client).get('cleanup.policy') ?? defaultCleanupPolicy,
+          ),
           cronExpression: '0 4 * * 0',
           timezone: 'Asia/Shanghai',
           enabled: true,

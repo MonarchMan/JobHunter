@@ -4,6 +4,7 @@ import { activationSchema, extensionPreferenceKey } from '../contracts/extension
 import { z } from 'zod';
 import { platformRetentionStateSchema } from '../platform/application/platform-retention.js';
 import { PersistenceError } from '@jobhunter/common/persistence/errors';
+import { cleanupPolicySchema } from '@jobhunter/common/operations/cleanup-handler';
 import { sourceScheduleOverridesSchema } from '../settings/source-schedule.js';
 import {
   MATCHING_AUTOMATION_SETTING_KEY,
@@ -58,6 +59,7 @@ export class SettingsRegistry {
 
 /** 系统默认设置注册表。 */
 export const defaultSettingsRegistry = new SettingsRegistry([
+  { key: 'cleanup.policy', schemaVersion: '1', schema: cleanupPolicySchema },
   { key: extensionPreferenceKey, schemaVersion: '1', schema: activationSchema },
   { key: 'sources.scheduleOverrides', schemaVersion: '1', schema: sourceScheduleOverridesSchema },
   { key: 'platform.retention', schemaVersion: '1', schema: platformRetentionStateSchema },

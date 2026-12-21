@@ -207,12 +207,16 @@ describe('MailboxSettingsService', () => {
   it('updates a saved authorization code without exposing or replacing other credential fields', async () => {
     const configs = new MemoryConfigStore();
     const credentials = new MemoryCredentials();
+    let changes = 0;
     const service = new MailboxSettingsService({
       configs,
       credentials,
       runtimeState: new MemoryRuntime(),
       metadata,
       createMailboxKey: () => 'editable',
+      onChange: () => {
+        changes += 1;
+      },
     });
     const mailbox = await service.createImap({
       preset: 'qq',
@@ -227,10 +231,14 @@ describe('MailboxSettingsService', () => {
     const updated = await service.update(mailbox.mailboxKey, {
       folders: ['INBOX', '招聘'],
       initialLookbackDays: 120,
+      syncFrequency: 'weekly',
+      syncTime: '08:15',
       newPassword: 'new-code',
     });
 
     expect(updated).toMatchObject({ folders: ['INBOX', '招聘'], initialLookbackDays: 120 });
+    expect(updated).toMatchObject({ syncFrequency: 'weekly', syncTime: '08:15' });
+    expect(changes).toBe(2);
     expect(credentials.values.get(`os:jobhunter/mail/${mailbox.mailboxKey}`)).toEqual({
       host: 'imap.qq.com',
       port: '993',
