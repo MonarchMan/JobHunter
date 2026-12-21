@@ -4,11 +4,9 @@ import { UsagePricing } from './usage-pricing.js';
 import { UsagePanel } from './usage-panel.js';
 import { listPageSize } from '../../src/server/job-query.js';
 import type { Metadata } from 'next';
-import { Suspense, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 import { cookies } from 'next/headers.js';
-import { readTodayItems, type TodayMetric } from './usage-display.js';
 import { readUsagePage, type UsageSnapshot } from '../../src/server/usage-page.js';
-import { TodayMetrics } from './today-summary.js';
 import { NavigationPanel } from '../components/layout/navigation-panel.js';
 import { taskStatusLabels } from '../components/status-labels.js';
 import {
@@ -18,7 +16,6 @@ import {
   taskSearchMaxLength,
 } from '@jobhunter/recruitment/contracts/presentation';
 import { getWebContainer } from '../../src/server/container.js';
-import { getWebQueries } from '../../src/server/web-queries.js';
 import { browserTestRenderDelay } from '../../src/server/browser-test-render-delay.js';
 import { firstSearchParameter, type SearchParameterSource } from '../../src/server/job-query.js';
 import { TableRequestScope } from '../components/lists/table-request.js';
@@ -50,22 +47,12 @@ export default async function TasksPage({
     (view === 'usage' ? firstSearchParameter(parameters, 'currency') : undefined) ??
     saved.get('usage-currency')?.value;
   const currency = requestedCurrency === 'CNY' ? 'CNY' : 'USD';
-  const todayItems = readTodayItems(saved.get('usage-today')?.value);
   const report = view === 'usage' ? readUsagePage(parameters, currency) : null;
   return (
     <main id="main-content" tabIndex={-1}>
       <ContextReturnLink />
       <TaskRefreshScope key={view}>
-        <TaskTabs
-          view={view}
-          summary={
-            todayItems.length > 0 ? (
-              <Suspense fallback={null}>
-                <TodaySummary report={report} currency={currency} items={todayItems} />
-              </Suspense>
-            ) : null
-          }
-        />
+        <TaskTabs view={view} />
         <NavigationPanel
           viewKey={view}
           loadingLabel={
@@ -80,7 +67,7 @@ export default async function TasksPage({
             {view === 'pricing' ? (
               <UsagePricing />
             ) : report ? (
-              <UsageContent result={report} todayItems={todayItems} />
+              <UsageContent result={report} />
             ) : (
               <TasksContent parameters={parameters} />
             )}
@@ -93,37 +80,10 @@ export default async function TasksPage({
 
 type TaskContentProperties = Readonly<{ parameters: SearchParameterSource }>;
 
-/** 从同一次请求账本快照生成今日摘要，忽略图表的时段及供应商选择。 */
-async function TodaySummary({
-  report,
-  currency,
-  items,
-}: {
-  report: Promise<UsageSnapshot> | null;
-  currency: 'USD' | 'CNY';
-  items: TodayMetric[];
-}): Promise<ReactElement | null> {
-  const data = await report;
-  return (
-    <TodayMetrics
-      initial={data?.todayTotal ?? (await getWebQueries()).usage.today(currency)}
-      search={data?.search ?? null}
-      at={data?.at ?? Date.now()}
-      currency={currency}
-      items={items}
-    />
-  );
-}
-/** 用量报告和页签摘要分别流式呈现，共用一次查询。 */
-async function UsageContent({
-  result,
-  todayItems,
-}: {
-  result: Promise<UsageSnapshot>;
-  todayItems: TodayMetric[];
-}): Promise<ReactElement> {
+/** 用量报告独立流式呈现。 */
+async function UsageContent({ result }: { result: Promise<UsageSnapshot> }): Promise<ReactElement> {
   await browserTestRenderDelay('usage');
-  return <UsagePanel initial={await result} todayItems={todayItems} />;
+  return <UsagePanel initial={await result} />;
 }
 
 /** 读取任务与 Agent 列表，明细仍由原有入口按需查询。 */

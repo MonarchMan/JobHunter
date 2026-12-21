@@ -1,7 +1,7 @@
 import type { UsageTotals } from '@jobhunter/common/usage';
 import { usePageSnapshot } from '../../src/client/use-page-snapshot.js';
 
-/** 工作台与任务页共用按币种区分的今日账本，已加载用量报告时直接订阅报告。 */
+/** 工作台按显示币种订阅今日账本。 */
 export function useTodayUsage(
   initial: UsageTotals,
   at: number,

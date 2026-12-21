@@ -210,7 +210,7 @@ test('底部保存采集设置，测试模型仍可单独执行', async ({ page 
   const notifications = page.getByRole('region', { name: '通知', exact: true });
   await expect(settings.getByRole('combobox', { name: '平台连接浏览器' })).toBeVisible();
   await expect(settings.getByLabel('同时运行的网络任务上限')).toBeVisible();
-  await expect(page.getByRole('button', { name: '预览清理范围' })).toBeVisible();
+  await expect(page.getByRole('switch', { name: '自动清理' })).toBeVisible();
   await expect(page.getByRole('button', { name: '立即备份' })).toBeVisible();
   const batches = collection.getByLabel('每次采集批数');
   const next = (await batches.inputValue()) === '3' ? '4' : '3';

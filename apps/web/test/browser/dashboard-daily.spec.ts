@@ -34,11 +34,10 @@ test('日程下方并列任务和今日用量，窄屏按顺序堆叠', async ({
   }
 });
 
-test('工作台沿用统计币种，关闭页签摘要仍可直达当天用量', async ({ page }) => {
+test('工作台沿用统计币种并可直达当天用量', async ({ page }) => {
   await page.goto('/');
   await page.evaluate(() => {
     document.cookie = 'usage-currency=CNY; Path=/';
-    document.cookie = 'usage-today=; Path=/';
   });
   await page.reload();
   const usage = page.getByRole('region', { name: '今日用量' });

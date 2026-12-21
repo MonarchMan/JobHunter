@@ -20,7 +20,7 @@ import { useTableRouter } from '../components/lists/table-request.js';
 type PauseState = readonly [boolean, (paused: boolean) => void];
 const PauseContext = createContext<PauseState | null>(null);
 
-/** 同一页签的两张表和今日摘要共用暂停状态，筛选和手动刷新不重置。 */
+/** 同一页签的两张表共用暂停状态，筛选和手动刷新不重置。 */
 export function TaskRefreshScope({ children }: { children: ReactNode }): ReactElement {
   const state = useState(false);
   return <PauseContext.Provider value={state}>{children}</PauseContext.Provider>;

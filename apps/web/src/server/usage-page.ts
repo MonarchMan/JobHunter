@@ -2,7 +2,7 @@ import type { UsageReport, UsageTotals } from '@jobhunter/common/usage';
 import { getWebContainer } from './container.js';
 import { firstSearchParameter, type SearchParameterSource } from './job-query.js';
 
-/** 用量图、表和今日摘要共用一次查询，只把图表使用的桶字段发给浏览器。 */
+/** 用量图和表共用一次查询，只把图表使用的桶字段发给浏览器。 */
 export async function readUsagePage(
   parameters: SearchParameterSource,
   currency: 'USD' | 'CNY',
@@ -23,7 +23,6 @@ export async function readUsagePage(
   }
   const revision = container.services.activity().revision;
   const {
-    todayTotal,
     filters,
     total,
     interval,
@@ -50,7 +49,6 @@ export async function readUsagePage(
     revision,
     search: search.toString(),
     at: Date.now(),
-    todayTotal,
     report: {
       filters,
       total,
@@ -77,7 +75,6 @@ export interface UsageSnapshot {
   revision: string;
   search: string;
   at: number;
-  todayTotal: UsageTotals;
   report: Pick<
     UsageReport,
     | 'filters'

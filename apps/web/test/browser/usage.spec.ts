@@ -6,7 +6,9 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
   // 隔离开发服务器首次访问任务页时需要现场编译路由。
   test.setTimeout(90_000);
   await page.goto('/tasks');
-  await page.getByRole('link', { name: /^用量统计/ }).click();
+  const usageTab = page.getByRole('link', { name: '用量统计', exact: true });
+  await usageTab.click();
+  await expect(usageTab).toHaveText('用量统计');
   await expect(page.getByText('$0.09', { exact: true })).toBeVisible();
   await expect(
     page.getByRole('region', { name: '使用趋势' }).getByRole('button', { name: /00:00 Tokens / }),
@@ -384,16 +386,13 @@ test('unknown costs break the area while empty hours remain zero', async ({ page
   await page.goto('/tasks?tab=usage');
   await expect(page.locator('svg[aria-label="曲线面积图"]')).toHaveCount(0);
 });
-test('remembers daily summary, metric and currency across filtered usage and task views', async ({
-  page,
-}) => {
+test('remembers metric and currency across filtered usage and task views', async ({ page }) => {
   await page.goto('/tasks?tab=usage&range=30d&model=missing-fixture');
   await expect(
     page.getByRole('combobox', { name: '供应商 / 模型' }).locator(':scope > span').first(),
   ).toHaveText('missing-fixture');
   const tabs = page.getByRole('navigation', { name: '任务视图' });
-  const summary = tabs.locator('small');
-  await expect(summary).toContainText('$');
+  await expect(tabs.getByRole('link', { name: '用量统计', exact: true })).toHaveText('用量统计');
   await page.getByRole('button', { name: '请求数', exact: true }).click();
   await page.getByRole('button', { name: '用量设置', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: '用量设置' });
@@ -401,17 +400,12 @@ test('remembers daily summary, metric and currency across filtered usage and tas
   await page.screenshot({ path: '../../var/research/usage-settings.png', animations: 'disabled' });
   await drawer.getByRole('combobox', { name: '币种', exact: true }).click();
   await page.getByRole('option', { name: 'CNY · 人民币' }).click();
-  await drawer.getByRole('button', { name: '今日用量摘要' }).click();
-  await drawer.getByRole('checkbox', { name: '请求数' }).check();
-  await expect(drawer.getByRole('checkbox', { name: 'Token' })).toBeDisabled();
+  await expect(drawer.getByRole('button', { name: '今日用量摘要' })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await expect(drawer).toBeVisible();
-  await drawer.getByRole('button', { name: '关闭用量设置' }).click();
-  await expect(summary).toContainText(/¥.+次/);
-  const today = await summary.innerText();
+  await expect(drawer).toHaveCount(0);
   await tabs.getByRole('link', { name: '任务与Agent' }).click();
-  await expect(summary).toHaveText(today);
-  await tabs.getByRole('link', { name: /用量统计/ }).click();
+  await expect(tabs.getByRole('link', { name: '用量统计', exact: true })).toHaveText('用量统计');
+  await tabs.getByRole('link', { name: '用量统计', exact: true }).click();
   await expect(page.getByRole('button', { name: '请求数', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -420,10 +414,4 @@ test('remembers daily summary, metric and currency across filtered usage and tas
   await expect(
     drawer.getByRole('combobox', { name: '币种', exact: true }).locator(':scope > span').first(),
   ).toHaveText('CNY · 人民币');
-  await drawer.getByRole('button', { name: '今日用量摘要' }).click();
-  await drawer.getByRole('checkbox', { name: '金额' }).uncheck();
-  await drawer.getByRole('checkbox', { name: '请求数' }).uncheck();
-  await drawer.getByRole('button', { name: '关闭用量设置' }).click();
-  await page.reload();
-  await expect(summary).toHaveCount(0);
 });

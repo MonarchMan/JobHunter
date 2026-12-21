@@ -9,7 +9,6 @@ import { convertUsageCost } from '@jobhunter/common/usage/currency';
 import type { UsageCall, UsageTotals } from '@jobhunter/common/usage';
 import { requestPriceDetail } from './request-price.js';
 import { UsageChecklist } from './usage-checklist.js';
-import { todayMetrics, type TodayMetric } from './usage-display.js';
 import { Icon } from '../components/ui-icon.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { RouteSelectField } from '../components/forms/route-select-field.js';
@@ -106,13 +105,7 @@ const ranges = [
 ];
 
 /** 统计主视图：公共下拉框更新 URL，所有聚合与分页使用同一筛选集。 */
-export function UsagePanel({
-  initial,
-  todayItems,
-}: {
-  initial: UsageSnapshot;
-  todayItems: TodayMetric[];
-}): ReactElement {
+export function UsagePanel({ initial }: { initial: UsageSnapshot }): ReactElement {
   const [paused] = useTaskPause();
   const { report, revision } =
     usePageSnapshot(
@@ -156,19 +149,6 @@ export function UsagePanel({
     } catch {
       /* 本次选择在当前页面生效。 */
     }
-  };
-  const [summaryItems, setSummaryItems] = useState(todayItems);
-  useEffect(() => {
-    setSummaryItems(todayItems);
-  }, [todayItems]);
-  const toggleSummary = (key: TodayMetric): void => {
-    const next = todayMetrics
-      .map(([id]) => id)
-      .filter((id) => (id === key ? !summaryItems.includes(id) : summaryItems.includes(id)));
-    if (next.length > 2) return;
-    setSummaryItems(next);
-    document.cookie = 'usage-today=' + next.join(',') + '; Path=/; Max-Age=31536000; SameSite=Lax';
-    router.refresh();
   };
   const { filters, total } = report;
   const scopeValue =
@@ -820,32 +800,6 @@ export function UsagePanel({
                       select('chart', value);
                     }}
                   />
-                </div>
-                <div className={styles.settingRow}>
-                  <span>今日用量摘要</span>
-                  <UsageChecklist
-                    label="今日用量摘要"
-                    summary={
-                      todayMetrics
-                        .filter(([key]) => summaryItems.includes(key))
-                        .map(([, label]) => label)
-                        .join(' + ') || '不显示'
-                    }
-                  >
-                    {todayMetrics.map(([key, label]) => (
-                      <label key={key}>
-                        <input
-                          type="checkbox"
-                          checked={summaryItems.includes(key)}
-                          disabled={!summaryItems.includes(key) && summaryItems.length >= 2}
-                          onChange={() => {
-                            toggleSummary(key);
-                          }}
-                        />
-                        {label}
-                      </label>
-                    ))}
-                  </UsageChecklist>
                 </div>
               </div>
             </section>

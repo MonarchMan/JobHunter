@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 
 test('统一保存先校验跨区输入，两个入口同步等待，重试只提交失败组', async ({ page }) => {
+  // 独立夹具首次写入运行设置时需要现场编译 API。
+  test.setTimeout(120_000);
   await page.goto('/settings');
   const shortcut = page.getByRole('button', { name: '快捷保存设置' });
   const save = page.getByRole('button', { name: '保存设置', exact: true });
@@ -26,8 +28,7 @@ test('统一保存先校验跨区输入，两个入口同步等待，重试只�
     } else await route.continue();
   });
 
-  // 1、无效输入在发送任何请求前获得焦点。独立维护操作不在提交范围内。
-  await page.getByLabel('保留天数').fill('42');
+  // 1、无效输入在发送任何请求前获得焦点。
   await expect(save).toBeDisabled();
   await workflow.click();
   await batches.fill(nextBatches);
@@ -49,7 +50,7 @@ test('统一保存先校验跨区输入，两个入口同步等待，重试只�
   }
 
   // 2、工作流与采集已写入，失败的并发设置保留原输入，修复后无需重复写入其他组。
-  await expect(notifications).toContainText('部分设置已保存');
+  await expect(notifications).toContainText('部分设置已保存', { timeout: 45_000 });
   await expect(notifications).toContainText('并发设置暂时不可用');
   expect(changes).toEqual(['workflow', 'collection', 'worker']);
   await expect(worker).toHaveValue(nextLimit);
