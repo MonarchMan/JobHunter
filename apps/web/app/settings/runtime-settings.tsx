@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import type {
   EditableSettings,
   RuntimeSettingChange,
@@ -13,8 +13,10 @@ import { useToast } from '../components/toast-provider.js';
 import { useSettingsForm } from './settings-save.js';
 import styles from './settings-details.module.css';
 import layout from './settings.module.css';
+import workflowStyles from './workflow-settings.module.css';
 
 const endpoint = '/api/settings/runtime';
+const defaultRetentionDays = '30';
 const browsers = [
   { value: 'auto', label: '自动选择' },
   { value: 'chrome', label: 'Chrome' },
@@ -290,91 +292,103 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
   );
 }
 
-/** 预览与启用使用同一令牌；只有执行器已提交的结果才更新保留策略或备份时间。 */
+/** 提交维护任务并等待结果，页面离开时停止轮询。 */
+async function runMaintenance(
+  command:
+    | { action: 'preview'; days: number }
+    | { action: 'enable'; token: string }
+    | { action: 'disable' | 'create' | 'verify' },
+  signal: AbortSignal,
+): Promise<PlatformRetentionResult | { createdAt: string }> {
+  signal.throwIfAborted();
+  const { taskId } = await changeSettings<{ taskId: string }>('POST', {
+    ...command,
+    requestId: crypto.randomUUID(),
+  });
+  for (;;) {
+    const response = await fetch(endpoint + '?task=' + taskId, { cache: 'no-store', signal });
+    if (!response.ok) throw new Error('无法读取任务状态，请到任务页查看结果。');
+    const { data } = (await response.json()) as {
+      data: { status: string; result: PlatformRetentionResult | { createdAt: string } | null };
+    };
+    signal.throwIfAborted();
+    if (data.status === 'succeeded' && data.result) return data.result;
+    if (data.status !== 'pending' && data.status !== 'running')
+      throw new Error('任务未完成，请到任务页查看原因。');
+    await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+/** 预览与备份独立执行；清理开关和天数随统一保存生效。 */
 function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
   const [retention, setRetention] = useState(initial.retention);
-  const [days, setDays] = useState(String(initial.retention.policy.retentionDays));
+  const [enabled, setEnabled] = useState(initial.retention.enabled);
+  const [days, setDays] = useState(
+    initial.retention.enabled
+      ? String(initial.retention.policy.retentionDays)
+      : defaultRetentionDays,
+  );
   const [latest, setLatest] = useState(initial.latest);
   const [preview, setPreview] = useState<PlatformRetentionResult | null>(null);
-  const [task, setTask] = useState<{ id: string; action: string } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const busy = submitting || task !== null;
-  const submit = async (
-    action: 'create' | 'verify' | 'enable' | 'preview' | 'disable',
-  ): Promise<void> => {
-    setSubmitting(true);
-    setMessage('');
-    try {
-      const command =
-        action === 'preview'
-          ? { days: Number(days) }
-          : action === 'enable'
-            ? { token: preview?.confirmationToken }
-            : {};
-      const { taskId } = await changeSettings<{ taskId: string }>('POST', {
-        action,
-        ...command,
-        requestId: crypto.randomUUID(),
-      });
-      setTask({ id: taskId, action });
-      setMessage('已提交，正在等待后台任务完成。');
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : '提交失败。');
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const lifetime = useRef<AbortController | null>(null);
+  const independentTask = useRef<Promise<void> | null>(null);
   useEffect(() => {
-    if (!task) return;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async (): Promise<void> => {
-      try {
-        const response = await fetch(endpoint + '?task=' + task.id, {
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error('无法读取任务状态，请到任务页查看结果。');
-        const { data } = (await response.json()) as {
-          data: { status: string; result: PlatformRetentionResult | { createdAt: string } | null };
-        };
-        if (controller.signal.aborted) return;
-        if (data.status === 'pending' || data.status === 'running') {
-          timer = setTimeout(() => void poll(), 1000);
-          return;
-        }
-        if (data.status !== 'succeeded' || !data.result)
-          throw new Error(
-            task.action === 'enable'
-              ? '启用失败，请重新预览再确认。'
-              : '任务未完成，请到任务页查看原因。',
-          );
-        if ('createdAt' in data.result) {
-          setLatest(data.result.createdAt);
-          setMessage(task.action === 'create' ? '备份已完成。' : '最近备份校验通过。');
-        } else if (task.action === 'preview') {
-          setPreview(data.result);
-          setMessage('');
-        } else {
-          setRetention({ enabled: data.result.enabled, policy: data.result.policy });
-          setPreview(null);
-          setMessage(data.result.enabled ? '自动清理已启用。' : '自动清理已停用。');
-        }
-        setTask(null);
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        setMessage(error instanceof Error ? error.message : '读取任务失败。');
-        setPreview(null);
-        setTask(null);
+    lifetime.current = controller;
+    return () => controller.abort();
+  }, []);
+  const form = useSettingsForm(
+    '平台职位保留',
+    enabled !== retention.enabled || (enabled && Number(days) !== retention.policy.retentionDays),
+    async () => {
+      const signal = lifetime.current?.signal;
+      if (!signal) throw new Error('页面尚未就绪，请重试。');
+      // 1、等手动预览完成，再按当前草稿获取令牌，避免维护任务互相冲突或复用过期令牌。
+      await independentTask.current;
+      setMessage('');
+      let result: Awaited<ReturnType<typeof runMaintenance>>;
+      if (enabled) {
+        const scope = await runMaintenance({ action: 'preview', days: Number(days) }, signal);
+        if (!('confirmationToken' in scope) || !scope.confirmationToken)
+          throw new Error('无法确认清理范围，请重试。');
+        result = await runMaintenance({ action: 'enable', token: scope.confirmationToken }, signal);
+      } else {
+        result = await runMaintenance({ action: 'disable' }, signal);
       }
-    };
-    void poll();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [task]);
+      // 2、仅在任务完成后更新保存基准；失败时保留草稿。
+      if ('createdAt' in result) throw new Error('未收到清理设置，请重试。');
+      setRetention({ enabled: result.enabled, policy: result.policy });
+      setEnabled(result.enabled);
+      setDays(result.enabled ? String(result.policy.retentionDays) : defaultRetentionDays);
+      setPreview(null);
+    },
+  );
+  const submit = (action: 'create' | 'verify' | 'preview'): void => {
+    const signal = lifetime.current?.signal;
+    if (!signal || independentTask.current) return;
+    setBusy(true);
+    setMessage('');
+    if (action === 'preview') setPreview(null);
+    independentTask.current = runMaintenance(
+      action === 'preview' ? { action, days: Number(days) } : { action },
+      signal,
+    )
+      .then((result) => {
+        if ('createdAt' in result) {
+          setLatest(result.createdAt);
+          setMessage(action === 'create' ? '备份已完成。' : '最近备份校验通过。');
+        } else setPreview(result);
+      })
+      .catch((error: unknown) => {
+        if (!signal.aborted) setMessage(error instanceof Error ? error.message : '提交失败。');
+      })
+      .finally(() => {
+        independentTask.current = null;
+        if (!signal.aborted) setBusy(false);
+      });
+  };
   return (
     <section
       id="settings-maintenance"
@@ -387,46 +401,59 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
         </h2>
       </div>
       <div className={styles.groupList}>
-        <Group title="平台职位保留" disabled={busy}>
-          <p className={styles.fieldHelp}>
-            {retention.enabled
-              ? '自动清理已启用，当前保留 ' + String(retention.policy.retentionDays) + ' 天。'
-              : '自动清理已关闭'}
-          </p>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submit('preview');
-            }}
-          >
-            <label>
-              保留天数
+        <Group title="平台职位保留">
+          <div className={styles.retentionSwitch}>
+            <label className={workflowStyles.toggleRow}>
+              自动清理
               <input
-                type="number"
-                min={1}
-                max={3650}
-                required
-                value={days}
-                onChange={(e) => {
-                  setDays(e.target.value);
+                type="checkbox"
+                role="switch"
+                checked={enabled}
+                disabled={busy || form.inert}
+                onChange={(event) => {
+                  setEnabled(event.target.checked);
+                  setDays(
+                    retention.enabled
+                      ? String(retention.policy.retentionDays)
+                      : defaultRetentionDays,
+                  );
                   setPreview(null);
+                  setMessage('');
                 }}
               />
             </label>
-            <div className="inline-actions">
-              <button className="button-secondary" type="submit">
-                预览清理范围
-              </button>
-              {retention.enabled && (
-                <button
-                  type="button"
-                  className="button-secondary"
-                  onClick={() => void submit('disable')}
-                >
-                  停用自动清理
-                </button>
-              )}
-            </div>
+          </div>
+          <form ref={form.ref} inert={busy || form.inert} onSubmit={form.onSubmit}>
+            {enabled && (
+              <>
+                <label>
+                  保留天数
+                  <input
+                    type="number"
+                    min={1}
+                    max={3650}
+                    step={1}
+                    required
+                    value={days}
+                    onChange={(event) => {
+                      setDays(event.target.value);
+                      setPreview(null);
+                    }}
+                  />
+                </label>
+                <div className="inline-actions">
+                  <button
+                    className="button-secondary"
+                    type="button"
+                    onClick={() => {
+                      if (form.ref.current?.reportValidity()) submit('preview');
+                    }}
+                  >
+                    预览清理范围
+                  </button>
+                </div>
+              </>
+            )}
           </form>
           {preview && (
             <div role="status" className={styles.retentionPreview}>
@@ -434,13 +461,10 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
                 可清理 {preview.eligible} 个职位，受保护 {preview.protected}{' '}
                 个。启用后将定期永久删除符合条件的职位。
               </p>
-              <button className="button-danger" type="button" onClick={() => void submit('enable')}>
-                确认启用自动清理
-              </button>
             </div>
           )}
         </Group>
-        <Group title="数据与备份" disabled={busy}>
+        <Group title="数据与备份" disabled={busy || form.inert}>
           <dl className={styles.storagePaths}>
             <dt>数据目录</dt>
             <dd>{initial.dataRoot}</dd>

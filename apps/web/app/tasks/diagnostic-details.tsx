@@ -160,6 +160,12 @@ export function TaskDetailsDialog({
     ? taskNetworkAdvice(presentation.errorCategory, presentation.error)
     : null;
   const counts = task?.jobDetailBatch?.counts;
+  const sourceSync = task?.sourceSync;
+  const syncSources = sourceSync
+    ? sourceSync.sources?.length
+      ? sourceSync.sources
+      : [sourceSync]
+    : [];
   const progress = counts
     ? { total: counts.total, processed: counts.succeeded + counts.failed + counts.cancelled }
     : task?.batchProgress;
@@ -267,22 +273,6 @@ export function TaskDetailsDialog({
                 </dl>
                 {task.jobDetailBatch ? (
                   <section className={styles.batchDetail} aria-label="职位详情同步统计">
-                    <ContextLink
-                      href={
-                        officialJobsHref(
-                          task.jobDetailBatch.companyName,
-                          task.jobDetailBatch.channel,
-                          task.jobDetailBatch.sourceSlug,
-                        ) +
-                        (task.navigation?.jobScopes.length
-                          ? `&taskId=${encodeURIComponent(task.id)}`
-                          : '')
-                      }
-                      originParams={{ task: task.id }}
-                      className="button-link"
-                    >
-                      查看职位
-                    </ContextLink>
                     <dl className="facts">
                       <div>
                         <dt>公司 / 招聘渠道</dt>
@@ -321,29 +311,45 @@ export function TaskDetailsDialog({
                     </dl>
                   </section>
                 ) : null}
-                {task.sourceSync ? (
+                {sourceSync ? (
                   <section aria-labelledby={`source-sync-detail-${task.id}`}>
-                    <h3 id={`source-sync-detail-${task.id}`}>官网同步信息</h3>
-                    {(task.sourceSync.sources?.length
-                      ? task.sourceSync.sources
-                      : [task.sourceSync]
-                    ).map((source) => (
+                    <h3 id={`source-sync-detail-${task.id}`}>
+                      <ContextLink
+                        href={officialJobsHref(
+                          sourceSync.companyName,
+                          sourceSync.channel,
+                          sourceSync.sourceSlug,
+                        )}
+                        originParams={{ task: task.id }}
+                        className="button-link"
+                      >
+                        官网同步信息
+                      </ContextLink>
+                    </h3>
+                    {syncSources.map((source) => (
                       <section key={source.sourceSlug} aria-label={`${source.adapterKey} 同步结果`}>
                         <h4>
-                          {source.companyName} / {sourceChannelLabels[source.channel]} ·{' '}
-                          {source.sourceSlug}
-                        </h4>
-                        <ContextLink
-                          href={officialJobsHref(
-                            source.companyName,
-                            source.channel,
-                            source.sourceSlug,
+                          {/* 主来源由总标题链接，其余来源在各自的小标题保留精确定位。 */}
+                          {source.sourceSlug === sourceSync.sourceSlug ? (
+                            <>
+                              {source.companyName} / {sourceChannelLabels[source.channel]} ·{' '}
+                              {source.sourceSlug}
+                            </>
+                          ) : (
+                            <ContextLink
+                              href={officialJobsHref(
+                                source.companyName,
+                                source.channel,
+                                source.sourceSlug,
+                              )}
+                              originParams={{ task: task.id }}
+                              className="button-link"
+                            >
+                              {source.companyName} / {sourceChannelLabels[source.channel]} ·{' '}
+                              {source.sourceSlug}
+                            </ContextLink>
                           )}
-                          originParams={{ task: task.id }}
-                          className="button-link"
-                        >
-                          查看职位
-                        </ContextLink>
+                        </h4>
                         <dl className={['facts', styles.sourceFacts].filter(Boolean).join(' ')}>
                           <div>
                             <dt>同步状态</dt>
@@ -406,7 +412,6 @@ export function TaskDetailsDialog({
                     ))}
                   </section>
                 ) : null}
-                <TaskRelatedLinks task={task} />
                 {task.syncScoring ? (
                   <section aria-label="评分阶段进度">
                     <h3>评分阶段进度</h3>
@@ -465,18 +470,21 @@ export function TaskDetailsDialog({
                     ) : null}
                   </section>
                 ) : null}
-                <TaskActions
-                  task={task}
-                  size="regular"
-                  onComplete={() => {
-                    setMutationRevision((value) => value + 1);
-                  }}
-                />
                 {task.jobDetailBatch?.failures?.map((item) => (
                   <p key={item.index}>
                     第 {item.index + 1} 条 · {item.message}
                   </p>
                 ))}
+                <div className={`inline-actions ${styles.detailActions}`}>
+                  <TaskActions
+                    task={task}
+                    size="regular"
+                    onComplete={() => {
+                      setMutationRevision((value) => value + 1);
+                    }}
+                  />
+                  <TaskRelatedLinks task={task} />
+                </div>
               </>
             ) : null}
           </div>
@@ -489,19 +497,31 @@ export function TaskDetailsDialog({
 /** 只向用户呈现与当前任务有确切关系的业务结果。 */
 function TaskRelatedLinks({ task }: { task: WebTask }): ReactElement | null {
   const related = task.navigation;
-  if (!related) return null;
+  if (!related && !task.jobDetailBatch) return null;
   const originParams = { task: task.id };
   const platform = task.taskType.startsWith('platform.')
     ? task.taskType.slice('platform.'.length)
     : '';
   const isScore = task.taskType.startsWith('match.');
-  const profile = related.profileVersionId;
-  const jobCount = related.jobScopes.reduce((total, scope) => total + scope.count, 0);
+  const isBatchScore = task.taskType === 'match.score-batch';
+  const profile = related?.profileVersionId;
+  const jobCount = related?.jobScopes.reduce((total, scope) => total + scope.count, 0) ?? 0;
   const single =
-    isScore && task.taskType !== 'match.score-batch' && jobCount === 1
+    related && isScore && task.taskType !== 'match.score-batch' && jobCount === 1
       ? related.jobScopes[0]
       : undefined;
   const links: { href: string; label: string }[] = [];
+  if (task.jobDetailBatch) {
+    links.push({
+      href:
+        officialJobsHref(
+          task.jobDetailBatch.companyName,
+          task.jobDetailBatch.channel,
+          task.jobDetailBatch.sourceSlug,
+        ) + (jobCount ? `&taskId=${encodeURIComponent(task.id)}` : ''),
+      label: '职位',
+    });
+  }
   if (isPlatformProviderKey(platform) && jobCount > 0) {
     links.push({
       href: `/jobs?${new URLSearchParams({ source: 'platform', provider: platform, category: 'all', taskId: task.id, status: 'active,stale,closed' })}`,
@@ -512,28 +532,32 @@ function TaskRelatedLinks({ task }: { task: WebTask }): ReactElement | null {
       href: `/jobs/${single.jobId}${profile ? `?profile=${encodeURIComponent(profile)}` : ''}`,
       label: '查看职位详情',
     });
-  } else if (isScore) {
+  } else if (isScore && related) {
     for (const kind of ['official', 'platform'] as const) {
       const scopes = related.jobScopes.filter((scope) => scope.sourceKind === kind);
       if (!scopes.length) continue;
       const provider = scopes.length === 1 ? scopes[0]?.provider : null;
       links.push({
         href: `/jobs?${new URLSearchParams({ source: kind, category: 'all', taskId: task.id, status: 'active,stale,closed', ...(profile ? { profile } : {}), ...(provider ? { provider } : {}) })}`,
-        label: related.jobScopes.some((scope) => scope.sourceKind !== kind)
-          ? `查看本次${kind === 'official' ? '官网' : '平台'}评分职位`
-          : '查看本次评分职位',
+        label: isBatchScore
+          ? related?.jobScopes.some((scope) => scope.sourceKind !== kind)
+            ? `${kind === 'official' ? '官网' : '平台'}职位`
+            : '职位'
+          : related?.jobScopes.some((scope) => scope.sourceKind !== kind)
+            ? `查看本次${kind === 'official' ? '官网' : '平台'}评分职位`
+            : '查看本次评分职位',
       });
     }
   }
-  if (related.profileId)
+  if (related?.profileId)
     links.push({
       href: `/my?tab=profile&profile=${encodeURIComponent(related.profileId)}`,
       label: '查看个人资料',
     });
-  if (related.researchId && !task.managementHref)
+  if (related?.researchId && !task.managementHref)
     links.push({ href: `/interview/research/${related.researchId}`, label: '查看研究详情' });
   return links.length ? (
-    <div className="inline-actions">
+    <>
       {links.map(({ href, label }) => (
         <ContextLink
           key={href}
@@ -544,7 +568,7 @@ function TaskRelatedLinks({ task }: { task: WebTask }): ReactElement | null {
           {label}
         </ContextLink>
       ))}
-    </div>
+    </>
   ) : null;
 }
 

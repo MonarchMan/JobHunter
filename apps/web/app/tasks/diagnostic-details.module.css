@@ -30,13 +30,17 @@
   max-height: min(42rem, 100%);
   margin: auto;
   padding: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 1rem;
   background: var(--surface);
   box-shadow: var(--shadow-dialog);
   animation: dialog-in var(--motion-emphasis) var(--ease-out) both;
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
 }
 
 .dialog::backdrop {
@@ -56,6 +60,7 @@
 
 .header {
   display: flex;
+  flex-shrink: 0;
   align-items: start;
   justify-content: space-between;
   gap: 1rem;
@@ -70,7 +75,10 @@
 .body {
   display: grid;
   gap: 1.25rem;
+  min-height: 0;
   padding: 1.5rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .body :global(.status) {
@@ -92,6 +100,10 @@
   margin: 0.5rem auto 0;
   padding: 0;
   border: 0;
+}
+
+.detailActions {
+  justify-content: center;
 }
 
 .progress progress {

@@ -59,4 +59,9 @@ test('窄屏详情直接展示失败位置，不显示子任务', async ({ page 
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('第 1 条 · 详情失败')).toBeVisible();
   await expect(dialog.getByText('子任务')).toHaveCount(0);
+  const jobsLink = dialog.getByRole('link', { name: '职位', exact: true });
+  const actionBar = jobsLink.locator('..');
+  await expect(actionBar).toHaveCSS('justify-content', 'center');
+  await expect(actionBar.getByRole('button', { name: `重试任务 ${ids.batch}` })).toBeVisible();
+  await expect(dialog.getByLabel('职位详情同步统计').getByRole('link')).toHaveCount(0);
 });

@@ -100,6 +100,13 @@
   display: none;
 }
 
+.retentionSwitch,
+.retentionSwitch label {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
 .retentionPreview {
   padding: 0.85rem 1rem;
   border-inline-start: 3px solid var(--warning);
@@ -108,7 +115,7 @@
 }
 
 .retentionPreview p {
-  margin: 0 0 0.75rem;
+  margin: 0;
 }
 
 .storagePaths {

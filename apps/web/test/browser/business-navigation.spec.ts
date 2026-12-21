@@ -42,7 +42,13 @@ test('单次及批量评分任务链接原职位和资料版本', async ({ page 
     .data[0]?.task.id;
   if (!batchId) throw new Error('Missing batch task');
   await page.goto(`/tasks?range=all&q=${batchId}&task=${batchId}`);
-  await dialog.getByRole('link', { name: '查看本次评分职位' }).click();
+  const jobsLink = dialog.getByRole('link', { name: '职位', exact: true });
+  await expect(jobsLink).toBeVisible();
+  await expect(dialog.getByRole('link', { name: '查看本次评分职位' })).toHaveCount(0);
+  const actionBar = jobsLink.locator('..');
+  await expect(actionBar).toHaveCSS('justify-content', 'center');
+  await expect(actionBar.getByRole('button', { name: `取消任务 ${batchId}` })).toBeVisible();
+  await jobsLink.click();
   await expect(page.getByText('共 2 个职位', { exact: false })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('taskId')).toBe(batchId);
   expect(new URL(page.url()).searchParams.get('profile')).toBe(profile);
@@ -113,7 +119,11 @@ test('官网同步详情定位来源职位并恢复原任务筛选和分页', as
   const task = page.getByRole('button', { name: '来源同步', exact: true });
   await task.click();
   const dialog = page.getByRole('dialog', { name: '任务详情' });
-  await dialog.getByRole('link', { name: '查看职位', exact: true }).click();
+  const syncHeading = dialog.getByRole('heading', { name: '官网同步信息', exact: true });
+  const syncLink = syncHeading.getByRole('link', { name: '官网同步信息', exact: true });
+  await expect(syncLink).toBeVisible();
+  await expect(dialog.getByRole('link', { name: '查看职位', exact: true })).toHaveCount(0);
+  await syncLink.click();
   await expect(page.getByRole('heading', { name: '职位列表' })).toBeVisible();
   const search = new URL(page.url()).searchParams;
   expect(search.get('source')).toBe('official');
