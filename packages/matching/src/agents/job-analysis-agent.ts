@@ -104,6 +104,11 @@ function allEvidence(
   return evidence;
 }
 
+/** 仅折叠斜杠的全半角与方向变体，其他原文差异仍必须保留。 */
+function comparableEvidence(value: string): string {
+  return value.replaceAll(/[\\/／＼]/gu, '/');
+}
+
 /** 每个输出块有明确开关；关闭的块不要求模型生成内容。 */
 export const jobAnalysisOutputSchema = z
   .object({
@@ -165,7 +170,11 @@ export function parseJobAnalysisOutput(
   if (result.understanding) {
     for (const ref of allEvidence(result.understanding)) {
       const source = input[ref.field];
-      if (typeof source !== 'string' || !source.includes(ref.quote))
+      // 模型可能把原文反斜杠规范化为斜杠；除此之外不得放宽连续原文证据要求。
+      if (
+        typeof source !== 'string' ||
+        !comparableEvidence(source).includes(comparableEvidence(ref.quote))
+      )
         throw new AgentRuntimeError(
           'invalid_output',
           'Job analysis evidence is not present in ' + ref.field,

@@ -77,6 +77,7 @@ describe('batch scoring checkpoints', () => {
     const error: unknown = await handler.execute(context, payload).catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(TaskExecutionError);
     if (!(error instanceof TaskExecutionError)) throw new Error('Expected failure');
+    expect(error).toMatchObject({ category: 'validation_failed', retryable: false });
     expect(context.checkpoint).toHaveBeenCalledTimes(2);
     const retry = handler.payloadSchema.parse(handler.retryPayload?.(payload, error.result));
     const result = await handler.execute(context, retry);
@@ -84,6 +85,24 @@ describe('batch scoring checkpoints', () => {
     expect(understanding.execute).toHaveBeenCalledTimes(3);
     expect(matching.execute).toHaveBeenCalledTimes(2);
     expect(advice.execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps temporary item failures retryable', async () => {
+    const { handler, context, understanding } = fixture();
+    understanding.execute
+      .mockReset()
+      .mockResolvedValueOnce({
+        jobEnrichmentId: null,
+        fitScore: 80,
+        fitReasons: [],
+        advice: null,
+        agentRunId: null,
+      })
+      .mockRejectedValueOnce(new TaskExecutionError('network_temporary', '暂时失败'));
+    await expect(handler.execute(context, payload)).rejects.toMatchObject({
+      category: 'network_temporary',
+      retryable: true,
+    });
   });
 
   it('does not publish old failed items while reprocessing the batch', async () => {

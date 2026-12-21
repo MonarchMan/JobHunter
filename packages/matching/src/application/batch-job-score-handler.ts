@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { classifyTaskError, TaskExecutionError, type TaskHandler } from '@jobhunter/common/tasks';
+import {
+  classifyTaskError,
+  isTaskErrorRetryable,
+  TaskExecutionError,
+  type TaskHandler,
+} from '@jobhunter/common/tasks';
 import {
   manualJobScoreTaskPayloadSchema,
   type createManualJobScoreTaskHandler,
@@ -60,6 +65,7 @@ export function createBatchJobScoreTaskHandler(
       );
       // 已提交的成功项可以恢复，旧失败仅提供私有续跑输入。
       const items = new Map([...recovered].filter(([, item]) => item.status === 'succeeded'));
+      const failures: TaskExecutionError[] = [];
       // 1、使用冻结修订逐项执行，不再创建子任务；检查点只包含结果 ID 和脱敏错误。
       for (const jobRevisionId of payload.jobRevisionIds) {
         if (context.signal.aborted)
@@ -86,6 +92,7 @@ export function createBatchJobScoreTaskHandler(
           item = { jobRevisionId, status: 'succeeded', result, error: null };
         } catch (error) {
           const classified = classifyTaskError(error);
+          failures.push(classified);
           item = {
             jobRevisionId,
             status: 'failed',
@@ -99,11 +106,18 @@ export function createBatchJobScoreTaskHandler(
       // 2、失败不能伪装为整体成功；重试输入保留成功项，失败项重新运行统一职位分析。
       const result = { items: [...items.values()] };
       const failed = result.items.filter((item) => item.status === 'failed');
-      if (failed.length)
+      // 2.a、不可重试子项优先决定批次分类，禁止把确定性校验失败包装成网络故障。
+      const failure = failures.find((candidate) => !isTaskErrorRetryable(candidate)) ?? failures[0];
+      if (failed.length && failure)
         throw new TaskExecutionError(
-          'network_temporary',
+          failure.category,
           `${String(failed.length)} 个职位评分失败，共 ${String(payload.jobRevisionIds.length)} 个；重试仅处理失败项。`,
-          { retryable: true, result },
+          {
+            retryable: isTaskErrorRetryable(failure),
+            cause: failure,
+            result,
+            ...(failure.retryAfterAt === null ? {} : { retryAfterAt: failure.retryAfterAt }),
+          },
         );
       return result;
     },

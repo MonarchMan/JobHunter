@@ -16,6 +16,52 @@ const facts = {
 };
 /** 验证统一输出边界，不接受关闭块被偷偷生成或开启块缺失。 */
 describe('job analysis output sections', () => {
+  it('accepts equivalent slash variants without accepting rewritten evidence', () => {
+    const input = {
+      title: '算法实习生',
+      description: String.raw`研究视频\图片、标签/向量、全角／斜杠、全角＼反斜杠`,
+      experienceText: null,
+      educationText: null,
+      recruitmentCategory: 'internship' as const,
+      profile: buildProfileSnapshot(makeCandidateProfile()),
+      outputs: { understanding: true, match: false, advice: false },
+      instructions: '提取职位事实',
+    };
+    const understanding = {
+      ...facts,
+      requiredSkills: [
+        {
+          value: '多模态内容理解',
+          evidence: [
+            {
+              field: 'description',
+              quote: String.raw`研究视频/图片、标签\向量、全角/斜杠、全角/反斜杠`,
+            },
+          ],
+        },
+      ],
+    };
+    const output = { understanding, match: null, advice: null };
+    expect(parseJobAnalysisOutput(output, input)).toEqual(output);
+    expect(() =>
+      parseJobAnalysisOutput(
+        {
+          ...output,
+          understanding: {
+            ...understanding,
+            requiredSkills: [
+              {
+                value: '多模态内容理解',
+                evidence: [{ field: 'description', quote: '研究视频与图片的语义' }],
+              },
+            ],
+          },
+        },
+        input,
+      ),
+    ).toThrow(/evidence/);
+  });
+
   it('rejects additional match fields instead of silently dropping them', () => {
     const input = {
       title: '工程师',
