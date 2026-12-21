@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { ModelPriceSettings } from '../src/config/pricing-settings.js';
 import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
@@ -43,6 +44,57 @@ function response(body: unknown): typeof fetch {
 }
 
 describe('multi-provider cache pricing', () => {
+  it('matches managed price identities without model name case', () => {
+    const root = mkdtempSync(join(tmpdir(), 'usage-price-case-'));
+    const upper = 'DeepSeek-V4.1-Flash-1214';
+    const lower = upper.toLowerCase();
+    const key = { provider: 'gateway.test', model: upper, currency: 'CNY' as const };
+    try {
+      // 旧文件按原始大小写散列；升级后仍须可读，新写入则统一使用小写身份键。
+      const legacyFile = join(
+        root,
+        'model-pricing',
+        createHash('sha256')
+          .update(JSON.stringify([key.provider, key.model, key.currency]))
+          .digest('hex') + '.json',
+      );
+      mkdirSync(dirname(legacyFile), { recursive: true });
+      writeFileSync(
+        legacyFile,
+        JSON.stringify({ ...key, rates: { inputPrice: 7, outputPrice: 14 } }),
+      );
+      const settings = new ModelPriceSettings(root);
+      expect(settings.read(key)).toEqual({ inputPrice: 7, outputPrice: 14 });
+
+      settings.save({ ...key, rates: { inputPrice: 9, outputPrice: 18 } });
+      expect(settings.read({ ...key, model: lower })).toEqual({
+        inputPrice: 9,
+        outputPrice: 18,
+      });
+      const config = resolveAppConfig({
+        bootstrap: resolveBootstrapConfig({ environment: {} }),
+        environment: { MODEL: upper, BASE_URL: 'https://gateway.test/v1' },
+      });
+      const rows = settings
+        .list(config.model)
+        .filter((row) => row.provider === key.provider && row.model.toLowerCase() === lower);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.rates).toEqual({ inputPrice: 9, outputPrice: 18 });
+
+      settings.save({ ...key, model: lower, rates: { inputPrice: 3, outputPrice: 6 } });
+      expect(settings.read(key)).toEqual({ inputPrice: 3, outputPrice: 6 });
+      expect(
+        settings
+          .list(config.model)
+          .filter((row) => row.provider === key.provider && row.model.toLowerCase() === lower),
+      ).toHaveLength(1);
+      settings.remove({ ...key, model: lower });
+      expect(settings.read(key)).toEqual({ pricingDeleted: true });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('lists upstream IDs and resolves exact, dated and routed gateway models', () => {
     const gateway = { baseUrl: 'https://gateway.test/v1', currency: 'USD' as const };
     for (const [model, rates] of [

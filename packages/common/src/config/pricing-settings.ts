@@ -58,8 +58,12 @@ type PriceKey = Omit<PriceSetting, 'rates'>;
 export interface ManagedPrice extends PriceSetting {
   defaults: readonly (number | null)[];
 }
-/** 完整模型名保留路由前缀；同名网关和不同币种各自覆盖。 */
+/** 完整模型名保留路由前缀且比较时忽略大小写；同名网关和不同币种各自覆盖。 */
 function identity(key: PriceKey): string {
+  return JSON.stringify([key.provider, key.model.toLowerCase(), key.currency]);
+}
+/** 旧版本按原始模型名散列；读取时回退可避免已有自定义报价在升级后失效。 */
+function legacyIdentity(key: PriceKey): string {
   return JSON.stringify([key.provider, key.model, key.currency]);
 }
 function missing(error: unknown): boolean {
@@ -74,14 +78,24 @@ export class ModelPriceSettings {
   private file(key: PriceKey): string {
     return join(this.directory, createHash('sha256').update(identity(key)).digest('hex') + '.json');
   }
+  private legacyFile(key: PriceKey): string {
+    return join(
+      this.directory,
+      createHash('sha256').update(legacyIdentity(key)).digest('hex') + '.json',
+    );
+  }
   public read(key: PriceKey): RequestPriceOverrides {
-    try {
-      const entry = storedPriceSchema.parse(JSON.parse(readFileSync(this.file(key), 'utf8')));
-      return 'deleted' in entry ? { pricingDeleted: true } : entry.rates;
-    } catch (error) {
-      if (missing(error)) return {};
-      throw error;
+    const canonical = this.file(key);
+    const legacy = this.legacyFile(key);
+    for (const file of canonical === legacy ? [canonical] : [canonical, legacy]) {
+      try {
+        const entry = storedPriceSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
+        return 'deleted' in entry ? { pricingDeleted: true } : entry.rates;
+      } catch (error) {
+        if (!missing(error)) throw error;
+      }
     }
+    return {};
   }
   /** 空覆盖即恢复配置默认值。临时文件与目标同目录，读者只能看到完整内容。 */
   public save(input: unknown): void {
@@ -89,6 +103,7 @@ export class ModelPriceSettings {
     const file = this.file(entry);
     if (!Object.keys(entry.rates).length) {
       rmSync(file, { force: true });
+      rmSync(this.legacyFile(entry), { force: true });
       return;
     }
     this.write(entry);
@@ -146,16 +161,27 @@ export class ModelPriceSettings {
     } catch (error) {
       if (!missing(error)) throw error;
     }
+    const stored: {
+      name: string;
+      entry: z.infer<typeof storedPriceSchema>;
+      canonical: boolean;
+    }[] = [];
     for (const name of files.filter((name) => name.endsWith('.json'))) {
       let entry: z.infer<typeof storedPriceSchema>;
+      const file = join(this.directory, name);
       try {
-        entry = storedPriceSchema.parse(
-          JSON.parse(readFileSync(join(this.directory, name), 'utf8')),
-        );
+        entry = storedPriceSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
       } catch (error) {
         if (missing(error)) continue;
         throw error;
       }
+      stored.push({ name, entry, canonical: file === this.file(entry) });
+    }
+    // 同一身份的旧文件先加载，规范文件后加载，保证保存或删除不会被旧大小写条目复活。
+    stored.sort(
+      (a, b) => Number(a.canonical) - Number(b.canonical) || a.name.localeCompare(b.name),
+    );
+    for (const { entry } of stored) {
       if ('deleted' in entry) rows.delete(identity(entry));
       else rows.set(identity(entry), entry);
     }
@@ -163,7 +189,7 @@ export class ModelPriceSettings {
       .map((entry) => {
         const configured =
           entry.provider === active?.host &&
-          entry.model === config.modelName.value &&
+          entry.model.toLowerCase() === config.modelName.value?.toLowerCase() &&
           entry.currency === config.costCurrency.value;
         const quote = resolveModelPricing({
           model: entry.model,

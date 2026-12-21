@@ -22,6 +22,10 @@ Runner 在当前运行内按轮保存模型的工具调用、原始参数与对�
 
 配置层从 [cc-switch](https://github.com/farion1231/cc-switch/blob/4b71323/src-tauri/src/database/schema.rs) 同步标准美元参考价。[DeepSeek](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) 的 V4.1 Flash、1017 和 1214 共用 Flash 计价规则。[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) 输入超过 272,000 Token 时整次请求使用长上下文价格，定价表预览标准短上下文价格。
 
+定价覆盖以供应商、完整模型名和币种为身份，其中模型名折叠为小写后生成存储键和列表键，路由前缀不参与折叠。旧版原始大小写散列文件保留只读回退；列表先加载旧文件再加载规范文件，避免旧条目覆盖新的保存或删除。
+
+历史补价行为核对自 cc-switch 最新默认分支提交 [`411687c`](https://github.com/farion1231/cc-switch/commit/411687cdb2cf0fac17e9c4f87b6d44414a3b55d1)：启动、定价同步和单条更新会回填缺价用量，已有正数成本不变。本项目以 `unpriced + NULL 总价 + 非零用量` 对应其零成本候选，免费模型的已知零成本不进入候选。启动时全量扫描，保存报价后按身份精准扫描；重算使用账本中的原始请求时间和用量，条件写入防止并发覆盖，并在同事务内刷新 Agent 合计。正常请求仍保存发生时的价格快照，查询统计本身不临时改价。
+
 ## 测试
 
 Anthropic 的终止文本和接收到的用量一起传给 Runner。未解析正文仅用于纠正；拒答和协议错误按原请求失败收尾。

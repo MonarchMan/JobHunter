@@ -11,6 +11,9 @@ import {
 } from '@jobhunter/common/persistence/connection';
 import { SqliteAgentRunStore } from '@jobhunter/common/persistence/agent-runs';
 import { SqliteUsageRepository } from '@jobhunter/common/persistence/usage-repository';
+import { SqliteModelRequestRepository } from '@jobhunter/common/persistence/model-request-repository';
+import { ModelPriceSettings } from '@jobhunter/common/config/pricing-settings';
+import { backfillModelRequestPricing } from '@jobhunter/common/usage/repricing';
 import { UsageService } from '@jobhunter/common/usage';
 import { WebJobQueryService } from '@jobhunter/matching/application/web-job-query-service';
 import { SqliteJobScoreReader } from '@jobhunter/matching/persistence/job-score-reader';
@@ -68,6 +71,11 @@ export function createWebQueryRuntime(
   });
   try {
     const { client } = database;
+    // 内置目录随版本更新后，启动即补齐历史缺价请求；已有价格快照不在扫描范围内。
+    backfillModelRequestPricing(
+      new SqliteModelRequestRepository(client),
+      new ModelPriceSettings(config.bootstrap.dataRoot.value),
+    );
     const packages = options.sourcePackages ?? firstPartyIndustryPackages;
     const { catalog } = resolveIndustryDirectory(packages);
     if (options.sourcesInitializedByHost) assertSourceCatalogAvailable(client, catalog);

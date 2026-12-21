@@ -1,4 +1,10 @@
-import { ModelPriceSettings, type ManagedPrice } from '@jobhunter/common/config/pricing-settings';
+import {
+  ModelPriceSettings,
+  priceSettingSchema,
+  type ManagedPrice,
+} from '@jobhunter/common/config/pricing-settings';
+import { backfillModelRequestPricing } from '@jobhunter/common/usage/repricing';
+import { SqliteModelRequestRepository } from '@jobhunter/common/persistence/model-request-repository';
 import {
   platformProviderKeys,
   type PlatformProviderKey,
@@ -482,7 +488,14 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     pricing: {
       list: () => pricing.list(config.model),
       save: (input) => {
-        pricing.save(input);
+        const entry = priceSettingSchema.parse(input);
+        pricing.save(entry);
+        // 与 cc-switch 一致，只回填该报价身份下原先缺价的请求，不重算已有金额。
+        backfillModelRequestPricing(
+          new SqliteModelRequestRepository(database.client),
+          pricing,
+          entry,
+        );
       },
       remove: (input) => {
         pricing.remove(input);

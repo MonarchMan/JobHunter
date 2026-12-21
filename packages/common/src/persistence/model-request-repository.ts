@@ -4,9 +4,15 @@ import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import {
   modelRequestRecordSchema,
+  modelBillingSchema,
   type ModelBilling,
   type ModelRequestRecord,
 } from '../contracts/model-usage.js';
+import type {
+  ModelPricingScope,
+  ModelRepricingUpdate,
+  UnpricedModelRequest,
+} from '../usage/repricing.js';
 
 /** 请求字段一一映射到列；单价快照独立 JSON，不重复存整份账单。 */
 const fields = {
@@ -38,6 +44,30 @@ const fields = {
   precision: 'precision',
 } as const;
 const fieldEntries = Object.entries(fields);
+const repricingFields = [
+  'inputCostMicros',
+  'outputCostMicros',
+  'cacheReadCostMicros',
+  'cacheWriteCostMicros',
+  'cacheWrite5mCostMicros',
+  'cacheWrite1hCostMicros',
+  'totalCostMicros',
+  'pricingVersion',
+  'period',
+  'precision',
+] as const;
+const repricingGuardFields = [
+  'requestedAt',
+  'model',
+  'currency',
+  'inputTokens',
+  'outputTokens',
+  'uncachedInputTokens',
+  'cacheReadTokens',
+  'cacheWriteTokens',
+  'cacheWrite5mTokens',
+  'cacheWrite1hTokens',
+] as const;
 const requestRowSchema = z.record(z.string(), z.unknown());
 
 /** 从数据库边界重建已校验账单，生成速度由输出量与有效生成时间计算。 */
@@ -80,6 +110,83 @@ export function readModelRequest(
 /** 独立账本仓储；写入事务不包含网络，重复结束通知不产生新记录。 */
 export class SqliteModelRequestRepository {
   public constructor(private readonly client: Database.Database) {}
+  /** 仅查找具备非零用量但仍未形成总价的请求；作用域比较与定价身份一样忽略模型大小写。 */
+  public listUnpriced(scope?: ModelPricingScope): UnpricedModelRequest[] {
+    const conditions = [
+      "request.precision = 'unpriced'",
+      'request.total_cost_micros IS NULL',
+      `(COALESCE(request.input_tokens, 0) > 0 OR COALESCE(request.output_tokens, 0) > 0
+        OR COALESCE(request.cache_read_tokens, 0) > 0 OR COALESCE(request.cache_write_tokens, 0) > 0)`,
+    ];
+    const args: string[] = [];
+    if (scope) {
+      conditions.push(
+        'request.provider = ? COLLATE NOCASE',
+        'request.model = ? COLLATE NOCASE',
+        'request.currency = ?',
+      );
+      args.push(scope.provider, scope.model, scope.currency);
+    }
+    return this.client
+      .prepare(
+        `SELECT request.* FROM model_requests request WHERE ${conditions.join(' AND ')}
+         ORDER BY request.requested_at,request.rowid`,
+      )
+      .all(...args)
+      .map((row) => readModelRequest(row));
+  }
+
+  /** 条件更新价格字段，并在同一事务内按请求账本刷新受影响 Agent 的成本与价格版本。 */
+  public applyRepricing(updates: readonly ModelRepricingUpdate[]): number {
+    if (!updates.length) return 0;
+    return this.client
+      .transaction(() => {
+        const statement = this.client.prepare(
+          `UPDATE model_requests SET ${repricingFields.map((key) => `${fields[key]} = ?`).join(', ')}, rates_json = ?
+           WHERE id = ? AND precision = 'unpriced' AND total_cost_micros IS NULL
+             AND ${repricingGuardFields.map((key) => `${fields[key]} IS ?`).join(' AND ')}`,
+        );
+        const runIds = new Set<string>();
+        let updated = 0;
+        for (const request of updates) {
+          const billing = modelBillingSchema.parse(request.billing);
+          const result = statement.run(
+            ...repricingFields.map((key) => billing[key] ?? null),
+            billing.rates === null ? null : JSON.stringify(billing.rates),
+            request.id,
+            ...repricingGuardFields.map((key) => billing[key] ?? null),
+          );
+          updated += result.changes;
+          if (result.changes && request.agentRunId) runIds.add(request.agentRunId);
+        }
+        for (const id of runIds) this.#refreshRunPricing(id);
+        return updated;
+      })
+      .immediate();
+  }
+
+  /** 无用量失败请求不使运行合计未知，与 Runner 的运行级汇总规则保持一致。 */
+  #refreshRunPricing(id: string): void {
+    const calls = this.listForRun(id);
+    if (!calls.length) return;
+    const hasUnpricedUsage = calls.some(
+      (call) =>
+        call.totalCostMicros === null &&
+        (call.inputTokens ?? 0) +
+          (call.outputTokens ?? 0) +
+          (call.cacheReadTokens ?? 0) +
+          (call.cacheWriteTokens ?? 0) >
+          0,
+    );
+    const estimatedCostMicros = hasUnpricedUsage
+      ? null
+      : calls.reduce((total, call) => total + (call.totalCostMicros ?? 0), 0);
+    const pricingVersion = [...new Set(calls.map((call) => call.pricingVersion))].join(',');
+    this.client
+      .prepare('UPDATE agent_runs SET estimated_cost_micros = ?, pricing_version = ? WHERE id = ?')
+      .run(estimatedCostMicros, pricingVersion, id);
+  }
+
   public listForRun(id: string): ModelBilling[] {
     return this.client
       .prepare(
