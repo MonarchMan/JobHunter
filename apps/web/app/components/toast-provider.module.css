@@ -61,6 +61,20 @@
   overflow-wrap: anywhere;
 }
 
+.content {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.action {
+  color: var(--primary);
+  font-weight: var(--font-weight-strong);
+  white-space: nowrap;
+}
+
 .close {
   display: grid;
   place-items: center;

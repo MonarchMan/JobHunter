@@ -15,6 +15,8 @@ import styles from './boss-browser.module.css';
 import { Icon } from '../components/ui-icon.js';
 import { PlatformSelect } from './platform-select.js';
 import { PluginMediaImage } from '../components/plugin-media.js';
+import type { EditableSettings } from '@jobhunter/common/config/editable-settings';
+import { useToast } from '../components/toast-provider.js';
 
 const statusLabels: Record<string, string> = {
   connected: '已连接',
@@ -30,15 +32,22 @@ export function PlatformBrowser({
   enabledProviders,
   initial,
   provider,
+  requestIntervalMs,
+  defaultRequestIntervalMs,
 }: {
   readonly enabledProviders: readonly PlatformProviderKey[];
   readonly initial: WebPlatformSnapshot;
   readonly provider: PlatformProviderKey;
+  readonly requestIntervalMs: number | null;
+  readonly defaultRequestIntervalMs: number;
 }): ReactElement {
   const { label, entryUrl: website } = platformDefinitions[provider];
   const endpoint = `/api/platforms/${provider}`;
   const [state, setState] = useState(initial);
   const [portFile, setPortFile] = useState('');
+  const initialInterval = requestIntervalMs === null ? '' : String(requestIntervalMs / 1000);
+  const [requestInterval, setRequestInterval] = useState(initialInterval);
+  const [savedRequestInterval, setSavedRequestInterval] = useState(initialInterval);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -46,6 +55,7 @@ export function PlatformBrowser({
   const [fieldError, setFieldError] = useState<'portFile' | null>(null);
   const portInput = useRef<HTMLInputElement>(null);
   const intent = useRef<{ command: PlatformCommand; idempotencyToken: string } | null>(null);
+  const { showToast } = useToast();
   const submitting = useRef(false);
   const lifetime = useRef<{ signal: AbortSignal; refresh: () => void } | null>(null);
   const mutationVersion = useRef(0);
@@ -187,6 +197,41 @@ export function PlatformBrowser({
     }
     setFieldError(null);
     if (consent && !disabled) void submit({ action: 'connect', portFile: portFile.trim() });
+  };
+
+  /** 仅保存当前平台的覆盖值，不触发浏览器连接或职位采集。 */
+  const saveInterval = async (event: SyntheticEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    if (busy || requestInterval === savedRequestInterval) return;
+    setBusy(true);
+    try {
+      const response = await fetch('/api/settings/runtime', {
+        method: 'PATCH',
+        headers: await mutationHeaders(),
+        body: JSON.stringify({
+          group: 'providerIntervals',
+          intervals: {
+            [provider]:
+              requestInterval.trim() === '' ? null : Math.round(Number(requestInterval) * 1000),
+          },
+        }),
+        signal: lifetime.current?.signal ?? null,
+      });
+      const body = (await response.json()) as {
+        data?: EditableSettings;
+        error?: { message?: string };
+      };
+      if (!response.ok || !body.data) throw new Error(body.error?.message ?? '请求间隔保存失败。');
+      const saved = body.data.providerIntervals[provider];
+      const next = saved === undefined ? '' : String(saved / 1000);
+      setRequestInterval(next);
+      setSavedRequestInterval(next);
+      showToast('平台请求间隔已保存，重启后生效。');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '请求间隔保存失败。', 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const connectionConsent = (
@@ -378,6 +423,35 @@ export function PlatformBrowser({
         <details className={styles.details}>
           <summary>高级连接设置</summary>
           {usable && connectionConsent}
+          <form
+            className={styles.form}
+            onSubmit={(event) => {
+              void saveInterval(event);
+            }}
+          >
+            <label>
+              请求间隔（秒）
+              <input
+                type="number"
+                min={0}
+                max={60}
+                step="0.001"
+                value={requestInterval}
+                placeholder={`跟随默认（${String(defaultRequestIntervalMs / 1000)} 秒）`}
+                disabled={busy}
+                onChange={(event) => {
+                  setRequestInterval(event.target.value);
+                }}
+              />
+            </label>
+            <button
+              className="button-secondary"
+              type="submit"
+              disabled={busy || requestInterval === savedRequestInterval}
+            >
+              保存请求间隔
+            </button>
+          </form>
           <p id={`${provider}-help`}>自动连接失败时，可指定浏览器调试文件。</p>
           <form
             noValidate

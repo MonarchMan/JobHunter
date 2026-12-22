@@ -155,6 +155,55 @@ test('扩展展示 Logo、属性与介绍，并持久化独立启停开关', asy
   await expect(fallback).toBeFocused();
 });
 
+/** 已关闭扩展的跨页入口解释隐藏原因，其他空结果和未知标识不套用该提示。 */
+test('已关闭插件跳转职位或来源时显示一次警告和返回操作', async ({ page }) => {
+  await page.goto('/extensions');
+  const detail = page.locator('#extension-detail');
+  const liepin = page.getByRole('button', { name: /^猎聘 招聘平台/ });
+  const semiconductor = page.getByRole('button', { name: /^半导体 行业/ });
+  const liepinSwitch = page.getByRole('switch', { name: '启用猎聘', exact: true });
+  const semiconductorSwitch = page.getByRole('switch', { name: '启用半导体', exact: true });
+  const notifications = page.getByRole('region', { name: '通知', exact: true });
+  await liepin.click();
+  await liepinSwitch.click();
+  await expect(liepinSwitch).not.toBeChecked();
+  await semiconductor.click();
+  await semiconductorSwitch.click();
+  await expect(semiconductorSwitch).not.toBeChecked();
+  try {
+    await liepin.click();
+    await detail.getByRole('link', { name: /职位.*平台职位/ }).click();
+    await expect(notifications).toContainText('「猎聘」插件已关闭，相关职位已隐藏。');
+    await expect(notifications.locator('[role="status"]')).toHaveCount(1);
+    await expect(page).toHaveURL(/\/jobs\?source=platform&provider=liepin$/);
+    await notifications.getByRole('link', { name: '返回扩展页' }).click();
+    await expect(page).toHaveURL(/\/extensions$/);
+
+    await semiconductor.click();
+    await detail.getByRole('link', { name: /来源.*公司官网/ }).click();
+    await expect(notifications).toContainText('「半导体」插件已关闭，相关来源已隐藏。');
+    await expect(notifications.locator('[role="status"]')).toHaveCount(1);
+    await expect(page).toHaveURL(/\/sources\?industry=semiconductor$/);
+
+    for (const href of [
+      '/jobs?extension=unknown',
+      '/sources?extension=unknown',
+      '/jobs?extension=platform.boss',
+      '/jobs?q=definitely-no-matching-job',
+    ]) {
+      await page.goto(href);
+      await expect(notifications).toHaveText('');
+      await expect.poll(() => new URL(page.url()).searchParams.has('extension')).toBe(false);
+    }
+  } finally {
+    await page.goto('/extensions');
+    for (const toggle of [liepinSwitch, semiconductorSwitch]) {
+      if (!(await toggle.isChecked())) await toggle.click();
+      await expect(toggle).toBeChecked();
+    }
+  }
+});
+
 /** 全部停用不移除标签，启用任一平台后按清单恢复默认选择。 */
 test('统一招聘平台全部停用时提示不可用，重新启用后恢复', async ({ page, request, baseURL }) => {
   // 夹具没有后台执行者。记录已连接平台的原任务，恢复插件时只清理本例产生的断开任务。

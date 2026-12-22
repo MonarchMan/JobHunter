@@ -53,6 +53,7 @@ function ExtensionTags({
 function Details({ item }: { readonly item: ExtensionItem }): ReactElement {
   const platform = item.kind === 'platform';
   const key = encodeURIComponent(item.id.slice(item.kind.length + 1));
+  const extension = item.enabled ? '' : `&extension=${encodeURIComponent(item.id)}`;
   return (
     <>
       <div className={styles.heading}>
@@ -76,13 +77,19 @@ function Details({ item }: { readonly item: ExtensionItem }): ReactElement {
           <dd className={styles.links}>
             <NavigationLink
               href={
-                platform ? `/sources?channel=platform&provider=${key}` : `/sources?industry=${key}`
+                platform
+                  ? `/sources?channel=platform&provider=${key}${extension}`
+                  : `/sources?industry=${key}${extension}`
               }
             >
               来源 › {platform ? '招聘平台' : '公司官网'}
             </NavigationLink>
             <NavigationLink
-              href={platform ? `/jobs?source=platform&provider=${key}` : '/jobs?source=official'}
+              href={
+                platform
+                  ? `/jobs?source=platform&provider=${key}${extension}`
+                  : `/jobs?source=official${extension ? `?extension=${encodeURIComponent(item.id)}` : ''}`
+              }
             >
               职位 › {platform ? '平台职位' : '官网职位'}
             </NavigationLink>

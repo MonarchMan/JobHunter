@@ -72,6 +72,7 @@ export async function readJobsPage(parameters: SearchParameterSource): Promise<J
 
   const url = new URLSearchParams();
   for (const name of Object.keys(parameters)) {
+    if (name === 'extension') continue;
     const value = fieldValue(parameters, name);
     if (value) url.set(name, value);
   }

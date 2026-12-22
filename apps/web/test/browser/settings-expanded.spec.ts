@@ -1,29 +1,5 @@
 import { expect, test } from '@playwright/test';
 
-test('平台独立等待可保存并清空恢复默认', async ({ page }) => {
-  await page.goto('/settings#settings-runtime');
-  const group = page.getByRole('group', { name: '平台独立等待', exact: true });
-  await group.getByText('按平台覆盖默认等待（秒）').click();
-  const boss = group.getByLabel('BOSS 直聘');
-  await boss.fill('1.25');
-  const saved = page.waitForResponse(
-    (response) =>
-      response.url().endsWith('/api/settings/runtime') && response.request().method() === 'PATCH',
-  );
-  await page.getByRole('button', { name: '保存设置', exact: true }).click();
-  const response = await saved;
-  expect(response.status(), await response.text()).toBe(200);
-  await expect(page.getByRole('button', { name: '保存设置', exact: true })).toBeDisabled();
-  await page.reload();
-  await group.getByText('按平台覆盖默认等待（秒）').click();
-  await expect(boss).toHaveValue('1.25');
-  await boss.fill('');
-  await page.getByRole('button', { name: '保存设置', exact: true }).click();
-  await page.reload();
-  await group.getByText('按平台覆盖默认等待（秒）').click();
-  await expect(boss).toHaveValue('');
-});
-
 test('邮件 AI 与每邮箱同步计划通过统一保存生效', async ({ page }) => {
   await page.goto('/settings#settings-mailbox');
   const ai = page.getByRole('switch', { name: '使用 AI 分析招聘邮件' });

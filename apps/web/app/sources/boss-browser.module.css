@@ -171,6 +171,11 @@
 .form button {
   justify-self: start;
 }
+
+.form small {
+  color: var(--muted-ink);
+  font-size: 0.82rem;
+}
 .details .actions {
   margin-block: 0.85rem;
 }

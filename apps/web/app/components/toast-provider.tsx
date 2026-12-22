@@ -13,6 +13,7 @@ import {
 } from 'react';
 import styles from './toast-provider.module.css';
 import { Icon, type IconName } from './ui-icon.js';
+import { NavigationLink } from './layout/navigation-pending.js';
 
 export type ToastTone = 'success' | 'warning' | 'error';
 
@@ -20,10 +21,11 @@ interface ToastEntry {
   readonly id: string;
   readonly message: string;
   readonly tone: ToastTone;
+  readonly action?: { readonly label: string; readonly href: string };
 }
 
 interface ToastContextValue {
-  readonly showToast: (message: string, tone?: ToastTone) => void;
+  readonly showToast: (message: string, tone?: ToastTone, action?: ToastEntry['action']) => void;
   readonly showToastAfterReload: (message: string, tone?: ToastTone) => void;
 }
 
@@ -95,7 +97,14 @@ function ToastItem({
       <span className={styles.symbol} aria-hidden="true">
         <Icon name={symbols[toast.tone]} size={16} />
       </span>
-      <span className={styles.message}>{toast.message}</span>
+      <span className={styles.content}>
+        <span className={styles.message}>{toast.message}</span>
+        {toast.action ? (
+          <NavigationLink className={styles.action} href={toast.action.href} onClick={requestClose}>
+            {toast.action.label}
+          </NavigationLink>
+        ) : null}
+      </span>
       <button type="button" className={styles.close} aria-label="关闭通知" onClick={requestClose}>
         <Icon name="close" size={16} />
       </button>
@@ -109,14 +118,23 @@ export function ToastProvider({ children }: Readonly<{ children: ReactNode }>): 
   const dismiss = useCallback((id: string): void => {
     setToasts((current) => current.filter((toast) => toast.id !== id));
   }, []);
-  const showToast = useCallback((message: string, tone: ToastTone = 'success'): void => {
-    const toast = { id: crypto.randomUUID(), message, tone };
-    setToasts((current) =>
-      [...current.filter((entry) => entry.message !== message || entry.tone !== tone), toast].slice(
-        -3,
-      ),
-    );
-  }, []);
+  const showToast = useCallback(
+    (message: string, tone: ToastTone = 'success', action?: ToastEntry['action']): void => {
+      const toast: ToastEntry = {
+        id: crypto.randomUUID(),
+        message,
+        tone,
+        ...(action ? { action } : {}),
+      };
+      setToasts((current) =>
+        [
+          ...current.filter((entry) => entry.message !== message || entry.tone !== tone),
+          toast,
+        ].slice(-3),
+      );
+    },
+    [],
+  );
   const showToastAfterReload = useCallback(
     (message: string, tone: ToastTone = 'success'): void => {
       try {

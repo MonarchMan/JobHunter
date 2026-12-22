@@ -16,6 +16,9 @@ import { PlatformBrowser } from './platform-browser.js';
 
 import { OfficialSources } from './official-sources.js';
 import { readOfficialSources } from '../../src/server/official-sources.js';
+import { readEditableSettings } from '@jobhunter/common/config/editable-settings';
+import { runtimeSettingsInput } from '../../src/server/settings-runtime.js';
+import { ExtensionNavigationNotice } from '../components/extension-navigation-notice.js';
 
 export const dynamic = 'force-dynamic';
 // 仅复用同一地址的短期导航结果，官网列表和平台状态仍按各自的刷新机制读取。
@@ -43,6 +46,10 @@ export default async function SourcesPage({
     isPlatformProviderKey(selectedProvider) && enabledProviders.includes(selectedProvider)
       ? selectedProvider
       : enabledProviders[0];
+  const extensionId = firstSearchParameter(parameters, 'extension');
+  const closedExtensionName = extensionId
+    ? services.extensions.list().find((item) => item.id === extensionId && !item.enabled)?.name
+    : null;
   return (
     <main
       className={[styles.layout, channel === 'official' && styles.officialLayout]
@@ -51,6 +58,12 @@ export default async function SourcesPage({
       id="main-content"
       tabIndex={-1}
     >
+      {extensionId ? (
+        <ExtensionNavigationNotice
+          closedExtensionName={closedExtensionName ?? null}
+          subject="来源"
+        />
+      ) : null}
       <div className={styles.toolbar} data-source-toolbar>
         <ContextReturnLink />
         <SourceTabs
@@ -99,6 +112,7 @@ async function renderPlatformSources({
   enabledProviders: readonly PlatformProviderKey[];
 }>): Promise<ReactElement> {
   await browserTestRenderDelay('sources-platform');
+  const runtime = readEditableSettings(runtimeSettingsInput());
   return (
     <div className={styles.panel}>
       {provider ? (
@@ -108,6 +122,8 @@ async function renderPlatformSources({
             provider={provider}
             enabledProviders={enabledProviders}
             initial={services[provider].snapshot()}
+            requestIntervalMs={runtime.providerIntervals[provider] ?? null}
+            defaultRequestIntervalMs={runtime.intervalMs}
           />
         </div>
       ) : (

@@ -25,12 +25,6 @@ const browsers = [
   { value: 'chrome', label: 'Chrome' },
   { value: 'edge', label: 'Edge' },
 ];
-const platforms = [
-  { key: 'boss', label: 'BOSS 直聘' },
-  { key: 'zhilian', label: '智联招聘' },
-  { key: '51job', label: '前程无忧' },
-  { key: 'liepin', label: '猎聘' },
-] as const;
 
 /** 设置写操作共用同源令牌和服务端错误摘要。 */
 async function changeSettings<T>(method: 'PATCH' | 'POST', payload: unknown): Promise<T> {
@@ -125,28 +119,6 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
     (value) => ({ browser: value.browser }),
     ({ browser }) => ({ group: 'browser', browser }),
   );
-  const providerIntervals = useRuntimeGroup(
-    '平台独立等待',
-    initial,
-    (value) =>
-      Object.fromEntries(
-        platforms.map(({ key }) => [
-          key,
-          value.providerIntervals[key] === undefined
-            ? ''
-            : String(value.providerIntervals[key] / 1000),
-        ]),
-      ),
-    (fields) => ({
-      group: 'providerIntervals',
-      intervals: Object.fromEntries(
-        platforms.map(({ key }) => [
-          key,
-          fields[key] === '' ? null : Math.round(Number(fields[key]) * 1000),
-        ]),
-      ),
-    }),
-  );
   const model = useRuntimeGroup(
     'AI 模型',
     initial,
@@ -196,7 +168,7 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
               />
             </label>
             <label>
-              默认额外等待（秒）
+              默认请求间隔（秒）
               <input
                 name="seconds"
                 type="number"
@@ -214,32 +186,6 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
               填 0 表示不额外等待。已单独配置间隔的平台使用专属值。
             </p>
           </form>
-        </Group>
-        <Group title="平台独立等待">
-          <details>
-            <summary>按平台覆盖默认等待（秒）</summary>
-            <form
-              {...providerIntervals.form}
-              className={[styles.compactFields, workflowStyles.schedule].join(' ')}
-            >
-              {platforms.map(({ key, label }) => (
-                <label key={key}>
-                  {label}
-                  <input
-                    type="number"
-                    min={0}
-                    max={60}
-                    step="0.001"
-                    placeholder="跟随默认"
-                    value={providerIntervals.draft[key]}
-                    onChange={(event) => {
-                      providerIntervals.update({ [key]: event.target.value });
-                    }}
-                  />
-                </label>
-              ))}
-            </form>
-          </details>
         </Group>
         <Group title="浏览器连接">
           <form {...connection.form} className={workflowStyles.schedule}>
