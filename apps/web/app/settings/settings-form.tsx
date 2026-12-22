@@ -83,6 +83,7 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
   const [rememberFilters, setRememberFilters] = useState(
     settings.jobListPreferences.rememberFilters,
   );
+  const [aiStreamOutput, setAiStreamOutput] = useState(settings.aiConversations.streamOutput);
   const { showToast } = useToast();
   const draft: WebSettingsMutation = {
     sourceSyncChannel,
@@ -94,6 +95,7 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
     automaticAdviceEnabled: adviceEnabled,
     defaultJobSort: defaultSort,
     rememberJobFilters: rememberFilters,
+    aiStreamOutputEnabled: aiStreamOutput,
   };
   const [saved, setSaved] = useState(draft);
   const dirty = (Object.keys(draft) as (keyof WebSettingsMutation)[]).some(
@@ -235,6 +237,9 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
           checked={rememberFilters}
           onChange={setRememberFilters}
         />
+      </PreferenceGroup>
+      <PreferenceGroup title="AI 模拟面试">
+        <PreferenceToggle title="流式输出" checked={aiStreamOutput} onChange={setAiStreamOutput} />
       </PreferenceGroup>
     </form>
   );

@@ -41,6 +41,8 @@ export interface ModelRequest {
   readonly input: unknown;
   readonly outputSchemaName: string;
   readonly outputJsonSchema: unknown;
+  /** 仅用于当前调用的瞬时正文通知；回调不属于模型输入，也不会写入运行记录。 */
+  readonly onText?: ((delta: string) => void) | undefined;
   readonly maxOutputTokens?: number;
   readonly tools: readonly ModelToolSpec[];
   readonly toolRounds?: readonly ModelToolRound[];

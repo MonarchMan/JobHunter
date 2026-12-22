@@ -427,6 +427,7 @@ export class OpenAiCompatibleModelClient implements ModelClient {
               context.serviceTier,
               trace.priceOverrides,
             ),
+          request.onText,
         );
       const deepSeek = isDeepSeekApi(this.#config.baseUrl);
       // 1、协商成功的格式直接复用；未协商时 DeepSeek 直接 json_object，其余网关优先 json_schema。
@@ -517,7 +518,11 @@ export class OpenAiCompatibleModelClient implements ModelClient {
       if (error instanceof ModelClientError) throw error;
       if (error instanceof ModelRequestPersistenceError) throw error;
       if (combined.aborted) {
-        if (signal.aborted)
+        // 调用方也可以设置更短的超时，不能把到期记成用户主动取消。
+        if (
+          signal.aborted &&
+          !(signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError')
+        )
           throw new ModelClientError('cancelled', 'Model request was cancelled.', false, {
             cause: error,
           });

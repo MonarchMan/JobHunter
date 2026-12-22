@@ -2,15 +2,13 @@ import type Database from 'better-sqlite3';
 import type { AiMessage, AiSession, AiSessionRepository } from '../ports/ai-sessions.js';
 
 const sessionColumns = 'id,type,title,created_at AS createdAt,updated_at AS updatedAt';
-const messageColumns = `id,session_id AS sessionId,role,content,sequence,
-  CASE WHEN status='pending' THEN COALESCE((SELECT CASE WHEN task.status IN ('failed','cancelled') THEN task.status ELSE 'pending' END
-    FROM tasks task WHERE task.task_type='ai.reply' AND json_extract(task.private_state,'$.messageId')=ai_messages.id),status) ELSE status END AS status,
+const messageColumns = `id,session_id AS sessionId,role,content,sequence,status,
   created_at AS createdAt,updated_at AS updatedAt`;
 
-/** 持久化通用会话及消息；所有序号分配与入队由同一个短事务保护。 */
+/** 持久化通用会话及消息；所有序号分配由同一个短事务保护。 */
 export class SqliteAiSessionRepository implements AiSessionRepository {
   public constructor(private readonly db: Database.Database) {}
-  /** 将消息变更与任务发布放入同一立即事务，阻止并发请求分配重复序号。 */
+  /** 将消息变更放入同一立即事务，阻止并发请求分配重复序号。 */
   public transaction<T>(operation: () => T): T {
     return this.db.transaction(operation).immediate();
   }
@@ -56,22 +54,11 @@ export class SqliteAiSessionRepository implements AiSessionRepository {
       ).map((row) => [row.name, row.value]),
     );
   }
-  /** 按稳定序号读取当前消息；执行器崩溃后的任务终态覆盖挂起显示。 */
+  /** 按稳定序号读取当前消息，不复制或推导额外正文。 */
   public messages(sessionId: string): readonly AiMessage[] {
     return this.db
       .prepare(`SELECT ${messageColumns} FROM ai_messages WHERE session_id=? ORDER BY sequence`)
       .all(sessionId) as AiMessage[];
-  }
-  /** 使用执行输入的索引投影定位任务，手动重试更换令牌也不丢失关联。 */
-  public taskId(messageId: string): string | null {
-    return (
-      (this.db
-        .prepare(
-          "SELECT id FROM tasks WHERE task_type='ai.reply' AND json_extract(private_state,'$.messageId')=?",
-        )
-        .pluck()
-        .get(messageId) as string | undefined) ?? null
-    );
   }
   /** 追加消息并推进会话更新时间，调用方必须持有事务。 */
   public insert(message: AiMessage): void {
@@ -113,14 +100,19 @@ export class SqliteAiSessionRepository implements AiSessionRepository {
       .run(now, id);
     return true;
   }
-  /** 只提交尚未完成的助手回复，已取消或完成的消息不可被迟到结果覆盖。 */
-  public finish(id: string, status: AiMessage['status'], content: string, now: number): boolean {
+  /** 更新时间是生成令牌；只允许当前请求收尾或显式重试未成功的消息。 */
+  public transition(
+    message: AiMessage,
+    status: AiMessage['status'],
+    content: string,
+    now: number,
+  ): boolean {
     return (
       this.db
         .prepare(
-          "UPDATE ai_messages SET status=?,content=?,updated_at=MAX(updated_at+1,?) WHERE id=? AND role='assistant' AND status IN ('pending','failed')",
+          "UPDATE ai_messages SET status=?,content=?,updated_at=MAX(updated_at+1,?) WHERE id=? AND session_id=? AND updated_at=? AND role='assistant' AND status<>'completed'",
         )
-        .run(status, content, now, id).changes > 0
+        .run(status, content, now, message.id, message.sessionId, message.updatedAt).changes > 0
     );
   }
   /** 删除会话及其消息，外键解除模型请求关联而保留账本。 */

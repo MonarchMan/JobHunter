@@ -33,6 +33,15 @@ const measureSchema = modelBillingSchema
 const visible =
   "request.requested_at >= ? AND request.requested_at < ? AND request.transport_error IS NOT 'network'";
 const runJoin = 'LEFT JOIN agent_runs run ON run.id = request.agent_run_id';
+// 状态筛选与分页共用同一投影；仅直接调用依据自身结果判定，清理过的运行保留原语义。
+const usageStatus = `CASE
+  WHEN run.status IS NOT NULL THEN run.status
+  WHEN NOT EXISTS (SELECT 1 FROM events origin WHERE origin.id = 'model-request-standalone:' || request.id) THEN 'deleted'
+  WHEN request.state = 'running' THEN 'running'
+  WHEN request.transport_error = 'cancelled' THEN 'cancelled'
+  WHEN request.transport_error IS NOT NULL OR request.status_code >= 400 THEN 'failed'
+  WHEN request.status_code BETWEEN 200 AND 299 THEN 'succeeded'
+  ELSE 'unknown' END`;
 
 /** 统计与分页共用参数化筛选，运行被清理时保留账单。 */
 function requestScope({ start, end, filters }: UsageScope): {
@@ -59,7 +68,7 @@ function requestScope({ start, end, filters }: UsageScope): {
     args.push(Number(filters.statusCode));
   }
   if (filters?.status) {
-    terms.push('run.status = ?');
+    terms.push(`(${usageStatus}) = ?`);
     args.push(filters.status);
   }
   return {
@@ -126,7 +135,7 @@ export class SqliteUsageRepository implements UsageRepository {
         `WITH page AS MATERIALIZED (
        SELECT request.id ${sql} ORDER BY request.requested_at DESC, request.id LIMIT ? OFFSET ?
     )
-    SELECT request.*, run.status AS run_status, json_extract(diagnostic.payload_json,'$.failureReason') AS failure_reason
+    SELECT request.*, ${usageStatus} AS run_status, json_extract(diagnostic.payload_json,'$.failureReason') AS failure_reason
     FROM page JOIN model_requests request ON request.id = page.id ${runJoin}
     LEFT JOIN events diagnostic ON diagnostic.stream_type='model_request' AND diagnostic.stream_id=request.id AND diagnostic.sequence_no=1 AND diagnostic.event_type='model.request.failure'
     ORDER BY request.requested_at DESC,request.id`,

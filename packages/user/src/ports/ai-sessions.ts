@@ -27,9 +27,14 @@ export interface AiSessionRepository {
   create(session: AiSession, metadata: Readonly<Record<string, string>>): void;
   metadata(sessionId: string): Readonly<Record<string, string>>;
   messages(sessionId: string): readonly AiMessage[];
-  taskId(messageId: string): string | null;
   insert(message: AiMessage): void;
   edit(id: string, content: string, expectedUpdatedAt: number, now: number): boolean;
-  finish(id: string, status: AiMessage['status'], content: string, now: number): boolean;
+  /** 仅推进指定版本的助手消息，旧请求收尾不影响后续重试。 */
+  transition(
+    message: AiMessage,
+    status: AiMessage['status'],
+    content: string,
+    now: number,
+  ): boolean;
   delete(id: string): void;
 }

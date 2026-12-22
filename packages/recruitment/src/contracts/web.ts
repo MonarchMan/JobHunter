@@ -166,6 +166,7 @@ export const webSettingsSchema = z
         rememberFilters: z.boolean(),
       })
       .strict(),
+    aiConversations: z.object({ streamOutput: z.boolean() }).strict(),
   })
   .strict();
 
@@ -184,6 +185,7 @@ export const webSettingsMutationSchema = z
     automaticAdviceEnabled: z.boolean(),
     defaultJobSort: z.enum(['updated_desc', 'published_desc', 'score_desc']),
     rememberJobFilters: z.boolean(),
+    aiStreamOutputEnabled: z.boolean(),
   })
   .strict();
 

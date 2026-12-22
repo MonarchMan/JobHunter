@@ -440,6 +440,7 @@ describe('Web source management', () => {
           automaticAdviceEnabled: false,
           defaultJobSort: 'updated_desc',
           rememberJobFilters: true,
+          aiStreamOutputEnabled: true,
         } as const;
         // 1、在最后的计划写入阶段注入失败，确保开关、手动偏好和全局设置均未提交。
         expect(channel()).toMatchObject(active);
@@ -504,6 +505,7 @@ describe('Web source management', () => {
           sourceAutomation: { enabled: true, frequency: 'daily', time: '03:00' },
           matchingAutomation: { rulesEnabled: true, modelEnabled: false, adviceEnabled: false },
           jobListPreferences: { defaultSort: 'published_desc', rememberFilters: false },
+          aiConversations: { streamOutput: true },
         });
         container.services.sources.enqueueSync({
           sourceIds: [parseId(sourceId, 'JobSource')],
@@ -526,6 +528,7 @@ describe('Web source management', () => {
           automaticAdviceEnabled: false,
           defaultJobSort: 'published_desc',
           rememberJobFilters: true,
+          aiStreamOutputEnabled: false,
         } as const;
         expect(() =>
           container.services.settings.update({ ...update, automaticModelScoringEnabled: true }),
@@ -540,6 +543,7 @@ describe('Web source management', () => {
           sourceAutomation: { enabled: false, frequency: 'weekly', time: '09:30' },
           matchingAutomation: { rulesEnabled: false, modelEnabled: false, adviceEnabled: false },
           jobListPreferences: { defaultSort: 'published_desc', rememberFilters: true },
+          aiConversations: { streamOutput: false },
         });
         container.services.sourceSchedules.reconcile();
         expect(
@@ -930,6 +934,7 @@ it('persists individual schedules across reconciliation and restart, then replac
         automaticAdviceEnabled: current.matchingAutomation.adviceEnabled,
         defaultJobSort: current.jobListPreferences.defaultSort,
         rememberJobFilters: !current.jobListPreferences.rememberFilters,
+        aiStreamOutputEnabled: current.aiConversations.streamOutput,
       };
       container.services.settings.update(mutation);
       expect(container.services.settings.sourceScheduleOverrides()[sourceId]?.cronExpression).toBe(

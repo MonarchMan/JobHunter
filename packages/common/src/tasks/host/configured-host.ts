@@ -1,4 +1,5 @@
-import { hasConfiguredModel, type AppConfig } from '../../config/index.js';
+import type { AppConfig } from '../../config/index.js';
+import { modelClientOptions } from '../../models/configured-client.js';
 import { isMainThread, workerData, type MessagePort } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import {
@@ -39,6 +40,7 @@ export function createConfiguredTaskHost(
     borrowedLogger ? Promise.resolve() : ownedLogger.close();
   let application: TaskApplication;
   try {
+    const model = modelClientOptions(config);
     application = assemble({
       dataRoot: config.bootstrap.dataRoot.value,
       logger,
@@ -46,33 +48,7 @@ export function createConfiguredTaskHost(
       maxConcurrentNetworkTasks: config.worker.maxConcurrentNetworkTasks.value,
       taskTypeConcurrency: config.worker.taskTypeConcurrency.value,
       taskQueueConcurrency: config.worker.taskQueueConcurrency.value,
-      ...(config.model.modelName.value &&
-      config.model.apiKey.value &&
-      hasConfiguredModel(config.model)
-        ? {
-            model: {
-              provider: config.model.provider.value,
-              baseUrl: config.model.baseUrl.value,
-              model: config.model.modelName.value,
-              apiKey: config.model.apiKey.value.reveal(),
-              cacheReadPrice:
-                config.model.cacheReadPrice.source === 'default'
-                  ? undefined
-                  : config.model.cacheReadPrice.value,
-              cacheWritePrice:
-                config.model.cacheWritePrice.source === 'default'
-                  ? undefined
-                  : config.model.cacheWritePrice.value,
-              cacheWrite1hPrice:
-                config.model.cacheWrite1hPrice.source === 'default'
-                  ? undefined
-                  : config.model.cacheWrite1hPrice.value,
-              inputCostPerMillionUsd: config.model.inputCostPerMillionUsd.value ?? undefined,
-              outputCostPerMillionUsd: config.model.outputCostPerMillionUsd.value ?? undefined,
-              costCurrency: config.model.costCurrency.value,
-            },
-          }
-        : {}),
+      ...(model ? { model } : {}),
     });
   } catch (error) {
     void closeLogger();

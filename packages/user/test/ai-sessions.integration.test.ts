@@ -1,18 +1,17 @@
 import { it, expect } from 'vitest';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
-import { SqliteTaskRepository } from '@jobhunter/common/persistence/tasks';
 import { SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
-import { HandlerRegistry, TaskService } from '@jobhunter/common/tasks';
 import { SqliteAiSessionRepository } from '../src/persistence/ai-session-repository.js';
 import { SqliteCandidateProfileRepository } from '../src/persistence/sqlite-candidate-profile-repository.js';
-import { AiSessionService } from '../src/ai/service.js';
-import { createAiReplyHandler } from '../src/ai/handler.js';
+import { AiSessionService, AiReplyConflictError, aiReplyTimeoutMs } from '../src/ai/service.js';
+import { AiReplyExecutor } from '../src/ai/reply.js';
+import type { AiMessage } from '../src/ports/ai-sessions.js';
 import { CandidateProfileService } from '../src/profile/candidate-profile-service.js';
 import { parseCandidateProfile } from '../src/domain/profile/profile.js';
-import { AgentRunner } from '@jobhunter/common/agent';
 import { OpenAiCompatibleModelClient } from '@jobhunter/common/models';
-import { SqliteAgentRunStore } from '@jobhunter/common/persistence/agent-runs';
+import { SqliteModelRequestRepository } from '@jobhunter/common/persistence/model-request-repository';
+import { SqliteUsageRepository } from '@jobhunter/common/persistence/usage-repository';
 
 it('keeps conversations after project deletion, rejects stale replies and overwrites answers without revisions', async () => {
   const root = await createTemporaryDataRoot('ai-sessions-');
@@ -72,15 +71,8 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
         createdAt: clock.now(),
       },
     });
-    const registry = new HandlerRegistry();
-    expect(createAiReplyHandler({}).defaultMaxAttempts).toBe(1);
-    registry.register(createAiReplyHandler({}));
-    const tasks = new TaskService(
-      { queue: new SqliteTaskRepository(db.client), clock, ids },
-      registry,
-    );
     const repository = new SqliteAiSessionRepository(db.client);
-    const service = new AiSessionService({ repository, profiles, tasks, clock, ids });
+    const service = new AiSessionService({ repository, profiles, clock, ids });
     const session = service.create({
       type: 'interview',
       title: '模拟面试',
@@ -93,13 +85,11 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
     const user = service.detail(session.id).messages[0];
     if (!user) throw new Error('Expected user message');
     service.edit(session.id, user.id, '修改后的回答', user.updatedAt);
-    expect(service.complete(session.id, reply.id, before.hash, '迟到回复')).toBe(false);
+    expect(service.complete(reply, before.hash, '迟到回复')).toBe(false);
     expect(JSON.stringify(service.detail(session.id))).not.toContain('原回答');
     const second = service.send(session.id, '继续');
     const snapshot = service.context(session.id, second.id);
-    expect(service.complete(session.id, second.id, snapshot.hash, '好的，请说明项目的设计。')).toBe(
-      true,
-    );
+    expect(service.complete(second, snapshot.hash, '好的，请说明项目的设计。')).toBe(true);
     const current = profiles.getCurrentVersion(profile.id);
     if (!current) throw new Error('Expected current profile');
     profileService.applyManualCorrection({
@@ -111,10 +101,12 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
     const third = service.send(session.id, '项目已删除，继续日常对话');
     expect(service.context(session.id, third.id).value.project).toBeNull();
     expect(service.detail(session.id).messages).toHaveLength(6);
-    const runner = new AgentRunner({
-      store: new SqliteAgentRunStore(db.client),
-      createId: () => ids.generate(),
-      now: () => clock.now(),
+    const ledger = new SqliteModelRequestRepository(db.client);
+    const executor = new AiReplyExecutor({
+      service,
+      saveRequest: (record) => {
+        ledger.saveStandalone('ai.reply', record);
+      },
       model: new OpenAiCompatibleModelClient({
         baseUrl: 'https://fixture.test/v1',
         apiKey: 'fixture',
@@ -134,14 +126,14 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
           ),
       }),
     });
-    const handler = createAiReplyHandler({ service, runner });
-    const context = {
-      clock,
+    const drafts: string[] = [];
+    await executor.generate({
+      reply: third,
       signal: new AbortController().signal,
-      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
-      services: {},
-    };
-    await handler.execute(context, { sessionId: session.id, messageId: third.id });
+      stream: true,
+      onDraft: (text) => drafts.push(text),
+    });
+    expect(drafts).toEqual(['可以继续，请说明你希望讨论的问题。']);
     expect(service.detail(session.id).messages.at(-1)).toMatchObject({
       status: 'completed',
       content: '可以继续，请说明你希望讨论的问题。',
@@ -150,21 +142,118 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
       third.id,
     ]);
     expect(
-      db.client
-        .prepare("SELECT output_json FROM agent_runs WHERE agent_key='ai.reply'")
-        .pluck()
-        .get(),
-    ).toBeNull();
-    // 执行进程意外结束导致任务失败时，消息查询应解除“生成中”，允许继续对话。
-    const orphan = service.send(session.id, '任务执行器崩溃场景');
-    db.client
-      .prepare("UPDATE tasks SET status='failed' WHERE idempotency_key=?")
-      .run(`ai.reply:${orphan.id}`);
+      db.client.prepare("SELECT COUNT(*) FROM agent_runs WHERE agent_key='ai.reply'").pluck().get(),
+    ).toBe(0);
+    expect(db.client.prepare('SELECT agent_run_id FROM model_requests').pluck().all()).toEqual([
+      null,
+    ]);
+    expect(
+      db.client.prepare("SELECT COUNT(*) FROM tasks WHERE task_type='ai.reply'").pluck().get(),
+    ).toBe(0);
+    const usage = new SqliteUsageRepository(db.client);
+    const scope = {
+      start: 0,
+      end: Number.MAX_SAFE_INTEGER,
+      filters: { status: 'succeeded', application: '', provider: '', model: '', statusCode: '' },
+    } as const;
+    expect(Array.from(usage.measures(scope))).toHaveLength(1);
+    expect(usage.page(scope, 0, 10)).toMatchObject([
+      { status: 'succeeded', inputTokens: 50, outputTokens: 20 },
+    ]);
+    // 直接请求失败只更新消息状态，新一轮对话仍可继续。
+    const orphan = service.send(session.id, '直接请求失败场景');
+    service.fail(orphan);
     expect(service.detail(session.id).messages.at(-1)?.status).toBe('failed');
     expect(() => service.send(session.id, '新一轮对话')).not.toThrow();
     db.client.prepare('DELETE FROM candidate_profiles WHERE id=?').run(profile.id);
     expect(service.detail(session.id).metadata).toEqual({});
+    service.delete(session.id);
+    expect(usage.page(scope, 0, 10)).toMatchObject([{ status: 'succeeded', agent: 'ai.reply' }]);
     expect(db.client.pragma('foreign_key_check')).toEqual([]);
+  } finally {
+    db.close();
+    await root.cleanup();
+  }
+});
+
+it('恢复过期占位，同一回答只重试一次，迟到的结果和异常不改变新一轮生成', async () => {
+  const root = await createTemporaryDataRoot('ai-retry-');
+  const db = openSqliteDatabase({ dataRoot: root.path });
+  try {
+    let now = Date.now();
+    const service = new AiSessionService({
+      repository: new SqliteAiSessionRepository(db.client),
+      profiles: new SqliteCandidateProfileRepository(db.client, {
+        deleteMatchesForVersions: () => undefined,
+        matchResultIds: () => [],
+        adviceAgentRunIds: () => [],
+        hasAgentRunReferences: () => false,
+      }),
+      clock: { now: () => utcInstant(now) },
+      ids: new SystemIdGenerator(),
+    });
+    const session = service.create({ type: 'interview', title: '重试' });
+    const send = (text: string): AiMessage => service.send(session.id, text);
+    const last = (): AiMessage | undefined => service.detail(session.id).messages.at(-1);
+    const old = send('原始回答');
+    const snapshot = service.context(session.id, old.id);
+    expect(() => send('重复')).toThrow(AiReplyConflictError);
+    now += aiReplyTimeoutMs;
+    expect(last()?.status).toBe('failed');
+    const retry = service.retry(session.id, old.id, old.updatedAt);
+    expect(() => service.retry(session.id, old.id, old.updatedAt)).toThrow(AiReplyConflictError);
+    expect(service.complete(old, snapshot.hash, '迟到')).toBe(false);
+    service.fail(old);
+    expect(last()).toEqual(retry);
+    expect(service.context(session.id, retry.id).value.messages).toEqual([
+      { role: 'user', content: '原始回答' },
+    ]);
+    service.fail(retry);
+    const failed = last();
+    if (!failed) throw new Error('Missing reply');
+    const renewed = service.retry(session.id, failed.id, failed.updatedAt);
+    expect(service.detail(session.id).messages).toHaveLength(2);
+    now = renewed.updatedAt + aiReplyTimeoutMs;
+    expect(send('恢复新一轮').id).not.toBe(renewed.id);
+
+    // 预算保护分别覆盖调用前与收到真实用量之后的拒绝。
+    let calls = 0;
+    const executor = new AiReplyExecutor({
+      service,
+      saveRequest: () => undefined,
+      model: {
+        metadata: {
+          provider: 'fixture',
+          model: 'fixture',
+          config: {},
+          costCurrency: 'USD',
+          pricingVersion: 'fixture',
+        },
+        complete: () => {
+          calls++;
+          return Promise.resolve({
+            kind: 'output',
+            output: { content: '不应提交' },
+            usage: { inputTokens: 1, outputTokens: 1, estimatedCostMicros: 500_001 },
+          });
+        },
+      },
+    });
+    const run = async (): Promise<void> => {
+      const reply = last();
+      if (!reply) throw new Error('Missing reply');
+      await expect(
+        executor.generate({ reply, stream: false, signal: new AbortController().signal }),
+      ).rejects.toMatchObject({ category: 'budget_exceeded' });
+      expect(last()).toMatchObject({ status: 'failed', content: '' });
+    };
+    await run();
+    for (let i = 0; i < 5; i++) {
+      const message = send('文'.repeat(20_000));
+      if (i < 4) service.fail(message);
+    }
+    await run();
+    expect(calls).toBe(1);
   } finally {
     db.close();
     await root.cleanup();

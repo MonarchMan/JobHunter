@@ -7,6 +7,7 @@ import { PersistenceError } from '@jobhunter/common/persistence/errors';
 import { cleanupPolicySchema } from '@jobhunter/common/operations/cleanup-handler';
 import { sourceScheduleOverridesSchema } from '../settings/source-schedule.js';
 import {
+  AI_CONVERSATION_PREFERENCES_SETTING_KEY,
   MATCHING_AUTOMATION_SETTING_KEY,
   SOURCE_SYNC_CHANNEL_SETTING_KEY,
   matchingAutomationSettingSchema,
@@ -110,6 +111,11 @@ export const defaultSettingsRegistry = new SettingsRegistry([
         rememberFilters: z.boolean(),
       })
       .strict(),
+  },
+  {
+    key: AI_CONVERSATION_PREFERENCES_SETTING_KEY,
+    schemaVersion: '1',
+    schema: z.object({ streamOutput: z.boolean() }).strict(),
   },
 ]);
 

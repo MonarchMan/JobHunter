@@ -1,9 +1,12 @@
 import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
 import { ModelClientError } from '@jobhunter/common/agent';
+import { resolveAppConfig, resolveBootstrapConfig } from '../src/config/index.js';
 import {
   AnthropicModelClient,
+  createAppModelClient,
   createConfiguredModelClient,
+  modelClientOptions,
   FakeModelClient,
   ModelProviderRegistry,
   OpenAiCompatibleModelClient,
@@ -32,6 +35,29 @@ function requestBody(init: RequestInit | undefined): Record<string, unknown> {
 }
 
 describe('model clients', () => {
+  it('应用入口共用模型参数，区分缺省价格、免费价格和自定义价格', () => {
+    const bootstrap = resolveBootstrapConfig({ cwd: process.cwd(), environment: {} });
+    expect(createAppModelClient(resolveAppConfig({ bootstrap, environment: {} }))).toBeNull();
+    const config = resolveAppConfig({
+      bootstrap,
+      environment: {
+        MODEL: 'fixture',
+        API_KEY: 'fixture-key',
+        BASE_URL: 'https://gateway.example.test/anthropic',
+        MODEL_CACHE_READ_COST_PER_MILLION: '0',
+        MODEL_CACHE_WRITE_1H_COST_PER_MILLION: '2',
+      },
+    });
+    expect(modelClientOptions(config)).toMatchObject({
+      pricingDataRoot: config.bootstrap.dataRoot.value,
+      model: 'fixture',
+      provider: 'anthropic',
+      cacheReadPrice: 0,
+      cacheWritePrice: undefined,
+      cacheWrite1hPrice: 2,
+    });
+    expect(createAppModelClient(config)?.metadata.model).toBe('fixture');
+  });
   it.each(['openai', 'anthropic'] as const)(
     'preserves the contract prefix across %s tool and repair requests',
     async (protocol) => {

@@ -176,6 +176,7 @@ describe('model request telemetry (USG-006)', () => {
   });
   it('measures effective first content, generation speed and host without leaking credentials', async () => {
     const clock = { value: 1000 };
+    const deltas: string[] = [];
     const client = new OpenAiCompatibleModelClient({
       ...config,
       now: () => clock.value,
@@ -187,7 +188,11 @@ describe('model request telemetry (USG-006)', () => {
         return Promise.resolve(stream(openAiFrames(), clock, [1200, 1500, 2000, 3000, 3500, 4000]));
       },
     });
-    const result = await client.complete(request, new AbortController().signal);
+    const result = await client.complete(
+      { ...request, onText: (delta) => deltas.push(delta) },
+      new AbortController().signal,
+    );
+    expect(deltas).toEqual(['{"ok":', 'true}']);
     expect(result).toMatchObject({ kind: 'output', output: { ok: true } });
     expect(result.usage.billingCalls).toHaveLength(1);
     expect(result.usage.billing).toMatchObject({
@@ -347,6 +352,23 @@ describe('model request telemetry (USG-006)', () => {
       category: 'invalid_output',
       usage: { billingCalls: [{ statusCode: 200, transportError: 'invalid_output' }] },
     });
+  });
+  it('会话超时早于客户端超时时，两种协议的账单都记为超时', async () => {
+    for (const Client of [OpenAiCompatibleModelClient, AnthropicModelClient]) {
+      const controller = new AbortController();
+      const client = new Client({
+        ...config,
+        fetchImplementation: () => {
+          const error = new DOMException('deadline', 'TimeoutError');
+          controller.abort(error);
+          return Promise.reject(error);
+        },
+      });
+      await expect(client.complete(request, controller.signal)).rejects.toMatchObject({
+        category: 'timeout',
+        usage: { billingCalls: [{ transportError: 'timeout' }] },
+      });
+    }
   });
   it('captures network failures and cancellation without inventing an HTTP status', async () => {
     const client = new OpenAiCompatibleModelClient({

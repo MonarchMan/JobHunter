@@ -5,10 +5,13 @@ import type { AiSessionService } from '@jobhunter/user/ai/service';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { Icon } from '../components/ui-icon.js';
+import { readReplyStream } from './reply-stream.js';
 import styles from './ai-conversations.module.css';
 
 type Detail = ReturnType<AiSessionService['detail']>;
-/** 通用会话界面；回复任务独立执行，刷新只查询消息，不重复发布。 */
+type Message = Detail['messages'][number];
+
+/** 通用会话界面；回复由当前发送请求执行，刷新只读取已提交消息。 */
 export function AiConversations({
   sessions,
   projects,
@@ -25,17 +28,22 @@ export function AiConversations({
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [generation, setGeneration] = useState<AbortController | null>(null);
+  // 离开页面时终止本页拥有的请求，其他窗口的生成不受影响。
+  useEffect(() => () => generation?.abort(), [generation]);
   const [editing, setEditing] = useState<string | null>(null);
   const [edited, setEdited] = useState('');
+  const [draft, setDraft] = useState<{ id: string; text: string } | null>(null);
   // 折叠初值只取决于服务端会话；窄屏样式在水合前即可保留对话空间。
   const [settingsOpen, setSettingsOpen] = useState(sessions.length === 0);
   const settingsToggle = useRef<HTMLButtonElement>(null);
   const selection = useRef(selected);
   const latestLoad = useRef(0);
   const loaded = detail?.session.id === selected;
+  const last = detail?.messages.at(-1);
   const pending = detail?.messages.some((message) => message.status === 'pending') ?? false;
   /** 响应只写入当前会话，旧请求和已取消的轮询不能覆盖新消息。 */
-  const load = async (id: string, signal?: AbortSignal): Promise<void> => {
+  const load = async (id: string, signal?: AbortSignal): Promise<Detail | undefined> => {
     const request = ++latestLoad.current;
     const response = await fetch(`/api/ai/sessions/${id}`, { signal: signal ?? null });
     const body = (await response.json()) as { data: Detail; error?: { message: string } };
@@ -43,6 +51,7 @@ export function AiConversations({
     if (request !== latestLoad.current || selection.current !== id || signal?.aborted) return;
     setDetail(body.data);
     setError((previous) => (previous === '读取会话失败。' ? '' : previous));
+    return body.data;
   };
   useEffect(() => {
     if (!selected || busy) return;
@@ -101,6 +110,75 @@ export function AiConversations({
       .finally(() => {
         setBusy(false);
       });
+  };
+  /** 当前页面始终支持 SSE，具体响应以本次发送时服务端读取的偏好为准。 */
+  const sendReply = async (retry?: Message): Promise<void> => {
+    const sessionId = selected;
+    const controller = new AbortController();
+    setGeneration(controller);
+    const payload = retry
+      ? { retryMessageId: retry.id, expectedUpdatedAt: retry.updatedAt }
+      : { content: text };
+    const accepted = (): void => {
+      if (!retry) setText('');
+    };
+    try {
+      const response = await fetch(`/api/ai/sessions/${sessionId}`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: await mutationHeaders(),
+        body: JSON.stringify({ ...payload, stream: true }),
+      });
+      if (!response.ok) {
+        const body = (await response.json()) as { error?: { message: string; messageId?: string } };
+        if (body.error?.messageId) accepted();
+        throw new Error(body.error?.message ?? '发送失败。');
+      }
+      if (response.headers.get('content-type')?.includes('text/event-stream')) {
+        await readReplyStream(
+          response,
+          async () => {
+            accepted();
+            await load(sessionId);
+          },
+          (id, text) => {
+            if (!controller.signal.aborted) setDraft({ id, text });
+          },
+        );
+      } else if (response.headers.get('content-type')?.includes('application/json')) {
+        await response.json();
+        accepted();
+      } else throw new Error('无法识别回复格式。');
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      // 终止事件缺失、读流失败和正常结束都回到数据库状态。
+      setGeneration(null);
+      setDraft(null);
+      const updated = await load(sessionId);
+      // 非流式停止或首帧前断线时，只有确认原回答已保存才清空输入框。
+      if (
+        !retry &&
+        updated?.messages.some(
+          (message) =>
+            message.role === 'user' &&
+            message.sequence > (last?.sequence ?? 0) &&
+            message.content === text.trim(),
+        )
+      )
+        accepted();
+    }
+  };
+  const messageText = (message: Message): string => {
+    const content =
+      message.status === 'pending' && draft?.id === message.id ? draft.text : message.content;
+    if (content.length > 0) return content;
+    return {
+      pending: '正在生成…',
+      failed: '生成失败。',
+      cancelled: '本次生成已取消。',
+      completed: '',
+    }[message.status];
   };
   return (
     <section className={styles.workspace} aria-label="AI 会话">
@@ -212,6 +290,7 @@ export function AiConversations({
                   setDetail(null);
                   setEditing(null);
                   setEdited('');
+                  setDraft(null);
                   setText('');
                   setError('');
                   setSelected(id);
@@ -292,16 +371,22 @@ export function AiConversations({
                       </div>
                     </form>
                   ) : (
-                    <p className={styles.messageText}>
-                      {message.content ||
-                        {
-                          pending: '正在生成…',
-                          failed: '生成失败，请在任务页查看原因并重试。',
-                          cancelled: '输入已变化，本次回复已取消。',
-                          completed: '',
-                        }[message.status]}
-                    </p>
+                    <p className={styles.messageText}>{messageText(message)}</p>
                   )}
+                  {message.role === 'assistant' &&
+                  message.id === last?.id &&
+                  (message.status === 'failed' || message.status === 'cancelled') ? (
+                    <button
+                      type="button"
+                      className={styles.edit}
+                      disabled={busy || editing !== null}
+                      onClick={() => {
+                        action(() => sendReply(message));
+                      }}
+                    >
+                      重新生成
+                    </button>
+                  ) : null}
                   {message.role === 'user' && editing !== message.id ? (
                     <button
                       type="button"
@@ -325,9 +410,7 @@ export function AiConversations({
               onSubmit={(event) => {
                 event.preventDefault();
                 action(async () => {
-                  await mutate(`/api/ai/sessions/${selected}`, 'POST', { content: text });
-                  setText('');
-                  await load(selected);
+                  await sendReply();
                 });
               }}
             >
@@ -344,9 +427,22 @@ export function AiConversations({
                   rows={2}
                 />
               </label>
-              <button className="button-primary" disabled={busy || !text.trim() || pending}>
-                发送
-              </button>
+              {generation ? (
+                <button
+                  type="button"
+                  className="button-muted"
+                  onClick={() => {
+                    setDraft(null);
+                    generation.abort();
+                  }}
+                >
+                  停止生成
+                </button>
+              ) : (
+                <button className="button-primary" disabled={busy || !text.trim() || pending}>
+                  发送
+                </button>
+              )}
             </form>
           </>
         ) : !error ? (

@@ -17,6 +17,8 @@ export const matchingAutomationSettingSchema = z
   .strict();
 /** 职位列表默认视图的设置键。 */
 export const JOB_LIST_PREFERENCES_SETTING_KEY = 'ui.jobListPreferences' as const;
+/** AI 会话显示偏好的设置键。 */
+export const AI_CONVERSATION_PREFERENCES_SETTING_KEY = 'ui.aiConversations' as const;
 
 /** 应用层使用的类型约束。 */
 export type ApplicationSettingKey =
@@ -24,7 +26,8 @@ export type ApplicationSettingKey =
   | typeof SOURCE_SYNC_CHANNEL_SETTING_KEY
   | typeof SOURCE_AUTOMATION_SETTING_KEY
   | typeof MATCHING_AUTOMATION_SETTING_KEY
-  | typeof JOB_LIST_PREFERENCES_SETTING_KEY;
+  | typeof JOB_LIST_PREFERENCES_SETTING_KEY
+  | typeof AI_CONVERSATION_PREFERENCES_SETTING_KEY;
 
 /** 应用层数据结构或端口契约。 */
 export interface ApplicationSettingsRepository {

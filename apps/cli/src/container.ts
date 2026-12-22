@@ -1,5 +1,4 @@
 import { queryLogFiles, type LogQuery, type LogQueryResult } from '@jobhunter/common/logging';
-import { createAiReplyHandler } from '@jobhunter/user/ai/handler';
 import { SqliteProfileDerivedDataManager } from '@jobhunter/matching/persistence/profile-derived-data-manager';
 import { agentDefinitionHash } from '@jobhunter/common/agent';
 import { ExtensionService } from '@jobhunter/recruitment/extensions';
@@ -90,7 +89,7 @@ import { NodeJobExportFileStore } from '@jobhunter/recruitment/persistence/node-
 import { SqliteSystemInitializer } from './initializer.js';
 import { parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
 import { hashCanonical } from '@jobhunter/common/agent';
-import { createConfiguredModelClient } from '@jobhunter/common/models';
+import { createAppModelClient } from '@jobhunter/common/models';
 import { jobAnalysisAgentDefinition } from '@jobhunter/matching';
 import {
   firstPartyIndustryPackages,
@@ -261,7 +260,6 @@ export function createLocalCliContainer(
     registry.register(createResumeProfileTaskHandler({ unavailable: true }));
     registry.register(createResumePolishTaskHandler({ unavailable: true }));
     registry.register(createExperienceResearchTaskHandler({ unavailable: true }));
-    registry.register(createAiReplyHandler({}));
     const matchingHandler = createMatchRevisionTaskHandler(null);
     registry.register(matchingHandler);
     const singleScoring = createManualJobScoreTaskHandler({
@@ -333,31 +331,7 @@ export function createLocalCliContainer(
       new SqliteProfileIdentityReader(database.client),
       new SqliteAgentRunStore(database.client),
     );
-    const modelMetadata =
-      config.model.modelName.value && config.model.apiKey.value && hasConfiguredModel(config.model)
-        ? createConfiguredModelClient({
-            pricingDataRoot: config.bootstrap.dataRoot.value,
-            provider: config.model.provider.value,
-            baseUrl: config.model.baseUrl.value,
-            model: config.model.modelName.value,
-            apiKey: config.model.apiKey.value.reveal(),
-            cacheReadPrice:
-              config.model.cacheReadPrice.source === 'default'
-                ? undefined
-                : config.model.cacheReadPrice.value,
-            cacheWritePrice:
-              config.model.cacheWritePrice.source === 'default'
-                ? undefined
-                : config.model.cacheWritePrice.value,
-            cacheWrite1hPrice:
-              config.model.cacheWrite1hPrice.source === 'default'
-                ? undefined
-                : config.model.cacheWrite1hPrice.value,
-            inputCostPerMillionUsd: config.model.inputCostPerMillionUsd.value ?? undefined,
-            outputCostPerMillionUsd: config.model.outputCostPerMillionUsd.value ?? undefined,
-            costCurrency: config.model.costCurrency.value,
-          }).metadata
-        : null;
+    const modelMetadata = createAppModelClient(config)?.metadata ?? null;
     services = {
       sources,
       tasks,

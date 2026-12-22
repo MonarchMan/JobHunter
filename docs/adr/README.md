@@ -40,6 +40,7 @@
 | 0077 | [渠道同步与详情批次的调度边界](./0077-sync-task-granularity.md) |
 | 0078 | [数据目录独立保存 TOML 运行参数](./0078-data-root-toml.md) |
 | 0079 | [日志诊断与跨进程保留](./0079-log-diagnostics.md) |
+| 0080 | [Web 直接执行 AI 会话与瞬时流式草稿](./0080-direct-ai-conversation-streaming.md) |
 
 ## 历史编号
 

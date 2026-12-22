@@ -76,7 +76,8 @@ test('历史会话持续可读，新会话支持两种类别和回答覆盖编�
   const saved = page.getByRole('list', { name: '对话消息' }).getByRole('paragraph');
   await expect(saved.filter({ hasText: /^更新后的回答$/ })).toBeVisible();
   await expect(page.getByText('原始回答', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled();
+  await expect(page.getByText('测试流式回复', { exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: '消息', exact: true })).toBeEnabled();
   await page.reload();
   await expect(page.getByText('更新后的回答', { exact: true })).toBeVisible();
   // 切换到新会话时清除上一会话的编辑状态和未发送草稿。

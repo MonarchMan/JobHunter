@@ -307,6 +307,7 @@ export class AnthropicModelClient implements ModelClient {
         },
         'anthropic',
         (value, context) => this.#billing(value, context.requestedAt, trace.priceOverrides),
+        request.onText,
       );
     try {
       // 1、协商成功的模式直接复用；仅在未协商时先尝试结构化输出并在 400 时回退纯提示。
@@ -361,7 +362,11 @@ export class AnthropicModelClient implements ModelClient {
       if (error instanceof ModelClientError) throw error;
       if (error instanceof ModelRequestPersistenceError) throw error;
       if (combined.aborted) {
-        if (signal.aborted)
+        // 调用方也可以设置更短的超时，不能把到期记成用户主动取消。
+        if (
+          signal.aborted &&
+          !(signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError')
+        )
           throw new ModelClientError('cancelled', 'Model request was cancelled.', false, {
             cause: error,
           });

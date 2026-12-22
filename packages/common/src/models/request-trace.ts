@@ -70,6 +70,7 @@ async function readStream(
   protocol: 'openai' | 'anthropic',
   first: () => void,
   capture: (usage: unknown, serviceTier: unknown) => void,
+  onText?: (delta: string) => void,
 ): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) throw new ModelClientError('invalid_output', 'Model stream has no body.');
@@ -114,6 +115,7 @@ async function readStream(
         }
         const delta = choice.delta;
         if (delta.content || delta.reasoning_content || delta.refusal) first();
+        if (delta.content) onText?.(delta.content);
         text += delta.content ?? '';
         if (delta.refusal) finish = 'content_filter';
         for (const fragment of delta.tool_calls ?? []) {
@@ -145,7 +147,10 @@ async function readStream(
       const index = z.number().int().nonnegative().parse(value.index);
       const block = object.parse(value.content_block);
       blocks.set(index, { ...block });
-      if (typeof block.text === 'string' && block.text) first();
+      if (typeof block.text === 'string' && block.text) {
+        first();
+        onText?.(block.text);
+      }
     } else if (type === 'content_block_delta') {
       const index = z.number().int().nonnegative().parse(value.index);
       const block = blocks.get(index);
@@ -153,7 +158,10 @@ async function readStream(
       const delta = object.parse(value.delta);
       if (delta.type === 'text_delta') {
         const part = z.string().parse(delta.text);
-        if (part) first();
+        if (part) {
+          first();
+          onText?.(part);
+        }
         block.text = z.string().parse(block.text ?? '') + part;
       } else if (delta.type === 'input_json_delta') {
         const part = z.string().parse(delta.partial_json);
@@ -266,6 +274,7 @@ export class ModelRequestTrace {
     init: RequestInit,
     protocol: 'openai' | 'anthropic',
     captureUsage?: CaptureUsage,
+    onText?: (delta: string) => void,
   ): Promise<Response> {
     const body = object.parse(JSON.parse(z.string().parse(init.body)));
     const send = async (stream: boolean): Promise<Response> => {
@@ -336,6 +345,7 @@ export class ModelRequestTrace {
                 attempt.first ??= this.now();
               },
               capture,
+              onText,
             )
           : await response.json();
         if (!streaming) {

@@ -9,7 +9,7 @@ for (const [name, create] of [
   ['Web', webApplication],
   ['CLI', cliApplication],
 ] as const) {
-  it(`${name} 完整装配将 22 种任务类型归入同样的 12 条逻辑队列`, async () => {
+  it(`${name} 完整装配将 21 种任务类型归入同样的 11 条逻辑队列`, async () => {
     const root = await createTemporaryDataRoot('jobhunter-queue-composition-');
     const registration = vi.spyOn(HandlerRegistry.prototype, 'register');
     const bootstrap = resolveBootstrapConfig({
@@ -35,8 +35,9 @@ for (const [name, create] of [
         const key = handler.queueKey ?? handler.taskType;
         groups.set(key, [...(groups.get(key) ?? []), handler.taskType]);
       }
-      expect(registration.mock.calls).toHaveLength(22);
-      expect(groups.size).toBe(12);
+      expect(registration.mock.calls).toHaveLength(21);
+      expect(groups.size).toBe(11);
+      expect([...groups.values()].flat()).not.toContain('ai.reply');
       expect(groups.get('match.scoring')?.sort()).toEqual(['match.score-batch', 'match.score-job']);
       expect(groups.get('platform.acquisition')?.sort()).toEqual([
         'platform.51job',

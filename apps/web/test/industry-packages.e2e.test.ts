@@ -46,6 +46,7 @@ describe('host industry selection', () => {
           automaticAdviceEnabled: false,
           defaultJobSort: 'published_desc',
           rememberJobFilters: false,
+          aiStreamOutputEnabled: true,
         });
         const channel = webSources.listChannels().find((row) => row.slug === 'tencent-campus');
         if (!channel) throw new Error('旧目录缺少腾讯校招');

@@ -1,8 +1,5 @@
 import { SqliteResumePolishSuggestionStore } from '@jobhunter/user/persistence/resume-polish-suggestion-store';
 import { NodeResearchDelivery } from '@jobhunter/user/persistence/research-delivery';
-import { AiSessionService } from '../ai/service.js';
-import { createAiReplyHandler } from '../ai/handler.js';
-import { SqliteAiSessionRepository } from '../persistence/ai-session-repository.js';
 import type { TaskRuntimeContext, TaskCapability } from '@jobhunter/common/task-runtime';
 import type { ProfileDerivedDataManager } from '../contracts/profile-dependencies.js';
 import { SqliteAgentRunCleanup } from '@jobhunter/common/persistence/agent-run-cleanup';
@@ -50,7 +47,6 @@ export function createUserTasks(
     clock,
     registry,
     runner: configuredRunner,
-    tasks: interviewTasks,
     schedules: scheduleService,
   } = context;
   const profileRepository = new SqliteCandidateProfileRepository(
@@ -101,18 +97,6 @@ export function createUserTasks(
     createResumeExportCleanupTaskHandler({
       repository: resumeDrafts,
       artifacts: resumeExportArtifacts,
-    }),
-  );
-  registry.register(
-    createAiReplyHandler({
-      service: new AiSessionService({
-        repository: new SqliteAiSessionRepository(database.client),
-        profiles: profileRepository,
-        tasks: interviewTasks,
-        clock,
-        ids,
-      }),
-      ...(configuredRunner ? { runner: configuredRunner } : {}),
     }),
   );
   const profiles = new CandidateProfileService({ repository: profileRepository, clock, ids });

@@ -7,6 +7,7 @@ import {
   type SourceScheduleOverride,
 } from './source-schedule.js';
 import {
+  AI_CONVERSATION_PREFERENCES_SETTING_KEY,
   JOB_LIST_PREFERENCES_SETTING_KEY,
   MATCHING_AUTOMATION_SETTING_KEY,
   SOURCE_AUTOMATION_SETTING_KEY,
@@ -35,6 +36,9 @@ export const jobListPreferencesSettingSchema = z
     rememberFilters: z.boolean(),
   })
   .strict();
+export const aiConversationPreferencesSettingSchema = z
+  .object({ streamOutput: z.boolean() })
+  .strict();
 
 /** 应用层数据结构或端口契约。 */
 export interface SystemSettings {
@@ -43,6 +47,7 @@ export interface SystemSettings {
   readonly sourceAutomation: z.infer<typeof sourceAutomationSettingSchema>;
   readonly matchingAutomation: z.infer<typeof matchingAutomationSettingSchema>;
   readonly jobListPreferences: z.infer<typeof jobListPreferencesSettingSchema>;
+  readonly aiConversations: z.infer<typeof aiConversationPreferencesSettingSchema>;
 }
 
 /** 应用层数据结构或端口契约。 */
@@ -56,6 +61,7 @@ export interface SystemSettingsMutation {
   readonly automaticAdviceEnabled: boolean;
   readonly defaultJobSort: 'updated_desc' | 'published_desc' | 'score_desc';
   readonly rememberJobFilters: boolean;
+  readonly aiStreamOutputEnabled: boolean;
 }
 
 const defaultSourceSyncSetting: SourceSyncSetting = { channel: 'intern' };
@@ -73,6 +79,7 @@ const defaultJobListPreferencesSetting = {
   defaultSort: 'published_desc',
   rememberFilters: false,
 } as const;
+const defaultAiConversationPreferencesSetting = { streamOutput: true } as const;
 
 /** 尝试启用依赖模型的自动输出时返回可操作的配置错误。 */
 export class AnalysisModelRequiredError extends Error {
@@ -104,6 +111,7 @@ export class SystemSettingsService {
     const storedSourceAutomation = this.#repository.get(SOURCE_AUTOMATION_SETTING_KEY);
     const storedMatchingAutomation = this.#repository.get(MATCHING_AUTOMATION_SETTING_KEY);
     const storedJobListPreferences = this.#repository.get(JOB_LIST_PREFERENCES_SETTING_KEY);
+    const storedAiConversations = this.#repository.get(AI_CONVERSATION_PREFERENCES_SETTING_KEY);
     const matchingAutomation = matchingAutomationSettingSchema.parse(
       storedMatchingAutomation ?? defaultMatchingAutomationSetting,
     );
@@ -126,6 +134,10 @@ export class SystemSettingsService {
         storedJobListPreferences === null
           ? defaultJobListPreferencesSetting
           : jobListPreferencesSettingSchema.parse(storedJobListPreferences),
+      aiConversations:
+        storedAiConversations === null
+          ? defaultAiConversationPreferencesSetting
+          : aiConversationPreferencesSettingSchema.parse(storedAiConversations),
     };
   }
 
@@ -190,6 +202,13 @@ export class SystemSettingsService {
       jobListPreferencesSettingSchema.parse({
         defaultSort: mutation.defaultJobSort,
         rememberFilters: mutation.rememberJobFilters,
+      }),
+      this.#clock.now(),
+    );
+    this.#repository.set(
+      AI_CONVERSATION_PREFERENCES_SETTING_KEY,
+      aiConversationPreferencesSettingSchema.parse({
+        streamOutput: mutation.aiStreamOutputEnabled,
       }),
       this.#clock.now(),
     );

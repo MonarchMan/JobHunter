@@ -75,6 +75,33 @@ function fixture(): {
 }
 
 describe('usage ledger (USG-002, USG-003, USG-004)', () => {
+  it('独立请求的明细和聚合按同一状态筛选，重复写入不重复计费', () => {
+    const { db, service } = fixture();
+    try {
+      const ledger = new SqliteModelRequestRepository(db);
+      for (const status of ['running', 'succeeded', 'failed', 'cancelled'] as const) {
+        const record = {
+          id: status,
+          state: status === 'running' ? ('running' as const) : ('completed' as const),
+          billing: modelBillingSchema.parse(
+            billing(now, {
+              statusCode: status === 'failed' ? 429 : 200,
+              transportError: status === 'cancelled' ? 'cancelled' : null,
+            }),
+          ),
+        };
+        ledger.saveStandalone('fixture', record);
+        ledger.saveStandalone('fixture', record);
+      }
+      for (const status of ['running', 'succeeded', 'failed', 'cancelled']) {
+        const report = service.query({ status }, now);
+        expect(report.total.requests).toBe(1);
+        expect(report.calls).toMatchObject([{ id: status, status }]);
+      }
+    } finally {
+      db.close();
+    }
+  });
   it('uses request timestamps, Shanghai boundaries, normalized tokens and currency isolation', () => {
     const { db, service, insert } = fixture();
     try {

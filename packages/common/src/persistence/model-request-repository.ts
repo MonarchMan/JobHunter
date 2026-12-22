@@ -203,7 +203,15 @@ export class SqliteModelRequestRepository {
       })
       .immediate();
   }
-  #save(agentRunId: string, input: ModelRequestRecord): void {
+  /** 直接模型调用只保存业务标识和消息关联，不要求创建 Agent 运行。 */
+  public saveStandalone(agentKey: string, input: ModelRequestRecord): void {
+    this.client
+      .transaction(() => {
+        this.#save(null, input, agentKey);
+      })
+      .immediate();
+  }
+  #save(agentRunId: string | null, input: ModelRequestRecord, standaloneAgentKey?: string): void {
     const record = modelRequestRecordSchema.parse(input);
     if (record.billing.requestId && record.billing.requestId !== record.id)
       throw new TypeError('Request ID mismatch.');
@@ -223,6 +231,7 @@ export class SqliteModelRequestRepository {
     if (existing?.state === 'completed' && record.state === 'running') return;
     const agent =
       existing?.agent_key ??
+      standaloneAgentKey ??
       this.client.prepare('SELECT agent_key FROM agent_runs WHERE id = ?').pluck().get(agentRunId);
     const agentKey = z.string().parse(agent);
     // 2、SQL 参数仅绑定数据；列名来自静态映射。请求身份、所属运行和 Agent 快照不可覆写。
@@ -245,6 +254,14 @@ export class SqliteModelRequestRepository {
               .get(currentModelMessage()) ?? null),
         ...values,
       );
+    // 独立来源随账单保留，消息删除后仍可与运行被清理的请求区分。
+    if (!existing && standaloneAgentKey !== undefined) {
+      this.client
+        .prepare(
+          "INSERT INTO events(id,stream_type,stream_id,sequence_no,event_type,payload_json,occurred_at) VALUES(?,'model_request_origin',?,1,'model.request.standalone','{}',?)",
+        )
+        .run(`model-request-standalone:${record.id}`, record.id, record.billing.requestedAt);
+    }
     if (record.billing.failureReason) {
       const failureReason = sanitizeAgentErrorSummary(record.billing.failureReason);
       this.client
