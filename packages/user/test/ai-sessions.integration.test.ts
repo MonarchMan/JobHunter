@@ -6,6 +6,7 @@ import { SqliteAiSessionRepository } from '../src/persistence/ai-session-reposit
 import { SqliteCandidateProfileRepository } from '../src/persistence/sqlite-candidate-profile-repository.js';
 import { AiSessionService, AiReplyConflictError, aiReplyTimeoutMs } from '../src/ai/service.js';
 import { AiReplyExecutor } from '../src/ai/reply.js';
+import { AiPromptService } from '../src/ai/prompts/index.js';
 import type { AiMessage } from '../src/ports/ai-sessions.js';
 import { CandidateProfileService } from '../src/profile/candidate-profile-service.js';
 import { parseCandidateProfile } from '../src/domain/profile/profile.js';
@@ -104,6 +105,7 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
     const ledger = new SqliteModelRequestRepository(db.client);
     const executor = new AiReplyExecutor({
       service,
+      prompts: new AiPromptService({ read: () => null, replace: () => false }),
       saveRequest: (record) => {
         ledger.saveStandalone('ai.reply', record);
       },
@@ -216,10 +218,18 @@ it('恢复过期占位，同一回答只重试一次，迟到的结果和异常�
     now = renewed.updatedAt + aiReplyTimeoutMs;
     expect(send('恢复新一轮').id).not.toBe(renewed.id);
 
+    // 同一会话每轮重新装配角色，覆盖值随请求冻结，不参与在途回复的指纹复核。
+    let role = '第一轮面试';
+    const seen: string[] = [];
+    const prompts = new AiPromptService({
+      read: (type) => (type === 'interview' ? role : null),
+      replace: () => false,
+    });
     // 预算保护分别覆盖调用前与收到真实用量之后的拒绝。
     let calls = 0;
     const executor = new AiReplyExecutor({
       service,
+      prompts,
       saveRequest: () => undefined,
       model: {
         metadata: {
@@ -229,8 +239,17 @@ it('恢复过期占位，同一回答只重试一次，迟到的结果和异常�
           costCurrency: 'USD',
           pricingVersion: 'fixture',
         },
-        complete: () => {
+        complete: (request) => {
           calls++;
+          seen.push(request.systemPrompt);
+          if (calls <= 2) {
+            role = '第二轮面试';
+            return Promise.resolve({
+              kind: 'output',
+              output: { content: '下一题' },
+              usage: { inputTokens: 1, outputTokens: 1, estimatedCostMicros: 0 },
+            });
+          }
           return Promise.resolve({
             kind: 'output',
             output: { content: '不应提交' },
@@ -239,6 +258,14 @@ it('恢复过期占位，同一回答只重试一次，迟到的结果和异常�
         },
       },
     });
+    const first = last();
+    if (!first) throw new Error('Missing first reply');
+    const signal = new AbortController().signal;
+    await executor.generate({ reply: first, stream: true, signal });
+    await executor.generate({ reply: send('换个角度追问'), stream: false, signal });
+    expect(seen[0]).toContain('第一轮面试');
+    expect(seen[1]).toContain('第二轮面试');
+    send('单轮超额');
     const run = async (): Promise<void> => {
       const reply = last();
       if (!reply) throw new Error('Missing reply');
@@ -253,7 +280,7 @@ it('恢复过期占位，同一回答只重试一次，迟到的结果和异常�
       if (i < 4) service.fail(message);
     }
     await run();
-    expect(calls).toBe(1);
+    expect(calls).toBe(3);
   } finally {
     db.close();
     await root.cleanup();

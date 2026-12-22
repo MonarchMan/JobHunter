@@ -86,11 +86,86 @@
   --thread-padding: clamp(1rem, 2vw, 1.75rem);
   display: flex;
   flex-direction: column;
-  min-height: 24rem;
+  height: clamp(28rem, calc(100dvh - 12rem), 44rem);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.conversation[hidden] {
+  display: none;
+}
+
+.promptButton,
+.back {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.6rem;
+  border: 0;
+  background: transparent;
+  color: var(--muted-ink);
+  font-size: 0.9rem;
+}
+
+.promptButton {
+  width: 100%;
+  margin-top: 1rem;
+}
+
+.promptButton svg:last-child,
+.back,
+.promptEditor .actions button:last-child {
+  margin-left: auto;
+}
+
+.promptButton[aria-expanded='true'],
+.promptButton:hover:not(:disabled),
+.back:hover:not(:disabled),
+.roles button[aria-pressed='true'] {
+  background: var(--action-soft);
+  color: var(--nav-selected-ink);
+}
+
+.promptEditor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  padding: 1.25rem var(--thread-padding);
+}
+
+.roles {
+  display: flex;
+  gap: 0.3rem;
+}
+
+.roles button {
+  padding: 0.5rem 0.85rem;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted-ink);
+}
+
+.promptEditor textarea {
+  width: 100%;
+  min-height: 14rem;
+  height: clamp(18rem, 48dvh, 36rem);
+  padding: 1rem;
+  resize: vertical;
+  line-height: 1.7;
+  font-size: 0.95rem;
+}
+
+.counter {
+  justify-self: end;
+  margin-top: -0.65rem;
+  color: var(--muted-ink);
+  font-variant-numeric: tabular-nums;
 }
 
 .threadHeading {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 0.7rem;
   padding: 1rem var(--thread-padding);
@@ -113,12 +188,17 @@
 }
 
 .messages {
+  flex: 1 1 auto;
   display: grid;
   align-content: start;
   gap: 1rem;
+  min-height: 0;
   margin: 0;
   padding: 1.25rem var(--thread-padding);
   list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .messages:empty {
@@ -134,17 +214,10 @@
   max-width: min(90%, 58ch);
 }
 
-.sender {
-  color: var(--muted-ink);
-  font-size: 0.78rem;
-  font-weight: var(--font-weight-strong);
-}
-
 .userMessage {
   justify-self: end;
 }
 
-.userMessage .sender,
 .userMessage .edit {
   justify-self: end;
 }
@@ -158,6 +231,10 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.7;
+}
+
+.assistantMessage .messageText {
+  background: color-mix(in srgb, var(--primary-soft) 72%, var(--surface));
 }
 
 .userMessage .messageText {
@@ -194,6 +271,7 @@
 }
 
 .composer {
+  flex: 0 0 auto;
   margin-top: auto;
   padding: 1rem var(--thread-padding);
   gap: 0.65rem;
@@ -234,6 +312,16 @@
 }
 
 @media (max-width: 760px) {
+  .promptEditor textarea {
+    font-size: 1rem;
+    padding: 0.75rem;
+  }
+
+  .back {
+    padding-inline: 0;
+    gap: 0.15rem;
+  }
+
   .workspace {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -288,7 +376,7 @@
   }
 
   .conversation {
-    min-height: 16rem;
+    height: clamp(26rem, calc(100dvh - 9rem), 40rem);
   }
 
   .messages li {

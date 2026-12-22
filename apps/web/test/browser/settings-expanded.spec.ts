@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test('邮件 AI 与每邮箱同步计划通过统一保存生效', async ({ page }) => {
   await page.goto('/settings#settings-mailbox');
-  const ai = page.getByRole('switch', { name: '使用 AI 分析招聘邮件' });
+  const ai = page.getByRole('switch', { name: '邮件分析' });
   await ai.check();
   await page.getByRole('button', { name: '保存设置', exact: true }).click();
   await expect(page.getByRole('button', { name: '保存设置', exact: true })).toBeDisabled();

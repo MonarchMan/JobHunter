@@ -13,7 +13,8 @@ export function createBrowserTestAiModel(): ModelClient {
     },
     async complete(request, signal) {
       request.onText?.('{"content":"测试流式');
-      await delay(1_000, undefined, { signal });
+      // 流式首段后，页面还需回读会话；为冷编译和点击停止留出可观测窗口。
+      await delay(request.onText ? 3_000 : 1_000, undefined, { signal });
       request.onText?.('回复"}');
       return {
         kind: 'output',

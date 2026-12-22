@@ -13,6 +13,7 @@ import { SqliteResumePolishSuggestionStore } from '@jobhunter/user/persistence/r
 import { NodeResearchDelivery } from '@jobhunter/user/persistence/research-delivery';
 import { AiSessionService } from '@jobhunter/user/ai/service';
 import { AiReplyExecutor } from '@jobhunter/user/ai/reply';
+import { createAiPromptService } from './ai-prompts.js';
 import { SqliteAiSessionRepository } from '@jobhunter/user/persistence/ai-session-repository';
 import type { UsageService } from '@jobhunter/common/usage';
 import { ProfilePlatformSearchProvider } from '@jobhunter/matching/profile-platform-search';
@@ -158,6 +159,7 @@ export interface WebApplicationServices extends Readonly<
   readonly applications: WebApplicationProgressService;
   readonly sourceSchedules: SourceScheduleReconciliationService;
   readonly aiSessions: AiSessionService;
+  readonly aiPrompts: ReturnType<typeof createAiPromptService>;
   readonly aiReplies: AiReplyExecutor;
   readonly experiences: InterviewExperienceService;
   readonly research: ExperienceResearchService;
@@ -376,8 +378,10 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     ids,
   });
   const modelRequests = new SqliteModelRequestRepository(database.client);
+  const aiPrompts = createAiPromptService(database.client, clock);
   const aiReplies = new AiReplyExecutor({
     service: aiSessions,
+    prompts: aiPrompts,
     model: fixtureIdentity ? createBrowserTestAiModel() : createAppModelClient(config),
     saveRequest: (record) => {
       modelRequests.saveStandalone('ai.reply', record);
@@ -490,6 +494,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     ),
     sourceSchedules,
     aiSessions,
+    aiPrompts,
     aiReplies,
     experiences: new InterviewExperienceService({
       repository: new SqliteInterviewExperienceRepository(database.client),

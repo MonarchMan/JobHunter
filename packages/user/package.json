@@ -126,7 +126,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "src/ai/prompts/*.md"
   ],
   "scripts": {
     "build": "tsc -b",

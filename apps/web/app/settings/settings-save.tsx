@@ -4,7 +4,6 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -14,6 +13,7 @@ import {
   type SyntheticEvent,
 } from 'react';
 import { useToast } from '../components/toast-provider.js';
+import { useLeaveConfirmation } from '../components/use-leave-confirmation.js';
 import { Icon } from '../components/ui-icon.js';
 import styles from './settings.module.css';
 
@@ -33,65 +33,6 @@ interface SettingsActions {
 
 const SettingsContext = createContext<SettingsActions | null>(null);
 
-/** 只拦截离开设置页的操作，目录定位、打开新标签和下载不影响当前草稿。 */
-function useLeaveConfirmation(dirty: boolean): void {
-  useEffect(() => {
-    if (!dirty) return;
-    const confirmLeave = (): boolean => window.confirm('设置尚未保存，确定放弃修改并离开吗？');
-    const onClick = (event: MouseEvent): void => {
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.altKey ||
-        !(event.target instanceof Element)
-      )
-        return;
-      const link = event.target.closest<HTMLAnchorElement>('a[href]');
-      if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self'))
-        return;
-      if (
-        link.origin === location.origin &&
-        link.pathname !== location.pathname &&
-        !confirmLeave()
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-    // 客户端路由的同文档后退不会触发 beforeunload，在历史项切换前确认。
-    const navigation =
-      'navigation' in window && window.navigation instanceof EventTarget ? window.navigation : null;
-    const onTraverse = (event: Event): void => {
-      const move = event as Event & {
-        navigationType: string;
-        destination: { url: string; sameDocument: boolean };
-      };
-      if (
-        move.navigationType === 'traverse' &&
-        move.cancelable &&
-        move.destination.sameDocument &&
-        new URL(move.destination.url).pathname !== location.pathname &&
-        !confirmLeave()
-      )
-        event.preventDefault();
-    };
-    const onUnload = (event: BeforeUnloadEvent): void => {
-      event.preventDefault();
-    };
-    document.addEventListener('click', onClick, true);
-    navigation?.addEventListener('navigate', onTraverse);
-    window.addEventListener('beforeunload', onUnload);
-    return () => {
-      document.removeEventListener('click', onClick, true);
-      navigation?.removeEventListener('navigate', onTraverse);
-      window.removeEventListener('beforeunload', onUnload);
-    };
-  }, [dirty]);
-}
-
 /** 允许分区独立流式加载。只在首个草稿产生或最后一个草稿消失时更新页面。 */
 export function SettingsSaveProvider({ children }: { children: ReactNode }): ReactElement {
   const changes = useRef(new Map<string, PendingChange>());
@@ -99,7 +40,7 @@ export function SettingsSaveProvider({ children }: { children: ReactNode }): Rea
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const { showToast } = useToast();
-  useLeaveConfirmation(dirty);
+  useLeaveConfirmation(dirty, '设置尚未保存，确定放弃修改并离开吗？');
 
   const register = useCallback((label: string, change: PendingChange | null): void => {
     const pending = changes.current;

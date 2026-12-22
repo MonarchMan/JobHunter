@@ -321,8 +321,8 @@ export function MailboxSettings({
       <form {...aiForm}>
         <label className={workflowStyles.toggleRow}>
           <span className={workflowStyles.rowCopy}>
-            使用 AI 分析招聘邮件
-            <small>开启后，候选邮件正文将发送给已配置的模型。</small>
+            邮件分析
+            <small>开启后，候选邮件正文将发送给模型进行分析。</small>
           </span>
           <input
             type="checkbox"

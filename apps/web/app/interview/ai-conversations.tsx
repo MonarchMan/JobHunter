@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import type { AiSessionService } from '@jobhunter/user/ai/service';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { Icon } from '../components/ui-icon.js';
 import { readReplyStream } from './reply-stream.js';
+import { AiPromptEditor } from './ai-prompt-editor.js';
 import styles from './ai-conversations.module.css';
 
 type Detail = ReturnType<AiSessionService['detail']>;
@@ -37,11 +38,29 @@ export function AiConversations({
   // 折叠初值只取决于服务端会话；窄屏样式在水合前即可保留对话空间。
   const [settingsOpen, setSettingsOpen] = useState(sessions.length === 0);
   const settingsToggle = useRef<HTMLButtonElement>(null);
+  const promptButton = useRef<HTMLButtonElement>(null);
+  const messagesRef = useRef<HTMLOListElement>(null);
+  const stickToBottom = useRef(true);
+  const [promptType, setPromptType] = useState<Detail['session']['type'] | null>(null);
+  const returnPosition = useRef<{ scroll: number; expanded: boolean } | null>(null);
+  // 编辑器使用同一工作区；对话重新可见后再恢复阅读位置，避免布局变化截断滚动。
+  useLayoutEffect(() => {
+    if (promptType || !returnPosition.current) return;
+    promptButton.current?.focus({ preventScroll: true });
+    window.scrollTo({ top: returnPosition.current.scroll, behavior: 'instant' });
+    returnPosition.current = null;
+  }, [promptType]);
   const selection = useRef(selected);
   const latestLoad = useRef(0);
   const loaded = detail?.session.id === selected;
   const last = detail?.messages.at(-1);
   const pending = detail?.messages.some((message) => message.status === 'pending') ?? false;
+  // 1、回复追加时保持在最新消息；用户向上阅读历史时保留当前阅读位置。
+  useLayoutEffect(() => {
+    const messages = messagesRef.current;
+    if (!messages || !stickToBottom.current) return;
+    messages.scrollTop = messages.scrollHeight;
+  }, [detail?.session.id, detail?.messages.length, last?.id, draft?.id, draft?.text]);
   /** 响应只写入当前会话，旧请求和已取消的轮询不能覆盖新消息。 */
   const load = async (id: string, signal?: AbortSignal): Promise<Detail | undefined> => {
     const request = ++latestLoad.current;
@@ -115,6 +134,7 @@ export function AiConversations({
   const sendReply = async (retry?: Message): Promise<void> => {
     const sessionId = selected;
     const controller = new AbortController();
+    stickToBottom.current = true;
     setGeneration(controller);
     const payload = retry
       ? { retryMessageId: retry.id, expectedUpdatedAt: retry.updatedAt }
@@ -231,7 +251,7 @@ export function AiConversations({
               会话名称
               <input
                 value={title}
-                disabled={busy}
+                disabled={busy || !!promptType}
                 onChange={(event) => {
                   setTitle(event.target.value);
                 }}
@@ -245,7 +265,7 @@ export function AiConversations({
                 name="sessionType"
                 label="会话类别"
                 value={type}
-                disabled={busy}
+                disabled={busy || !!promptType}
                 onValueChange={(value) => {
                   setType(value as typeof type);
                 }}
@@ -261,7 +281,7 @@ export function AiConversations({
                 name="project"
                 label="关联项目（可选）"
                 value={project}
-                disabled={busy}
+                disabled={busy || !!promptType}
                 onValueChange={setProject}
                 options={[
                   { value: '', label: '不关联项目' },
@@ -272,7 +292,7 @@ export function AiConversations({
                 ]}
               />
             </div>
-            <button className="button-primary" disabled={busy || !title.trim()}>
+            <button className="button-primary" disabled={busy || !!promptType || !title.trim()}>
               <Icon name="plus" size={16} />
               新建会话
             </button>
@@ -284,7 +304,7 @@ export function AiConversations({
                 name="session"
                 label="选择会话"
                 value={selected}
-                disabled={busy}
+                disabled={busy || !!promptType}
                 onValueChange={(id) => {
                   selection.current = id;
                   setDetail(null);
@@ -293,6 +313,7 @@ export function AiConversations({
                   setDraft(null);
                   setText('');
                   setError('');
+                  stickToBottom.current = true;
                   setSelected(id);
                 }}
                 options={[
@@ -302,9 +323,34 @@ export function AiConversations({
               />
             </div>
           ) : null}
+          <button
+            type="button"
+            ref={promptButton}
+            className={styles.promptButton}
+            disabled={busy || !!promptType}
+            aria-expanded={!!promptType}
+            onClick={() => {
+              returnPosition.current = { scroll: window.scrollY, expanded: settingsOpen };
+              setPromptType(items.find((item) => item.id === selected)?.type ?? type);
+              setSettingsOpen(false);
+            }}
+          >
+            <Icon name="sliders" size={17} />
+            提示词管理
+            <Icon name="chevronRight" size={16} />
+          </button>
         </div>
       </aside>
-      <div className={styles.conversation}>
+      {promptType && (
+        <AiPromptEditor
+          initialType={promptType}
+          onReturn={() => {
+            setSettingsOpen(returnPosition.current?.expanded ?? false);
+            setPromptType(null);
+          }}
+        />
+      )}
+      <div className={styles.conversation} hidden={!!promptType}>
         {error ? (
           <p className={styles.error} role="alert">
             {error}
@@ -318,13 +364,21 @@ export function AiConversations({
               </span>
               <h2>{detail.session.title}</h2>
             </header>
-            <ol aria-label="对话消息" className={styles.messages}>
+            <ol
+              ref={messagesRef}
+              aria-label="对话消息"
+              className={styles.messages}
+              onScroll={(event) => {
+                const messages = event.currentTarget;
+                stickToBottom.current =
+                  messages.scrollHeight - messages.scrollTop - messages.clientHeight < 48;
+              }}
+            >
               {detail.messages.map((message) => (
                 <li
                   key={message.id}
                   className={message.role === 'user' ? styles.userMessage : styles.assistantMessage}
                 >
-                  <strong className={styles.sender}>{message.role === 'user' ? '你' : 'AI'}</strong>
                   {editing === message.id ? (
                     <form
                       className={styles.messageForm}

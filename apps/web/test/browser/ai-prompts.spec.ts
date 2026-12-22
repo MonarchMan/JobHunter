@@ -1,0 +1,58 @@
+import { expect, test } from '@playwright/test';
+
+test('原位管理角色，保存后跨页面可见，恢复默认不影响消息草稿', async ({ page }) => {
+  await page.goto('/interview');
+  const message = page.getByRole('textbox', { name: '消息', exact: true });
+  await expect(message).toBeVisible({ timeout: 45_000 });
+  await message.fill('未发送的回答');
+  const open = page.getByRole('button', { name: '提示词管理' });
+  await open.click();
+  const editor = page.getByRole('textbox', { name: '模拟面试提示词' });
+  const save = page.getByRole('button', { name: '保存修改' });
+  await expect(editor).toHaveValue(/技术面试官/u, { timeout: 45_000 });
+  const fallback = await editor.inputValue();
+  await editor.fill('  ');
+  await expect(save).toBeDisabled();
+  const custom = '## 算法面试\n\n  重点追问推理性能。';
+  await editor.fill(custom);
+  page.once('dialog', (dialog) => void dialog.dismiss());
+  await page.getByRole('button', { name: '日常对话', exact: true }).click();
+  await expect(editor).toHaveValue(custom);
+  await save.click();
+  await expect(page.getByText('提示词已保存。', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '返回对话' }).click();
+  await expect(message).toHaveValue('未发送的回答');
+  await open.click();
+  await expect(editor).toHaveValue(custom);
+  await page.getByRole('button', { name: '恢复默认' }).click();
+  await expect(editor).toHaveValue(fallback);
+  await save.click();
+  await expect(page.getByRole('button', { name: '返回对话' })).toBeEnabled();
+  await page.reload();
+  await open.click();
+  await expect(editor).toHaveValue(fallback);
+  await expect(save).toBeDisabled();
+});
+
+test('窄屏自动收起会话设置，切换角色和离开页面时保护未保存内容', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/interview');
+  const settings = page.getByRole('button', { name: '会话设置' });
+  await settings.click();
+  await page.getByRole('button', { name: '提示词管理' }).click();
+  await expect(settings).toHaveAttribute('aria-expanded', 'false');
+  await page.getByRole('button', { name: '日常对话', exact: true }).click();
+  const chat = page.getByRole('textbox', { name: '日常对话提示词' });
+  await expect(chat).toHaveValue(/对话助手/u);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await chat.fill('草稿');
+  page.once('dialog', (dialog) => void dialog.dismiss());
+  await page.getByRole('link', { name: '历史面经' }).click();
+  await expect(chat).toHaveValue('草稿');
+  page.once('dialog', (dialog) => void dialog.dismiss());
+  await page.getByRole('button', { name: '返回对话' }).click();
+  await expect(chat).toHaveValue('草稿');
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: '模拟面试', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: '模拟面试提示词' })).toBeVisible();
+});
