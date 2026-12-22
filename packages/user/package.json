@@ -127,6 +127,7 @@
   },
   "files": [
     "dist",
+    "prompts/*.md",
     "src/ai/prompts/*.md"
   ],
   "scripts": {

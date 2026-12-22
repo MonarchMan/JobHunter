@@ -30,8 +30,10 @@ import type {
 } from '../ports/interview-research.js';
 import type { EnqueueTaskResult, TaskRecord, TaskService } from '@jobhunter/common/tasks';
 import { communityResearchJsonSchema, renderCommunityResearchPrompt } from './research-prompt.js';
+import { readPromptMarkdown, renderPromptMarkdown } from '@jobhunter/common/agent';
 import { normalizeCommunityResearchBundle } from './research-normalization.js';
 
+const deliveryTemplate = readPromptMarkdown(import.meta.url, 'research-delivery.md');
 const maximumBundleBytes = 2 * 1024 * 1024;
 const maximumPromptBytes = 512 * 1024;
 const maximumSchemaBytes = 512 * 1024;
@@ -273,7 +275,10 @@ export class ExperienceResearchService {
       if (!prompt.trim()) throw new TypeError('Frozen research prompt is empty.');
       if (!this.#delivery || !includeDelivery) return prompt;
       await this.#delivery.prepare(detail.request.id);
-      return `${prompt}\n\n交付要求：将 JSON 保存至 ${this.#delivery.location(detail.request.id)}。先写同目录临时文件，再原子改名为 result.json；不要上传项目文件。`;
+      const delivery = renderPromptMarkdown(deliveryTemplate, {
+        location: this.#delivery.location(detail.request.id),
+      });
+      return `${prompt}\n\n${delivery}`;
     } catch (error) {
       throw new ExperienceResearchArtifactError('Frozen research prompt is invalid.', {
         cause: error,

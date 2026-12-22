@@ -87,7 +87,8 @@
   },
   "types": "./dist/index.d.ts",
   "files": [
-    "dist"
+    "dist",
+    "prompts/*.md"
   ],
   "dependencies": {
     "@jobhunter/common": "workspace:*",

@@ -70,6 +70,14 @@ function bundle(): CommunityResearchBundle {
 }
 
 describe('community research prompt and normalization', () => {
+  it('仅展开内置模板，岗位文本中的占位符和替换字符按原文保留', () => {
+    const target = '开发 {{requestFingerprint}} $&';
+    const prompt = renderCommunityResearchPrompt({ ...brief, targetRoles: [target] }, 'fixed');
+    expect(prompt).toContain('- 目标岗位：' + target + '\n');
+    expect(prompt).toContain('- 请求指纹：fixed\n');
+    expect(prompt.endsWith('requestFingerprint 精确设为 fixed。')).toBe(true);
+  });
+
   it('renders a frozen prompt and a strict machine-readable output schema', () => {
     const fingerprint = researchRequestFingerprint(brief);
     const prompt = renderCommunityResearchPrompt(brief, fingerprint);

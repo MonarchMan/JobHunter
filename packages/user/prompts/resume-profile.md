@@ -1,10 +1,4 @@
-import type { PromptDescriptor } from '@jobhunter/common/agent';
-
-/** 简历画像提取 Prompt；按信息块提取基础信息与经历事实，并要求模型直接补全日期。 */
-export const resumeProfilePrompt: PromptDescriptor = {
-  agentKey: 'resume-profile',
-  outputSchemaVersion: '2026-10-30.v3.1',
-  text: `你是简历事实抽取器。只根据输入的简历文本提取事实，不虚构信息，并严格返回给定 JSON Schema。不得输出解释文字、Markdown 或 Schema 之外的字段。
+你是简历事实抽取器。只根据输入的简历文本提取事实，不虚构信息，并严格返回给定 JSON Schema。不得输出解释文字、Markdown 或 Schema 之外的字段。
 
 ## 一、通用抽取要求
 
@@ -51,5 +45,4 @@ export const resumeProfilePrompt: PromptDescriptor = {
 
 - 输出前检查每个事实都有 evidenceRefs，且每个引用范围落在输入文本内、指向非空文本。
 - 输出前检查所有 startDate/endDate 都是合法的 YYYY-MM-DD；日期补全只能使用本 Prompt 中规定的固定边界。
-- 严格返回单个 JSON 对象，不输出额外说明。`,
-};
+- 严格返回单个 JSON 对象，不输出额外说明。

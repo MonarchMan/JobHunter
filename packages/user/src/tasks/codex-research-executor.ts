@@ -10,6 +10,7 @@ import type {
 } from '@jobhunter/user/ports/index';
 import { ExternalResearchExecutorError } from '@jobhunter/user/ports/index';
 import { communityResearchBundleSchema } from '@jobhunter/user/domain';
+import { readPromptMarkdown, renderPromptMarkdown } from '@jobhunter/common/agent';
 import type { Readable, Writable } from 'node:stream';
 export {
   collectBrowserResearchEvidence,
@@ -17,6 +18,9 @@ export {
   type BrowserResearchTraceEntry,
   type CollectedBrowserResearchEvidence,
 } from './research-browser-evidence.js';
+
+/** Claude Code 通过提示词接收输出契约；其他执行器仍使用各自的协议。 */
+const outputSchemaTemplate = readPromptMarkdown(import.meta.url, 'research-output-schema.md');
 
 /** Worker 运行时使用的类型约束。 */
 export interface CodexResearchChildProcess {
@@ -992,7 +996,10 @@ export class ClaudeCodeResearchExecutor implements ExternalResearchExecutor {
     let directory: string | null = null;
     try {
       directory = await mkdtemp(path.join(this.#temporaryRoot, 'jobhunter-claude-research-'));
-      const prompt = `${input.prompt}\n\n## 输出 JSON Schema\n\n严格返回单个 JSON 对象，不要输出解释。Schema：\n${JSON.stringify(input.outputSchema)}`;
+      const contract = renderPromptMarkdown(outputSchemaTemplate, {
+        schema: JSON.stringify(input.outputSchema),
+      });
+      const prompt = `${input.prompt}\n\n${contract}`;
       const args = [
         '--print',
         '--output-format',

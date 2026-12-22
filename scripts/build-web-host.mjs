@@ -1,8 +1,20 @@
 import { build } from 'esbuild';
+import { copyFileSync, globSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
 const outdir = path.join(root, 'apps/web/dist/host/server');
+
+// 打包后 import.meta.url 指向宿主分块。保持与各业务包相同的 ../../prompts 相对位置。
+const promptDir = path.resolve(outdir, '../../prompts');
+mkdirSync(promptDir, { recursive: true });
+const promptNames = new Set();
+for (const file of globSync('packages/*/prompts/*.md', { cwd: root })) {
+  const name = path.basename(file);
+  if (promptNames.has(name)) throw new Error('Duplicate bundled prompt: ' + name);
+  promptNames.add(name);
+  copyFileSync(path.join(root, file), path.join(promptDir, name));
+}
 
 /** 原生扩展、日志线程和按需加载的包须保留各自的文件布局及 ESM 入口。 */
 const runtimePackages = {

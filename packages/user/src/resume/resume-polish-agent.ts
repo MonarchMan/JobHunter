@@ -7,7 +7,7 @@ import {
 } from '../contracts/resume-polish.js';
 export * from '../contracts/resume-polish.js';
 import { AgentRuntimeError, defineAgent } from '@jobhunter/common/agent';
-import { resumePolishPrompt } from './prompts/resume-polish.js';
+import { resumePolishPrompt } from './resume-polish-prompt.js';
 
 /** 简历润色 Agent 定义；无工具且不得新增输入中不存在的事实。 */
 export const resumePolishAgentDefinition = defineAgent({

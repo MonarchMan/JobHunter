@@ -5,8 +5,8 @@ export * from './profile-agent.js';
 export * from './rule-profile-extractor.js';
 export * from './resume-polish-agent.js';
 export * from './profile-schema/index.js';
-export * from './prompts/resume-profile.js';
-export * from './prompts/resume-polish.js';
+export * from './resume-profile-prompt.js';
+export * from './resume-polish-prompt.js';
 
 /** Public package identifier used by composition smoke tests. */
 /** 模块使用的稳定配置或常量。 */

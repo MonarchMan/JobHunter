@@ -261,7 +261,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "prompts/*.md"
   ],
   "scripts": {
     "build": "tsc -b",

@@ -4,6 +4,7 @@ export * from './errors.js';
 export * from './evals.js';
 export * from './model-client.js';
 export * from './prompt-registry.js';
+export * from './prompt-markdown.js';
 export * from './runner.js';
 export * from './store.js';
 export * from './tools.js';

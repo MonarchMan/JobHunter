@@ -4,7 +4,7 @@ import {
   resumeProfileAgentOutputSchema,
   resumeProfileEvidenceIssue,
 } from './profile-schema/index.js';
-import { resumeProfilePrompt } from './prompts/resume-profile.js';
+import { resumeProfilePrompt } from './resume-profile-prompt.js';
 
 /** 简历画像 Agent 的输入约束，只允许传入已提取的简历文本。 */
 export const resumeProfileAgentInputSchema = z
