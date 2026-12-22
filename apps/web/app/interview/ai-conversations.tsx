@@ -39,8 +39,11 @@ export function AiConversations({
   const [settingsOpen, setSettingsOpen] = useState(sessions.length === 0);
   const settingsToggle = useRef<HTMLButtonElement>(null);
   const promptButton = useRef<HTMLButtonElement>(null);
+  const fullscreenButton = useRef<HTMLButtonElement>(null);
   const messagesRef = useRef<HTMLOListElement>(null);
   const stickToBottom = useRef(true);
+  const wasFullscreen = useRef(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const [promptType, setPromptType] = useState<Detail['session']['type'] | null>(null);
   const returnPosition = useRef<{ scroll: number; expanded: boolean } | null>(null);
   // 编辑器使用同一工作区；对话重新可见后再恢复阅读位置，避免布局变化截断滚动。
@@ -50,6 +53,27 @@ export function AiConversations({
     window.scrollTo({ top: returnPosition.current.scroll, behavior: 'instant' });
     returnPosition.current = null;
   }, [promptType]);
+  // 1、全屏时锁定页面滚动并监听 Escape；退出后把焦点还给全屏按钮。
+  useEffect(() => {
+    if (!fullscreen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      event.preventDefault();
+      setFullscreen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [fullscreen]);
+  useLayoutEffect(() => {
+    if (wasFullscreen.current && !fullscreen)
+      fullscreenButton.current?.focus({ preventScroll: true });
+    wasFullscreen.current = fullscreen;
+  }, [fullscreen]);
   const selection = useRef(selected);
   const latestLoad = useRef(0);
   const loaded = detail?.session.id === selected;
@@ -202,7 +226,7 @@ export function AiConversations({
   };
   return (
     <section className={styles.workspace} aria-label="AI 会话">
-      <aside className={styles.settings} aria-labelledby="ai-settings-title">
+      <aside className={styles.settings} aria-labelledby="ai-settings-title" inert={fullscreen}>
         <h2 className={styles.settingsTitle} id="ai-settings-title">
           <span className={styles.desktopTitle}>会话设置</span>
           <button
@@ -350,7 +374,12 @@ export function AiConversations({
           }}
         />
       )}
-      <div className={styles.conversation} hidden={!!promptType}>
+      <div
+        className={[styles.conversation, fullscreen ? styles.fullscreen : '']
+          .filter(Boolean)
+          .join(' ')}
+        hidden={!!promptType}
+      >
         {error ? (
           <p className={styles.error} role="alert">
             {error}
@@ -363,6 +392,19 @@ export function AiConversations({
                 <Icon name="interview" size={19} />
               </span>
               <h2>{detail.session.title}</h2>
+              <button
+                type="button"
+                ref={fullscreenButton}
+                className={styles.fullscreenButton}
+                aria-label={fullscreen ? '退出全屏' : '进入全屏'}
+                title={fullscreen ? '退出全屏' : '进入全屏'}
+                aria-pressed={fullscreen}
+                onClick={() => {
+                  setFullscreen((open) => !open);
+                }}
+              >
+                <Icon name="expand" size={18} />
+              </button>
             </header>
             <ol
               ref={messagesRef}
@@ -468,9 +510,9 @@ export function AiConversations({
                 });
               }}
             >
-              <label>
-                消息
+              <div className={styles.composerField}>
                 <textarea
+                  aria-label="消息"
                   value={text}
                   disabled={busy}
                   onChange={(event) => {
@@ -479,24 +521,33 @@ export function AiConversations({
                   maxLength={20000}
                   required
                   rows={2}
-                />
-              </label>
-              {generation ? (
-                <button
-                  type="button"
-                  className="button-muted"
-                  onClick={() => {
-                    setDraft(null);
-                    generation.abort();
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing)
+                      return;
+                    event.preventDefault();
+                    if (busy || pending || !text.trim()) return;
+                    action(async () => {
+                      await sendReply();
+                    });
                   }}
-                >
-                  停止生成
-                </button>
-              ) : (
-                <button className="button-primary" disabled={busy || !text.trim() || pending}>
-                  发送
-                </button>
-              )}
+                />
+                {generation ? (
+                  <button
+                    type="button"
+                    className="button-muted"
+                    onClick={() => {
+                      setDraft(null);
+                      generation.abort();
+                    }}
+                  >
+                    停止生成
+                  </button>
+                ) : (
+                  <button className="button-primary" disabled={busy || !text.trim() || pending}>
+                    发送
+                  </button>
+                )}
+              </div>
             </form>
           </>
         ) : !error ? (

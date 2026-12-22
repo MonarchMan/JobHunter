@@ -45,8 +45,7 @@
 .createForm label,
 .field,
 .sessionPicker,
-.messageForm label,
-.composer label {
+.messageForm label {
   display: grid;
   gap: 0.4rem;
   min-width: 0;
@@ -93,6 +92,15 @@
 
 .conversation[hidden] {
   display: none;
+}
+
+.conversation.fullscreen {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  border-radius: 0;
 }
 
 .promptButton,
@@ -170,6 +178,26 @@
   gap: 0.7rem;
   padding: 1rem var(--thread-padding);
   border-bottom: 1px solid var(--line);
+}
+
+.fullscreenButton {
+  display: inline-grid;
+  flex: 0 0 auto;
+  width: 2.35rem;
+  height: 2.35rem;
+  margin-left: auto;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted-ink);
+}
+
+.fullscreenButton:hover:not(:disabled),
+.fullscreenButton[aria-pressed='true'] {
+  background: var(--action-soft);
+  color: var(--nav-selected-ink);
 }
 
 .threadIcon,
@@ -274,13 +302,25 @@
   flex: 0 0 auto;
   margin-top: auto;
   padding: 1rem var(--thread-padding);
-  gap: 0.65rem;
-  border-top: 1px solid var(--line);
 }
 
-.composer > button {
-  justify-self: end;
+.composerField {
+  position: relative;
+}
+
+.composerField textarea {
+  min-height: 5.5rem;
+  padding: 0.85rem 6rem 3.25rem 0.9rem;
+  border-radius: var(--radius-panel);
+}
+
+.composerField > button {
+  position: absolute;
+  right: 0.65rem;
+  bottom: 0.65rem;
   min-width: 4.5rem;
+  min-height: 2.25rem;
+  padding-inline: 0.85rem;
 }
 
 .emptyThread,
