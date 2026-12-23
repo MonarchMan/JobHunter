@@ -77,7 +77,9 @@ function createPortal(
           await ownedBrowser?.close();
           signal.throwIfAborted();
         }
-        context = await browser.newContext();
+        context = await browser.newContext({
+          userAgent: 'Chrome/159.0.0.0',
+        });
         if (signal.aborted) {
           await context.close();
           signal.throwIfAborted();
