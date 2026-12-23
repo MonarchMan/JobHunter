@@ -419,7 +419,7 @@ describe('compiled industry plugins', () => {
   });
 
   it('保留华为校园总表分流说明及原互联网目录，并注册全部可执行来源', () => {
-    // 扩展公司单独验证，旧目录保留原有身份、配置和调度策略的快照。
+    // 扩展公司单独验证，原互联网目录快照包含已生效的统一页长。
     const original = composeIndustryCatalog([internetTechnologyIndustryPackage]).filter(
       ({ company }) => !['honor', 'lenovo', 'transsion'].includes(company.slug),
     );
@@ -427,7 +427,7 @@ describe('compiled industry plugins', () => {
       createHash('sha256')
         .update(JSON.stringify(stable(original)))
         .digest('hex'),
-    ).toBe('33dd0860440f060b48c603ead2347618c91367c6b2eaf3560591137d3ab90a44');
+    ).toBe('752cf2d9a7fdf3f0ef611ed79432d68f10c936b6f6cb814f5d0b927a070e9086');
     const runtime = createFirstPartySourceComposition();
     expect(runtime.catalog).toEqual(firstPartySourceCatalog);
     expect(runtime.registry.keys()).toEqual(

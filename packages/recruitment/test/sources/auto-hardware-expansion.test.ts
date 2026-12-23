@@ -89,7 +89,7 @@ describe('汽车电子和智能硬件招聘分区（AME-001、AME-004）', () =>
             },
           ],
         };
-      expect(body).toMatchObject({ PageSize: 20, ClassificationOne: [21, 15] });
+      expect(body).toMatchObject({ PageSize: 100, ClassificationOne: [21, 15] });
       return { Code: 200, Count: rows.length, Data: rows };
     });
     const jobs = await collect(key, { ...ctx, categoryIds: ['智驾算法类', '软件开发类'] });
@@ -114,7 +114,11 @@ describe('汽车电子和智能硬件招聘分区（AME-001、AME-004）', () =>
         PageSize: 100,
         PortalId: '6737d87f-a9a5-4739-936a-d47eb82f90d8',
       });
-      return { Code: 200, Count: 100, Data: page++ === 0 ? first : second };
+      return {
+        Code: 200,
+        Count: first.length + second.length,
+        Data: page++ === 0 ? first : second,
+      };
     });
     const jobs = await collect(key, ctx);
     expect(jobs.map((job) => job.detailUrl)).toEqual([
@@ -123,6 +127,35 @@ describe('汽车电子和智能硬件招聘分区（AME-001、AME-004）', () =>
     ]);
     expect(jobs.map((job) => job.recruitmentCategory)).toEqual(['internship', 'internship']);
     expect(registry.resolve(key, {}).adapter.categoryId).toBeUndefined();
+  });
+
+  it.each([20, 240])('北森官网报 %i 条时仍按实收列表确认覆盖', async (total) => {
+    const key = 'leapmotor.campus';
+    const rows = Array.from({ length: 111 }, (_, index) => beisenRow(index, '2', '全职'));
+    let pageIndex = 0;
+    const ctx = fixture(key, (request) => {
+      expect(JSON.parse(request.body ?? '{}')).toMatchObject({
+        PageIndex: pageIndex,
+        PageSize: 100,
+      });
+      const start = pageIndex++ * 100;
+      return { Code: 200, Count: total, Data: rows.slice(start, start + 100) };
+    });
+    const { adapter } = registry.resolve(key, {});
+    const events: DiscoveryEvent[] = [];
+    for await (const event of adapter.discover(ctx)) events.push(event);
+    expect(events.filter((event) => event.type === 'job')).toHaveLength(111);
+    expect(events.at(-1)).toMatchObject({
+      type: 'complete',
+      coverage: 'complete',
+      pages: 2,
+      discoveredCount: 111,
+      diagnostics: {
+        reason: null,
+        expectedCount: total,
+        absenceReliable: false,
+      },
+    });
   });
 
   it.each([
@@ -162,6 +195,7 @@ describe('汽车电子和智能硬件招聘分区（AME-001、AME-004）', () =>
           const query = bambu ? '?functionCategory=7212837714767989024' : '';
           const site = requests++ === 0 ? root : other;
           expect(request.url).toBe(site + '/list' + query);
+          expect(request.pageSize).toBe(100);
           const social = portal === 'index' || portal === 'experienced';
           const parent = social ? { id: '1', name: '社招' } : { id: '2', name: '校招' };
           const records = [

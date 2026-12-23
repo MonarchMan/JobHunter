@@ -85,9 +85,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'baidu.social',
             recruitmentType: 'social',
             baseUrl: 'https://talent.baidu.com/jobs/list?recruitType=SOCIAL',
-            config: {
-              pageSize: 20,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:

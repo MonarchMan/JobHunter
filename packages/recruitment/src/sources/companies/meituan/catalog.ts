@@ -30,9 +30,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'meituan.intern',
             recruitmentType: 'campus',
             baseUrl: 'https://zhaopin.meituan.com/web/campus',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -60,9 +58,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'meituan.campus',
             recruitmentType: 'campus',
             baseUrl: 'https://zhaopin.meituan.com/web/campus',
-            config: {
-              pageSize: 200,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -90,9 +86,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'meituan.social',
             recruitmentType: 'social',
             baseUrl: 'https://zhaopin.meituan.com/web/social',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:

@@ -1,6 +1,7 @@
 import { logDiagnostic } from '@jobhunter/common/logging';
 import { currentTaskExecution } from '@jobhunter/common/tasks';
 import { currentJobContentSql } from './current-job-sql.js';
+import { withOfficialSyncPageSize } from '../sources/catalog/official-page-size.js';
 import type {
   CachedSourceJobDetail,
   FinishSyncRunInput,
@@ -149,7 +150,8 @@ export class SqliteSyncRepository implements SyncRepository {
       id: parseId(row.id, 'JobSource'),
       companyId: parseId(row.company_id, 'Company'),
       adapterKey: row.adapter_key,
-      config: JSON.parse(row.config_json) as unknown,
+      // 页长由目录策略管理，读取存量配置时仍保留其他站点参数。
+      config: withOfficialSyncPageSize(row.adapter_key, JSON.parse(row.config_json) as unknown),
       syncPolicyVersion: row.sync_policy_version,
       syncPolicy: syncPolicySchema.parse(JSON.parse(row.sync_policy_json) as unknown),
       enabled: row.enabled === 1 && !extensionDisabled,

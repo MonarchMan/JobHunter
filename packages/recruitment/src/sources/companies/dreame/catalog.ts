@@ -4,7 +4,6 @@ const site = {
   host: 'dreame.zhiye.com',
   portalId: '6737d87f-a9a5-4739-936a-d47eb82f90d8',
   separateInterns: true,
-  pageSize: 100,
 } as const;
 
 /** 追觅的两个栏目都发布实习。按官网用工形式分流，不能把品牌及工作地当作职位类别。 */

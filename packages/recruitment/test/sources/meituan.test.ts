@@ -240,8 +240,9 @@ describe('Meituan source adapter contract', () => {
         ...context(),
         page: {
           snapshot: () => Promise.reject(new Error('Unexpected snapshot request.')),
-          collect: () =>
-            Promise.resolve({
+          collect: (request) => {
+            expect(request.pageSize).toBe(config.pageSize);
+            return Promise.resolve({
               coverage: 'complete' as const,
               pages: [
                 {
@@ -269,7 +270,8 @@ describe('Meituan source adapter contract', () => {
                 duplicateIds: 1,
                 totalChanged: false,
               },
-            }),
+            });
+          },
         },
       }),
     );

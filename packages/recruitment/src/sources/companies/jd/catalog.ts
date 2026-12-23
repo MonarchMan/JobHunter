@@ -30,9 +30,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'jd.intern',
             recruitmentType: 'campus',
             baseUrl: 'https://campus.jd.com/#/jobs',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -61,7 +59,6 @@ export const companySourceMember: CompanySourceMember = {
             recruitmentType: 'campus',
             baseUrl: 'https://campus.jd.com/#/jobs',
             config: {
-              pageSize: 100,
               planIdList: ['47', '56', '57', '58'],
             },
             enabledByDefault: true,
@@ -91,9 +88,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'jd.social',
             recruitmentType: 'social',
             baseUrl: 'https://zhaopin.jd.com/web/job/job_info_list/3',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:

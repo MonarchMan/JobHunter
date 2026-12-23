@@ -30,9 +30,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'oppo.intern',
             recruitmentType: 'campus',
             baseUrl: 'https://careers.oppo.com/university/oppo/campus/post',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -60,9 +58,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'oppo.campus',
             recruitmentType: 'campus',
             baseUrl: 'https://careers.oppo.com/university/oppo/campus/post',
-            config: {
-              pageSize: 300,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -90,9 +86,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'oppo.social',
             recruitmentType: 'social',
             baseUrl: 'https://career.oppo.com/recruitment/post?recruitType=SOCIAL-RECRUITMENT',
-            config: {
-              pageSize: 200,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:

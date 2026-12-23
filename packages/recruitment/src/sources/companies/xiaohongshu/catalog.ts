@@ -30,9 +30,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'xiaohongshu.intern',
             recruitmentType: 'campus',
             baseUrl: 'https://job.xiaohongshu.com/campus/position',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -60,9 +58,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'xiaohongshu.campus',
             recruitmentType: 'campus',
             baseUrl: 'https://job.xiaohongshu.com/campus/position',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote: '校招列表匿名分页、稳定 ID、字段归一化和在线 Smoke 已通过；默认低频串行。',
@@ -89,9 +85,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'xiaohongshu.social',
             recruitmentType: 'social',
             baseUrl: 'https://job.xiaohongshu.com/social/position',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:

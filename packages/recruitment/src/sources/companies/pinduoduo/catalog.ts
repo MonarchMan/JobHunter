@@ -30,9 +30,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'pinduoduo.intern',
             recruitmentType: 'campus',
             baseUrl: 'https://careers.pddglobalhr.com/jobs',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -60,9 +58,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'pinduoduo.campus',
             recruitmentType: 'campus',
             baseUrl: 'https://careers.pddglobalhr.com/jobs',
-            config: {
-              pageSize: 10,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:

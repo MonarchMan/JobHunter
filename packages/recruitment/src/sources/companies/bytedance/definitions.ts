@@ -1,4 +1,5 @@
 import type { JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import {
   appendQuery,
   createScriptedAdapter,
@@ -62,7 +63,9 @@ export const bytedanceDefinition: ScriptedAdapterDefinition = {
   key: 'bytedance.social',
   company: { slug: 'bytedance', name: '字节跳动' },
   recruitmentType: 'social',
-  entryUrl: 'https://jobs.bytedance.com/experienced/position?limit=100',
+  entryUrl: appendQuery('https://jobs.bytedance.com/experienced/position', {
+    limit: officialSyncPageSize,
+  }),
   hosts: ['jobs.bytedance.com'],
   recordSchema: byteDanceJobSchema,
   transport: 'browser',
@@ -76,7 +79,9 @@ export const bytedanceCampusDefinition: ScriptedAdapterDefinition = {
   ...bytedanceDefinition,
   key: 'bytedance.campus',
   recruitmentType: 'campus',
-  entryUrl: 'https://jobs.bytedance.com/campus/position?limit=100',
+  entryUrl: appendQuery('https://jobs.bytedance.com/campus/position', {
+    limit: officialSyncPageSize,
+  }),
   request: requestFor('bytedance.campus', 3),
 };
 

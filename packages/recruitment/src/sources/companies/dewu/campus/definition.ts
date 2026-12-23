@@ -1,4 +1,5 @@
 import type { JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
+import { officialSyncPageSize } from '../../../catalog/official-page-size.js';
 import { createFeishuChannelAdapter } from '../../../shared/feishu/adapter.js';
 import {
   appendQuery,
@@ -84,8 +85,7 @@ function createDewuSchoolAdapter(
     company: { slug: 'dewu', name: '得物' },
     direction: 'functionCategory',
     channel,
-    entryUrl:
-      'https://poizon.jobs.feishu.cn/578078/position/list?keywords=&category=&location=&project=7623619302324226314%2C7309753987297167679&type=&job_hot_flag=&current=1&limit=100&functionCategory=&tag=',
+    entryUrl: `https://poizon.jobs.feishu.cn/578078/position/list?keywords=&category=&location=&project=7623619302324226314%2C7309753987297167679&type=&job_hot_flag=&current=1&limit=${String(officialSyncPageSize)}&functionCategory=&tag=`,
   });
   return {
     ...adapter,

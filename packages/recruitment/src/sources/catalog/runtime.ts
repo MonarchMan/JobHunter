@@ -7,6 +7,7 @@ import {
   type IndustrySourcePackage,
 } from './industry-package.js';
 import { resolveIndustryDirectory } from './industry-packages.js';
+import { withOfficialSyncPageSize } from './official-page-size.js';
 import { createProtocolRuntime } from './protocol-runtime.js';
 import type { FirstPartySourceSeed } from './types.js';
 
@@ -68,7 +69,7 @@ function registerSource(
   const key = source.adapterKey;
   const local = new AdapterRegistry();
   register(local);
-  const { adapter, metadata } = local.resolve(key, source.config);
+  const { adapter, metadata } = local.resolve(key, withOfficialSyncPageSize(key, source.config));
   if (local.keys().length !== 1) throw new TypeError(`Unexpected additional adapter: ${key}`);
   if (metadata.company.slug !== company.slug)
     throw new TypeError(`Adapter company mismatch: ${key}`);

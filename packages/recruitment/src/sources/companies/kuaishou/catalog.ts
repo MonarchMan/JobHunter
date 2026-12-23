@@ -30,9 +30,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'kuaishou.intern',
             recruitmentType: 'mixed',
             baseUrl: 'https://zhaopin.kuaishou.cn/#/official/trainee/',
-            config: {
-              pageSize: 50,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -49,9 +47,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'kuaishou.intern.campus',
             recruitmentType: 'mixed',
             baseUrl: 'https://campus.kuaishou.cn/recruit/campus/e/#/campus/jobs',
-            config: {
-              pageSize: 50,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -79,9 +75,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'kuaishou.campus',
             recruitmentType: 'campus',
             baseUrl: 'https://campus.kuaishou.cn/recruit/campus/e/#/campus/jobs',
-            config: {
-              pageSize: 50,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -109,9 +103,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'kuaishou.social',
             recruitmentType: 'social',
             baseUrl: 'https://zhaopin.kuaishou.cn/#/official/social/',
-            config: {
-              pageSize: 50,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:

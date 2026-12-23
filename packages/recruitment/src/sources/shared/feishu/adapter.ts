@@ -7,6 +7,7 @@ import {
 import type { ScriptedConfig } from '../scripted/schemas.js';
 import { createScriptedAdapter } from '../scripted/adapter.js';
 import { createInlineChannelViewAdapter } from '../channel-view/index.js';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import type { SourceChannel } from '../../catalog/types.js';
 
 /** 飞书门户的公开职位字段；不保留投递状态、跟踪配置或会话数据。 */
@@ -110,7 +111,7 @@ export function createFeishuChannelAdapter(input: {
         listEndpointPath: '/api/v1/search/job/posts',
         responseShape: 'ats-job-posts',
         minimumRequestIntervalMs: 1000,
-        pageSize: 100,
+        pageSize: officialSyncPageSize,
         operationTimeoutMs: 300_000,
         identifyCategory(record) {
           const row = identitySchema.safeParse(record);

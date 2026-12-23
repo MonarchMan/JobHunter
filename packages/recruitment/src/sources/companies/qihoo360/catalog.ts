@@ -30,9 +30,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'qihoo360.intern',
             recruitmentType: 'campus',
             baseUrl: 'https://campus.360.cn/',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -60,9 +58,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'qihoo360.campus',
             recruitmentType: 'campus',
             baseUrl: 'https://campus.360.cn/',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:

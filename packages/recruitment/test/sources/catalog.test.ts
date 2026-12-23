@@ -1,5 +1,6 @@
 import { AdapterRegistry } from '@jobhunter/recruitment/source-contracts';
 import { describe, expect, it } from 'vitest';
+import { withOfficialSyncPageSize } from '../../src/sources/catalog/official-page-size.js';
 import {
   firstPartyPhysicalSourceCatalog,
   firstPartySourceCatalog,
@@ -132,19 +133,39 @@ describe('first-party source catalog', () => {
     ]);
     expect(originalSources.map((record) => record.source.config)).toEqual([
       { pageSize: 100 },
-      {},
       { pageSize: 100 },
-      {},
-      {},
-      {},
+      { pageSize: 100 },
+      { pageSize: 20 },
       { pageSize: 100 },
       { pageSize: 100 },
       { pageSize: 100 },
-      {},
       { pageSize: 100 },
       { pageSize: 100 },
-      {},
+      { pageSize: 100 },
+      { pageSize: 100 },
+      { pageSize: 100 },
+      { pageSize: 100 },
     ]);
+  });
+
+  it('为候选官网来源生成统一页长，保留未纳入来源的容量', () => {
+    const pageSizes = new Map(
+      firstPartyPhysicalSourceCatalog.flatMap(({ source }) => {
+        const config = withOfficialSyncPageSize(source.adapterKey, {});
+        return config.pageSize === undefined
+          ? []
+          : [[source.adapterKey, source.config.pageSize] as const];
+      }),
+    );
+    expect(pageSizes.size).toBe(55);
+    for (const [key, size] of pageSizes) {
+      expect(size).toBe(key.startsWith('baidu.') ? 20 : 100);
+    }
+    for (const key of ['meituan.intern', 'dewu.intern', 'dewu.campus']) {
+      expect(pageSizes.get(key)).toBe(100);
+    }
+    expect(pageSizes.has('pinduoduo.social')).toBe(false);
+    expect(pageSizes.has('qihoo360.social')).toBe(false);
   });
 
   it('defines exactly three logical channels for every company with variable physical sources', () => {
@@ -294,7 +315,7 @@ describe('first-party source catalog', () => {
           adapterKey: 'bilibili.social',
           supportStatus: 'supported',
           enabledByDefault: true,
-          config: { pageSize: 50 },
+          config: { pageSize: 100 },
         });
         continue;
       }

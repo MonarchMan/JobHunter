@@ -30,9 +30,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'netease.intern',
             recruitmentType: 'campus',
             baseUrl: 'https://hr.163.com/job-list.html',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -60,9 +58,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'netease.campus.internet',
             recruitmentType: 'campus',
             baseUrl: 'https://campus.163.com/',
-            config: {
-              pageSize: 50,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -79,9 +75,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'netease.campus.games',
             recruitmentType: 'campus',
             baseUrl: 'https://game.campus.163.com/',
-            config: {
-              pageSize: 50,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -98,9 +92,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'netease.campus.leihuo',
             recruitmentType: 'campus',
             baseUrl: 'https://leihuo.163.com/campus/',
-            config: {
-              pageSize: 50,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -128,9 +120,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'netease.social',
             recruitmentType: 'social',
             baseUrl: 'https://hr.163.com/job-list.html',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:

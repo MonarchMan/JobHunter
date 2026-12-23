@@ -60,7 +60,6 @@ export const companySourceMember: CompanySourceMember = {
             recruitmentType: 'campus',
             baseUrl: 'https://career.huawei.com/cn/campus-recruitment-job-list',
             config: {
-              pageSize: 100,
               recruitmentType: [],
             },
             enabledByDefault: true,
@@ -89,9 +88,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'huawei.social',
             recruitmentType: 'social',
             baseUrl: 'https://career.huawei.com/reccampportal/portal5/social-recruitment.html',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:

@@ -12,8 +12,6 @@ export interface BeisenPortalSource {
   readonly detailRouteByCategory?: Readonly<Record<string, string>>;
   /** 已核实校园、社招栏目混发实习时，按 Kind 优先识别实习，其他公司仍按栏目分流。 */
   readonly separateInterns?: true;
-  /** 仅已验证大页容量和真实页界的租户可显式扩大每页条数。 */
-  readonly pageSize?: 20 | 100;
   readonly supportStatus?: SourceSupportStatus;
 }
 

@@ -4,8 +4,10 @@ import {
   type SqliteDatabaseHandle,
 } from '@jobhunter/common/persistence/connection';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
-import { utcInstant } from '@jobhunter/common/domain';
+import { parseId, utcInstant } from '@jobhunter/common/domain';
 import { SqliteSettingsStore } from '../src/persistence/settings.js';
+import { SqliteSyncRepository } from '../src/persistence/sync-repository.js';
+import { firstPartySourceCatalog } from '../src/sources/catalog/industry-packages.js';
 import {
   assertSourceCatalogAvailable,
   initializeSourceCatalog,
@@ -54,6 +56,38 @@ const manual = {
   },
   sources: [],
 } as const;
+
+it('在执行时覆盖历史页长，保留其他站点参数和磁盘配置', async () => {
+  await withDatabase((db) => {
+    const keys = ['jd.campus', 'baidu.social', 'qihoo360.social'];
+    const entries = firstPartySourceCatalog.filter(({ sources }) =>
+      sources.some((entry) => keys.includes(entry.adapterKey)),
+    );
+    const selected = new Map(
+      entries.flatMap(({ sources }) => sources.map((entry) => [entry.adapterKey, entry.id])),
+    );
+    seedSourceCatalog(db, entries, { now: 1 });
+    const repository = new SqliteSyncRepository(db);
+    const update = db.prepare('UPDATE job_sources SET config_json = ? WHERE id = ?');
+    const persisted = db.prepare('SELECT config_json FROM job_sources WHERE id = ?').pluck();
+    const cases = [
+      { key: 'jd.campus', config: { pageSize: 50, planIdList: ['47'] }, expectedPageSize: 100 },
+      { key: 'baidu.social', config: {}, expectedPageSize: 20 },
+      { key: 'qihoo360.social', config: { pageSize: 10000 }, expectedPageSize: 10000 },
+    ];
+    for (const { key, config, expectedPageSize } of cases) {
+      const id = selected.get(key);
+      if (!id) throw new Error(`Missing source: ${key}`);
+      const raw = JSON.stringify(config);
+      update.run(raw, id);
+      expect(repository.getSource(parseId(id, 'JobSource'))?.config).toEqual({
+        ...config,
+        pageSize: expectedPageSize,
+      });
+      expect(persisted.get(id)).toBe(raw);
+    }
+  });
+});
 
 /** 用当前连接的累计写入差值检查整批 SQL，避免只看到最后一条语句的影响行数。 */
 function seedChanges(

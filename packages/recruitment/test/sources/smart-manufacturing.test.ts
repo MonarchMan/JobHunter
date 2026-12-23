@@ -368,14 +368,15 @@ describe('smart manufacturing public source contracts (MFG-001..007, CEH-001..00
       const key = `unitree.${channel}.beisen`;
       const pages: number[] = [];
       const ctx = context(key, (request) => {
-        const body = JSON.parse(request.body ?? '{}') as { PageIndex: number };
+        const body = JSON.parse(request.body ?? '{}') as { PageIndex: number; PageSize: number };
+        expect(body.PageSize).toBe(100);
         pages.push(body.PageIndex);
         return {
           Code: 200,
-          Count: 21,
-          Data: Array.from({ length: body.PageIndex === 0 ? 20 : 1 }, (_, index) => ({
+          Count: 101,
+          Data: Array.from({ length: body.PageIndex === 0 ? body.PageSize : 1 }, (_, index) => ({
             ...f.beisen,
-            Id: `00000000-0000-4000-8000-${String(body.PageIndex * 20 + index).padStart(12, '0')}`,
+            Id: `00000000-0000-4000-8000-${String(body.PageIndex * body.PageSize + index).padStart(12, '0')}`,
             CategoryId: categoryId,
           })),
         };
@@ -383,7 +384,7 @@ describe('smart manufacturing public source contracts (MFG-001..007, CEH-001..00
       const result = await discover(key, ctx);
       expect(pages).toEqual([0, 1]);
       expect(result.complete?.coverage).toBe('complete');
-      expect(new Set(result.jobs.map((job) => job.externalJobId)).size).toBe(21);
+      expect(new Set(result.jobs.map((job) => job.externalJobId)).size).toBe(101);
       for (const job of result.jobs) {
         const normalized = await runtime.registry
           .resolve(key, {})

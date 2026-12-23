@@ -89,9 +89,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'alibaba.social',
             recruitmentType: 'social',
             baseUrl: alibabaSocialBaseUrl,
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:

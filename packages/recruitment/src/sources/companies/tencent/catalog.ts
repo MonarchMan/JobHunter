@@ -30,9 +30,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'tencent.intern',
             recruitmentType: 'campus',
             baseUrl: 'https://join.qq.com/post.html',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -60,9 +58,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'tencent.campus',
             recruitmentType: 'campus',
             baseUrl: 'https://join.qq.com/post.html',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -90,9 +86,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'tencent.social',
             recruitmentType: 'social',
             baseUrl: 'https://careers.tencent.com/search.html',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote: '公开匿名 JSON 列表与详情协议已于 2026-08-20 通过门禁。',

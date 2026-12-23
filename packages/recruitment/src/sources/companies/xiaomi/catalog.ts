@@ -30,9 +30,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'xiaomi.intern',
             recruitmentType: 'campus',
             baseUrl: 'https://hr.xiaomi.com/website/opportunities.html?project=%E5%AE%9E%E4%B9%A0',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -60,9 +58,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'xiaomi.campus',
             recruitmentType: 'campus',
             baseUrl: 'https://hr.xiaomi.com/website/opportunities.html?project=%E6%A0%A1%E6%8B%9B',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -90,9 +86,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'xiaomi.social',
             recruitmentType: 'social',
             baseUrl: 'https://hr.xiaomi.com/website/opportunities.html',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:

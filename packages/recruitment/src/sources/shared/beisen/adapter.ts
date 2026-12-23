@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { convert } from 'html-to-text';
 import { isPlaceholderAtsBody } from '../normalization/ats-job-body.js';
 import { SourceError, type JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import type { SourceChannel } from '../../catalog/types.js';
 import { createInlinePagedJsonAdapter } from '../paged-json/adapter.js';
 import { createInlineChannelViewAdapter } from '../channel-view/index.js';
@@ -60,7 +61,6 @@ export function createBeisenManufacturingAdapter(
   const categoryId = channel === 'intern' ? '3' : channel === 'campus' ? '2' : '1';
   // 实习由社会职位页面的官方招聘类别筛选，不能伪造不存在的 /intern 页面。
   const categories = portal?.categories ?? [categoryId];
-  const pageSize = portal?.pageSize ?? 20;
   const route = portal?.route ?? (channel === 'campus' ? 'campus' : 'social');
   const entryUrl = `https://${host}${portal?.entryPath ?? `/${route}/jobs`}`;
   const detailUrl = (row: z.infer<typeof identitySchema>): string =>
@@ -80,7 +80,7 @@ export function createBeisenManufacturingAdapter(
     },
     configSchema,
     allowEmptyList: portal !== undefined,
-    pageSize: () => pageSize,
+    pageSize: () => officialSyncPageSize,
     request: ({ page, requestId, signal, timeoutMs, categoryIds }) => ({
       sourceKey,
       requestId,
@@ -93,7 +93,7 @@ export function createBeisenManufacturingAdapter(
       headers: { 'content-type': 'application/json', origin: `https://${host}`, referer: entryUrl },
       body: JSON.stringify({
         PageIndex: page - 1,
-        PageSize: pageSize,
+        PageSize: officialSyncPageSize,
         Category: categories,
         ...(supportsDirection && categoryIds?.length
           ? { ClassificationOne: categoryIds.map(Number) }
@@ -121,6 +121,7 @@ export function createBeisenManufacturingAdapter(
         }),
         body,
       );
+      // Count 供诊断和下架保护参考，翻页与覆盖以实收列表为准。
       return { records: data.Data, total: data.Count };
     },
     identifyRecord(value) {

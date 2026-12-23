@@ -30,9 +30,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'vivo.intern',
             recruitmentType: 'campus',
             baseUrl: 'https://hr-campus.vivo.com/jobs',
-            config: {
-              pageSize: 300,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -60,9 +58,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'vivo.campus',
             recruitmentType: 'campus',
             baseUrl: 'https://hr-campus.vivo.com/jobs',
-            config: {
-              pageSize: 300,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:
@@ -90,9 +86,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'vivo.social',
             recruitmentType: 'social',
             baseUrl: 'https://hr.vivo.com/jobs',
-            config: {
-              pageSize: 100,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:

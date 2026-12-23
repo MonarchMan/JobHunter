@@ -30,9 +30,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'bilibili.intern',
             recruitmentType: 'campus',
             baseUrl: 'https://jobs.bilibili.com/campus/positions?type=0',
-            config: {
-              pageSize: 50,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote: '匿名校园列表内联正文；独立类别校验、请求容量分页及 partial 下线保护。',
@@ -59,9 +57,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'bilibili.campus',
             recruitmentType: 'campus',
             baseUrl: 'https://jobs.bilibili.com/campus/positions',
-            config: {
-              pageSize: 50,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote: '匿名校园列表内联正文；独立类别校验、请求容量分页及 partial 下线保护。',
@@ -88,9 +84,7 @@ export const companySourceMember: CompanySourceMember = {
             adapterKey: 'bilibili.social',
             recruitmentType: 'social',
             baseUrl: 'https://jobs.bilibili.com/social/positions',
-            config: {
-              pageSize: 50,
-            },
+            config: {},
             enabledByDefault: true,
             supportStatus: 'supported',
             supportNote:

@@ -5,6 +5,7 @@ import {
   type JobDirection,
 } from '../../domain/job/directions.js';
 import { isChannelLink } from './channel-link.js';
+import { withOfficialSyncPageSize } from './official-page-size.js';
 import { sourceProtocolSettings, type CompanyProtocol } from './definitions/protocol.js';
 import type { ExtensionPresentation } from '../../contracts/extensions.js';
 import type {
@@ -139,7 +140,10 @@ export function composeIndustryDirectory(
             throw new TypeError(`Invalid source entry URL: ${source.adapterKey}`);
           if (source.supportStatus === 'blocked' && source.enabledByDefault)
             throw new TypeError(`Blocked source enabled: ${source.adapterKey}`);
-          if (!shared) merged.sources.push(source);
+          if (!shared) {
+            const config = withOfficialSyncPageSize(source.adapterKey, source.config);
+            merged.sources.push(config === source.config ? source : { ...source, config });
+          }
         }
       }
     }
