@@ -31,6 +31,8 @@ export type IconName =
   | 'close'
   | 'check'
   | 'warning'
+  | 'folder'
+  | 'folderPlus'
   | 'plus'
   | 'pause'
   | 'play'
@@ -184,6 +186,12 @@ const paths: Readonly<Record<IconName, ReactElement>> = {
   ),
   close: <path d="M6 6l12 12M18 6 6 18" />,
   check: <path d="m5 12 4 4L19 6" />,
+  folder: (
+    <path d="M3 7v-2a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 2h18" />
+  ),
+  folderPlus: (
+    <path d="M12 20H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v5M3 9h18m-3 6v7m-3.5-3.5h7" />
+  ),
   plus: <path d="M12 5v14M5 12h14" />,
   pause: (
     <>

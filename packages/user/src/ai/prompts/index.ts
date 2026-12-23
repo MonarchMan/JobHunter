@@ -1,74 +1,183 @@
+import { URL as NodeURL } from 'node:url';
+
+import { randomUUID, createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
-import type { AiSession } from '../../ports/ai-sessions.js';
 
-type Role = AiSession['type'];
-/** 系统约束仅在服务器端组装；浏览器只接收角色及其覆盖值。 */
-type Defaults = Record<Role | 'system', string>;
-type PromptList = Record<Role, { fallback: string; override: string | null }> & { limit: number };
-const limit = 8_000;
-/** 保留 Markdown 缩进，仅统一换行；null 表示跟随内置角色。 */
-export const roleOverrideSchema = z
+const name = z
   .string()
-  .max(limit)
-  .refine((text) => text.trim().length > 0)
-  .transform((text) => text.replace(/\r\n?/gu, '\n'))
-  .nullable();
-const promptChangeSchema = z
-  .object({
-    type: z.enum(['interview', 'chat']),
-    expected: roleOverrideSchema,
-    override: roleOverrideSchema,
-  })
-  .strict();
-
-/** 写入须原子比对原覆盖值，避免多窗口同时修改丢失内容。 */
+  .trim()
+  .min(1)
+  .max(80)
+  .regex(/^[^\r\n]+$/u);
+const body = z
+  .string()
+  .max(8000)
+  .refine((t) => !!t.trim())
+  .transform((t) => t.replace(/\r\n?/gu, '\n'));
+const id = z.uuid().transform((x) => x.toLowerCase());
+const role = z.object({ id, name, body }).strict();
+const change = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('create'), name, body }).strict(),
+  z.object({ action: z.literal('save'), id, name, body, expected: z.string() }).strict(),
+  z.object({ action: z.literal('delete'), id, expected: z.string() }).strict(),
+  z.object({ action: z.literal('default'), id }).strict(),
+]);
+/** 本地文件头只接受 id 和 name。正文不经过 YAML 或模板展开。 */
+export function parseRole(source: string): z.infer<typeof role> {
+  const match = /^---\n((?:[^\n]+\n){2})---\n([\s\S]*)$/u.exec(
+    source.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n'),
+  );
+  if (!match?.[1]) throw new TypeError('Missing role header');
+  const fields = Object.fromEntries(
+    match[1]
+      .trim()
+      .split('\n')
+      .map((line) => {
+        const colon = line.indexOf(':');
+        const value = line.slice(colon + 1).trim();
+        return [line.slice(0, colon).trim(), value.startsWith('"') ? JSON.parse(value) : value];
+      }),
+  );
+  return role.parse({ ...fields, body: match[2] });
+}
+/** 生成可直接复制、重命名的 Markdown 文件。 */
+function roleMarkdown(item: z.infer<typeof role>): string {
+  return '---\nid: ' + item.id + '\nname: ' + JSON.stringify(item.name) + '\n---\n' + item.body;
+}
+/** 文件路径只在存储端口内部传递。 */
 export interface AiPromptStore {
-  read(type: Role): string | null;
-  replace(type: Role, expected: string | null, value: string | null): boolean;
+  files(): { file: string; source: string }[];
+  write(file: string, source: string, replace: boolean): void;
+  remove(file: string): void;
+  defaultId(): string | null;
+  setDefault(id: string): void;
+  referenced(id: string): boolean;
+  legacy(key: string): string | null;
+  clearLegacy(): void;
+  exclusive<T>(fn: () => T): T;
 }
-
-/** 源码和 dist 的层级一致，共用随包分发的只读 Markdown，路径不接受外部输入。 */
-function readMarkdown(url: URL): string {
-  const text = readFileSync(url, 'utf8').replace(/\r\n?/gu, '\n').trimEnd();
-  if (!text.trim()) throw new Error('Missing AI prompt content.');
-  return text;
+/** 仅允许向客户端展示预定义的提示词错误。 */
+export class PromptError extends Error {}
+/** 随包分发的模板，首次使用时复制到用户目录。 */
+type Role = z.infer<typeof role>;
+interface Templates {
+  interview: Role;
+  chat: Role;
+  system: string;
 }
-
-/** 首次打开编辑器或生成时加载一次，不影响其他功能的启动。 */
-function loadPrompts(): Defaults {
+interface Collection {
+  roles: Map<string, Role & { file: string; expected: string }>;
+  invalid: string[];
+}
+interface PromptList {
+  defaultId: string;
+  invalid: string[];
+  items: (Role & { expected: string; fallback: string | null })[];
+}
+function templates(): Templates {
+  const read = (name: string): string =>
+    readFileSync(new NodeURL('../../../src/ai/prompts/' + name, import.meta.url), 'utf8').trimEnd();
   return {
-    system: readMarkdown(new URL('../../../src/ai/prompts/system.md', import.meta.url)),
-    interview: readMarkdown(new URL('../../../src/ai/prompts/interview.md', import.meta.url)),
-    chat: readMarkdown(new URL('../../../src/ai/prompts/chat.md', import.meta.url)),
+    interview: parseRole(read('interview.md')),
+    chat: parseRole(read('chat.md')),
+    system: read('system.md'),
   };
 }
-
-/** 只缓存内置文本，覆盖值始终以本轮开始时的持久化设置为准。 */
+/** 只缓存内置模板。文件编辑、改名和缺失在下次读取时生效。 */
 export class AiPromptService {
-  #defaults?: Defaults;
-  public constructor(private readonly store: AiPromptStore) {}
-
-  /** 仅公开可编辑角色，不将公共约束带入编辑器。 */
+  private builtin?: Templates;
+  constructor(private readonly store: AiPromptStore) {}
+  /** 解析整目录，重复 UUID 的所有文件都禁用，防止选择错误的正文。 */
+  private scan(): Collection {
+    const roles = new Map<string, z.infer<typeof role> & { file: string; expected: string }>();
+    const invalid: string[] = [];
+    const duplicates = new Set<string>();
+    for (const { file, source } of this.store.files()) {
+      try {
+        const item = parseRole(source);
+        const prior = roles.get(item.id);
+        if (prior) {
+          duplicates.add(item.id);
+          invalid.push(prior.file, file);
+          continue;
+        }
+        roles.set(item.id, {
+          ...item,
+          file,
+          expected: createHash('sha256').update(source).digest('hex'),
+        });
+      } catch {
+        invalid.push(file);
+      }
+    }
+    for (const key of duplicates) roles.delete(key);
+    return { roles, invalid: [...new Set(invalid)] };
+  }
+  /** 默认标识同时作为安装完成标记，后续不会悄悄覆盖或重建用户删除的文件。 */
+  private init(): Templates {
+    const defaults = (this.builtin ??= templates());
+    if (!this.store.defaultId())
+      this.store.exclusive(() => {
+        if (this.store.defaultId()) return;
+        const { roles } = this.scan();
+        for (const key of ['interview', 'chat'] as const) {
+          const item = defaults[key];
+          const previous = this.store.legacy('ai.prompt.' + key);
+          const content = previous === null ? item.body : body.parse(previous);
+          const existing = roles.get(item.id);
+          if (existing) {
+            if (previous !== null && existing.body !== content)
+              throw new PromptError('本地角色与原提示词冲突，请核对文件。');
+          } else this.store.write(item.id + '.md', roleMarkdown({ ...item, body: content }), false);
+        }
+        this.store.setDefault(defaults.interview.id);
+        this.store.clearLegacy();
+      });
+    return defaults;
+  }
+  /** 浏览器不接收文件路径或系统约束。 */
   public list(): PromptList {
-    const defaults = (this.#defaults ??= loadPrompts());
+    const defaults = this.init();
+    const { roles, invalid } = this.scan();
     return {
-      limit,
-      interview: { fallback: defaults.interview, override: this.store.read('interview') },
-      chat: { fallback: defaults.chat, override: this.store.read('chat') },
+      defaultId: this.store.defaultId() ?? defaults.interview.id,
+      invalid,
+      items: Array.from(roles.values(), ({ id, name, body, expected }) => {
+        const preset = [defaults.interview, defaults.chat].find((x) => x.id === id);
+        return { id, name, body, expected, fallback: preset?.body ?? null };
+      }),
     };
   }
-
-  /** 显式恢复或保存与默认相同的内容时清除覆盖值。 */
+  /** 仅按 UUID 定位，更新与删除需匹配打开时的内容摘要。 */
   public update(input: unknown): boolean {
-    const { type, expected, override } = promptChangeSchema.parse(input);
-    const defaults = (this.#defaults ??= loadPrompts());
-    return this.store.replace(type, expected, override === defaults[type] ? null : override);
+    const patch = change.parse(input);
+    const defaults = this.init();
+    return this.store.exclusive(() => {
+      if (patch.action === 'create') {
+        const id = randomUUID();
+        this.store.write(id + '.md', roleMarkdown({ ...patch, id }), false);
+        return true;
+      }
+      const current = this.scan().roles.get(patch.id);
+      if (!current || ('expected' in patch && patch.expected !== current.expected)) return false;
+      if (patch.action === 'default') this.store.setDefault(patch.id);
+      else if (patch.action === 'delete') {
+        if (
+          [defaults.chat.id, defaults.interview.id, this.store.defaultId()].includes(patch.id) ||
+          this.store.referenced(patch.id)
+        )
+          throw new PromptError('内置、默认或已有对话使用的提示词不能删除。');
+        this.store.remove(current.file);
+      } else this.store.write(current.file, roleMarkdown(patch), true);
+      return true;
+    });
   }
-
-  /** 角色只替换行为描述，不替换公共约束、消息上下文或输出 Schema。 */
-  public systemPrompt(type: Role): string {
-    const defaults = (this.#defaults ??= loadPrompts());
-    return defaults.system + '\n\n' + (this.store.read(type) ?? defaults[type]);
+  /** 每轮只装配指定角色，缺失时不回落到其他角色。 */
+  public systemPrompt(promptId: string): string {
+    const defaults = this.init();
+    const item = this.scan().roles.get(promptId);
+    if (!item) throw new PromptError('提示词缺失、格式错误或 UUID 重复，请检查 prompts 目录。');
+    return defaults.system + '\n\n' + item.body;
   }
 }

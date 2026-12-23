@@ -247,7 +247,7 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
           onChange={setRememberFilters}
         />
       </PreferenceGroup>
-      <PreferenceGroup title="AI 模拟面试">
+      <PreferenceGroup title="AI 对话">
         <PreferenceToggle title="流式输出" checked={aiStreamOutput} onChange={setAiStreamOutput} />
       </PreferenceGroup>
     </form>

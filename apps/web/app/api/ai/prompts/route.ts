@@ -1,4 +1,4 @@
-import { getWebContainer } from '../../../../src/server/container.js';
+import { getSessionServices } from '../../../../src/server/ai-session-http.js';
 import { verifyMutationRequest } from '../../../../src/server/csrf.js';
 import {
   badRequestResponse,
@@ -11,7 +11,7 @@ import { interviewErrorResponse } from '../../../../src/server/interview-http.js
 /** 编辑器打开时读取最新角色，不需要已有会话或在线任务宿主。 */
 export async function GET(request: Request): Promise<Response> {
   try {
-    const { aiPrompts } = (await getWebContainer()).services;
+    const { aiPrompts } = await getSessionServices();
     return dataResponse(aiPrompts.list(), { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return interviewErrorResponse(error, request);
@@ -22,7 +22,7 @@ export async function GET(request: Request): Promise<Response> {
 export async function PATCH(request: Request): Promise<Response> {
   if (!verifyMutationRequest(request)) return forbiddenResponse();
   try {
-    const { aiPrompts } = (await getWebContainer()).services;
+    const { aiPrompts } = await getSessionServices();
     if (!aiPrompts.update(await request.json()))
       return conflictResponse(
         'PROMPT_CHANGED',

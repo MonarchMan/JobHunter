@@ -1,8 +1,5 @@
-import { getWebLogger } from './logging.js';
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server.js';
-import { isSqliteMaintenanceError } from '@jobhunter/common/persistence/maintenance';
-import { HostBridgeConnectionError } from '@jobhunter/common/task-host-runtime';
 
 /** 写锁等待可能先于维护触发器超时，统一返回可重试响应而非内部错误。 */
 function isDatabaseBusy(error: unknown): boolean {
@@ -28,6 +25,13 @@ export async function errorResponse(
   unavailableMessage?: string,
 ): Promise<NextResponse> {
   const correlationId = randomUUID();
+  // 成功响应不需要加载任务宿主、维护和日志模块。
+  const [{ getWebLogger }, { isSqliteMaintenanceError }, { HostBridgeConnectionError }] =
+    await Promise.all([
+      import('./logging.js'),
+      import('@jobhunter/common/persistence/maintenance'),
+      import('@jobhunter/common/task-host-runtime'),
+    ]);
   const logger = await getWebLogger();
   let requestFields = {};
   if (request) {

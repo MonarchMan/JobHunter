@@ -63,7 +63,7 @@ export class AiReplyExecutor {
       const model = this.input.model;
       if (!model) throw new AgentRuntimeError('configuration', 'AI model not configured.');
       const snapshot = this.input.service.context(reply.sessionId, reply.id);
-      const systemPrompt = this.input.prompts.systemPrompt(snapshot.value.type);
+      const systemPrompt = this.input.prompts.systemPrompt(snapshot.promptId);
       if (
         Math.ceil((systemPrompt.length + canonicalJson(snapshot.value).length) / 4) >
         limits.inputTokens

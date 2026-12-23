@@ -472,9 +472,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       );
     database.client.transaction(() => {
       database.client
-        .prepare(
-          "INSERT INTO ai_sessions(id,type,title,created_at,updated_at) VALUES(?,'interview','项目面试',3,4)",
-        )
+        .prepare("INSERT INTO ai_sessions(id,title,created_at,updated_at) VALUES(?,'项目面试',3,4)")
         .run(ids.deepSession);
       database.client
         .prepare(

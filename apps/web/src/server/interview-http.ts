@@ -1,3 +1,4 @@
+import { PromptError } from '@jobhunter/user/ai/prompts/index';
 import {
   ExperienceDocumentConflictError,
   ExperienceDocumentNotFoundError,
@@ -34,6 +35,7 @@ export function interviewErrorResponse(
   error: unknown,
   request: Request,
 ): Response | Promise<Response> {
+  if (error instanceof PromptError) return badRequestResponse(error.message);
   if (error instanceof ExperienceDocumentNotFoundError) {
     return notFoundResponse('个人面经文档不存在。');
   }

@@ -140,13 +140,15 @@ it('expands profile fields and migrates only the latest answer into durable AI m
     { role: 'assistant', content: '介绍项目', sequence: 1 },
     { role: 'user', content: '最新回答', sequence: 2 },
   ]);
-  expect(db.client.prepare('SELECT type,title FROM ai_sessions').get()).toEqual({
-    type: 'interview',
+  expect(db.client.prepare('SELECT prompt_id,title FROM ai_sessions').get()).toEqual({
+    prompt_id: 'cd58e83d-63a2-41c1-ab40-bcefa29cd1b1',
     title: '项目',
   });
   expect(
     db.client
-      .prepare("SELECT value FROM ai_session_metadata WHERE name='project_id'")
+      .prepare(
+        'SELECT profile_project_id FROM projects JOIN ai_sessions ON ai_sessions.project_id=projects.id',
+      )
       .pluck()
       .get(),
   ).toBe('profile:project:0');
@@ -988,7 +990,8 @@ describe('SQLite migrations and capabilities', () => {
       'application_settings',
       'ai_sessions',
       'ai_messages',
-      'ai_session_metadata',
+      'projects',
+      'project_roots',
       'interview_experiences',
       'interview_question_entries',
       'sync_seen_jobs',

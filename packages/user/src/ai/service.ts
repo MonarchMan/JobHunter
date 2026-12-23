@@ -1,17 +1,45 @@
 import { z } from 'zod';
 import { contentHash, parseId, type Clock, type IdGenerator } from '@jobhunter/common/domain';
 import type { CandidateProfileRepository } from '../ports/profiles.js';
-import type { AiMessage, AiSession, AiSessionRepository } from '../ports/ai-sessions.js';
+import type { AiProject, AiMessage, AiSession, AiSessionRepository } from '../ports/ai-sessions.js';
 
-/** 会话边界严格限制类别和可选关联，项目位置不进入模型上下文。 */
+/** 提示词仅在创建时可选，后续更新严格限制可变字段。 */
+const titleSchema = z.string().trim().min(1).max(160);
 export const createAiSessionSchema = z
   .object({
-    type: z.enum(['interview', 'chat']),
-    title: z.string().trim().min(1).max(160),
-    profileId: z.string().min(1).optional(),
-    projectId: z.string().min(1).optional(),
+    promptId: z.uuid(),
+    title: titleSchema,
+    projectId: z.string().min(1).nullable().optional(),
   })
   .strict();
+const sessionChange = z
+  .object({
+    id: z.string().min(1),
+    title: titleSchema.optional(),
+    pinned: z.boolean().optional(),
+    archived: z.boolean().optional(),
+    projectId: z.string().min(1).nullable().optional(),
+  })
+  .strict();
+const projectChange = z.union([
+  z.object({ deleteId: z.string().min(1) }).strict(),
+  z
+    .object({
+      id: z.string().min(1).optional(),
+      name: titleSchema,
+      roots: z
+        .array(
+          z
+            .string()
+            .trim()
+            .min(1)
+            .max(4096)
+            .regex(/^(?:\/|[a-z]:[\\/]|\\\\)/iu),
+        )
+        .max(32),
+    })
+    .strict(),
+]);
 export const aiMessageTextSchema = z.string().trim().min(1).max(20_000);
 /** 请求与崩溃恢复共用超时，读取历史时无需依赖进程内执行表。 */
 export const aiReplyTimeoutMs = 90_000;
@@ -29,28 +57,73 @@ export class AiSessionService {
       ids: IdGenerator;
     },
   ) {}
-  /** 列出用户的持续会话，不设归档或终止过滤。 */
-  public list(): readonly AiSession[] {
-    return this.input.repository.list();
+  /** 列表与正文分离，按需检索。 */
+  public list(query = '', archived = false, offset = 0): readonly AiSession[] {
+    return this.input.repository.list(
+      z.string().trim().max(200).parse(query),
+      archived,
+      z.number().int().nonnegative().parse(offset),
+    );
   }
-  /** 可选关联始终来自当前画像，不创建项目档案或快照。 */
-  public projects(): readonly { profileId: string; projectId: string; name: string }[] {
-    return this.input.profiles
-      .listProfiles()
-      .flatMap((profile) =>
-        (this.input.profiles.getCurrentVersion(profile.id)?.effective.projects ?? []).flatMap(
-          (project) =>
-            project.id
-              ? [{ profileId: profile.id, projectId: project.id, name: project.name }]
-              : [],
-        ),
+  /** 工作区可包含独立项目和简历项目。 */
+  public projects(): AiProject[] {
+    return this.input.repository.projects();
+  }
+  /** 维护项目，不打开或扫描用户的目录。 */
+  public changeProject(input: unknown): void {
+    const change = projectChange.parse(input);
+    this.input.repository.transaction(() => {
+      if ('deleteId' in change) {
+        this.input.repository.deleteProject(change.deleteId);
+        return;
+      }
+      const previous = change.id ? this.project(change.id) : null;
+      this.input.repository.saveProject(
+        {
+          profileId: null,
+          profileProjectId: null,
+          ...previous,
+          id: change.id ?? this.input.ids.generate(),
+          name: change.name,
+          roots: [...new Set(change.roots)],
+        },
+        this.input.clock.now(),
       );
+    });
+  }
+  /** 禁止写入悬空关联。 */
+  private project(id: string): AiProject {
+    const project = this.projects().find((item) => item.id === id);
+    if (!project) throw new TypeError('Project not found.');
+    return project;
+  }
+  /** 仅合并本次操作指定的字段。 */
+  public update(input: unknown): AiSession {
+    const patch = sessionChange.parse(input);
+    return this.input.repository.transaction(() => {
+      const current = this.input.repository.get(patch.id);
+      if (!current) throw new TypeError('Session not found.');
+      if (patch.projectId) this.project(patch.projectId);
+      const now = this.input.clock.now();
+      const updated = {
+        ...current,
+        title: patch.title ?? current.title,
+        projectId: patch.projectId === undefined ? current.projectId : patch.projectId,
+        pinnedAt: patch.pinned === undefined ? current.pinnedAt : patch.pinned ? now : null,
+        archivedAt: patch.archived === undefined ? current.archivedAt : patch.archived ? now : null,
+        updatedAt: now,
+      };
+      this.input.repository.update(updated);
+      return updated;
+    });
   }
   /** 汇总当前消息和可选关联，读取不会触发模型调用。 */
-  public detail(id: string): {
+  public detail(
+    id: string,
+    before?: number,
+  ): {
     session: AiSession;
     messages: readonly AiMessage[];
-    metadata: Readonly<Record<string, string>>;
   } {
     const session = this.input.repository.get(id);
     if (!session) throw new TypeError('AI session not found.');
@@ -59,43 +132,52 @@ export class AiSessionService {
       session,
       // 只读查询不改库，下次发送或重试在写事务内回收已过期的占位。
       messages: this.input.repository
-        .messages(id)
+        .messages(id, before)
         .map((message) =>
           message.status === 'pending' && now - message.updatedAt >= aiReplyTimeoutMs
             ? { ...message, status: 'failed' as const }
             : message,
         ),
-      metadata: this.input.repository.metadata(id),
     };
   }
-  /** 校验画像和项目关系，原子建立会话和元数据。 */
-  public create(value: z.infer<typeof createAiSessionSchema>): AiSession {
-    const parsed = createAiSessionSchema.parse(value);
-    const metadata: Record<string, string> = {};
-    if (parsed.profileId) {
-      const current = this.input.profiles.getCurrentVersion(
-        parseId(parsed.profileId, 'CandidateProfile'),
-      );
-      if (!current) throw new TypeError('Profile not found.');
-      metadata.profile_id = parsed.profileId;
-      if (parsed.projectId) {
-        if (!current.effective.projects.some((project) => project.id === parsed.projectId))
-          throw new TypeError('Project not found.');
-        metadata.project_id = parsed.projectId;
-      }
-    } else if (parsed.projectId) throw new TypeError('Project requires a profile.');
-    const now = this.input.clock.now();
-    const session: AiSession = {
-      id: this.input.ids.generate(),
-      type: parsed.type,
-      title: parsed.title,
-      createdAt: now,
-      updatedAt: now,
-    };
-    this.input.repository.transaction(() => {
-      this.input.repository.create(session, metadata);
+  /** 首发只写一次。即使客户端断线重发，同一标识也无法重复创建或追加消息。 */
+  public start(
+    id: string,
+    value: z.infer<typeof createAiSessionSchema>,
+    text: string,
+    checkPrompt: (id: string) => void,
+  ): AiMessage {
+    z.uuid().parse(id);
+    return this.input.repository.transaction(() => {
+      if (this.input.repository.get(id)) throw new AiReplyConflictError();
+      checkPrompt(value.promptId);
+      this.create(value, id);
+      return this.send(id, text);
     });
-    return session;
+  }
+  /** 只接受已存在的项目，角色由入口检查本地文件。 */
+  public create(
+    value: z.infer<typeof createAiSessionSchema>,
+    id: string = this.input.ids.generate(),
+  ): AiSession {
+    const parsed = createAiSessionSchema.parse(value);
+    return this.input.repository.transaction(() => {
+      if (parsed.projectId) this.project(parsed.projectId);
+      const now = this.input.clock.now();
+      const session = {
+        id,
+        title: parsed.title,
+        promptId: parsed.promptId,
+        projectId: parsed.projectId ?? null,
+        pinnedAt: null,
+        archivedAt: null,
+        lastMessageAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.input.repository.create(session);
+      return session;
+    });
   }
   /** 原子保存用户输入及助手占位消息，实际模型调用由当前 Web 请求执行。 */
   public send(sessionId: string, text: string): AiMessage {
@@ -157,23 +239,17 @@ export class AiSessionService {
     messageId: string,
     content: string,
     expectedUpdatedAt: number,
-  ): void {
-    this.input.repository.transaction(() => {
-      if (
-        !this.detail(sessionId).messages.some(
-          (message) => message.id === messageId && message.role === 'user',
-        )
-      )
-        throw new TypeError('User message not found.');
-      if (
-        !this.input.repository.edit(
-          messageId,
-          aiMessageTextSchema.parse(content),
-          expectedUpdatedAt,
-          this.input.clock.now(),
-        )
-      )
+  ): AiMessage {
+    return this.input.repository.transaction(() => {
+      const message = this.detail(sessionId).messages.find(
+        (message) => message.id === messageId && message.role === 'user',
+      );
+      if (!message) throw new TypeError('User message not found.');
+      const updatedAt = Math.max(message.updatedAt + 1, this.input.clock.now());
+      const normalized = aiMessageTextSchema.parse(content);
+      if (!this.input.repository.edit(messageId, normalized, expectedUpdatedAt, updatedAt))
         throw new TypeError('Message changed; reload before editing.');
+      return { ...message, content: normalized, updatedAt };
     });
   }
   /** 删除会话，模型账本保持独立。 */
@@ -187,8 +263,8 @@ export class AiSessionService {
     sessionId: string,
     messageId: string,
   ): {
+    promptId: string;
     value: {
-      type: AiSession['type'];
       project: unknown;
       messages: { role: AiMessage['role']; content: string }[];
     };
@@ -199,15 +275,15 @@ export class AiSessionService {
       (message) => message.id === messageId && message.role === 'assistant',
     );
     if (target?.status !== 'pending') throw new AiReplyConflictError();
-    const profileId = detail.metadata.profile_id;
+    const linked = detail.session.projectId ? this.project(detail.session.projectId) : null;
+    const profileId = linked?.profileId;
     const current = profileId
       ? this.input.profiles.getCurrentVersion(parseId(profileId, 'CandidateProfile'))
       : null;
     const project = current?.effective.projects.find(
-      (item) => item.id === detail.metadata.project_id,
+      (item) => item.id === linked?.profileProjectId,
     );
     const value = {
-      type: detail.session.type,
       project: project
         ? {
             name: project.name,
@@ -222,10 +298,11 @@ export class AiSessionService {
         .map(({ role, content }) => ({ role, content })),
     };
     return {
+      promptId: detail.session.promptId,
       value,
       hash: contentHash({
         value,
-        updatedAt: detail.session.updatedAt,
+        projectId: detail.session.projectId,
         generation: target.updatedAt,
       }),
     };

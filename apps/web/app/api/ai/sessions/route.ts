@@ -1,26 +1,34 @@
-import { createAiSessionSchema } from '@jobhunter/user/ai/service';
-import { getWebContainer } from '../../../../src/server/container.js';
+import { getSessionServices, sessionError } from '../../../../src/server/ai-session-http.js';
 import { verifyMutationRequest } from '../../../../src/server/csrf.js';
 import { dataResponse, forbiddenResponse } from '../../../../src/server/http.js';
-import { interviewErrorResponse } from '../../../../src/server/interview-http.js';
 
 /** 列出持续可用的 AI 会话。 */
 export async function GET(request: Request): Promise<Response> {
   try {
-    return dataResponse((await getWebContainer()).services.aiSessions.list());
+    const params = new URL(request.url).searchParams;
+    return dataResponse(
+      (await getSessionServices()).aiSessions.list(
+        params.get('q') ?? '',
+        params.has('archived'),
+        Number(params.get('offset')),
+      ),
+    );
   } catch (error) {
-    return interviewErrorResponse(error, request);
+    return sessionError(error, request);
   }
 }
-/** 创建会话，仅保存用户明确指定的可选关联。 */
-export async function POST(request: Request): Promise<Response> {
+/** 会话组织和项目设置不涉及模型。 */
+export async function PATCH(request: Request): Promise<Response> {
   if (!verifyMutationRequest(request)) return forbiddenResponse();
   try {
-    const input = createAiSessionSchema.parse(await request.json());
-    return dataResponse((await getWebContainer()).services.aiSessions.create(input), {
-      status: 201,
-    });
+    const { aiSessions } = await getSessionServices();
+    const change: unknown = await request.json();
+    if (new URL(request.url).searchParams.has('project')) {
+      aiSessions.changeProject(change);
+      return dataResponse(aiSessions.projects());
+    }
+    return dataResponse(aiSessions.update(change));
   } catch (error) {
-    return interviewErrorResponse(error, request);
+    return sessionError(error, request);
   }
 }

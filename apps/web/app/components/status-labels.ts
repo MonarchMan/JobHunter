@@ -26,7 +26,7 @@ const agentPresentation: Readonly<
   'resume-profile': { label: '简历画像提取', normallySingleRequest: true },
   'resume-polish': { label: '简历润色', normallySingleRequest: true },
   'job-analysis': { label: '职位分析', normallySingleRequest: true },
-  'ai.reply': { label: 'AI 模拟面试', normallySingleRequest: true },
+  'ai.reply': { label: 'AI 对话', normallySingleRequest: true },
   'interview.community-research-configured-model': {
     label: '面经研究',
     normallySingleRequest: true,

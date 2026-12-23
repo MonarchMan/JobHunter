@@ -512,6 +512,13 @@
       "when": 1793836800025,
       "tag": "0072_channel_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1793836800026,
+      "tag": "0073_ai_workspace",
+      "breakpoints": true
     }
   ]
 }

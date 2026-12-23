@@ -32,6 +32,7 @@
 
 ## 五、项目经历 projects
 
+- name 只保留项目名称。中英文冒号后的解释不放入名称，有事实依据的内容可写入 highlights。
 - 每条记录提取 name、role、startDate、endDate、highlights 和 evidenceRefs。
 - highlights 只保留原文明确的目标、方法、技术和结果，不把推测内容写入项目经历。
 

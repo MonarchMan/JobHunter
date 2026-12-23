@@ -378,7 +378,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     ids,
   });
   const modelRequests = new SqliteModelRequestRepository(database.client);
-  const aiPrompts = createAiPromptService(database.client, clock);
+  const aiPrompts = createAiPromptService(database.client, clock, config.bootstrap.dataRoot.value);
   const aiReplies = new AiReplyExecutor({
     service: aiSessions,
     prompts: aiPrompts,

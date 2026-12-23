@@ -2,16 +2,14 @@
 
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import type { AiPromptService } from '@jobhunter/user/ai/prompts/index';
-import type { AiSession } from '@jobhunter/user/ports/ai-sessions';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { useLeaveConfirmation } from '../components/use-leave-confirmation.js';
 import { useToast } from '../components/toast-provider.js';
 import { Icon } from '../components/ui-icon.js';
 import styles from './ai-conversations.module.css';
 
-type Prompts = ReturnType<AiPromptService['list']>;
-type Role = AiSession['type'];
-const labels = { interview: '模拟面试', chat: '日常对话' };
+export type Prompts = ReturnType<AiPromptService['list']>;
+type Role = Prompts['items'][number];
 const leaveWarning = '提示词尚未保存，确定放弃修改吗？';
 
 /** 读取或保存角色文本；失败时由编辑器保留当前草稿。 */
@@ -24,23 +22,26 @@ async function requestPrompts(options: RequestInit): Promise<Prompts> {
 
 /** 一次只编辑一个全局角色，恢复默认和普通输入都在点击保存后生效。 */
 export function AiPromptEditor({
-  initialType,
+  initialId,
+  onChange,
   onReturn,
 }: {
-  readonly initialType: Role;
+  readonly initialId: string;
+  readonly onChange: (data: Prompts) => void;
   readonly onReturn: () => void;
 }): ReactElement {
-  const [type, setType] = useState(initialType);
+  const [id, setId] = useState(initialId);
+  const [name, setName] = useState<string | null>(null);
   const [prompts, setPrompts] = useState<Prompts | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
   const { showToast } = useToast();
-  const current = prompts?.[type];
-  const saved = current?.override ?? current?.fallback ?? '';
-  const value = draft ?? saved;
-  const dirty = value !== saved;
+  const current = prompts?.items.find((item) => item.id === id);
+  const title = name ?? current?.name ?? '';
+  const value = draft ?? current?.body ?? '';
+  const dirty = value !== (current?.body ?? '') || title !== (current?.name ?? '');
   useLeaveConfirmation(dirty, leaveWarning);
 
   useEffect(() => {
@@ -48,7 +49,11 @@ export function AiPromptEditor({
     const controller = new AbortController();
     void requestPrompts({ signal: controller.signal, cache: 'no-store' })
       .then((data) => {
-        if (!controller.signal.aborted) setPrompts(data);
+        if (!controller.signal.aborted) {
+          setPrompts(data);
+          onChange(data);
+          if (!data.items.some((item) => item.id === initialId)) setId(data.items[0]?.id ?? '');
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) setError('读取提示词失败，请重新打开。');
@@ -56,26 +61,46 @@ export function AiPromptEditor({
     return () => {
       controller.abort();
     };
-  }, []);
+  }, [initialId, onChange]);
 
   /** 只有已确认丢弃或保存成功的草稿才能被其他类别替换。 */
   const canLeave = (): boolean => !saving && (!dirty || window.confirm(leaveWarning));
-  const save = async (): Promise<void> => {
-    if (!current || !dirty || !value.trim() || saving) return;
+  const select = (next?: Role, copy = false): void => {
+    setId(copy ? '' : (next?.id ?? ''));
+    setName(copy ? (next?.name ?? '') + ' 副本' : null);
+    setDraft(copy ? (next?.body ?? null) : null);
+    setError('');
+  };
+  const save = async (action: 'save' | 'delete' | 'default'): Promise<void> => {
+    if (saving || !prompts) return;
+    if (action === 'delete' && !window.confirm('删除该提示词？')) return;
     setSaving(true);
     setError('');
     try {
+      const patch =
+        action === 'save'
+          ? {
+              action: current ? 'save' : 'create',
+              name: title,
+              body: value,
+              ...(current ? { id, expected: current.expected } : {}),
+            }
+          : action === 'delete'
+            ? { action, id, expected: current?.expected }
+            : { action, id };
       const updated = await requestPrompts({
         method: 'PATCH',
         headers: await mutationHeaders(),
-        body: JSON.stringify({
-          type,
-          expected: current.override,
-          override: value === current.fallback ? null : value,
-        }),
+        body: JSON.stringify(patch),
       });
       setPrompts(updated);
-      setDraft(null);
+      onChange(updated);
+      select(
+        (current
+          ? updated.items.find((x) => x.id === id)
+          : updated.items.find((x) => !prompts.items.some((old) => old.id === x.id))) ??
+          updated.items[0],
+      );
       showToast('提示词已保存。');
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '保存提示词失败。');
@@ -107,31 +132,50 @@ export function AiPromptEditor({
           {error}
         </p>
       )}
-      {prompts && current ? (
+      {prompts ? (
         <div className={styles.promptEditor}>
           <div className={styles.roles} role="group" aria-label="提示词类别">
-            {(['interview', 'chat'] as const).map((role) => (
+            {prompts.items.map((item) => (
               <button
                 type="button"
-                key={role}
-                aria-pressed={type === role}
+                key={item.id}
+                aria-pressed={id === item.id}
                 disabled={saving}
                 onClick={() => {
-                  if (type === role || !canLeave()) return;
-                  setType(role);
-                  setDraft(null);
-                  setError('');
+                  if (id !== item.id && canLeave()) select(item);
                 }}
               >
-                {labels[role]}
+                {item.name}
               </button>
             ))}
+            <button
+              aria-label="新增提示词"
+              disabled={saving}
+              onClick={() => {
+                if (canLeave()) select();
+              }}
+            >
+              <Icon name="plus" size={16} />
+            </button>
           </div>
+          {prompts.invalid.length > 0 && (
+            <p role="alert">格式错误或 UUID 重复：{prompts.invalid.join('、')}</p>
+          )}
+          <input
+            aria-label="提示词名称"
+            placeholder="提示词名称"
+            maxLength={80}
+            disabled={saving}
+            value={title}
+            onChange={(e) => {
+              setName(e.target.value);
+            }}
+          />
           <textarea
-            key={type}
+            key={id}
             value={value}
-            aria-label={labels[type] + '提示词'}
-            maxLength={prompts.limit}
+            aria-label={(current?.name ?? '新') + '提示词'}
+            maxLength={8000}
             spellCheck={false}
             readOnly={saving}
             onChange={(event) => {
@@ -139,24 +183,53 @@ export function AiPromptEditor({
             }}
           />
           <small className={styles.counter}>
-            {value.length} / {prompts.limit}
+            {value.length} / {8000}
           </small>
           <div className={styles.actions}>
-            <button
-              type="button"
-              className="button-secondary"
-              disabled={saving || value === current.fallback}
-              onClick={() => {
-                setDraft(current.fallback);
-              }}
-            >
-              恢复默认
-            </button>
+            {current && (
+              <>
+                <button
+                  className={`button-secondary ${styles.promptAction ?? ''}`}
+                  disabled={saving || dirty}
+                  onClick={() => {
+                    select(current, true);
+                  }}
+                >
+                  复制
+                </button>
+                <button
+                  className={`button-secondary ${styles.promptAction ?? ''}`}
+                  disabled={saving || dirty || prompts.defaultId === id}
+                  onClick={() => void save('default')}
+                >
+                  {prompts.defaultId === id ? '默认角色' : '设为默认'}
+                </button>
+                {current.fallback ? (
+                  <button
+                    className={`button-secondary ${styles.promptAction ?? ''}`}
+                    disabled={saving || value === current.fallback}
+                    onClick={() => {
+                      setDraft(current.fallback);
+                    }}
+                  >
+                    恢复默认
+                  </button>
+                ) : (
+                  <button
+                    className="button-secondary"
+                    disabled={saving || dirty || prompts.defaultId === id}
+                    onClick={() => void save('delete')}
+                  >
+                    删除
+                  </button>
+                )}
+              </>
+            )}
             <button
               type="button"
               className="button-primary"
-              disabled={saving || !dirty || !value.trim()}
-              onClick={() => void save()}
+              disabled={saving || !dirty || !value.trim() || !title.trim()}
+              onClick={() => void save('save')}
             >
               {saving ? '保存中…' : '保存修改'}
             </button>

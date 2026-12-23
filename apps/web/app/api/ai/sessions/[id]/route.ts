@@ -1,10 +1,9 @@
-import { AiReplyConflictError } from '@jobhunter/user/ai/service';
+import { AiReplyConflictError, createAiSessionSchema } from '@jobhunter/user/ai/service';
 import { aiReplyFailure } from '../../../../../src/server/ai-reply-error.js';
 import { z } from 'zod';
-import { getWebContainer } from '../../../../../src/server/container.js';
+import { getSessionServices, sessionError } from '../../../../../src/server/ai-session-http.js';
 import { verifyMutationRequest } from '../../../../../src/server/csrf.js';
 import { dataResponse, forbiddenResponse } from '../../../../../src/server/http.js';
-import { interviewErrorResponse } from '../../../../../src/server/interview-http.js';
 
 interface Context {
   params: Promise<{ id: string }>;
@@ -12,11 +11,36 @@ interface Context {
 /** 会话读取不触发模型调用。 */
 export async function GET(_request: Request, context: Context): Promise<Response> {
   try {
+    const params = new URL(_request.url).searchParams;
+    const service = (await getSessionServices()).aiSessions;
+    const id = (await context.params).id;
+    if (params.has('export')) {
+      const { session, messages } = service.detail(id);
+      return new Response(
+        [
+          '# ' + session.title,
+          ...messages.map((m) => '## ' + (m.role === 'user' ? '我' : 'AI') + '\n\n' + m.content),
+        ].join('\n\n'),
+        {
+          headers: {
+            'Content-Type': 'text/markdown; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="conversation.md"',
+          },
+        },
+      );
+    }
     return dataResponse(
-      (await getWebContainer()).services.aiSessions.detail((await context.params).id),
+      service.detail(
+        id,
+        z.coerce
+          .number()
+          .int()
+          .positive()
+          .parse(params.get('before') ?? Number.MAX_SAFE_INTEGER),
+      ),
     );
   } catch (error) {
-    return interviewErrorResponse(error, _request);
+    return sessionError(error, _request);
   }
 }
 /** 保存用户消息并在当前请求内生成回复；流式模式通过同一响应推送瞬时草稿。 */
@@ -26,7 +50,13 @@ export async function POST(request: Request, context: Context): Promise<Response
     const streamOption = z.boolean().default(false);
     const body = z
       .union([
-        z.object({ content: z.string(), stream: streamOption }).strict(),
+        z
+          .object({
+            content: z.string(),
+            create: createAiSessionSchema.optional(),
+            stream: streamOption,
+          })
+          .strict(),
         z
           .object({
             retryMessageId: z.string().min(1),
@@ -36,14 +66,18 @@ export async function POST(request: Request, context: Context): Promise<Response
           .strict(),
       ])
       .parse(await request.json());
-    const { services } = await getWebContainer();
+    const services = await getSessionServices();
     const sessionId = (await context.params).id;
     // 1、客户端声明 SSE 能力，当前偏好由服务端在每次发送时读取。
     const stream = body.stream && services.settings.get().aiConversations.streamOutput;
     const reply =
       'retryMessageId' in body
         ? services.aiSessions.retry(sessionId, body.retryMessageId, body.expectedUpdatedAt)
-        : services.aiSessions.send(sessionId, body.content);
+        : body.create
+          ? services.aiSessions.start(sessionId, body.create, body.content, (promptId) => {
+              services.aiPrompts.systemPrompt(promptId);
+            })
+          : services.aiSessions.send(sessionId, body.content);
     // 2、占位已经提交，失败时也返回消息身份，便于复用同一回答重试。
     if (!stream) {
       try {
@@ -123,7 +157,7 @@ export async function POST(request: Request, context: Context): Promise<Response
       const { status, ...failure } = aiReplyFailure(error);
       return Response.json({ error: failure }, { status });
     }
-    return interviewErrorResponse(error, request);
+    return sessionError(error, request);
   }
 }
 /** 覆盖当前回答，不自动重写已经生成的后续回复。 */
@@ -134,29 +168,29 @@ export async function PATCH(request: Request, context: Context): Promise<Respons
       .object({ messageId: z.string(), content: z.string(), expectedUpdatedAt: z.number().int() })
       .strict()
       .parse(await request.json());
-    const container = await getWebContainer();
-    container.services.aiSessions.edit(
+    const services = await getSessionServices();
+    const message = services.aiSessions.edit(
       (await context.params).id,
       body.messageId,
       body.content,
       body.expectedUpdatedAt,
     );
-    container.services.aiReplies.cancelSession((await context.params).id);
-    return dataResponse({ saved: true });
+    services.aiReplies.cancelSession((await context.params).id);
+    return dataResponse(message);
   } catch (error) {
-    return interviewErrorResponse(error, request);
+    return sessionError(error, request);
   }
 }
 /** 删除会话解除账本关联，不删除模型调用统计。 */
 export async function DELETE(request: Request, context: Context): Promise<Response> {
   if (!verifyMutationRequest(request)) return forbiddenResponse();
   try {
-    const container = await getWebContainer();
+    const services = await getSessionServices();
     const sessionId = (await context.params).id;
-    container.services.aiSessions.delete(sessionId);
-    container.services.aiReplies.cancelSession(sessionId);
+    services.aiSessions.delete(sessionId);
+    services.aiReplies.cancelSession(sessionId);
     return dataResponse({ deleted: true });
   } catch (error) {
-    return interviewErrorResponse(error, request);
+    return sessionError(error, request);
   }
 }

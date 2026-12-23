@@ -1,8 +1,11 @@
+import { PromptError } from '@jobhunter/user/ai/prompts/index';
 import { AgentRuntimeError } from '@jobhunter/common/agent';
 import { AiReplyConflictError } from '@jobhunter/user/ai/service';
 
 /** SSE 和 JSON 只返回预定义的安全文案，禁止透传网关、数据库及校验异常正文。 */
 export function aiReplyFailure(error: unknown): { status: number; code: string; message: string } {
+  if (error instanceof PromptError)
+    return { status: 400, code: 'invalid_prompt', message: error.message };
   if (error instanceof AiReplyConflictError)
     return { status: 409, code: 'conflict', message: '会话已变化，请核对最新消息。' };
   const code = error instanceof AgentRuntimeError ? error.category : 'unknown';

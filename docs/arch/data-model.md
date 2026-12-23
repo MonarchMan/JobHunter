@@ -4,7 +4,7 @@
 
 0055 已将 tasks.payload_json/result_json 迁为 private_state/public_state，并补充输入更新后的关联索引维护；仅在临时数据库完成验证，尚未应用到真实数据。
 
-> 面试准备与画像的新目标见 [034 规格](../../specs/034-ai-sessions-and-projects/spec.md) 与 [ADR-0063](../adr/0063-ai-sessions-and-local-projects.md)。会话/消息/元数据替代专用对话表，项目关联本地路径，研究结果写入指定 JSON 路径。旧表定义用于迁移来源说明，不代表新目标已落地。
+> 会话及本地角色见 [034 规格](../../specs/034-ai-sessions-and-projects/spec.md) 与 [ADR-0081](../adr/0081-ai-projects-and-prompts.md)。0073 将会话类别映射至内置角色 UUID，将原有项目关联迁入 projects 和 ai_sessions.project_id。
 
 > 迁移 0056 将扫描及已见集合关联到分阶段任务。公开进度、私有检查点与周期调度见 [003 设计](../../specs/003-task-worker/design.md)。
 
@@ -343,7 +343,7 @@ jobs 直接保存当前事实，content_id 唯一标识当前输入；内容变�
 
 公共身份列保留 id、profile_id、version_no、resume_file_id、agent_run_id、content_hash、created_at。is_current 标识唯一当前版本；is_candidate 标识待确认提取结果，base_version_id 记录其提取基线。首次提取建立当前画像；再次提取只追加候选，用户选择字段且基线未变化时才生成生效版本。匹配不得读取候选。最近五个已确认版本保留，候选不挤占其保留名额。
 
-projects 中每项使用稳定 id 和可空 local_path；模型不能覆盖身份和路径，人工编辑、排序保持 id。画像删除或项目移除时清除会话的对应元数据关联，不删除消息。
+projects 中每项使用稳定 id 和可空 local_path；模型不能覆盖身份和路径，人工编辑、排序保持 id。画像删除或项目移除时清除项目的画像关联，不删除消息。
 
 ### 3.4 Agent、匹配与推导结果
 
@@ -465,9 +465,9 @@ UNIQUE(job_id, name) 保证每职位每类型只保存一份当前结果；覆�
 
 ### 3.6 面试准备
 
-本领域包含简历项目拷打、个人面经和网友面经研究。项目代码不进入数据库；深档只读取用户显式上传并冻结的 Markdown 版本，外部研究 Agent 只接收岗位 Brief、Prompt 与输出 Schema。
+本领域包含 AI 对话、个人面经和网友面经研究。项目代码不进入数据库。
 
-**事务边界：**创建 AI 会话、追加消息及发布回复任务使用短事务。模型调用在事务外执行，提交前检查当前消息和可选项目事实未变化；用户编辑覆盖当前内容并取消未完成回复。个人面经草稿及审核继续使用 revision CAS；研究的执行与导入检查点由 tasks 承载。
+**事务边界：**创建 AI 会话、追加消息及创建回复占位使用短事务。模型调用在事务外执行，提交前检查当前消息和可选项目事实未变化；用户编辑覆盖当前内容并取消未完成回复。个人面经草稿及审核继续使用 revision CAS；研究的执行与导入检查点由 tasks 承载。
 
 #### 3.6.1 本地项目关联
 
@@ -475,12 +475,13 @@ UNIQUE(job_id, name) 保证每职位每类型只保存一份当前结果；覆�
 
 #### 3.6.3 通用会话与消息
 
-- ai_sessions：id、type（interview/chat）、title、created_at、updated_at。会话无暂停、完成或截止状态。
+- ai_sessions 保存标题、prompt_id、可空 project_id、置顶、归档及最后消息时间。首次发送固定提示词 UUID，不保存快照。
 - ai_messages：id、session_id（级联删除）、role、content、sequence、status（pending/completed/failed/cancelled）、created_at、updated_at。session_id/sequence 唯一，每会话最多一条 pending 消息。编辑 user 消息覆盖当前值，通过 updated_at 检查并发，不保留回答修订。
-- ai_session_metadata：独立 id、session_id、name、value、created_at、updated_at；session_id/name 唯一。profile_id、project_id 为可选关联，失效后对话仍可继续。
+- projects 以独立 UUID 组织会话，可手动创建或按画像与项目标识唯一生成。project_roots 仅保存有序目录路径。画像移除项目时解除来源，删除工作区项目时会话移回普通对话。
+- 角色保存在数据目录 prompts 下的 Markdown 文件中。文件头的 id 为生成的 UUID，name 为显示名。每次发送或重试重新读取正文，文件改名不改变引用。缺失或重复时阻止使用该角色，禁止静默替换。
 - model_requests.ai_message_id：可空外键指向 assistant 消息，一条消息可对应协商、重试等多次请求；消息删除置空，账本保留。非对话请求为空。
 
-0058 将旧问题及每题最新回答分别迁为消息，保留确定顺序；移除 drill_sessions、drill_turns、drill_answer_revisions、project_knowledge_items 和覆盖状态。旧任务停止分派，旧派生摘要不保留回答历史。对话 Agent 不缓存或另存输出，任务输入只保存会话及消息 ID；模型返回后在事务内检查输入指纹，拒绝被编辑或取消的迟到回复。
+0058 将旧问题及每题最新回答分别迁为消息，保留确定顺序；移除 drill_sessions、drill_turns、drill_answer_revisions、project_knowledge_items 和覆盖状态。旧任务停止分派，旧派生摘要不保留回答历史。Web 请求直接生成对话回复，模型返回后在事务内检查输入指纹，拒绝被编辑或取消的迟到回复。
 
 0059 删除旧项目档案与系统材料索引；0060 将研究请求迁入 tasks。旧项目 API 和界面实现已删除。
 
@@ -743,7 +744,7 @@ UNIQUE(job_id, name) 保证每职位每类型只保存一份当前结果；覆�
 8. Agent 失败结果不能成为缓存命中；成功 `cache_key` 最多一条。
 9. 一个逻辑文件最多五个实体版本；共享实体不能因删除单个逻辑文件被隔离。
 10. 已接受个人面经首版只读；草稿更新必须匹配文件 revision。
-11. 项目拷打知识只能引用用户回答证据，不得把推断或代码扫描写成用户事实。
+11. AI 对话只引用关联项目和消息事实，不得把推断或代码扫描写成用户事实。
 12. 深档问题只能引用会话冻结资料版本中的真实分块；新资料版本不得改变既有会话上下文。
 13. 网友回答摘录只能写入 `answer_excerpt`，不得写入代表用户事实的 `answer`；未接受候选不得进入网友面经查询。
 14. 一个研究请求同时最多一个有效 Bundle import claim；失败或过期 staging 不得成为正式版本，也不得消耗五版本额度。
@@ -783,7 +784,7 @@ UNIQUE(job_id, name) 保证每职位每类型只保存一份当前结果；覆�
 | 候选人画像     | `candidate_profiles`、`profile_versions`                                                                   |
 | Agent 与匹配   | `agent_runs`、`job_metadata`                                                                               |
 | 任务与设置     | `tasks`、`application_settings`                                                                            |
-| 面试准备       | `ai_sessions`、`ai_messages`、`ai_session_metadata`、`interview_experiences`、`interview_question_entries` |
+| 面试准备       | `ai_sessions`、`ai_messages`、`projects`、`project_roots`、`interview_experiences`、`interview_question_entries` |
 | 招聘进展       | `mail_message_refs`、`job_applications`、`application_events`                                              |
 | 通用基础设施   | `files`、`entities`、`file_entity_mappings`、`events`                                                      |
 
@@ -818,7 +819,7 @@ UNIQUE(job_id, name) 保证每职位每类型只保存一份当前结果；覆�
 数据库收敛迁移必须按“创建新结构、复制、验证、切换引用、删除旧结构”的顺序执行，并满足：
 
 1. 空库初始化成功，业务表清单与第 7.1 节完全一致。
-2. 从上一正式 Schema 升级不丢失职位修订、观察、简历、面经、项目拷打、任务、Agent 和匹配数据。
+2. 从上一正式 Schema 升级不丢失职位修订、观察、简历、面经、AI 对话、任务、Agent 和匹配数据。
 3. `raw_job_records` 删除前，将被修订使用的来源哈希和 URL 回填到 `jobs`，观察通过 `job_id` 关联职位。
 4. FTS 虚表、shadow tables 和同步触发器全部删除，关键词查询回归测试覆盖 `%`、`_` 和转义符。
 5. 旧文档表正确映射到逻辑文件、物理实体和版本；共享内容只生成一个活动物理实体。

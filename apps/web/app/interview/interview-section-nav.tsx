@@ -7,7 +7,7 @@ import { Icon, type IconName } from '../components/ui-icon.js';
 import styles from './interview-navigation.module.css';
 
 const sections = [
-  { href: '/interview', label: 'AI 模拟面试', icon: 'interview' },
+  { href: '/interview', label: 'AI 对话', icon: 'interview' },
   { href: '/interview/experiences', label: '历史面经', icon: 'edit' },
   { href: '/interview/research', label: '网友面经', icon: 'search' },
 ] as const satisfies readonly { href: string; label: string; icon: IconName }[];

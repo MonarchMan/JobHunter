@@ -56,3 +56,30 @@ test('窄屏自动收起会话设置，切换角色和离开页面时保护未�
   await page.getByRole('button', { name: '模拟面试', exact: true }).click();
   await expect(page.getByRole('textbox', { name: '模拟面试提示词' })).toBeVisible();
 });
+test('自定义 Markdown 角色可设为默认，首次发送后角色锁定', async ({ page }) => {
+  await page.goto('/interview');
+  const button = (name: string): ReturnType<typeof page.getByRole> =>
+    page.getByRole('button', { name, exact: true });
+  await button('提示词管理').click();
+  await button('新增提示词').click();
+  await page.getByLabel('提示词名称').fill('练习角色');
+  await page.getByLabel('新提示词', { exact: true }).fill('请先询问测试范围。');
+  await button('保存修改').click();
+  await button('设为默认').click();
+  await expect(button('默认角色')).toBeVisible();
+  await button('返回对话').click();
+  await button('新建会话').click();
+  await expect(page.getByRole('combobox', { name: '提示词' })).toContainText('练习角色');
+  await page.getByRole('textbox', { name: '消息', exact: true }).fill('测试新角色');
+  await button('发送').click();
+  await expect(page.getByText('测试流式回复', { exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '提示词' })).toHaveCount(0);
+  await button('提示词管理').click();
+  await button('模拟面试').click();
+  await button('设为默认').click();
+  await expect(button('默认角色')).toBeVisible();
+  await button('练习角色').click();
+  page.once('dialog', (dialog) => void dialog.accept());
+  await button('删除').click();
+  await expect(page.getByText(/已有对话使用的提示词不能删除/u)).toBeVisible();
+});

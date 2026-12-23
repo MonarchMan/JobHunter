@@ -41,6 +41,7 @@
 | 0078 | [数据目录独立保存 TOML 运行参数](./0078-data-root-toml.md) |
 | 0079 | [日志诊断与跨进程保留](./0079-log-diagnostics.md) |
 | 0080 | [Web 直接执行 AI 会话与瞬时流式草稿](./0080-direct-ai-conversation-streaming.md) |
+| 0081 | [AI 对话项目与本地角色](./0081-ai-projects-and-prompts.md) |
 
 ## 历史编号
 

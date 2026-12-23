@@ -1,10 +1,8 @@
 import { expect, test } from '@playwright/test';
 
-test('AI 模拟面试默认通过 SSE 逐段显示并最终回读正式消息', async ({ page }) => {
+test('AI 对话默认通过 SSE 逐段显示并最终回读正式消息', async ({ page }) => {
   await page.goto('/interview');
-  await page.getByLabel('会话名称').fill('流式回复测试');
   await page.getByRole('button', { name: '新建会话' }).click();
-  await expect(page.getByRole('heading', { name: '流式回复测试', exact: true })).toBeVisible();
   await page.getByRole('textbox', { name: '消息', exact: true }).fill('请继续追问');
   const request = page.waitForRequest(
     (value) => value.url().includes('/api/ai/sessions/') && value.method() === 'POST',
@@ -20,11 +18,28 @@ test('AI 模拟面试默认通过 SSE 逐段显示并最终回读正式消息', 
   await expect(page.getByRole('textbox', { name: '消息', exact: true })).toHaveValue('');
 });
 
+test('生成中切换到新草稿，原回复独立完成并保留输入', async ({ page }) => {
+  await page.goto('/interview');
+  const create = page.getByRole('button', { name: '新建会话' });
+  const input = page.getByRole('textbox', { name: '消息', exact: true });
+  await create.click();
+  await input.fill('切换期间生成');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await expect(page.getByText('测试流式', { exact: true })).toBeVisible();
+  await create.click();
+  await input.fill('另一段草稿');
+  await expect(page.getByText('已完成', { exact: true })).toBeVisible();
+  await expect(page.getByText('测试流式回复', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '切换期间生成', exact: true }).click();
+  await expect(page.getByText('测试流式回复', { exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '提示词' })).toHaveCount(0);
+  await create.click();
+  await expect(input).toHaveValue('另一段草稿');
+});
+
 test('停止流式回复后可以复用原回答重新生成', async ({ page }) => {
   await page.goto('/interview');
-  await page.getByLabel('会话名称').fill('停止测试');
   await page.getByRole('button', { name: '新建会话' }).click();
-  await expect(page.getByRole('heading', { name: '停止测试', exact: true })).toBeVisible();
   await page.getByRole('textbox', { name: '消息', exact: true }).fill('只发一次');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect(page.getByText('测试流式', { exact: true })).toBeVisible();
@@ -33,7 +48,9 @@ test('停止流式回复后可以复用原回答重新生成', async ({ page }) 
   await expect(page.getByText('测试流式', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '重新生成' }).click();
   await expect(page.getByText('测试流式回复', { exact: true })).toBeVisible();
-  await expect(page.getByText('只发一次', { exact: true })).toHaveCount(1);
+  await expect(
+    page.getByRole('list', { name: '对话消息' }).getByText('只发一次', { exact: true }),
+  ).toHaveCount(1);
 });
 
 test('流式连接提前结束时清除草稿，并回读正式内容', async ({ page }) => {
@@ -93,9 +110,7 @@ test('流式输出设置可持久关闭，已打开的面试页改用完整 JSON
   await expect(toggle).not.toBeChecked();
   await settings.close();
 
-  await page.getByLabel('会话名称').fill('完整回复测试');
   await page.getByRole('button', { name: '新建会话' }).click();
-  await expect(page.getByRole('heading', { name: '完整回复测试', exact: true })).toBeVisible();
   await page.getByRole('textbox', { name: '消息', exact: true }).fill('请完整回答');
   const request = page.waitForRequest(
     (value) => value.url().includes('/api/ai/sessions/') && value.method() === 'POST',

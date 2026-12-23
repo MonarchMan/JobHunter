@@ -1,7 +1,8 @@
 import type Database from 'better-sqlite3';
-import type { AiMessage, AiSession, AiSessionRepository } from '../ports/ai-sessions.js';
+import type { AiProject, AiMessage, AiSession, AiSessionRepository } from '../ports/ai-sessions.js';
 
-const sessionColumns = 'id,type,title,created_at AS createdAt,updated_at AS updatedAt';
+const sessionColumns =
+  'id,prompt_id AS promptId,project_id AS projectId,pinned_at AS pinnedAt,archived_at AS archivedAt,last_message_at AS lastMessageAt,title,created_at AS createdAt,updated_at AS updatedAt';
 const messageColumns = `id,session_id AS sessionId,role,content,sequence,status,
   created_at AS createdAt,updated_at AS updatedAt`;
 
@@ -12,11 +13,17 @@ export class SqliteAiSessionRepository implements AiSessionRepository {
   public transaction<T>(operation: () => T): T {
     return this.db.transaction(operation).immediate();
   }
-  /** 按最近活动排序，包含历史会话，不过滤完成状态。 */
-  public list(): readonly AiSession[] {
+  /** 默认使用活动索引，仅在搜索时检查消息正文。 */
+  public list(query: string, archived: boolean, offset: number): AiSession[] {
+    const search = query
+      ? 'AND (instr(lower(title),lower(@query)) OR EXISTS(SELECT 1 FROM ai_messages m WHERE m.session_id=ai_sessions.id AND instr(lower(m.content),lower(@query))))'
+      : '';
     return this.db
-      .prepare(`SELECT ${sessionColumns} FROM ai_sessions ORDER BY updated_at DESC,id`)
-      .all() as AiSession[];
+      .prepare(
+        `SELECT ${sessionColumns} FROM ai_sessions WHERE (archived_at IS NOT NULL)=@archived ${search}
+ ORDER BY pinned_at DESC,coalesce(last_message_at,created_at) DESC,id LIMIT 30 OFFSET @offset`,
+      )
+      .all({ query, archived: Number(archived), offset }) as AiSession[];
   }
   /** 读取指定会话；删除后返回空，不重新创建隐式会话。 */
   public get(id: string): AiSession | null {
@@ -25,37 +32,63 @@ export class SqliteAiSessionRepository implements AiSessionRepository {
         AiSession | undefined) ?? null
     );
   }
-  /** 保存会话及经应用层校验的可选业务关联。 */
-  public create(session: AiSession, metadata: Readonly<Record<string, string>>): void {
+  /** 角色只在首次写入时指定。 */
+  public create(session: AiSession): void {
     this.db
-      .prepare('INSERT INTO ai_sessions(id,type,title,created_at,updated_at) VALUES(?,?,?,?,?)')
-      .run(session.id, session.type, session.title, session.createdAt, session.updatedAt);
-    for (const [name, value] of Object.entries(metadata))
-      this.db
-        .prepare(
-          'INSERT INTO ai_session_metadata(id,session_id,name,value,created_at,updated_at) VALUES(?,?,?,?,?,?)',
-        )
-        .run(
-          `${session.id}:${name}`,
-          session.id,
-          name,
-          value,
-          session.createdAt,
-          session.updatedAt,
-        );
+      .prepare(
+        'INSERT INTO ai_sessions(id,prompt_id,title,project_id,created_at,updated_at) VALUES(@id,@promptId,@title,@projectId,@createdAt,@updatedAt)',
+      )
+      .run(session);
   }
-  /** 返回可选关联，不加载项目文件或扩展上下文。 */
-  public metadata(sessionId: string): Readonly<Record<string, string>> {
-    return Object.fromEntries(
-      (
+  /** 组织操作不覆盖角色、消息时间。 */
+  public update(session: AiSession): void {
+    this.db
+      .prepare(
+        'UPDATE ai_sessions SET title=@title,project_id=@projectId,pinned_at=@pinnedAt,archived_at=@archivedAt,updated_at=@updatedAt WHERE id=@id',
+      )
+      .run(session);
+  }
+  /** 一次读取项目及其路径，保留未关联目录的项目。 */
+  public projects(): AiProject[] {
+    const rows = this.db
+      .prepare(
+        `SELECT p.id,p.name,p.profile_id IS NOT NULL AND p.created_at=p.updated_at AS imported,p.profile_id AS profileId,p.profile_project_id AS profileProjectId,
+ (SELECT json_group_array(path ORDER BY position) FROM project_roots WHERE project_id=p.id) AS paths
+ FROM projects p ORDER BY p.created_at,p.id`,
+      )
+      .all() as (Omit<AiProject, 'roots'> & { paths: string; imported: number })[];
+    // 仅裁剪画像自动生成的名称，用户编辑的标题可包含冒号。
+    return rows.map(({ paths, imported, ...row }) => ({
+      ...row,
+      name: imported ? (/^([^:：]*[^:：\s])\s*[:：]/u.exec(row.name)?.[1] ?? row.name) : row.name,
+      roots: JSON.parse(paths) as string[],
+    }));
+  }
+  /** 仅修改工作区名称与目录，保留画像来源。 */
+  public saveProject(project: AiProject, now: number): void {
+    this.db
+      .prepare(
+        'INSERT INTO projects(id,name,created_at,updated_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,updated_at=MAX(projects.updated_at+1,excluded.updated_at)',
+      )
+      .run(project.id, project.name, now, now);
+    this.db.prepare('DELETE FROM project_roots WHERE project_id=?').run(project.id);
+    const insert = this.db.prepare('INSERT INTO project_roots VALUES(?,?,?)');
+    project.roots.forEach((path, index) => insert.run(project.id, index, path));
+  }
+  /** 外键解除会话归属，保留历史。 */
+  public deleteProject(id: string): void {
+    this.db.prepare('DELETE FROM projects WHERE id=?').run(id);
+  }
+  /** 展示从指定序号向前取一页，生成时读取完整历史。 */
+  public messages(sessionId: string, before?: number): AiMessage[] {
+    if (before !== undefined)
+      return (
         this.db
-          .prepare('SELECT name,value FROM ai_session_metadata WHERE session_id=?')
-          .all(sessionId) as { name: string; value: string }[]
-      ).map((row) => [row.name, row.value]),
-    );
-  }
-  /** 按稳定序号读取当前消息，不复制或推导额外正文。 */
-  public messages(sessionId: string): readonly AiMessage[] {
+          .prepare(
+            `SELECT ${messageColumns} FROM ai_messages WHERE session_id=? AND sequence<? ORDER BY sequence DESC LIMIT 50`,
+          )
+          .all(sessionId, before) as AiMessage[]
+      ).reverse();
     return this.db
       .prepare(`SELECT ${messageColumns} FROM ai_messages WHERE session_id=? ORDER BY sequence`)
       .all(sessionId) as AiMessage[];
@@ -77,8 +110,8 @@ export class SqliteAiSessionRepository implements AiSessionRepository {
         message.updatedAt,
       );
     this.db
-      .prepare('UPDATE ai_sessions SET updated_at=MAX(updated_at+1,?) WHERE id=?')
-      .run(message.updatedAt, message.sessionId);
+      .prepare('UPDATE ai_sessions SET last_message_at=?,updated_at=MAX(updated_at+1,?) WHERE id=?')
+      .run(message.createdAt, message.updatedAt, message.sessionId);
   }
   /** 乐观更新用户内容，取消未完成回复，不复制旧回答。 */
   public edit(id: string, content: string, expectedUpdatedAt: number, now: number): boolean {

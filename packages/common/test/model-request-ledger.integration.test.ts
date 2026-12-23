@@ -366,7 +366,7 @@ it('persists each negotiation attempt before the next HTTP and retains the ledge
       execution: { taskId: 'ledger-task', stepKey: 'test', resourceKey: 'one' },
     };
     db.client.exec(
-      "INSERT INTO ai_sessions VALUES('conversation','chat','合成对话',1,1); INSERT INTO ai_messages VALUES('reply','conversation','assistant','',1,'pending',1,1);",
+      "INSERT INTO ai_sessions(id,prompt_id,title,created_at,updated_at) VALUES('conversation','3304c54d-a586-4e93-a6d5-f9051822c5c7','合成对话',1,1); INSERT INTO ai_messages VALUES('reply','conversation','assistant','',1,'pending',1,1);",
     );
     const result = await withModelMessage('reply', () => runner.runStep(input));
     expect(result.run.requestIds).toHaveLength(2);

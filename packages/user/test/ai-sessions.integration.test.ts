@@ -6,7 +6,6 @@ import { SqliteAiSessionRepository } from '../src/persistence/ai-session-reposit
 import { SqliteCandidateProfileRepository } from '../src/persistence/sqlite-candidate-profile-repository.js';
 import { AiSessionService, AiReplyConflictError, aiReplyTimeoutMs } from '../src/ai/service.js';
 import { AiReplyExecutor } from '../src/ai/reply.js';
-import { AiPromptService } from '../src/ai/prompts/index.js';
 import type { AiMessage } from '../src/ports/ai-sessions.js';
 import { CandidateProfileService } from '../src/profile/candidate-profile-service.js';
 import { parseCandidateProfile } from '../src/domain/profile/profile.js';
@@ -44,7 +43,7 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
         {
           id: 'project-1',
           local_path: '/missing/project',
-          name: '项目',
+          name: '项目：详细说明',
           role: null,
           startDate: null,
           endDate: null,
@@ -74,14 +73,31 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
     });
     const repository = new SqliteAiSessionRepository(db.client);
     const service = new AiSessionService({ repository, profiles, clock, ids });
+    expect(service.projects()).toMatchObject([
+      { name: '项目', profileProjectId: 'project-1', roots: ['/missing/project'] },
+    ]);
+    const firstId = ids.generate();
+    const input = { promptId: 'cd58e83d-63a2-41c1-ab40-bcefa29cd1b1', title: '未完成的首发' };
+    expect(() => service.start(firstId, input, '   ', () => undefined)).toThrow();
+    expect(repository.get(firstId)).toBeNull();
     const session = service.create({
-      type: 'interview',
+      promptId: 'cd58e83d-63a2-41c1-ab40-bcefa29cd1b1',
       title: '模拟面试',
-      profileId: profile.id,
-      projectId: 'project-1',
+      projectId: service.projects()[0]?.id ?? '',
     });
+    service.changeProject({
+      id: session.projectId,
+      name: '自定: 标题',
+      roots: ['/missing/project'],
+    });
+    expect(service.projects()[0]?.name).toBe('自定: 标题');
     const reply = service.send(session.id, '原回答');
     const before = service.context(session.id, reply.id);
+    expect(() =>
+      service.update({ id: session.id, promptId: '3304c54d-a586-4e93-a6d5-f9051822c5c7' }),
+    ).toThrow();
+    service.update({ id: session.id, pinned: true, title: '置顶' });
+    expect(service.context(session.id, reply.id).hash).toEqual(before.hash);
     expect(JSON.stringify(before.value)).not.toContain('/missing');
     const user = service.detail(session.id).messages[0];
     if (!user) throw new Error('Expected user message');
@@ -98,14 +114,14 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
       expectedCurrentVersionId: current.id,
       patch: { projects: [] },
     });
-    expect(service.detail(session.id).metadata.project_id).toBeUndefined();
+    expect(service.projects()[0]?.profileId).toBeNull();
     const third = service.send(session.id, '项目已删除，继续日常对话');
     expect(service.context(session.id, third.id).value.project).toBeNull();
     expect(service.detail(session.id).messages).toHaveLength(6);
     const ledger = new SqliteModelRequestRepository(db.client);
     const executor = new AiReplyExecutor({
       service,
-      prompts: new AiPromptService({ read: () => null, replace: () => false }),
+      prompts: { systemPrompt: () => '面试' },
       saveRequest: (record) => {
         ledger.saveStandalone('ai.reply', record);
       },
@@ -168,7 +184,7 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
     expect(service.detail(session.id).messages.at(-1)?.status).toBe('failed');
     expect(() => service.send(session.id, '新一轮对话')).not.toThrow();
     db.client.prepare('DELETE FROM candidate_profiles WHERE id=?').run(profile.id);
-    expect(service.detail(session.id).metadata).toEqual({});
+    expect(service.projects()[0]?.profileId).toBeNull();
     service.delete(session.id);
     expect(usage.page(scope, 0, 10)).toMatchObject([{ status: 'succeeded', agent: 'ai.reply' }]);
     expect(db.client.pragma('foreign_key_check')).toEqual([]);
@@ -194,7 +210,10 @@ it('恢复过期占位，同一回答只重试一次，迟到的结果和异常�
       clock: { now: () => utcInstant(now) },
       ids: new SystemIdGenerator(),
     });
-    const session = service.create({ type: 'interview', title: '重试' });
+    const session = service.create({
+      promptId: 'cd58e83d-63a2-41c1-ab40-bcefa29cd1b1',
+      title: '重试',
+    });
     const send = (text: string): AiMessage => service.send(session.id, text);
     const last = (): AiMessage | undefined => service.detail(session.id).messages.at(-1);
     const old = send('原始回答');
@@ -221,10 +240,7 @@ it('恢复过期占位，同一回答只重试一次，迟到的结果和异常�
     // 同一会话每轮重新装配角色，覆盖值随请求冻结，不参与在途回复的指纹复核。
     let role = '第一轮面试';
     const seen: string[] = [];
-    const prompts = new AiPromptService({
-      read: (type) => (type === 'interview' ? role : null),
-      replace: () => false,
-    });
+    const prompts = { systemPrompt: () => role };
     // 预算保护分别覆盖调用前与收到真实用量之后的拒绝。
     let calls = 0;
     const executor = new AiReplyExecutor({

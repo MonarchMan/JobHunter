@@ -1,6 +1,6 @@
 .workspace {
   display: grid;
-  grid-template-columns: minmax(14rem, 0.85fr) minmax(0, 2.4fr);
+  grid-template-columns: minmax(16rem, 0.85fr) minmax(0, 2.4fr);
   align-items: start;
   gap: clamp(1rem, 2vw, 1.75rem);
 }
@@ -11,10 +11,6 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--surface);
-}
-
-.settings {
-  padding: clamp(1rem, 1.8vw, 1.5rem);
 }
 
 .settingsToggle {
@@ -38,13 +34,7 @@
   gap: 1rem;
 }
 
-.createForm {
-  margin-top: 1.25rem;
-}
-
 .createForm label,
-.field,
-.sessionPicker,
 .messageForm label {
   display: grid;
   gap: 0.4rem;
@@ -56,9 +46,7 @@
 
 .createForm input,
 .messageForm textarea,
-.composer textarea,
-.createForm :global([data-authored-select-trigger]),
-.sessionPicker :global([data-authored-select-trigger]) {
+.composer textarea {
   width: 100%;
   min-width: 0;
   max-width: 100%;
@@ -67,18 +55,11 @@
   font-weight: 400;
 }
 
-.createForm > button,
 .edit {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-}
-
-.sessionPicker {
-  margin-top: 1.25rem;
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--line);
 }
 
 .conversation {
@@ -152,6 +133,20 @@
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--muted-ink);
+}
+
+.promptEditor .actions {
+  align-items: center;
+}
+
+.promptEditor .promptAction {
+  min-width: 2.25rem;
+  min-height: 1.375rem;
+  height: 1.375rem;
+  padding: 0 0.125rem;
+  font-size: 0.75rem;
+  line-height: 1;
+  border-radius: 0.3rem;
 }
 
 .promptEditor textarea {
@@ -351,6 +346,225 @@
   overflow-wrap: anywhere;
 }
 
+.settings {
+  padding: 0.7rem;
+  max-height: clamp(28rem, calc(100dvh - 12rem), 44rem);
+  overflow: auto;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  border-radius: var(--radius-control);
+  min-width: 0;
+}
+.row h2 {
+  flex: 1;
+  margin: 0;
+  color: var(--muted-ink);
+  font-size: 0.83rem;
+}
+.row:has(h2) {
+  margin: 0.85rem 0.4rem 0.25rem;
+}
+.row input {
+  min-width: 0;
+  flex: 1;
+  width: 100%;
+}
+.rowTitle,
+.icon {
+  background: transparent;
+  border: none;
+  color: var(--ink);
+  padding: 0.5rem;
+  border-radius: var(--radius-control);
+}
+.rowTitle {
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  flex: 1;
+  font-size: 0.92rem;
+}
+.icon {
+  display: grid;
+  place-items: center;
+}
+.row[data-active='true'],
+.rowTitle:hover,
+.icon:hover {
+  background: var(--action-soft);
+  color: var(--nav-selected-ink);
+}
+.nested {
+  margin-left: 0.95rem;
+  border-left: 1px solid var(--line);
+  padding-left: 0.35rem;
+}
+.roleName,
+.row small {
+  color: var(--muted-ink);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+.dialog {
+  width: min(26rem, 94vw);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  padding: 1.4rem;
+  color: var(--ink);
+}
+.dialog::backdrop {
+  background: rgb(0 0 0/0.25);
+}
+.dialog select,
+.promptEditor input {
+  min-width: 0;
+  width: 100%;
+}
+
+.rowTitle[aria-expanded],
+.folder,
+.addFolder,
+.projectName,
+.dialogHeader {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.rowTitle span,
+.folder span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rowTitle svg,
+.folder svg {
+  flex-shrink: 0;
+  color: var(--muted-ink);
+}
+.noChats {
+  display: block;
+  padding: 0.4rem 0.6rem;
+}
+.dialogHeader {
+  justify-content: space-between;
+}
+.projectName,
+.folders {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+.projectName:focus-within {
+  border-color: var(--nav-selected-ink);
+}
+.projectName {
+  gap: 0;
+  padding-left: 0.9rem;
+}
+.projectName svg {
+  flex: none;
+  margin-right: 0.9rem;
+}
+.createForm .projectName input {
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+.folders {
+  max-height: 35dvh;
+  overflow-y: auto;
+}
+.folderTitle {
+  margin: 0 0 0.5rem;
+  font-size: 0.93rem;
+  font-weight: var(--font-weight-strong);
+}
+.folder,
+.addFolder {
+  min-height: 2.85rem;
+  padding: 0 0.9rem;
+  font-size: 0.93rem;
+}
+.folder {
+  border-bottom: 1px solid var(--line);
+  padding-right: 0.45rem;
+}
+.folder button {
+  margin-left: auto;
+}
+.addFolder {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+}
+.addFolder:hover:not(:disabled) {
+  background: var(--action-soft);
+}
+.removeProject {
+  margin-right: auto;
+  color: var(--danger);
+  border: 0;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  padding: 0.55rem 0.7rem;
+  font-size: 0.9rem;
+  border-radius: var(--radius-control);
+}
+.removeProject:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 17%, transparent);
+  color: var(--danger);
+}
+.dialog .actions {
+  justify-content: flex-end;
+}
+.composer[data-new='true'] {
+  margin: auto;
+  width: min(100%, 45rem);
+}
+.choices {
+  display: flex;
+  gap: 0.6rem;
+}
+.choices > :global([data-authored-select-trigger]) {
+  min-width: 0;
+  max-width: calc(50% - 0.3rem);
+}
+.promptEditor {
+  overflow: auto;
+}
+.roles {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.threadHeading h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 761px) {
+  .settingsFields {
+    display: flex;
+    flex-direction: column;
+    height: calc(clamp(28rem, 100dvh - 12rem, 44rem) - 1.4rem - 2px);
+  }
+  .settingsFields > div {
+    overflow-y: auto;
+    flex: 1;
+  }
+  .promptButton {
+    border-top: 1px solid var(--line);
+    padding-top: 0.9rem;
+  }
+}
 @media (max-width: 760px) {
   .promptEditor textarea {
     font-size: 1rem;
@@ -403,29 +617,11 @@
     padding: 0 1rem 1rem;
   }
 
-  .createForm {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: end;
-    margin-top: 0.85rem;
-    gap: 0.75rem;
-  }
-
-  .sessionPicker {
-    margin-top: 0.9rem;
-    padding-top: 0.9rem;
-  }
-
   .conversation {
-    height: clamp(26rem, calc(100dvh - 9rem), 40rem);
+    height: clamp(20rem, calc(100dvh - 21rem), 40rem);
   }
 
   .messages li {
     max-width: 95%;
-  }
-}
-
-@media (max-width: 340px) {
-  .createForm {
-    grid-template-columns: minmax(0, 1fr);
   }
 }

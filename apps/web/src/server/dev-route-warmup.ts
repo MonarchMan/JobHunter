@@ -33,6 +33,8 @@ const handlerPaths = [
   '/api/agent-runs/_warmup',
   '/api/platforms/_warmup',
   '/api/csrf',
+  '/api/ai/sessions',
+  '/api/ai/sessions/_warmup',
 ] as const;
 
 /** 可选处理器独立预热；单个 OPTIONS 失败不跳过其他处理器及只读页面。 */

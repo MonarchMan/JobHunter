@@ -25,7 +25,8 @@ const requiredTables = [
   'file_entity_mappings',
   'ai_sessions',
   'ai_messages',
-  'ai_session_metadata',
+  'projects',
+  'project_roots',
   'interview_experiences',
   'interview_question_entries',
 ] as const;

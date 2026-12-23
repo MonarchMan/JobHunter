@@ -190,11 +190,9 @@ test.describe('校招实习管理台核心流程', () => {
     page,
   }) => {
     await page.goto('/interview');
-    await page.getByLabel('会话名称').fill('项目模拟面试');
+    await page.getByRole('button', { name: '新建会话' }).click();
     await page.getByRole('combobox', { name: '关联项目（可选）' }).click();
     await page.getByRole('option').nth(1).click();
-    await page.getByRole('button', { name: '新建会话' }).click();
-    await expect(page.getByRole('heading', { name: '项目模拟面试' })).toBeVisible();
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('请开始面试');
     await page.getByRole('button', { name: '发送', exact: true }).click();
     // 输入框也包含相同文本，等消息回读后再检查窄屏布局，避免提前关闭页面中断发送。
