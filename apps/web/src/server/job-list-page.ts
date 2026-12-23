@@ -40,15 +40,14 @@ export async function readJobsPage(parameters: SearchParameterSource): Promise<J
     allowedSubfamilies.has(item),
   );
   // 1、旧链接中的失效类别不再进入查询；只清理筛选投影，不改写全局职位分类。
-  const { jobSubfamilies: _requestedSubfamilies, ...queryWithoutSubfamilies } = parsedQuery;
-  const query =
+  const query = { ...parsedQuery };
+  if (
     parsedQuery.sourceKind === 'official' &&
     selectedSubfamilies?.length !== parsedQuery.jobSubfamilies?.length
-      ? {
-          ...queryWithoutSubfamilies,
-          ...(selectedSubfamilies?.length ? { jobSubfamilies: selectedSubfamilies } : {}),
-        }
-      : parsedQuery;
+  ) {
+    if (selectedSubfamilies?.length) query.jobSubfamilies = selectedSubfamilies;
+    else delete query.jobSubfamilies;
+  }
   // 2、平台沿用当前页公司；官网只读取名称，不为筛选栏加载来源历史与调度。
   const companies = query.sourceKind === 'platform' ? [] : queries.webSources.companyNames();
   const page = queries.webJobs.list({

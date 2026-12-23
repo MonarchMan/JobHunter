@@ -475,7 +475,7 @@ export function TaskDetailsDialog({
                     第 {item.index + 1} 条 · {item.message}
                   </p>
                 ))}
-                <div className={`inline-actions ${styles.detailActions}`}>
+                <div className={['inline-actions', styles.detailActions].join(' ')}>
                   <TaskActions
                     task={task}
                     size="regular"
@@ -537,13 +537,14 @@ function TaskRelatedLinks({ task }: { task: WebTask }): ReactElement | null {
       const scopes = related.jobScopes.filter((scope) => scope.sourceKind === kind);
       if (!scopes.length) continue;
       const provider = scopes.length === 1 ? scopes[0]?.provider : null;
+      const mixedSources = scopes.length !== related.jobScopes.length;
       links.push({
         href: `/jobs?${new URLSearchParams({ source: kind, category: 'all', taskId: task.id, status: 'active,stale,closed', ...(profile ? { profile } : {}), ...(provider ? { provider } : {}) })}`,
         label: isBatchScore
-          ? related?.jobScopes.some((scope) => scope.sourceKind !== kind)
+          ? mixedSources
             ? `${kind === 'official' ? '官网' : '平台'}职位`
             : '职位'
-          : related?.jobScopes.some((scope) => scope.sourceKind !== kind)
+          : mixedSources
             ? `查看本次${kind === 'official' ? '官网' : '平台'}评分职位`
             : '查看本次评分职位',
       });

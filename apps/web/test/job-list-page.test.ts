@@ -38,9 +38,8 @@ describe('job list industry directions', () => {
     expect(result.subfamilies).toEqual(['后端', '软件测试']);
     expect(result.values.subfamily).toBe('');
     expect(result.search).toBe('pageSize=20');
-    expect(mocked.listJobs).toHaveBeenCalledWith(
-      expect.not.objectContaining({ jobSubfamilies: expect.anything() }),
-    );
+    expect(mocked.listJobs).toHaveBeenCalledOnce();
+    expect(mocked.listJobs.mock.calls[0]).not.toHaveProperty('0.jobSubfamilies');
   });
 
   it('平台保留完整类别和所选方向', async () => {

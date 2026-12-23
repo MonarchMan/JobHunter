@@ -45,7 +45,7 @@ describe('JobQueryService', () => {
   });
 
   it('combines enabled plugin company ids with official company selectors', () => {
-    const query = vi.fn((_filter: JobQueryFilter) => ({ items: [], nextCursor: null }));
+    const query = vi.fn(() => ({ items: [], nextCursor: null }));
     const service = new JobQueryService({
       jobs: { query, get: () => null },
       companies: { findBySelector: () => null },
