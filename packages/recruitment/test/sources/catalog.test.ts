@@ -138,7 +138,7 @@ describe('first-party source catalog', () => {
       { pageSize: 20 },
       { pageSize: 100 },
       { pageSize: 100 },
-      { pageSize: 100 },
+      { pageSize: 10 },
       { pageSize: 100 },
       { pageSize: 100 },
       { pageSize: 100 },
@@ -163,7 +163,8 @@ describe('first-party source catalog', () => {
     }
     for (const [key, size] of pageSizes) {
       if (key.startsWith('didi.') && key !== 'didi.social') continue;
-      expect(size).toBe(key.startsWith('baidu.') ? 20 : 100);
+      if (key.startsWith('pinduoduo.')) expect(size).toBe(10);
+      else expect(size).toBe(key.startsWith('baidu.') ? 20 : 100);
     }
     for (const key of ['meituan.intern', 'dewu.intern', 'dewu.campus']) {
       expect(pageSizes.get(key)).toBe(100);

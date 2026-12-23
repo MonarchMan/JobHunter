@@ -280,6 +280,20 @@ describe('semiconductor wave two public contracts (SEM-007..010)', () => {
       diagnostics: { expectedCount: 1, reason: null, absenceReliable: true },
     });
   });
+  it('只从已验证入口的列表编号生成职能证据，不用名称或其他字样猜测', () => {
+    const job = { ...moka, orgId: 'amec', zhineng: { name: '研发', id: 31 } };
+    const adapter = createMokaAdapter('amec.campus');
+    expect(adapter.categoryId?.(parseMokaJob(job, 'amec.campus'))).toBe('31');
+    expect(adapter.categoryId?.(parseMokaJob(job, 'amec.campus', true))).toBeNull();
+    const other = { ...job, zhineng: { name: '其它' } };
+    expect(adapter.categoryId?.(parseMokaJob(other, 'amec.campus'))).toBeNull();
+    expect(createMokaAdapter('amec.social').categoryId).toBeTypeOf('function');
+    expect(parseMokaJob(other, 'amec.intern').categoryId).toBe('0');
+    expect(parseMokaJob(moka, 'cambricon.campus').categoryId).toBeUndefined();
+    expect(
+      parseMokaJob({ ...other, orgId: 'huahong' }, 'huahong.campus').categoryId,
+    ).toBeUndefined();
+  });
   it('keeps AMEC campus coverage independent of verified empty bodies and rejects unchecked ones', async () => {
     const adapter = createMokaAdapter('amec.campus');
     const job = { ...parseMokaJob(moka, 'cambricon.intern', true), category: 'campus' };

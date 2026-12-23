@@ -3,6 +3,7 @@ import { completeCompanyChannels, type CompanyChannelLinks } from './channels.js
 import type {
   FirstPartyPhysicalSourceSeed,
   FirstPartySourceChannelSeed,
+  SourceChannel,
   SourceSupportStatus,
 } from '../types.js';
 import type { BeisenPortalSource, CompanyProtocol } from './protocol.js';
@@ -36,7 +37,7 @@ export function defineBeisenCompany(input: {
   readonly aliases: readonly string[];
   readonly industry: string;
   readonly supportStatus?: SourceSupportStatus;
-  readonly direction?: 'ClassificationOne';
+  readonly direction?: 'ClassificationOne' | readonly SourceChannel[];
   readonly sources: readonly BeisenPortalSource[];
   readonly links?: CompanyChannelLinks;
 }): BeisenCompanyMember {
@@ -46,8 +47,12 @@ export function defineBeisenCompany(input: {
     company,
     protocol: {
       kind: 'beisen',
-      portals: input.sources,
-      ...(input.direction ? { direction: input.direction } : {}),
+      portals: input.sources.map((portal) =>
+        input.direction !== 'ClassificationOne' && input.direction?.includes(portal.channel)
+          ? { ...portal, direction: 'ClassificationOne' as const }
+          : portal,
+      ),
+      ...(input.direction === 'ClassificationOne' ? { direction: input.direction } : {}),
     },
     catalog: completeCompanyChannels(
       company,

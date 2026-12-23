@@ -41,7 +41,12 @@ export const companySourceRuntime: CompanySourceRuntime = {
     },
     'desaysv.social': (registry) => {
       registry.register(
-        createFeishuChannelAdapter({ company, channel: 'social', entryUrl: social }),
+        createFeishuChannelAdapter({
+          company,
+          channel: 'social',
+          entryUrl: social,
+          direction: 'functionCategory',
+        }),
       );
     },
   },

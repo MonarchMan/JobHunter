@@ -10,6 +10,7 @@ export const companySourceMember = defineOfficialPortalCompany({
   // 自变量校园站不返回 recruit_type，严格按官网项目分流，不以职位标题猜测。
   protocol: {
     kind: 'feishu',
+    directionBySource: { 'x2robot.intern': 'category', 'x2robot.campus': 'category' },
     subjects: {
       实习生招聘: 'internship',
       暑期实习招聘: 'internship',

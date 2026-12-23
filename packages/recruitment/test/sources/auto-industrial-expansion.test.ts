@@ -170,20 +170,13 @@ describe('汽车和工业装备官网契约（AME-002、AME-004）', () => {
 
   it('节卡北森仅查社招，按本门户职类字典筛选研发', async () => {
     const jobs = await read('jaka.social', {
-      categoryIds: ['研发'],
+      categoryIds: ['5'],
       http(request) {
         const body: unknown = JSON.parse(request.body ?? '{}');
         expect(body).toMatchObject({
           Category: ['1'],
           PortalId: '5de1c896-5eed-4345-b6fa-4b9c32048aba',
         });
-        if (request.url.endsWith('/GetJobAdSearchConditions'))
-          return {
-            Code: 200,
-            Data: [
-              { Name: '职位类型', Value: 'ClassificationOne', Data: [{ Value: 5, Text: '研发' }] },
-            ],
-          };
         expect(body).toMatchObject({ ClassificationOne: [5] });
         return { Code: 200, Count: 1, Data: [{ ...f.beisen, CategoryId: '1' }] };
       },

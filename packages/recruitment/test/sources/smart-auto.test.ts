@@ -152,6 +152,7 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       expect(r.sourceKey).toBe('byd.social');
       const b = JSON.parse(r.body ?? '{}') as { pageNum: number; pageSize: number };
       expect(b.pageSize).toBe(100);
+      expect(b).toMatchObject({ positionTypeArr: ['003091', '0030117'], positionCityArr: [] });
       offsets.push(b.pageNum);
       return {
         code: 0,
@@ -164,7 +165,7 @@ describe('smart-auto industry (AUTO-001..005)', () => {
         },
       };
     });
-    const result = await collectDiscovery(a, ctx);
+    const result = await collectDiscovery(a, { ...ctx, categoryIds: ['003091', '0030117'] });
     expect(offsets).toEqual([0, 100]);
     expect(result.jobs).toHaveLength(101);
     const url = bydDetailUrl('social', '2125423639426760706');
@@ -180,18 +181,21 @@ describe('smart-auto industry (AUTO-001..005)', () => {
         expect(JSON.parse(r.body ?? '{}')).toMatchObject({
           batch: '2099',
           campusNature: '008502',
+          jobType: ['IT', '物流'],
+          workPlace: [],
           pageIndex: 1,
         });
         return {
           code: 0,
-          data: [f.bydSchool],
+          data: [{ ...f.bydSchool, jobType: 'IT,技术支持,物流' }],
           page: { pageIndex: 1, pageSize: 100, totalCount: 1 },
         };
       }
       return { code: 0, data: f.bydSchool };
     });
-    const result = await collectDiscovery(a, ctx);
+    const result = await collectDiscovery(a, { ...ctx, categoryIds: ['IT', '物流'] });
     const job = requireValue(result.jobs[0]);
+    expect(a.categoryId?.(job.raw)).toEqual(['IT', '技术支持', '物流']);
     const detail = await requireValue(a.fetchDetail)(job, ctx);
     const n = await a.normalize({ discovered: job, detail }, ctx);
     expect(n.job.description).toContain('方向甲');
@@ -217,27 +221,16 @@ describe('smart-auto industry (AUTO-001..005)', () => {
     bad = true;
     await expect(requireValue(a.fetchDetail)(job, ctx)).rejects.toThrow();
   });
-  it('includes both direct and nested Li Auto categories and drops unmapped restrictions', async () => {
+  it('理想直接传入同名节点的全部编号，不请求字典或附加地点', async () => {
     const adapter = createLixiangAdapter('intern');
-    for (const [title, expected] of [
-      ['项目管理', '19,20'],
-      ['未知', null],
-    ] as const) {
-      const ctx = context((request) => {
-        if (request.url.endsWith('/job/function')) {
-          return {
-            code: 0,
-            data: { list: [{ id: 19, title: '项目管理', list: [{ id: 20, title: '项目管理' }] }] },
-          };
-        }
-        const params = new URL(request.url).searchParams;
-        expect(params.get('job_function_ids')).toBe(expected);
-        expect(params.has('location_ids')).toBe(false);
-        return liPage([f.li]);
-      });
-      const result = await collectDiscovery(adapter, { ...ctx, categoryIds: [title] });
-      expect(result.jobs).toHaveLength(1);
-    }
+    const ctx = context((request) => {
+      const params = new URL(request.url).searchParams;
+      expect(params.get('job_function_ids')).toBe('19,20');
+      expect(params.has('location_ids')).toBe(false);
+      return liPage([f.li]);
+    });
+    const result = await collectDiscovery(adapter, { ...ctx, categoryIds: ['19', '20'] });
+    expect(result.jobs).toHaveLength(1);
   });
   it('registers two required physical sources under Li Auto internship (AUTO-010)', () => {
     const runtime = createFirstPartySourceComposition([smartAutoIndustryPackage]);
@@ -592,6 +585,7 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       const ctx = {
         ...context(() => null),
         config: adapter.configSchema.parse({}),
+        categoryIds: ['7103741628271692062'],
         page: {
           snapshot: () => Promise.reject(new Error('unused')),
           collect: (request: SourcePageCollectionRequest) => {
@@ -685,7 +679,7 @@ describe('smart-auto industry (AUTO-001..005)', () => {
         );
       }
       expect(visited).toEqual([
-        'https://momenta.jobs.feishu.cn/campus/position/list',
+        'https://momenta.jobs.feishu.cn/campus/position/list?functionCategory=7103741628271692062',
         'https://momenta.jobs.feishu.cn/intern/position/list',
       ]);
     },

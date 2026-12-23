@@ -16,6 +16,7 @@ export function createFeishuCompanyRuntime(member: CompanySourceMember): Company
           source.adapterKey,
           (registry: AdapterRegistry) => {
             const recruitment = protocol.recruitment?.[source.adapterKey];
+            const direction = protocol.directionBySource?.[source.adapterKey] ?? protocol.direction;
             const portalCategory = recruitment
               ? channel.type === 'intern'
                 ? 'internship'
@@ -27,7 +28,7 @@ export function createFeishuCompanyRuntime(member: CompanySourceMember): Company
               channel: channel.type,
               entryUrl: source.baseUrl,
               mixedList: source.recruitmentType === 'mixed',
-              ...(protocol.direction ? { direction: protocol.direction } : {}),
+              ...(direction ? { direction } : {}),
               ...(recruitment ? { recruitment } : {}),
               ...(subjects && source.recruitmentType === 'campus' ? { subjects } : {}),
               ...(portalCategory ? { portalCategory } : {}),

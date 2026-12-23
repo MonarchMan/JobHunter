@@ -2,6 +2,7 @@ import type { FirstPartyPhysicalSourceSeed, SourceChannel, SourceSupportStatus }
 
 /** 北森公开门户已核实的分类、列表与详情路由；同一渠道可一次请求多个官方分类。 */
 export interface BeisenPortalSource {
+  readonly direction?: 'ClassificationOne' | 'Classification4';
   readonly id: number;
   readonly channel: SourceChannel;
   readonly host: string;
@@ -36,6 +37,8 @@ export type PortalProtocol =
       readonly kind: 'feishu';
       /** 官网职位类别与职能使用不同的请求参数和结果字段。 */
       readonly direction?: 'category' | 'functionCategory';
+      /** 不同门户的分类协议可能不同，按完整物理来源键覆盖。 */
+      readonly directionBySource?: Readonly<Record<string, 'category' | 'functionCategory'>>;
       readonly fallback?: Readonly<
         Partial<Record<SourceChannel, 'internship' | 'campus' | 'social'>>
       >;
@@ -84,7 +87,7 @@ export function sourceProtocolSettings(
     case 'feishu':
       return {
         kind: protocol.kind,
-        direction: protocol.direction,
+        direction: protocol.directionBySource?.[key] ?? protocol.direction,
         fallback: protocol.fallback?.[channel],
         recruitment: protocol.recruitment?.[key],
         subjects: source.recruitmentType === 'campus' ? protocol.subjects : undefined,

@@ -1,5 +1,9 @@
 import type { CompanyId, JobSourceId } from '@jobhunter/common/domain';
-import type { CanonicalJobFamily, NormalizedJob } from '@jobhunter/recruitment/domain';
+import type {
+  CanonicalJobFamily,
+  CanonicalJobSubfamily,
+  NormalizedJob,
+} from '@jobhunter/recruitment/domain';
 import { z } from 'zod';
 import type { SourceErrorCategory } from './errors.js';
 import type { SourceHttpClient } from './http-client.js';
@@ -283,8 +287,14 @@ export type SourceHealth = z.infer<typeof sourceHealthSchema>;
 /** 来源适配器使用的数据结构或契约。 */
 export interface JobSourceAdapter<TConfig = unknown, TDetail = unknown> {
   readonly metadata: SourceMetadata;
-  /** 无分页游标的来源可声明官网筛选键。须能在所有分页复用这些键。 */
-  readonly categoryId?: (raw: unknown) => string | null;
+  /** 门户静态字典，缺省时只执行本地筛选。 */
+  readonly categories?: readonly OfficialCategory[];
+  /** 仅声明请求父节点可同时命中本节点的官网层级。 */
+  readonly categoryAncestors?: (id: string) => readonly string[];
+  /** 官网筛选键须能跨页复用。多值仅适用于官网按任一分类命中的列表。 */
+  readonly categoryId?: (raw: unknown) => string | readonly string[] | null;
+  /** 官网只支持单选时，不能截断多个候选分类或把它们拼成一个值。 */
+  readonly singleCategoryOnly?: true;
   /** 列表已包含完整归类证据时，返回与最终标准化相同的大类。 */
   readonly listFamily?: (raw: unknown) => CanonicalJobFamily | null;
   /** 必需详情前可核实的列表证据。只有官网修改时间已计入列表哈希才允许跨日复用。 */
@@ -303,3 +313,12 @@ export interface JobSourceAdapter<TConfig = unknown, TDetail = unknown> {
   ): Promise<NormalizedSourceJob>;
   healthCheck(context: SourceRequestContext<TConfig>): Promise<SourceHealth>;
 }
+
+/** 官网分类。空数组表示无法拆分的综合桶，必须随任一目标一同查询。 */
+export type OfficialCategory = readonly [
+  id: string,
+  name: string,
+  family: CanonicalJobFamily | readonly CanonicalJobFamily[],
+  direction?: CanonicalJobSubfamily | undefined,
+  responseKey?: string,
+];

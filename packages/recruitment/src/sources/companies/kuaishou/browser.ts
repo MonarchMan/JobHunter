@@ -109,6 +109,7 @@ export async function collectKuaishouPages(
         pageNum: number,
         pageSize: size,
         nature: site.nature,
+        ...(request.categoryIds?.length ? { categoryIds: request.categoryIds } : {}),
         ...(project ? { project } : {}),
       });
       const parsed = parseKuaishouPage(value, key, number, size, dictionaries, project);

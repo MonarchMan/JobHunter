@@ -35,6 +35,7 @@ export async function invokeKuaishouRuntime(input: {
   pageSize?: number;
   nature?: string;
   project?: string;
+  categoryIds?: readonly string[];
 }): Promise<unknown> {
   // 1、只连接已加载的官方 webpack4 运行时，不下载/替换模块，不生成或复制签名。
   type Api = Record<string, (params: unknown) => Promise<unknown>>;
@@ -75,6 +76,12 @@ export async function invokeKuaishouRuntime(input: {
     params = {
       pageNum: input.pageNum,
       pageSize: input.pageSize,
+      ...(input.campus && input.categoryIds?.length
+        ? { positionCategoryCodes: input.categoryIds }
+        : {}),
+      ...(!input.campus && input.categoryIds?.length === 1
+        ? { positionCategoryCode: input.categoryIds[0] }
+        : {}),
       ...(input.campus
         ? { recruitSubProjectCodes: [input.project] }
         : {

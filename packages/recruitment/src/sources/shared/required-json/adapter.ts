@@ -37,11 +37,6 @@ export interface RequiredJsonProtocol {
   detailCategory?: boolean;
   /** 官网显式确认零岗位响应时，空列表同样证明渠道可用。 */
   allowEmptyList?: boolean;
-  /** 一轮只解析一次官网分类字典，未匹配时保留全量入口。 */
-  resolveCategories?(
-    context: SourceRequestContext<RequiredJsonConfig>,
-    keys: readonly string[],
-  ): Promise<readonly string[]>;
   /** pageSize 从请求初值起步，后续使用首个有效响应确认的容量。 */
   readPage(
     context: SourceRequestContext<RequiredJsonConfig>,
@@ -109,10 +104,7 @@ export function createRequiredJsonAdapter(
     },
     configSchema: requiredJsonConfigSchema,
     async *discover(context) {
-      const categories =
-        context.categoryIds && p.resolveCategories
-          ? await p.resolveCategories(context, context.categoryIds)
-          : context.categoryIds;
+      const categories = context.categoryIds;
       const seen = new Set<string>();
       let count = 0;
       let total: number | null = null;

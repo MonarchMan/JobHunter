@@ -7,7 +7,10 @@ const campus = 'https://infinigence.jobs.feishu.cn/088717/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 301,
   slug: 'infinigence',
-  protocol: { kind: 'feishu' },
+  protocol: {
+    kind: 'feishu',
+    directionBySource: { 'infinigence.intern': 'category', 'infinigence.campus': 'category' },
+  },
   name: '无问芯穹',
   aliases: ['Infinigence AI'],
   industry: '人工智能',

@@ -25,6 +25,7 @@ function createAdapter(
     jobResponsibilityZh: z.string().nullish(),
     jobRequirementZh: z.string().nullish(),
     recruitTypeForCN: z.string().nullish(),
+    recruitType: z.string().min(1).nullish().catch(null),
   });
   return createInlinePagedJsonAdapter({
     metadata: {
@@ -41,14 +42,18 @@ function createAdapter(
     configSchema: z.object({}).strict(),
     allowEmptyList: true,
     pageSize: () => pageSize,
-    request: ({ page, requestId, signal, timeoutMs }) => ({
+    singleCategoryOnly: true,
+    categoryId: (raw) => rowSchema.safeParse(raw).data?.recruitType ?? null,
+    request: ({ page, requestId, signal, timeoutMs, categoryIds }) => ({
       sourceKey: key,
       requestId,
       signal,
       timeoutMs,
       allowedHosts: [host],
       responseType: 'json',
-      url: `https://${host}/admin/system/socialRecruit/list?pageNum=${String(page)}&pageSize=${String(pageSize)}&recruitNature=${nature}`,
+      url: `https://${host}/admin/system/socialRecruit/list?pageNum=${String(page)}&pageSize=${String(pageSize)}&recruitNature=${nature}${
+        categoryIds?.length === 1 ? '&recruitType=' + encodeURIComponent(categoryIds.join('')) : ''
+      }`,
     }),
     parsePage(body) {
       const page = z

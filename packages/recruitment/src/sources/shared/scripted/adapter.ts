@@ -58,6 +58,8 @@ export interface ScriptedAdapterDefinition {
   readonly recordSchema: { parse(value: unknown): RecordValue };
   /** HTTP 来源必须声明业务成功条件、职位路径与稳定身份，不能猜测响应数组。 */
   readonly identity?: (value: unknown) => string | null;
+  /** HTTP 单选协议只在本轮恰好一个目标编码时发送。 */
+  readonly httpCategoryId?: (raw: unknown) => string | null;
   readonly readCountedHttpPage?: (body: unknown) => {
     readonly items: unknown[];
     readonly total: number;
@@ -67,6 +69,7 @@ export interface ScriptedAdapterDefinition {
   };
   readonly jobUrl?: (record: RecordValue, externalJobId: string) => string;
   readonly request: (context: {
+    readonly categoryId?: string;
     readonly config: ScriptedConfig & { readonly pageSize: number };
     readonly page: number;
     readonly requestId: string;
@@ -225,7 +228,7 @@ function browserRequest(
     sourceKey: definition.key,
     requestId: context.requestId,
     url: entry.href,
-    ...(definition.browser?.categoryId && context.categoryIds
+    ...(definition.browser?.categoryId && !direction && context.categoryIds
       ? { categoryIds: context.categoryIds }
       : {}),
     allowedHosts: definition.hosts,
@@ -313,7 +316,10 @@ export function createScriptedAdapter(
     },
     configSchema: scriptedConfigSchema,
     ...(definition.browser?.categoryId ? { categoryId: definition.browser.categoryId } : {}),
-    ...(definition.browser?.direction
+    ...(definition.httpCategoryId
+      ? { categoryId: definition.httpCategoryId, singleCategoryOnly: true }
+      : {}),
+    ...(definition.browser?.direction && !definition.browser.categoryId
       ? {
           categoryId(raw: unknown): string | null {
             const field =
@@ -458,6 +464,9 @@ export function createScriptedAdapter(
           ...request({
             config,
             page,
+            ...(definition.httpCategoryId && context.categoryIds?.length === 1
+              ? { categoryId: context.categoryIds[0] }
+              : {}),
             requestId: context.requestId,
             signal: context.signal,
             timeoutMs: context.timeoutMs,

@@ -2,7 +2,7 @@
 
 ## 官网分区设计
 
-- [安克创新校招](https://anker-in.jobs.feishu.cn/campushirecn/position/list)与[社招](https://anker-in.jobs.feishu.cn/index/position/list)均有实习，按官网 `recruit_type` 区分，两个实习分区共享职位编号空间。官网职类为跨行业大类，职能编号未随职位返回，不作方向下推。
+- [安克创新校招](https://anker-in.jobs.feishu.cn/campushirecn/position/list)与[社招](https://anker-in.jobs.feishu.cn/index/position/list)均有实习，按官网 `recruit_type` 区分，两个实习分区共享职位编号空间。校园门户在全量证据充分时按 `category` 筛选，社招门户保留全量。
 - [库犸科技校招](https://mammotion.jobs.feishu.cn/campus_recruitment/position/list)按性质分流，博士项目仍属校招。[社招门户](https://mammotion.jobs.feishu.cn/social_recruitment/position/list)同时发布实习和全职，列表未提供招聘性质。核实官网请求的 `recruitment_id_list` 后，按来源显式声明实习 301、全职 101 两个互补分区。重放时使用同一匿名会话、原职位职能及限频。以未限制招聘性质的完整列表为基准，两个分区必须互斥并且并集等于原始职位 ID 集合，否则中断并保留下架保护。未声明该选项的飞书来源沿用原有流程。
 - [柏楚电子](https://fscut.zhiye.com/)按北森官方栏目类别 3、2、1 分别接入实习、校招、社招，博士专项导航返回职位总表。实际 149 条记录中只有 18 条提供 `ClassificationOne`，`ClassificationTwo` 为城市，保留全量和本地筛选。
 

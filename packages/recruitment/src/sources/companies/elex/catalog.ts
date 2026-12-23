@@ -4,7 +4,7 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 502,
   slug: 'elex',
-  protocol: { kind: 'feishu' },
+  protocol: { kind: 'feishu', directionBySource: { 'elex.social': 'category' } },
   name: '智明星通',
   aliases: ['北京智明星通科技股份有限公司', 'ELEX'],
   industry: '游戏',

@@ -7,6 +7,7 @@ const portalId = 'e8313b1b-77e1-4670-9b6b-6980c5d1b77b';
 export const companySourceMember = defineBeisenCompany({
   id: 457,
   slug: 'yealink',
+  direction: 'ClassificationOne',
   supportStatus: 'supported',
   name: '亿联网络',
   industry: '通信',

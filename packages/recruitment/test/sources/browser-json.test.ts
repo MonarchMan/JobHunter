@@ -34,6 +34,29 @@ function request(responseShape: SourceJsonResponseShape): SourcePageCollectionRe
 const template = { url: 'https://example.org/api/jobs', body: {}, headers: {} };
 
 describe('浏览器 JSON 企业协议', () => {
+  it('华为重放分页保留实习场景，B 站同步两个职类字段且不附加城市', () => {
+    const body = { jobType: 'CR', recruitmentType: ['INTERN'], recruitScenarioTag: 'CAMPUS' };
+    const ids = ['JFC1', 'JFC10'];
+    for (const page of [1, 2]) {
+      const offset = (page - 1) * 100;
+      expect(
+        buildBrowserPageRequest({ ...template, body }, 'huawei-campus', page, offset, 100, ids)
+          .body,
+      ).toEqual({ ...body, categoryList: ids, pageSize: 100, curPage: page });
+      const target = buildBrowserPageRequest(template, 'bilibili-intern', page, offset, 100, [
+        '01',
+        '13',
+      ]);
+      expect(target.body).toEqual({
+        pageSize: 100,
+        pageNum: page,
+        postCode: ['01', '13'],
+        postCodeList: ['01', '13'],
+      });
+    }
+    expect(body).not.toHaveProperty('categoryList');
+  });
+
   it('拒绝原型键、非字符串和专用驱动，不构造默认 POST', () => {
     for (const key of ['constructor', '__proto__', 'toString', ['xiaomi-jobs'], 'moka-public-jobs'])
       expect(isBrowserJsonShape(key)).toBe(false);

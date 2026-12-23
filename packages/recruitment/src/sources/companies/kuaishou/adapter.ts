@@ -36,6 +36,9 @@ export function createKuaishouAdapter(key: KuaishouKey): JobSourceAdapter<Kuaish
       externalIdFingerprintVersion: null,
     },
     configSchema: kuaishouConfigSchema,
+    // 主站查询仅核实单选，校园项目支持职类编号数组。
+    ...(!site.campus ? { singleCategoryOnly: true as const } : {}),
+    categoryId: (raw) => parseKuaishouJob(raw, key).positionCategoryCode ?? null,
     pageSize: (config) => config.pageSize,
     browser: { listEndpointPath: site.endpoint, responseShape: 'kuaishou-jobs' },
     request: unavailable,

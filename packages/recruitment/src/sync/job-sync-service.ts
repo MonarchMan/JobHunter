@@ -12,7 +12,6 @@ import {
   decideJobMerge,
   decideMissingTransition,
   decideObservedTransition,
-  canonicalizeJobTaxonomy,
 } from '@jobhunter/recruitment/domain';
 import {
   canonicalizeOfficialUrl,
@@ -32,7 +31,7 @@ import { detailConcurrencyKey } from './model.js';
 import type { SyncCoverage, SyncRunStats, SyncSourceRecord, SyncTrigger } from './model.js';
 import type { JobIntakePolicy } from '../contracts/job-intake.js';
 import { classifyJobRegion } from './region-policy.js';
-import { FamilyScope } from './family-scope.js';
+import { discoverByFamily, sourceTaxonomy } from './family-scope.js';
 /** 单轮延后补全的冻结输入。 */
 type DetailItems = Map<
   string,
@@ -201,7 +200,6 @@ export class JobSyncService {
     readonly adapter: ReturnType<AdapterRegistry['resolve']>['adapter'];
     readonly config: unknown;
     readonly eventJob: unknown;
-    readonly scope: FamilyScope;
     readonly policy: JobIntakePolicy | undefined;
     readonly details: DetailItems;
     readonly signal: AbortSignal;
@@ -231,7 +229,6 @@ export class JobSyncService {
       });
     };
     if (job.skip?.reason === 'missing_official_body') {
-      input.scope.observe(job.raw, null);
       observeWithoutContent();
       input.stats.skippedMissingOfficialBody += 1;
       return;
@@ -239,7 +236,6 @@ export class JobSyncService {
     // 列表证据充分时先执行同一岗位策略。类别未知仍取详情，不能用关键词替代归类。
     const family = input.policy && input.adapter.listFamily?.(job.raw);
     if (family && family !== '其他' && !input.policy.accepts({ jobFamily: family })) {
-      input.scope.observe(job.raw, family);
       observeWithoutContent();
       input.stats.skippedOutOfScope += 1;
       return;
@@ -250,7 +246,6 @@ export class JobSyncService {
       evidence?.locations.length &&
       evidence.locations.every((location) => classifyJobRegion([location]) === 'non_domestic')
     ) {
-      input.scope.observe(job.raw, family ?? null);
       observeWithoutContent();
       input.stats.skippedNonDomestic += 1;
       return;
@@ -308,7 +303,7 @@ export class JobSyncService {
           { sourceId: input.source.id, companyId: input.source.companyId, config: input.config },
         );
         input.signal.throwIfAborted();
-        const taxonomy = canonicalizeJobTaxonomy(normalizedSourceJob.job);
+        const taxonomy = sourceTaxonomy(input.adapter, job.raw, normalizedSourceJob.job);
         normalized = {
           ...normalizedSourceJob,
           job: {
@@ -363,7 +358,6 @@ export class JobSyncService {
     }
 
     if (!normalized || normalized.missingOfficialBody) {
-      input.scope.observe(job.raw, null);
       observeWithoutContent();
       input.stats.skippedMissingOfficialBody += 1;
       return;
@@ -382,7 +376,6 @@ export class JobSyncService {
       });
     }
 
-    input.scope.observe(job.raw, normalized.job.jobFamily);
     const region = classifyJobRegion(normalized.job.locations);
     if (region === 'non_domestic') {
       observeWithoutContent();
@@ -573,13 +566,8 @@ export class JobSyncService {
         ...transport,
         cursor: source.cursor,
       };
-      const scope = new FamilyScope(
-        registered.adapter,
-        policy?.allowedJobFamilies() ?? [],
-        startedAt,
-        registered.config,
-      );
-      for await (const event of scope.discover(context)) {
+      const families = policy?.allowedJobFamilies() ?? [];
+      for await (const event of discoverByFamily(registered.adapter, families, context)) {
         if (signal.aborted) throw new SourceError('temporary', 'Sync was cancelled.');
         if (event.type === 'complete') {
           if (completion) throw new SourceError('parse_changed', 'Duplicate completion event.');
@@ -596,7 +584,6 @@ export class JobSyncService {
           adapter: registered.adapter,
           config: registered.config,
           eventJob: event.job,
-          scope,
           policy,
           details,
           signal,

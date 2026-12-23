@@ -6,6 +6,7 @@ const suite = 'SU65323a7d8ac1ca5869a66c80';
 const site: DayeeCompany = {
   id: 557,
   slug: 'gzcb',
+  direction: 'postTypeCode',
   name: '广州银行',
   industry: '银行',
   aliases: ['广州银行股份有限公司'],

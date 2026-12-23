@@ -22,6 +22,7 @@ function definition(
     entryUrl,
     hosts: ['job.xiaohongshu.com'],
     recordSchema: xiaohongshuCampusJobSchema,
+    httpCategoryId: (raw) => xiaohongshuCampusJobSchema.safeParse(raw).data?.direction ?? null,
     readCountedHttpPage(body) {
       const { data } = xiaohongshuPageSchema.parse(body);
       return {
@@ -37,7 +38,7 @@ function definition(
       return result.success ? String(result.data.positionId) : null;
     },
     jobUrl: (_record, id) => `${entryUrl}/${encodeURIComponent(id)}`,
-    request: ({ config, page, requestId, signal, timeoutMs }) =>
+    request: ({ config, page, requestId, signal, timeoutMs, categoryId }) =>
       jsonRequest({
         sourceKey: key,
         requestId,
@@ -47,6 +48,7 @@ function definition(
         body: {
           recruitType,
           positionName: config.keyword,
+          ...(categoryId ? { direction: categoryId } : {}),
           pageNum: page,
           pageSize: config.pageSize,
         },

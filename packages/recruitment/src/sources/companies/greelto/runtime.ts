@@ -26,7 +26,7 @@ export const companySourceRuntime: CompanySourceRuntime = {
           pageSize: officialSyncPageSize,
           allowEmptyList: true,
           detailUrl,
-          async readPage(context, page, pageSize) {
+          async readPage(context, page, pageSize, categoryIds) {
             const response = await context.http.request({
               sourceKey: source.adapterKey,
               requestId: context.requestId,
@@ -36,7 +36,12 @@ export const companySourceRuntime: CompanySourceRuntime = {
               allowedHosts: [apiHost],
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ type: String(type), page, pageSize }),
+              body: JSON.stringify({
+                type: String(type),
+                page,
+                pageSize,
+                ...(categoryIds?.length === 1 ? { positionType: categoryIds[0] } : {}),
+              }),
               responseType: 'json',
             });
             // records 表示职位总数，total 表示页数；按实际返回的短页结束。
@@ -46,13 +51,23 @@ export const companySourceRuntime: CompanySourceRuntime = {
                 data: z.object({
                   page: z.literal(page),
                   records: z.number().int().nonnegative(),
-                  rows: z.array(z.object({ jobId: z.string().min(1), type: z.literal(type) })),
+                  rows: z.array(
+                    z.object({
+                      jobId: z.string().min(1),
+                      type: z.literal(type),
+                      positionType: z.string().min(1).nullish().catch(null),
+                    }),
+                  ),
                 }),
               }),
               response.body,
             );
             return {
-              records: data.rows.map((row) => ({ id: row.jobId, category })),
+              records: data.rows.map((row) => ({
+                id: row.jobId,
+                category,
+                ...(row.positionType ? { direction: row.positionType } : {}),
+              })),
               total: data.records,
             };
           },
@@ -97,7 +112,17 @@ export const companySourceRuntime: CompanySourceRuntime = {
         return [
           source.adapterKey,
           (registry) => {
-            registry.register(adapter);
+            // 员工专场无有效分类样本，保留原入口。
+            const summary = z.object({ direction: z.string().min(1) });
+            registry.register(
+              type === 3
+                ? adapter
+                : {
+                    ...adapter,
+                    singleCategoryOnly: true,
+                    categoryId: (raw) => summary.safeParse(raw).data?.direction ?? null,
+                  },
+            );
           },
         ] as const;
       }),

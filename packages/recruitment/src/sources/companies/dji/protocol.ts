@@ -21,7 +21,7 @@ const jobSchema = z.object({
     }),
   ),
   department: z.object({ name: z.string() }).nullish(),
-  zhineng: z.object({ name: z.string() }).nullish(),
+  zhineng: z.object({ name: z.string(), id: z.int().positive().nullish().catch(null) }).nullish(),
   education: z.string().nullish(),
 });
 /** 浏览器仅返回职位白名单字段，禁止把官网配置和会话信息传入任务数据。 */

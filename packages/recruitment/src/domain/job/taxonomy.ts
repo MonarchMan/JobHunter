@@ -93,17 +93,6 @@ const technicalRoles = [
   /(?:软件|系统|基础|技术|安全|资深)架构(?:师|工程师)/u,
 ];
 
-/** 来源筛选证据与生成它的规则绑定，不持久化个人文本。 */
-export const jobTaxonomyRules = {
-  canonicalJobFamilies,
-  jobDirections,
-  trainingResearchQualifier: trainingResearchQualifier.source,
-  responsibilities,
-  familyRules,
-  otherRole: otherRole.map((pattern) => pattern.source),
-  technicalRoles: technicalRoles.map((pattern) => pattern.source),
-};
-
 /** 英文词按边界匹配，避免 build 命中 UI 或 mobile 命中 BI。 */
 function matcher(term: string): (text: string) => boolean {
   const word = term.toLowerCase();
@@ -164,15 +153,16 @@ export function normalizeJobTaxonomy(value: string | null | undefined): JobTaxon
 /** 标题优先，官网分类其次，部门兜底。跨大类的细分线索不能覆盖标题职责。 */
 export function canonicalizeJobTaxonomy(
   job: Pick<NormalizedJob, 'title' | 'department' | 'jobFamily' | 'jobSubfamily'>,
+  official?: JobTaxonomy,
 ): JobTaxonomy {
   const title = normalizeJobTaxonomy(job.title);
   const family = normalizeJobTaxonomy(job.jobFamily);
   const sub = normalizeJobTaxonomy(job.jobSubfamily);
   const department = normalizeJobTaxonomy(job.department);
-  const evidence = [title, family, sub, department];
-  const primary = evidence.find((item) => item.jobFamily !== '其他') ?? title;
-  const direction = [title, sub, family, department].find(
-    (item) => item.jobFamily === primary.jobFamily && item.jobSubfamily,
+  const evidence = [title, official, family, sub, department];
+  const primary = evidence.find((item) => item && item.jobFamily !== '其他') ?? title;
+  const direction = [title, official, sub, family, department].find(
+    (item) => item?.jobFamily === primary.jobFamily && item.jobSubfamily,
   );
   return direction ?? primary;
 }

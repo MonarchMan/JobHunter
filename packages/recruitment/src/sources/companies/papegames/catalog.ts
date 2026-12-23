@@ -8,7 +8,7 @@ export const companySourceMember = defineOfficialPortalCompany({
   companyId: 512,
   slug: 'papegames',
   // 叠纸自有域名使用飞书门户，实习性质优先于父类。
-  protocol: { kind: 'feishu' },
+  protocol: { kind: 'feishu', direction: 'functionCategory' },
   name: '叠纸游戏',
   aliases: ['Papergames', '叠纸'],
   industry: '游戏',

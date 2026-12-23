@@ -39,6 +39,8 @@ function readBlankDetail(
     isVisible: vi.fn().mockResolvedValue(false),
   };
   const page = {
+    on: vi.fn(),
+    off: vi.fn(),
     goto: vi.fn().mockResolvedValue({ ok: () => true, status: () => 200 }),
     url: () => request.url,
     getByText: () => locator,

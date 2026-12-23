@@ -20,6 +20,11 @@ export const semiconductorDirections = {
     { family: '研发', name: '数字IC', aliases: ['数字电路设计', '数字IC设计'] },
     { family: '研发', name: '模拟IC', aliases: ['模拟电路设计', '模拟IC设计'] },
     { family: '研发', name: '芯片验证', aliases: ['ic验证', '数字验证'] },
+    {
+      family: '研发',
+      name: '半导体设备研发',
+      aliases: ['MOCVD设备研发', '薄膜设备研发', '刻蚀设备研发', 'PECVD设备研发', 'EPI设备研发'],
+    },
     { family: '工艺', name: '光刻', aliases: ['光刻工艺'] },
     { family: '工艺', name: '刻蚀', aliases: ['刻蚀工艺'] },
     { family: '工艺', name: '薄膜工艺', aliases: ['薄膜沉积'] },

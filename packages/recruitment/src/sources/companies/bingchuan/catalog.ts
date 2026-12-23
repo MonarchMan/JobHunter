@@ -8,6 +8,7 @@ export const companySourceMember = defineBeisenCompany({
   id: 506,
   supportStatus: 'supported',
   slug: 'bingchuan',
+  direction: ['campus', 'social'],
   name: '冰川网络',
   aliases: ['深圳冰川网络股份有限公司'],
   industry: '游戏',

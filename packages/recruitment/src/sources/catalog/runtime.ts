@@ -8,6 +8,7 @@ import {
 } from './industry-package.js';
 import { resolveIndustryDirectory } from './industry-packages.js';
 import { withOfficialSyncPageSize } from './official-page-size.js';
+import { officialCategories } from './official-categories.js';
 import { createProtocolRuntime } from './protocol-runtime.js';
 import type { FirstPartySourceSeed } from './types.js';
 
@@ -84,7 +85,8 @@ function registerSource(
     rate.burst !== source.defaultRateLimit.burst
   )
     throw new TypeError(`Adapter rate limit mismatch: ${key}`);
-  registry.register(adapter);
+  const categories = officialCategories.get(key);
+  registry.register(categories ? { ...adapter, categories } : adapter);
 }
 
 /** 校验所有来源的实现和配置后返回完整注册表；异常时不暴露半套结果。 */

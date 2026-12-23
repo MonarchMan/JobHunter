@@ -38,6 +38,7 @@ export function createInlineChannelViewAdapter<TConfig>(
     },
     configSchema: base.configSchema,
     ...(base.categoryId ? { categoryId: base.categoryId } : {}),
+    ...(base.singleCategoryOnly ? { singleCategoryOnly: true } : {}),
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
       let discoveredCount = 0;

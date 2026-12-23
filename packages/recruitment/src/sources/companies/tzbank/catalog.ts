@@ -6,6 +6,7 @@ const suite = 'SU63ae8855bef57c0c2eb75e63';
 const site: DayeeCompany = {
   id: 558,
   slug: 'tzbank',
+  direction: ['social'],
   name: '台州银行',
   industry: '银行',
   aliases: ['台州银行股份有限公司'],

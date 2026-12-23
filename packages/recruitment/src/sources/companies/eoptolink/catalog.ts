@@ -7,6 +7,7 @@ const portalId = '297785df-6b51-44b5-9a09-5aabd17abade';
 export const companySourceMember = defineBeisenCompany({
   id: 455,
   slug: 'eoptolink',
+  direction: 'ClassificationOne',
   supportStatus: 'supported',
   name: '新易盛',
   industry: '通信',

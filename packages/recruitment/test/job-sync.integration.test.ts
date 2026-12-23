@@ -102,6 +102,7 @@ interface FixtureJob {
 interface AdapterScenario {
   useListEvidence?: boolean;
   readonly filters?: string[][];
+  readonly singleCategoryOnly?: true;
   reportedCount?: number;
   absenceReliable?: boolean;
   jobs: FixtureJob[];
@@ -145,7 +146,17 @@ function fixtureAdapter(
     },
     ...(scenario.filters
       ? {
-          categoryId: (raw: unknown) => (raw as FixtureJob).direction ?? null,
+          ...(scenario.singleCategoryOnly ? { singleCategoryOnly: true as const } : {}),
+          categories: [
+            ['1', '技术产品', ['研发', '产品']],
+            ['4', '软件开发', '研发'],
+            ['3', '产品线', '产品'],
+            ['2', '营销', '市场'],
+          ] as const,
+          categoryId: (raw: unknown) => {
+            const value = (raw as FixtureJob).direction;
+            return value?.includes(',') ? value.split(',') : (value ?? null);
+          },
           listFamily: (raw: unknown) => (raw as FixtureJob).family ?? null,
         }
       : {}),
@@ -154,7 +165,8 @@ function fixtureAdapter(
       await Promise.resolve();
       let count = 0;
       for (const raw of scenario.jobs) {
-        if (context.categoryIds && !context.categoryIds.includes(raw.direction ?? '')) continue;
+        const selected = context.categoryIds;
+        if (selected && !raw.direction?.split(',').some((id) => selected.includes(id))) continue;
         yield {
           type: 'job',
           job: {
@@ -281,6 +293,7 @@ async function setup(
   options: {
     readonly rejectAllJobs?: boolean;
     readonly target?: { family: '研发' | '产品' };
+    readonly singleCategoryOnly?: true;
     readonly deferredDetails?: boolean;
     readonly requiredDetails?: boolean;
     readonly unseenBatchSize?: number;
@@ -328,6 +341,7 @@ async function setup(
   const ids = new SequentialIds();
   const scenario: AdapterScenario = {
     ...(options.target ? { filters: [] } : {}),
+    ...(options.singleCategoryOnly ? { singleCategoryOnly: true } : {}),
     absenceReliable: true,
     jobs: [
       { id: 'job-1', title: 'Agent Engineer', description: 'Build agents.' },
@@ -1544,7 +1558,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     ).toMatchObject({ status: 'succeeded' });
   });
 
-  it('calibrates a union, skips unnecessary details and only infers absences on full scans', async () => {
+  it('首轮直接请求并集，切换方向立即生效，受限轮次始终不累计缺失', async () => {
     const target: { family: '研发' | '产品' } = { family: '研发' };
     const f = await setup({ requiredDetails: true, target });
     f.scenario.jobs = [
@@ -1567,7 +1581,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       { id: 'c', title: '产品经理', description: 'c', family: '产品', direction: '3' },
       { id: 'd', title: '产品经理', description: 'd', family: '产品', direction: '1' },
     ];
-    await expect(run(f)).resolves.toMatchObject({ stats: { created: 2, skippedOutOfScope: 2 } });
+    await expect(run(f)).resolves.toMatchObject({ stats: { created: 2, skippedOutOfScope: 1 } });
     expect(f.scenario.detailFetches).toBe(2);
     f.scenario.jobs.shift();
     for (let i = 0; i < 2; i++) {
@@ -1580,47 +1594,31 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       "SELECT missing_count FROM jobs WHERE external_job_id='a'",
     );
     expect(read.get()).toEqual({ missing_count: 0 });
+    f.clock.advance(73 * 60 * 60_000);
     await run(f);
-    expect(read.get()).toEqual({ missing_count: 1 });
+    expect(read.get()).toEqual({ missing_count: 0 });
     target.family = '产品';
-    await expect(run(f)).resolves.toMatchObject({ stats: { created: 2, skippedOutOfScope: 1 } });
-    expect(f.scenario.filters).toEqual([[], ['1', '4'], ['1', '4'], [], []]);
+    await expect(run(f)).resolves.toMatchObject({ stats: { created: 2, skippedOutOfScope: 0 } });
+    expect(f.scenario.filters).toEqual([
+      ['1', '4'],
+      ['1', '4'],
+      ['1', '4'],
+      ['1', '4'],
+      ['1', '3'],
+    ]);
     expect(
       f.handle.client.prepare("SELECT missing_count FROM jobs WHERE external_job_id='b'").get(),
     ).toEqual({ missing_count: 0 });
   });
 
-  it('keeps full discovery when a mixed direction saves less than ten percent', async () => {
-    const f = await setup({ target: { family: '研发' } });
-    f.scenario.jobs = Array.from({ length: 11 }, (_, index) => ({
-      id: String(index),
-      title: index === 0 ? '算法工程师' : '产品经理',
-      description: 'test',
-      family: index === 0 ? '研发' : '产品',
-      direction: index < 10 ? '1' : '2',
-    }));
+  it('单选协议无法表示多个分类时始终全量', async () => {
+    const f = await setup({ target: { family: '研发' }, singleCategoryOnly: true });
     await run(f);
     await run(f);
     expect(f.scenario.filters).toEqual([[], []]);
   });
 
-  it('requires complete category evidence and recalibrates after 72 hours', async () => {
-    const f = await setup({ target: { family: '研发' } });
-    f.scenario.jobs = [
-      { id: 'a', title: '算法工程师', description: 'a', direction: '1', family: '研发' },
-      { id: 'b', title: '产品经理', description: 'b', direction: '2', family: '产品' },
-      { id: 'c', title: '产品经理', description: 'c', family: '产品' },
-    ];
-    await run(f);
-    f.scenario.jobs.pop();
-    await run(f);
-    f.clock.advance(72 * 60 * 60_000);
-    await run(f);
-    await run(f);
-    expect(f.scenario.filters).toEqual([[], [], [], ['1']]);
-  });
-
-  it('falls back on empty scoped results and keeps unknown list classifications for detail', async () => {
+  it('空结果不反查，保留已入库职位，未知列表方向继续取详情', async () => {
     const f = await setup({ requiredDetails: true, target: { family: '研发' } });
     f.scenario.jobs = [
       { id: 'a', title: '算法工程师', description: 'a', direction: '1' },
@@ -1629,8 +1627,14 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     await run(f);
     expect(f.scenario.detailFetches).toBe(1);
     f.scenario.jobs = [{ id: 'a', title: '算法工程师', description: 'a', direction: '9' }];
-    await expect(run(f)).resolves.toMatchObject({ stats: { discovered: 1, staled: 0 } });
-    expect(f.scenario.filters).toEqual([[], ['1'], []]);
+    await expect(run(f)).resolves.toMatchObject({ stats: { discovered: 0, staled: 0 } });
+    expect(f.scenario.filters).toEqual([
+      ['1', '4'],
+      ['1', '4'],
+    ]);
+    expect(
+      f.handle.client.prepare("SELECT missing_count FROM jobs WHERE external_job_id='a'").get(),
+    ).toEqual({ missing_count: 0 });
   });
 
   it('observes empty official bodies without writing content or masking other missing jobs', async () => {

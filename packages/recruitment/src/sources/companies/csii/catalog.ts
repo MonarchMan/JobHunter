@@ -6,6 +6,7 @@ const site = { host: 'csii.zhiye.com', portalId: '23d7f6ed-8a37-43a6-bb52-c99815
 export const companySourceMember = defineBeisenCompany({
   id: 405,
   slug: 'csii',
+  direction: ['social'],
   name: '科蓝软件',
   industry: '金融科技',
   supportStatus: 'supported',

@@ -88,24 +88,6 @@ function createPortalAdapter(
     hosts: ['www.lixiang.com', 'api-web.lixiang.com'],
     pageSize: officialSyncPageSize,
     detailUrl,
-    async resolveCategories(context, keys) {
-      // 官网将一级直挂和二级职位都放在 second_job_function_title，同名节点取并集。
-      const tree = z
-        .object({
-          list: z.array(
-            z.object({
-              id: z.number().int().positive(),
-              title: z.string(),
-              list: z.array(z.object({ id: z.number().int().positive(), title: z.string() })),
-            }),
-          ),
-        })
-        .safeParse(await read(context, 'school/job/function'));
-      if (!tree.success) return [];
-      const nodes = tree.data.list.flatMap((parent) => [parent, ...parent.list]);
-      if (!keys.every((name) => nodes.some((node) => node.title === name))) return [];
-      return nodes.filter((node) => keys.includes(node.title)).map((node) => String(node.id));
-    },
     async readPage(context, page, pageSize, ids) {
       const filter = ids?.length ? `&job_function_ids=${encodeURIComponent(ids.join(','))}` : '';
       const data = parsePublic(

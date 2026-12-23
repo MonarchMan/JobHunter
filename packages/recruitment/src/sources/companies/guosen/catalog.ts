@@ -7,6 +7,7 @@ const portalId = '3963cb99-c4b3-44c5-9c10-41dd2e28febb';
 export const companySourceMember = defineBeisenCompany({
   id: 615,
   slug: 'guosen',
+  direction: 'ClassificationOne',
   supportStatus: 'supported',
   name: '国信证券',
   industry: '量化与证券',

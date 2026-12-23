@@ -8,6 +8,7 @@ export const companySourceMember = defineBeisenCompany({
   id: 507,
   supportStatus: 'supported',
   slug: 'wooduan',
+  direction: ['campus'],
   name: '无端科技',
   aliases: ['杭州无端科技股份有限公司'],
   industry: '游戏',

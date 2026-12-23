@@ -7,6 +7,7 @@ const portalId = '8fdcb47b-45e5-4223-9e2a-ed96dbc89b02';
 export const companySourceMember = defineBeisenCompany({
   id: 454,
   slug: 'xztechai',
+  direction: ['social'],
   supportStatus: 'supported',
   name: '曦智科技',
   industry: '通信',

@@ -7,7 +7,10 @@ const campusUrl = 'https://xyzrobotics.jobs.feishu.cn/2026/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 356,
   slug: 'xyzrobotics',
-  protocol: { kind: 'feishu' },
+  protocol: {
+    kind: 'feishu',
+    directionBySource: { 'xyzrobotics.intern': 'category', 'xyzrobotics.campus': 'category' },
+  },
   name: '星猿哲科技',
   aliases: ['XYZ Robotics'],
   industry: '具身智能',

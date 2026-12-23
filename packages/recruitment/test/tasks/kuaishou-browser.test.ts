@@ -190,6 +190,26 @@ describe('Kuaishou native browser lifecycle (SWT-011)', () => {
           ? { pageNum: 2, pageSize: 50, recruitSubProjectCodes: ['current'] }
           : { pageNum: 2, pageSize: 50, positionNatureCode: 'C001', recruitProject: 'socialr' },
       );
+      await invokeKuaishouRuntime({
+        campus,
+        operation: 'list',
+        pageNum: 3,
+        pageSize: 100,
+        nature: 'C001',
+        categoryIds: campus ? ['J1001', 'J1012'] : ['J0011'],
+        ...(campus ? { project: 'current' } : {}),
+      });
+      expect(call).toHaveBeenLastCalledWith({
+        pageNum: 3,
+        pageSize: 100,
+        ...(campus
+          ? { recruitSubProjectCodes: ['current'], positionCategoryCodes: ['J1001', 'J1012'] }
+          : {
+              positionNatureCode: 'C001',
+              recruitProject: 'socialr',
+              positionCategoryCode: 'J0011',
+            }),
+      });
     },
   );
 

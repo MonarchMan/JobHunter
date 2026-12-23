@@ -7,7 +7,7 @@ const campus = 'https://cq6qe6bvfr6.jobs.feishu.cn/646926/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 300,
   slug: 'baichuan',
-  protocol: { kind: 'feishu' },
+  protocol: { kind: 'feishu', direction: 'functionCategory' },
   name: '百川智能',
   aliases: ['Baichuan AI'],
   industry: '人工智能',

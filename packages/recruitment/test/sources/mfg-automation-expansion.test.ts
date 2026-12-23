@@ -85,13 +85,16 @@ describe('智能硬件招聘入口（AME-001、AME-004）', () => {
       },
     }));
     const ctx = fixture(key);
-    expect(registry.resolve(key, {}).adapter.categoryId).toBeUndefined();
+    const { categoryId } = registry.resolve(key, {}).adapter;
+    if (campus) expect(categoryId?.({ job_category: { id: '79' } })).toBe('79');
+    else expect(categoryId).toBeUndefined();
     const actual = await jobs(key, {
       ...ctx,
+      ...(campus ? { categoryIds: ['79', '80'] } : {}),
       page: {
         snapshot: () => Promise.reject(new Error('不应读取快照')),
         collect(request) {
-          expect(request.url).toBe(root + '/list');
+          expect(request.url).toBe(root + '/list' + (campus ? '?category=79%2C80' : ''));
           expect(request.feishuRecruitment).toBeUndefined();
           return collectBrowserList(request, page(rows), vi.fn(), () => request.url);
         },
@@ -245,25 +248,12 @@ describe('工业控制与机器人招聘入口（AME-002、AME-004）', () => {
         const body: unknown = JSON.parse(request.body ?? '{}');
         expect(body).toMatchObject({ Category: [category], PortalId: '' });
         expect(body).not.toHaveProperty('LocId');
-        if (direction && request.url.endsWith('/GetJobAdSearchConditions')) {
-          expect(body).toMatchObject({ displayFilters: ['ClassificationOne'] });
-          return {
-            Code: 200,
-            Data: [
-              {
-                Name: '职位类型',
-                Value: 'ClassificationOne',
-                Data: [{ Text: direction, Value: id }],
-              },
-            ],
-          };
-        }
         expect(request.url).toBe(root + '/api/Jobad/GetJobAdPageList');
         if (direction) expect(body).toMatchObject({ ClassificationOne: [id] });
         else expect(body).not.toHaveProperty('ClassificationOne');
         return { Code: 200, Count: 1, Data: [job] };
       });
-      expect(await jobs(key, { ...ctx, categoryIds: [direction || '研发类'] })).toEqual([
+      expect(await jobs(key, { ...ctx, categoryIds: [String(id)] })).toEqual([
         `${type} ${root}/${channel}/detail?jobAdId=${job.Id}`,
       ]);
     }

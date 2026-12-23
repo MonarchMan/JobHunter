@@ -8,6 +8,7 @@ export const companySourceMember = defineBeisenCompany({
   id: 505,
   supportStatus: 'supported',
   slug: 'centurygame',
+  direction: 'ClassificationOne',
   name: '点点互动',
   aliases: ['Century Games'],
   industry: '游戏',

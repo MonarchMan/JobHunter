@@ -5,7 +5,7 @@ export const companySourceMember = defineOfficialPortalCompany({
   companyId: 410,
   slug: 'duxiaoman',
   // 度小满校园官网缺少 recruit_type，仅在已核实独立校招分区时回退。
-  protocol: { kind: 'feishu', fallback: { campus: 'campus' } },
+  protocol: { kind: 'feishu', direction: 'functionCategory', fallback: { campus: 'campus' } },
   name: '度小满',
   aliases: ['度小满金融'],
   industry: '金融科技',

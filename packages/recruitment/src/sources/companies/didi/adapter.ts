@@ -72,7 +72,7 @@ export function createDidiAdapter(key: DidiKey): JobSourceAdapter<DidiConfig, Di
   const site = didiSites[key];
   /** 列表采集：社招匿名 HTTP，Moka 使用原始客户端；所有出口校验完整性。 */
   const collect = async (
-    context: SourceRequestContext<DidiConfig>,
+    context: SourceRequestContext<DidiConfig> & { readonly categoryIds?: readonly string[] },
     health = false,
   ): Promise<SourcePageCollection> => {
     if (key !== 'didi.social') {
@@ -87,10 +87,12 @@ export function createDidiAdapter(key: DidiKey): JobSourceAdapter<DidiConfig, Di
         site.pageSize,
       );
     }
-    // 1、始终从配置容量首页确认总数，禁止额外的地点/职位过滤。
+    // 1、社招只核实单个职类，所有分页使用同一筛选条件，探活保留原入口。
+    const jobType = context.categoryIds?.length === 1 ? context.categoryIds[0] : null;
+    const filter = !health && jobType ? `&jobType=${encodeURIComponent(jobType)}` : '';
     const pages: SourcePageCollection['pages'][number][] = [];
     const read = async (page: number): Promise<number> => {
-      const path = `/recruit-portal-service/api/job/front/list?page=${String(page)}&recruitType=1&size=${String(site.pageSize)}`;
+      const path = `/recruit-portal-service/api/job/front/list?page=${String(page)}&recruitType=1&size=${String(site.pageSize)}${filter}`;
       const parsed = parseDidiPage(await socialRequest(context, path), key, page);
       pages.push({
         page,
@@ -161,6 +163,12 @@ export function createDidiAdapter(key: DidiKey): JobSourceAdapter<DidiConfig, Di
       externalIdFingerprintVersion: null,
     },
     configSchema: didiConfigSchema(key),
+    ...(key === 'didi.social'
+      ? {
+          singleCategoryOnly: true as const,
+          categoryId: (raw: unknown) => parseDidiJob(raw, key).direction ?? null,
+        }
+      : {}),
     ...(key === 'didi.intern'
       ? {
           detailEvidence(raw: unknown) {

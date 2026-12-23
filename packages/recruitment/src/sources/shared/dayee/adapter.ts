@@ -213,7 +213,14 @@ export function createDayeeAdapter(
   const scoped = {
     ...adapter,
     ...(site.direction
-      ? { categoryId: (raw: unknown) => summary.safeParse(raw).data?.direction ?? null }
+      ? {
+          categoryId: (raw: unknown) => summary.safeParse(raw).data?.direction ?? null,
+          // 官网路径的任一上级均可命中该子类，保留每一层的完整前缀。
+          categoryAncestors: (id: string) => {
+            const levels = id.split('/');
+            return levels.slice(1).map((_, index) => levels.slice(0, index + 1).join('/'));
+          },
+        }
       : {}),
     ...(site.summaryFamily
       ? { listFamily: (raw: unknown) => summary.safeParse(raw).data?.family ?? null }

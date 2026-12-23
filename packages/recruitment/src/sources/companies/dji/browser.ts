@@ -9,7 +9,7 @@ import { djiSites, parseDjiPage } from './protocol.js';
 import { mokaPageSize } from '../../catalog/official-page-size.js';
 import { djiRuntimeReady, invokeDjiList } from './native.js';
 import type { BrowserCollectionOptions } from '../../shared/browser/collector.js';
-import { checkMokaNavigation } from '../../shared/moka/navigation.js';
+import { checkMokaNavigation, withMokaRequest } from '../../shared/moka/navigation.js';
 
 /** 浏览器执行公开列表客户端，逐页保留容量/总数证据；页面生命周期由 Worker 管理。 */
 export async function collectDjiPages(
@@ -71,11 +71,16 @@ export async function collectDjiPages(
       const timer = setTimeout(close, request.timeoutMs);
       let result: unknown;
       try {
-        result = await page.evaluate(invokeDjiList, {
+        const args = {
           channel,
           page: number,
           limit: mokaPageSize,
-        } as const);
+          ...(!request.probe && request.categoryIds?.length
+            ? { categoryIds: request.categoryIds }
+            : {}),
+        } as const;
+        const url = new URL(request.listEndpointPath, request.url);
+        result = await withMokaRequest(page, url, () => page.evaluate(invokeDjiList, args));
       } finally {
         clearTimeout(timer);
       }

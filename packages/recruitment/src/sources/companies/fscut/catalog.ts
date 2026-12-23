@@ -7,6 +7,7 @@ const portalId = '';
 export const companySourceMember = defineBeisenCompany({
   id: 822,
   slug: 'fscut',
+  direction: ['intern', 'social'],
   supportStatus: 'supported',
   name: '柏楚电子',
   aliases: ['FSCUT', '上海柏楚电子科技股份有限公司'],

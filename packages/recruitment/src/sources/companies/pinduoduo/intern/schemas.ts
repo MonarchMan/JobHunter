@@ -1,9 +1,16 @@
 import { z } from 'zod';
+import { pinduoduoPageSize } from '../../../catalog/official-page-size.js';
 
 /** 拼多多实习招聘接口配置 Schema。 */
 export const pinduoduoConfigSchema = z
   .object({
-    pageSize: z.number().int().min(1).max(100).default(10),
+    pageSize: z
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .default(pinduoduoPageSize)
+      .transform((size) => Math.min(size, pinduoduoPageSize)),
     token: z.string().nullable().default(null),
   })
   .strict();

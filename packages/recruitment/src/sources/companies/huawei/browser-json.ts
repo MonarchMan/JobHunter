@@ -9,8 +9,9 @@ import { assertHuaweiEntry, huaweiCampusScopes } from './campus/scope.js';
 /** 华为校招从 pageVO 取得参考总数，分页游标取自本次请求。 */
 export const huaweiBrowserJson: BrowserJsonProtocol = {
   method: 'POST',
-  replay({ body, pageNumber, pageSize }) {
+  replay({ body, pageNumber, pageSize, categoryIds }) {
     body.curPage = pageNumber;
+    if (categoryIds?.length) body.categoryList = categoryIds;
     if (pageSize !== undefined) body.pageSize = pageSize;
   },
   pagination(body, _query, request) {

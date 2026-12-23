@@ -12,6 +12,21 @@ import {
 } from '../social/schemas.js';
 import type { SourcePageCollectionResponseShape } from '@jobhunter/recruitment/source-contracts';
 
+/** 三个入口的 postCodeList 字典共用一级编码。只采用实际出现在当前入口的名称。 */
+const postCodes = new Map([
+  ['技术类', '01'],
+  ['大职能类', '02'],
+  ['产品运营类', '03'],
+  ['设计类', '04'],
+  ['内容类', '05'],
+  ['文创类', '06'],
+  ['市场营销类', '07'],
+  ['运营保障类', '08'],
+  ['项目管理类', '10'],
+  ['游戏类', '11'],
+  ['AI类', '13'],
+]);
+
 /** 公司公共字段；渠道解析器负责收窄招聘类型与性质。 */
 export type BilibiliJob = Omit<BilibiliSocialJob, 'recruitType' | 'positionTypeName'> & {
   recruitType: number;
@@ -181,6 +196,7 @@ export function createBilibiliChannelAdapter(
       externalIdFingerprintVersion: null,
     },
     configSchema: bilibiliSocialConfigSchema,
+    categoryId: (raw) => postCodes.get(options.parseJob(raw).postCodeName ?? '') ?? null,
     browser: {
       listEndpointPath: options.listEndpointPath,
       responseShape: options.responseShape,

@@ -74,7 +74,7 @@ export function createHikrobotSocialAdapter(
     entryUrl: `https://${socialHost}/society/index?recruitType=${channel === 'social' ? '1' : '3'}`,
     pageSize: officialSyncPageSize,
     detailUrl,
-    async readPage(context, page, pageSize) {
+    async readPage(context, page, pageSize, categoryIds) {
       const data = parsePublic(
         z.object({
           pageNum: z.literal(page),
@@ -82,14 +82,22 @@ export function createHikrobotSocialAdapter(
           hasNextPage: z.boolean(),
           isLastPage: z.boolean(),
           total: z.number().int().nonnegative(),
-          list: z.array(z.object({ postSecureId: idSchema })),
+          list: z.array(
+            z.object({ postSecureId: idSchema, positionType: z.string().nullish().catch(null) }),
+          ),
         }),
         await request(
           context,
           key,
           socialHost,
           '/api/ats/official/officialPostPosition/getPostInfoForSys',
-          { pageNum: page, pageSize, companyId, recruitType: channel === 'social' ? '1' : '3' },
+          {
+            pageNum: page,
+            pageSize,
+            companyId,
+            recruitType: channel === 'social' ? '1' : '3',
+            ...(categoryIds?.length ? { positionTypes: categoryIds.join(',') } : {}),
+          },
         ),
       );
       // 越过末页时官网会重复返回最后一页，满页也要按官网的明确结束标识停下。
@@ -98,7 +106,11 @@ export function createHikrobotSocialAdapter(
       return {
         total: data.total,
         hasNext: data.hasNextPage,
-        records: data.list.map((row) => ({ id: row.postSecureId, category })),
+        records: data.list.map((row) => ({
+          id: row.postSecureId,
+          category,
+          ...(row.positionType ? { direction: row.positionType } : {}),
+        })),
       };
     },
     async readDetail(context, id) {
@@ -138,8 +150,10 @@ export function createHikrobotSocialAdapter(
       };
     },
   });
+  const summary = z.object({ direction: z.string().trim().min(1) });
   return {
     ...adapter,
+    categoryId: (raw) => summary.safeParse(raw).data?.direction ?? null,
     metadata: {
       ...adapter.metadata,
       key,

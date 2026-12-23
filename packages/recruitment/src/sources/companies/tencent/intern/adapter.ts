@@ -1,5 +1,5 @@
 import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
-import { z, ZodError } from 'zod';
+import { ZodError } from 'zod';
 import {
   SourceError,
   discoverNumberedPages,
@@ -112,40 +112,8 @@ function createTencentCampusVariant(
     },
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
-      // 官网父类编号不是查询 ID，使用本轮公开字典把每个父类展开为完整的子类并集。
-      let directions: string[] = [];
-      if (context.categoryIds?.length) {
-        const response = await context.http.request({
-          sourceKey: variant.key,
-          requestId: context.requestId,
-          url: 'https://join.qq.com/api/v1/position/getPositionFamily',
-          allowedHosts: hosts,
-          signal: context.signal,
-          method: 'GET',
-          headers: headers(),
-          responseType: 'json',
-          timeoutMs: context.timeoutMs,
-        });
-        const groups = z
-          .object({
-            status: z.literal(0),
-            data: z.record(
-              z.string(),
-              z.array(z.object({ id: z.number().int().positive(), fid: z.number().int() })).min(1),
-            ),
-          })
-          .safeParse(response.body);
-        if (
-          groups.success &&
-          context.categoryIds.every((key) =>
-            groups.data.data[key]?.every((child) => String(child.fid) === key),
-          )
-        ) {
-          directions = context.categoryIds.flatMap((key) =>
-            (groups.data.data[key] ?? []).map((child) => String(child.id)),
-          );
-        }
-      }
+      // 查询参数使用静态表里的子类编号，响应中的父类只用于本地判断。
+      const directions = context.categoryIds ?? [];
       yield* discoverNumberedPages(context.signal, context.config.pageSize, async (page) => {
         const response = await context.http.request({
           sourceKey: variant.key,

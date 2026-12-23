@@ -1,5 +1,6 @@
 import type { JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
 import { createInlinePagedJsonAdapter } from '../../../shared/paged-json/index.js';
+import { withBeisenDirection } from '../../../shared/beisen/adapter.js';
 import {
   qihoo360CampusConfigSchema,
   qihoo360CampusJobSchema,
@@ -18,7 +19,7 @@ function createQihoo360CampusChannelAdapter(options: {
 }): JobSourceAdapter<Qihoo360CampusConfig, never> {
   const route = options.category === 'internship' ? 'intern' : 'campus';
   const entryUrl = `https://360campus.zhiye.com/${route}/jobs`;
-  return createInlinePagedJsonAdapter({
+  const adapter = createInlinePagedJsonAdapter({
     metadata: {
       key: options.key,
       version: '1.0.0',
@@ -32,7 +33,7 @@ function createQihoo360CampusChannelAdapter(options: {
     },
     configSchema: qihoo360CampusConfigSchema,
     pageSize: (config) => config.pageSize,
-    request: ({ config, page, requestId, signal, timeoutMs }) => ({
+    request: ({ config, page, requestId, signal, timeoutMs, categoryIds }) => ({
       sourceKey: options.key,
       requestId,
       url: 'https://360campus.zhiye.com/api/Jobad/GetJobAdPageList',
@@ -50,10 +51,11 @@ function createQihoo360CampusChannelAdapter(options: {
         PageIndex: page - 1,
         PageSize: config.pageSize,
         Category: [options.categoryId],
+        ...(categoryIds?.length ? { ClassificationOne: categoryIds.map(Number) } : {}),
         KeyWords: config.keyword,
         SpecialType: 0,
         PortalId: '',
-        DisplayFields: ['Category', 'Kind', 'LocId', 'WorkWeChatQrCode'],
+        DisplayFields: ['Category', 'ClassificationOne', 'Kind', 'LocId', 'WorkWeChatQrCode'],
       }),
     }),
     parsePage: (body) => {
@@ -91,6 +93,7 @@ function createQihoo360CampusChannelAdapter(options: {
       };
     },
   });
+  return withBeisenDirection(adapter);
 }
 
 /** 招聘来源适配器实例。 */

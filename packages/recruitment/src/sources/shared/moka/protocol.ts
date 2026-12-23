@@ -1,8 +1,9 @@
 import { z } from 'zod';
-import { officialSyncPageSize } from '../../catalog/official-page-size.js';
+import { mokaPageSize } from '../../catalog/official-page-size.js';
 import { convert } from 'html-to-text';
 import { SourceError, type SourcePageCollection } from '@jobhunter/recruitment/source-contracts';
 import { parsePublic } from '../required-json/adapter.js';
+import { otherSites, supportsCategorySite } from './categories.js';
 
 // 文远官网使用原租户名；列表与详情都缺少用工字段时，明确的“实习生”职称才表示实习。
 // 不以“实习经验”“实习生招聘专员”或泛项目名称分流。两个公开入口均有实习岗位。
@@ -145,6 +146,10 @@ export const mokaSites = {
 } as const;
 /** 物理来源只允许核实过的固定站点。 */
 export type MokaKey = keyof typeof mokaSites;
+/** 仅向已核实支持职能参数的站点发送筛选条件。 */
+export function supportsMokaCategory(key: MokaKey): boolean {
+  return supportsCategorySite(mokaSites[key].siteId);
+}
 /** 官方入口同时用于匿名导航和稳定详情链接，不保存会话参数。 */
 export function mokaEntry(key: MokaKey): string {
   const s = mokaSites[key];
@@ -162,6 +167,10 @@ const publicJobSchema = z.object({
   department: z.string().nullable(),
   education: z.string().nullable(),
   taxonomy: z.string().nullable(),
+  categoryId: z
+    .string()
+    .regex(/^(?:0|[1-9]\d*)$/)
+    .optional(),
 });
 /** 中立浏览器仅返回这些可持久化的公开职位字段。 */
 export type MokaPublicJob = z.infer<typeof publicJobSchema>;
@@ -176,7 +185,7 @@ const rawJobSchema = z.object({
   projectFolder: z.object({ name: z.string() }).nullish(),
   department: z.object({ name: z.string() }).nullish(),
   education: z.string().nullish(),
-  zhineng: z.object({ name: z.string() }).nullish(),
+  zhineng: z.object({ name: z.string(), id: z.int().positive().nullish().catch(null) }).nullish(),
   locations: z
     .array(
       z.object({
@@ -210,6 +219,10 @@ export function parseMokaJob(value: unknown, key: MokaKey, full = false): MokaPu
       'listedInternRole' in site &&
       site.listedInternRole.test(job.title));
   const description = convert(job.jobDescription ?? '', { wordwrap: false }).trim();
+  // 字段整体缺失时无法判断职能。只有明确标为“其它”且没有编号的行可复用官网 0。
+  const other =
+    otherSites.has(site.siteId) && job.zhineng?.name === '其它' && job.zhineng.id === undefined;
+  const categoryId = other ? '0' : job.zhineng?.id?.toString();
   return {
     id: job.id,
     title: job.title,
@@ -234,6 +247,7 @@ export function parseMokaJob(value: unknown, key: MokaKey, full = false): MokaPu
     department: job.department?.name ?? job.projectFolder?.name ?? null,
     education: job.education ?? null,
     taxonomy: job.zhineng?.name ?? null,
+    ...(!full && supportsMokaCategory(key) && categoryId ? { categoryId } : {}),
   };
 }
 /** 已清洗记录仍需校验身份和正文，防止浏览器或测试传入未经确认的占位数据。 */
@@ -269,7 +283,7 @@ export function validateMokaCollection(
   let invalid = false;
   for (const [index, page] of value.pages.entries()) {
     changed ||= page.total !== total;
-    invalid ||= page.page !== index + 1 || page.records.length > officialSyncPageSize;
+    invalid ||= page.page !== index + 1 || page.records.length > mokaPageSize;
     for (const raw of page.records) {
       const job = parseMokaPublicJob(raw);
       if (ids.has(job.id)) duplicates++;

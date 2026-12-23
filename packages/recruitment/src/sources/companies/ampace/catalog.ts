@@ -4,6 +4,7 @@ import { createDayeeCompanyMember, type DayeeCompany } from '../../catalog/defin
 const site: DayeeCompany = {
   id: 221,
   slug: 'ampace',
+  direction: ['campus', 'social'],
   name: '新能安',
   industry: '新能源',
   aliases: ['Ampace', '厦门新能安科技有限公司'],

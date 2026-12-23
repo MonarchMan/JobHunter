@@ -7,6 +7,7 @@ const portalId = '5f51e1df-d58c-49bc-8447-c8c80340cbe3';
 export const companySourceMember = defineBeisenCompany({
   id: 554,
   slug: 'czcb',
+  direction: ['social'],
   supportStatus: 'supported',
   name: '稠州银行',
   industry: '银行',

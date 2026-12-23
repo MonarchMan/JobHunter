@@ -30,7 +30,7 @@ export const companySourceRuntime: CompanySourceRuntime = {
       registry.register(
         createFeishuChannelAdapter({
           company: { slug: 'xpeng', name: '小鹏' },
-          direction: 'category',
+          direction: 'functionCategory',
           channel: 'social',
           entryUrl: 'https://xiaopeng.jobs.feishu.cn/index/position/list',
         }),

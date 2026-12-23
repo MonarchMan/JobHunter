@@ -37,7 +37,8 @@ export function createOppoSocialAdapter(): JobSourceAdapter<OppoSocialConfig, ne
     },
     configSchema: oppoSocialConfigSchema,
     pageSize: (config) => config.pageSize,
-    request: ({ config, page, requestId, signal, timeoutMs }) => ({
+    categoryId: (raw) => oppoSocialJobSchema.safeParse(raw).data?.jobType ?? null,
+    request: ({ config, page, requestId, signal, timeoutMs, categoryIds }) => ({
       sourceKey: 'oppo.social',
       requestId,
       url: 'https://career.oppo.com/ats-candidate-api/open-api/position/queryPositionList',
@@ -57,7 +58,7 @@ export function createOppoSocialAdapter(): JobSourceAdapter<OppoSocialConfig, ne
         pageSize: config.pageSize,
         publishName: config.keyword,
         workCityCodeList: [],
-        jobTypeList: [],
+        jobTypeList: categoryIds ?? [],
         recruitTypeList: ['SOCIAL-RECRUITMENT'],
         shareId: '',
       }),

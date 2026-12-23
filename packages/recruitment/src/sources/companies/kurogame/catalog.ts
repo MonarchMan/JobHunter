@@ -9,6 +9,7 @@ export const companySourceMember = defineOfficialPortalCompany({
   // 库洛不返回 recruit_type，校园站仅按明确核实的招聘项目分流，新增项目需再核实。
   protocol: {
     kind: 'feishu',
+    direction: 'functionCategory',
     fallback: { social: 'social' },
     subjects: { 日常实习生招聘: 'internship', '2027届秋季校园招聘': 'campus' },
   },

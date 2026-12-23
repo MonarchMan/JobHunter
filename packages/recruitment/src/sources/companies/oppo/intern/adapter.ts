@@ -40,7 +40,8 @@ function createOppoCampusChannelAdapter(options: {
     },
     configSchema: oppoInternConfigSchema,
     pageSize: (config) => config.pageSize,
-    request: ({ config, page, requestId, signal, timeoutMs }) => ({
+    categoryId: (raw) => oppoInternJobSchema.safeParse(raw).data?.positionType ?? null,
+    request: ({ config, page, requestId, signal, timeoutMs, categoryIds }) => ({
       sourceKey: options.key,
       requestId,
       url: 'https://careers.oppo.com/openapi/position/pageNew',
@@ -63,7 +64,7 @@ function createOppoCampusChannelAdapter(options: {
           isAllNode: 'Y',
           themeList: [],
         })),
-        positionTypeList: [],
+        positionTypeList: categoryIds ?? [],
         workCityCodeList: [],
         shareId: '',
       }),

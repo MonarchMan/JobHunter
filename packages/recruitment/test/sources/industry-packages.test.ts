@@ -140,12 +140,42 @@ describe('compiled industry plugins', () => {
       expect(registry.resolve(key, {}).adapter.categoryId, key).toBeTypeOf('function');
     }
     const row = { job_category: { id: '1' }, job_function: { id: '2' } };
+    for (const key of [
+      'huahong.campus',
+      'amec.social',
+      'cambricon.social',
+      'cambricon.campus',
+      'hirain.campus',
+      'hirain.social',
+      'robosense.intern.talent',
+    ])
+      expect(registry.resolve(key, {}).adapter.categoryId, key).toBeTypeOf('function');
+    for (const key of ['weride.social', 'robosense.intern', 'robosense.social'])
+      expect(registry.resolve(key, {}).adapter.categoryId, key).toBeUndefined();
+    const fields = {
+      ClassificationOne: '社招项目',
+      ClassificationTwo: '设计类',
+      Classification4: '研发类',
+    };
+    expect(registry.resolve('vivo.campus', {}).adapter.categoryId?.(fields)).toBe('设计类');
+    expect(registry.resolve('sunwoda.campus', {}).adapter.categoryId?.(fields)).toBe('研发类');
+    expect(registry.resolve('farasis.campus', {}).adapter.categoryId?.(fields)).toBe('研发类');
+    for (const key of ['boke.social', 'minimax.intern.social', 'hesai.social'])
+      expect(registry.resolve(key, {}).adapter.categoryId?.(row), key).toBe('1');
+    for (const key of ['boke.campus', 'boke.intern', 'desaysv.social'])
+      expect(registry.resolve(key, {}).adapter.categoryId?.(row), key).toBe('2');
+    for (const key of ['ampace.campus', 'wooduan.campus', 'qihoo360.intern', 'vivo.campus'])
+      expect(registry.resolve(key, {}).adapter.categoryId, key).toBeTypeOf('function');
+    for (const key of ['ampace.intern', 'wooduan.social', 'minimax.intern', 'sunwoda.social'])
+      expect(registry.resolve(key, {}).adapter.categoryId, key).toBeUndefined();
     for (const slug of ['xpeng', 'momenta', 'nio', 'dewu', 'ecoflow']) {
       const keys = registry.keys().filter((key) => key.startsWith(`${slug}.`));
       expect(keys.length).toBeGreaterThan(0);
       for (const key of keys)
         expect(registry.resolve(key, {}).adapter.categoryId?.(row), key).toBe(
-          slug === 'xpeng' || slug === 'momenta' ? '1' : '2',
+          ['xpeng.intern', 'xpeng.campus', 'momenta.intern', 'momenta.social'].includes(key)
+            ? '1'
+            : '2',
         );
     }
   });
@@ -427,7 +457,7 @@ describe('compiled industry plugins', () => {
       createHash('sha256')
         .update(JSON.stringify(stable(original)))
         .digest('hex'),
-    ).toBe('c8e9fc0b13849ef1af38fa89de209c742343ed92d49292fb4888aa715eacf80a');
+    ).toBe('9a4818bc7fcce577bd51545e81e4d17b7674a390939877f1b2b048830ab60221');
     const runtime = createFirstPartySourceComposition();
     expect(runtime.catalog).toEqual(firstPartySourceCatalog);
     expect(runtime.registry.keys()).toEqual(

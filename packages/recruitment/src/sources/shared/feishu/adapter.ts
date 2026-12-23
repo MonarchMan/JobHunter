@@ -1,3 +1,4 @@
+import { categoryAncestors } from './category-ancestors.js';
 import { z } from 'zod';
 import {
   SourceError,
@@ -166,6 +167,7 @@ export function createFeishuChannelAdapter(input: {
     : createInlineChannelViewAdapter({ key, channel: input.channel, base });
   return {
     ...adapter,
+    ...(direction === 'category' ? { categoryAncestors } : {}),
     metadata: { ...adapter.metadata, defaultRateLimit: { requestsPerMinute: 60, burst: 1 } },
   };
 }

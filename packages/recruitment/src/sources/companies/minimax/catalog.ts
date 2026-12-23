@@ -8,7 +8,10 @@ export const companySourceMember = defineOfficialPortalCompany({
   companyId: 303,
   slug: 'minimax',
   // 两个实习分区分别保留原门户的详情链接。
-  protocol: { kind: 'feishu' },
+  protocol: {
+    kind: 'feishu',
+    directionBySource: { 'minimax.intern.social': 'category', 'minimax.social': 'category' },
+  },
   name: 'MiniMax',
   aliases: ['稀宇科技'],
   industry: '人工智能',

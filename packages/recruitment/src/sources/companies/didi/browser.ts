@@ -12,12 +12,12 @@ import {
   validateDidiCollection,
 } from './protocol.js';
 import { didiMokaRuntimeReady, invokeDidiMoka } from './native.js';
-import type { Page, Response } from 'playwright';
+import type { Page } from 'playwright';
 import type {
   BrowserCollectionOptions,
   BrowserPageSession,
 } from '../../shared/browser/collector.js';
-import { checkMokaNavigation, checkMokaResponse } from '../../shared/moka/navigation.js';
+import { checkMokaNavigation, withMokaRequest } from '../../shared/moka/navigation.js';
 
 /** 只驱动滴滴官方 Moka 公开列表/详情；页面、超时与清理由 Worker 管理。 */
 export async function collectDidiMoka(
@@ -77,25 +77,15 @@ export async function collectDidiMoka(
     checkPortal();
     last = Date.now();
     if (session) session.lastRequestAt = last;
-    // 官网客户端可能把 HTTP 拒绝包装成通用脚本异常，仅核对本次职位请求的状态。
-    let failed: Response | undefined;
-    const observe = (response: Response): void => {
-      if (response.status() < 400) return;
-      const url = new URL(response.url());
-      if (url.origin === entry.origin && url.pathname === request.listEndpointPath)
-        failed = response;
-    };
-    page.on('response', observe);
+    const url = new URL(request.listEndpointPath, entry);
     const timer = setTimeout(close, request.timeoutMs);
     try {
-      const result = await page.evaluate(invokeDidiMoka, input);
-      if (failed) checkMokaResponse(failed);
+      const result = await withMokaRequest(page, url, () => page.evaluate(invokeDidiMoka, input));
       if (Buffer.byteLength(JSON.stringify(result)) > request.maximumResponseBytes)
         throw new SourceError('parse_changed', 'Didi response exceeds size limit.');
       return result;
     } catch (error) {
       if (error instanceof SourceError) throw error;
-      if (failed) checkMokaResponse(failed);
       throw new SourceError(
         page.isClosed() ? 'temporary' : 'parse_changed',
         'Didi official client call failed.',
@@ -103,7 +93,6 @@ export async function collectDidiMoka(
       );
     } finally {
       clearTimeout(timer);
-      page.off('response', observe);
     }
   };
   try {

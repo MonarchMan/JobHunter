@@ -10,7 +10,10 @@ export const companySourceMember = defineOfficialPortalCompany({
   name: '零一汽车',
   aliases: ['ZERON', '江苏零一汽车科技有限公司'],
   industry: '智能汽车',
-  protocol: { kind: 'feishu' },
+  protocol: {
+    kind: 'feishu',
+    directionBySource: { 'zeron.intern': 'functionCategory', 'zeron.campus': 'functionCategory' },
+  },
   portals: [
     { sourceId: 8271, supported: true, channel: 'intern', recruitmentType: 'campus', url: campus },
     {

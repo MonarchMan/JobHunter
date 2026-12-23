@@ -5,13 +5,15 @@ import type {
   SourcePageCollection,
 } from '@jobhunter/recruitment/source-contracts';
 import { collectMokaJobs } from '../../src/sources/shared/moka/browser.js';
+import { invokeMoka } from '../../src/sources/shared/moka/native.js';
+import { invokeDjiList } from '../../src/sources/companies/dji/native.js';
 import { mokaEntry } from '../../src/sources/shared/moka/protocol.js';
 import { mokaSemiconductorFixture as fixture } from '../fixtures/semiconductor.js';
 vi.mock('node:timers/promises', () => ({ setTimeout: vi.fn().mockResolvedValue(undefined) }));
 /** 同一页面的公开列表与详情合成响应，不加载真实浏览器。 */
 function harness(): {
   page: Record<
-    'goto' | 'url' | 'waitForFunction' | 'close' | 'isClosed' | 'evaluate',
+    'goto' | 'url' | 'waitForFunction' | 'close' | 'isClosed' | 'evaluate' | 'on' | 'off',
     ReturnType<typeof vi.fn>
   >;
   request: SourcePageCollectionRequest;
@@ -26,15 +28,16 @@ function harness(): {
     timeoutMs: 1000,
     maximumPages: 2,
     maximumResponseBytes: 1024 * 1024,
-    pageSize: 100,
-    listEndpointPath: '/api/outer/ats-apply/website/jobs',
+    pageSize: 50,
+    listEndpointPath: '/api/outer/ats-apply/website/jobs/v2',
     responseShape: 'moka-public-jobs',
   };
   const page = {
+    on: vi.fn(),
+    off: vi.fn(),
     goto: vi.fn().mockResolvedValue(undefined),
     url: vi.fn().mockReturnValue(request.url),
     waitForFunction: vi.fn().mockResolvedValue({
-      jsonValue: () => Promise.resolve('jobs/v2'),
       dispose: vi.fn(),
     }),
     close: vi.fn().mockResolvedValue(undefined),
@@ -53,27 +56,146 @@ function harness(): {
   return { page, request, run: () => collectMokaJobs(page as unknown as Page, request) };
 }
 describe('semiconductor Moka anonymous browser lifecycle', () => {
-  it.each([
-    ['jobs', 100],
-    ['jobs/v2', 50],
-  ] as const)('按 %s 的容量读取下一页', async (endpoint, limit) => {
+  it('隐藏职能只发一次列表请求，不反查职位，探活不携带条件', async () => {
     const h = harness();
-    h.page.waitForFunction.mockResolvedValue({
-      jsonValue: () => Promise.resolve(endpoint),
-      dispose: vi.fn(),
+    const first = fixture;
+    const second = { ...fixture, id: '018f0000-0000-4000-8000-000000009012' };
+    const result = (jobs: (typeof fixture)[]): unknown => ({
+      jobs,
+      jobStats: { orgId: 'cambricon', total: jobs.length },
     });
+    h.page.evaluate
+      .mockResolvedValueOnce(result([second, first]))
+      .mockResolvedValueOnce(result([first]));
+    const request = { ...h.request, categoryIds: ['265707'] };
+    const list = await collectMokaJobs(h.page as unknown as Page, request);
+    expect(list.pages[0]?.records.map((row) => row.categoryId)).toEqual([undefined, undefined]);
+    expect(h.page.evaluate.mock.calls[0]?.[1]).toMatchObject({ categoryIds: ['265707'] });
+    await collectMokaJobs(h.page as unknown as Page, { ...request, probe: true });
+    expect(h.page.evaluate.mock.calls).toHaveLength(2);
+    expect(h.page.evaluate.mock.calls[1]?.[1]).not.toHaveProperty('categoryIds');
+  });
+  it('客户端只向新版列表发送 zhinengIds，保留分页步长', async () => {
+    const post = vi.fn().mockResolvedValue({});
+    const factory = vi.fn(() => ({ post }));
+    const client = Object.assign(() => ({ default: factory }), {
+      m: { '0wyxq0': vi.fn() },
+    });
+    vi.stubGlobal('__jobhunterMokaRequire', client);
+    vi.stubGlobal('__jobhunterDjiRequire', client);
+    const options = { page: 2, limit: 50, categoryIds: ['31', '42'] };
+    try {
+      await invokeDjiList({ ...options, channel: 'campus' });
+      await invokeMoka({
+        ...options,
+        operation: 'list',
+        orgId: 'amec',
+        siteId: '4362',
+        site: 'campus',
+      });
+      expect(post).toHaveBeenCalledTimes(2);
+      for (const [body] of post.mock.calls) {
+        expect(body).toMatchObject({ zhinengIds: ['31', '42'], offset: 50, limit: 50 });
+        expect(body).not.toHaveProperty('zhineng');
+      }
+      vi.stubGlobal('__jobhunterMokaRequire', Object.assign(client, { m: { L6B4yH: vi.fn() } }));
+      await invokeMoka({
+        ...options,
+        operation: 'list',
+        orgId: 'amec',
+        siteId: '28371',
+        site: 'social',
+      });
+      expect(factory.mock.calls).toEqual(Array(3).fill(['/api/outer/ats-apply/website/jobs/v2']));
+      expect(post.mock.calls[2]?.[0]).toMatchObject({
+        zhinengIds: ['31', '42'],
+        siteId: '28371',
+        offset: 50,
+        limit: 50,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it.each(['response', 'requestfailed'])('官网脚本包装异常时保留 %s 失败原因', async (event) => {
+    const h = harness();
+    h.page.evaluate.mockImplementationOnce(() => {
+      const listener = h.page.on.mock.calls.find(([name]) => name === event)?.[1] as (
+        input: unknown,
+      ) => void;
+      listener({
+        url: () => 'https://app.mokahr.com/api/outer/ats-apply/website/jobs/v2',
+        status: () => 405,
+        failure: () => ({ errorText: 'net::ERR_INTERNET_DISCONNECTED' }),
+      });
+      throw new Error('脚本异常');
+    });
+    await expect(h.run()).rejects.toMatchObject(
+      event === 'response'
+        ? { category: 'access_blocked', message: 'Moka 招聘门户拒绝访问（HTTP 405）。' }
+        : { category: 'temporary', cause: { message: 'net::ERR_INTERNET_DISCONNECTED' } },
+    );
+    expect(h.page.off.mock.calls).toEqual(h.page.on.mock.calls);
+  });
+  it('阻断页终止采集，不能继续加载客户端或误记为空列表', async () => {
+    const h = harness();
+    h.page.goto.mockResolvedValue({ status: () => 405 });
+    await expect(h.run()).rejects.toMatchObject({
+      category: 'access_blocked',
+      message: 'Moka 招聘门户拒绝访问（HTTP 405）。',
+    });
+    expect(h.page.evaluate).not.toHaveBeenCalled();
+    expect(h.page.close).toHaveBeenCalledOnce();
+  });
+  it('中微按列表职能筛选，补正文时不继承条件或覆盖编号', async () => {
+    const h = harness();
+    const key = 'amec.intern';
+    const url = mokaEntry(key);
+    h.page.url.mockReturnValue(url);
+    const job = { ...fixture, orgId: 'amec' };
+    h.page.evaluate
+      .mockResolvedValueOnce({
+        jobStats: { orgId: 'amec', total: 1 },
+        jobs: [{ ...job, jobDescription: null, zhineng: { name: '研发', id: 31 } }],
+      })
+      .mockResolvedValueOnce({ ...job, zhineng: { name: '其他', id: 99 } });
+    const result = await collectMokaJobs(h.page as unknown as Page, {
+      ...h.request,
+      sourceKey: key,
+      url,
+      categoryIds: ['31', '42'],
+    });
+    expect(h.page.evaluate.mock.calls[0]?.[1]).toMatchObject({ categoryIds: ['31', '42'] });
+    expect(h.page.evaluate.mock.calls[1]?.[1]).not.toHaveProperty('categoryIds');
+    expect(result.pages[0]?.records[0]?.categoryId).toBe('31');
+  });
+  it('按新版容量 50 读取下一页，每页沿用分类并集', async () => {
+    const h = harness();
+    const limit = 50;
+    const key = 'amec.campus';
+    const url = mokaEntry(key);
+    h.page.url.mockReturnValue(url);
     const jobs = Array.from({ length: limit }, (_, i) => ({
       ...fixture,
+      orgId: 'amec',
       id: `018f0000-0000-4000-8000-${String(i).padStart(12, '0')}`,
     }));
-    const jobStats = { orgId: 'cambricon', total: limit };
+    const jobStats = { orgId: 'amec', total: limit };
     h.page.evaluate.mockResolvedValueOnce({ jobs, jobStats }).mockResolvedValueOnce({
       jobs: [],
       jobStats,
     });
-    const result = await h.run();
+    const result = await collectMokaJobs(h.page as unknown as Page, {
+      ...h.request,
+      sourceKey: key,
+      url,
+      categoryIds: ['31', '42'],
+    });
     expect(result.coverage).toBe('complete');
-    expect(h.page.evaluate.mock.calls[1]?.[1]).toMatchObject({ endpoint, limit, page: 2 });
+    expect(h.page.evaluate.mock.calls.map((args) => args[1] as unknown)).toMatchObject([
+      { limit, page: 1, categoryIds: ['31', '42'] },
+      { limit, page: 2, categoryIds: ['31', '42'] },
+    ]);
   });
   it.each([
     ['goto', 'page.goto: net::ERR_CONNECTION_CLOSED', 'temporary'],

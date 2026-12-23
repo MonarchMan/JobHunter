@@ -7,6 +7,7 @@ const portalId = 'bc1d43dd-a715-4c9e-a63b-778dd63da6e0';
 export const companySourceMember = defineBeisenCompany({
   id: 450,
   slug: 'h3c',
+  direction: ['campus', 'social'],
   supportStatus: 'supported',
   name: '新华三',
   industry: '通信',

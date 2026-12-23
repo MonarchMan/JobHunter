@@ -8,7 +8,10 @@ export const companySourceMember = defineOfficialPortalCompany({
   companyId: 304,
   slug: 'dptechnology',
   // 只启用公开分区，不使用内部推荐入口。
-  protocol: { kind: 'feishu' },
+  protocol: {
+    kind: 'feishu',
+    directionBySource: { 'dptechnology.intern': 'category', 'dptechnology.campus': 'category' },
+  },
   name: '深势科技',
   aliases: ['DP Technology'],
   industry: '人工智能',

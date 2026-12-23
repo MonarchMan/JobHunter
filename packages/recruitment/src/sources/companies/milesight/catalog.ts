@@ -7,6 +7,7 @@ const portalId = 'cbda1ece-71a7-473d-99fd-1fab3ca1f967';
 export const companySourceMember = defineBeisenCompany({
   id: 459,
   slug: 'milesight',
+  direction: 'ClassificationOne',
   supportStatus: 'supported',
   name: '星纵物联',
   industry: '通信',

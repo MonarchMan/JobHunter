@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { officialSyncPageSize } from '../../catalog/official-page-size.js';
+import { mokaPageSize } from '../../catalog/official-page-size.js';
 import {
   SourceError,
   type JobSourceAdapter,
@@ -10,6 +10,7 @@ import {
   mokaSites,
   mokaEntry,
   parseMokaPublicJob,
+  supportsMokaCategory,
   validateMokaCollection,
   type MokaKey,
 } from './protocol.js';
@@ -35,14 +36,17 @@ export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string,
       externalIdFingerprintVersion: null,
     },
     configSchema: z.object({}).strict(),
-    pageSize: () => officialSyncPageSize,
+    pageSize: () => mokaPageSize,
     request: unavailable,
     parsePage: unavailable,
     browser: {
-      listEndpointPath: '/api/outer/ats-apply/website/jobs',
+      listEndpointPath: '/api/outer/ats-apply/website/jobs/v2',
       responseShape: 'moka-public-jobs',
     },
     parseRecord: parseMokaPublicJob,
+    ...(supportsMokaCategory(key)
+      ? { categoryId: (raw: unknown) => parseMokaPublicJob(raw).categoryId ?? null }
+      : {}),
     fields(job) {
       if (job.category !== category || job.status !== 'open' || !job.description.trim())
         throw new SourceError('parse_changed', 'Moka public job category or body differs.');
@@ -120,8 +124,11 @@ export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string,
         timeoutMs: context.timeoutMs,
         maximumPages: 1000,
         maximumResponseBytes: 2 * 1024 * 1024,
-        pageSize: officialSyncPageSize,
-        listEndpointPath: '/api/outer/ats-apply/website/jobs',
+        pageSize: mokaPageSize,
+        ...(supportsMokaCategory(key) && context.categoryIds
+          ? { categoryIds: context.categoryIds }
+          : {}),
+        listEndpointPath: '/api/outer/ats-apply/website/jobs/v2',
         responseShape: 'moka-public-jobs',
       });
       const seen = new Set<string>();

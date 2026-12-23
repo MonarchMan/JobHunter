@@ -69,6 +69,7 @@ const jobSchema = z.object({
   publishedAt: z.number().int().nonnegative().nullable(),
   updatedAt: z.string().optional(),
   jdNo: z.string().nullable(),
+  direction: z.string().regex(/^\d+$/).optional(),
   excludedRecruitmentType: z.boolean().default(false),
 });
 /** 白名单公开职位，不包含招聘内部配置或会话字段。 */
@@ -78,6 +79,7 @@ const idSchema = z
   .transform(String);
 const socialListSchema = z.object({
   jdId: idSchema,
+  jobType: idSchema.nullish().catch(null),
   jdNo: z.string().min(1),
   jobName: z.string().trim().min(1),
   workArea: z.string().trim().min(1),
@@ -252,6 +254,7 @@ export function parseDidiPage(
             channel: 'social',
             status: 'open',
             jdNo: j.jdNo,
+            ...(j.jobType ? { direction: j.jobType } : {}),
             title: j.jobName,
             description: null,
             locations: j.workArea

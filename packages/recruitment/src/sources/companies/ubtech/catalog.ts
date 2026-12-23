@@ -7,6 +7,7 @@ const portal = { host: 'ubtrobot.zhiye.com', portalId: '4f4d24cb-5973-40d0-9fde-
 export const companySourceMember = defineBeisenCompany({
   id: 351,
   slug: 'ubtech',
+  direction: 'ClassificationOne',
   name: '优必选科技',
   industry: '具身智能',
   supportStatus: 'supported',

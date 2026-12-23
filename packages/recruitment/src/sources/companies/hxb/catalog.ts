@@ -6,6 +6,7 @@ const suite = 'SU645b0d18bef57c0907e9fbc8';
 const site: DayeeCompany = {
   id: 555,
   slug: 'hxb',
+  direction: ['social'],
   name: '华夏银行',
   industry: '银行',
   aliases: ['华夏银行股份有限公司'],

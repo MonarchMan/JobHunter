@@ -7,6 +7,7 @@ export const trainingResearchQualifier = /(?<=[预后]训练)[（(]数据[/／]�
 export const artificialIntelligenceDirections = {
   key: 'artificial-intelligence',
   jobDirections: [
+    { family: '研发', name: '自然语言处理', aliases: ['NLP算法', 'NLP工程师'] },
     {
       family: '研发',
       name: '模型预训练',

@@ -13,7 +13,15 @@ export const companySourceMember = defineBeisenCompany({
   aliases: ['孚能科技（赣州）股份有限公司'],
   sources: [
     { id: 729, channel: 'intern', host, route: 'intern', categories: ['3'], portalId },
-    { id: 730, channel: 'campus', host, route: 'campus', categories: ['2'], portalId },
+    {
+      id: 730,
+      channel: 'campus',
+      host,
+      route: 'campus',
+      categories: ['2'],
+      portalId,
+      direction: 'Classification4',
+    },
     { id: 731, channel: 'social', host, route: 'social', categories: ['1'], portalId },
   ],
 });

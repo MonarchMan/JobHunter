@@ -6,6 +6,7 @@ const suite = 'SU601ce262bef57c66a91d41fa';
 const site: DayeeCompany = {
   id: 562,
   slug: 'szrcb',
+  direction: ['campus'],
   name: '深圳农商银行',
   industry: '银行',
   aliases: ['深圳农村商业银行股份有限公司', '深圳农村商业银行'],

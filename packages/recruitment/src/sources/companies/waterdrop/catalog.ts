@@ -6,7 +6,7 @@ const social = 'https://wdh.jobs.feishu.cn/index/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 402,
   slug: 'waterdrop',
-  protocol: { kind: 'feishu' },
+  protocol: { kind: 'feishu', directionBySource: { 'waterdrop.campus': 'category' } },
   name: '水滴公司',
   aliases: ['Waterdrop', '水滴集团'],
   industry: '金融科技',

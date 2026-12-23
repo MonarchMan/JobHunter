@@ -6,6 +6,7 @@ const suite = 'SU62f471180dcad433c097a790';
 const site: DayeeCompany = {
   id: 559,
   slug: 'fjhxbank',
+  direction: ['social'],
   name: '福建海峡银行',
   industry: '银行',
   aliases: ['福建海峡银行股份有限公司'],

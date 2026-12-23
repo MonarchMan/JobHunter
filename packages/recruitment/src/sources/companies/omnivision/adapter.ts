@@ -9,5 +9,6 @@ export function createOmnivisionAdapter(
     { slug: 'omnivision', name: '豪威集团' },
     'ovt-omnivision.zhiye.com',
     channel,
+    channel === 'intern' ? {} : { direction: 'ClassificationOne' },
   );
 }

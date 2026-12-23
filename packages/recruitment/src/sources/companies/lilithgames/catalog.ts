@@ -4,7 +4,13 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 500,
   slug: 'lilithgames',
-  protocol: { kind: 'feishu' },
+  protocol: {
+    kind: 'feishu',
+    directionBySource: {
+      'lilithgames.campus': 'functionCategory',
+      'lilithgames.social': 'functionCategory',
+    },
+  },
   name: '莉莉丝游戏',
   aliases: ['莉莉丝', 'Lilith Games'],
   industry: '游戏',

@@ -10,12 +10,13 @@ import {
   mokaEntry,
   parseMokaPage,
   parseMokaJob,
+  supportsMokaCategory,
   validateMokaCollection,
   type MokaKey,
 } from './protocol.js';
 import { mokaRuntimeReady, invokeMoka } from './native.js';
-import { checkMokaNavigation } from './navigation.js';
-import { mokaPageSize, officialSyncPageSize } from '../../catalog/official-page-size.js';
+import { checkMokaNavigation, withMokaRequest } from './navigation.js';
+import { mokaPageSize } from '../../catalog/official-page-size.js';
 
 /** 在单个隔离匿名页面串行采集官方列表及必需正文，网络和详情调用均有截止时间。 */
 export async function collectMokaJobs(
@@ -30,8 +31,8 @@ export async function collectMokaJobs(
   if (
     request.url !== entry ||
     !request.allowedHosts.includes('app.mokahr.com') ||
-    request.pageSize !== officialSyncPageSize ||
-    request.listEndpointPath !== '/api/outer/ats-apply/website/jobs'
+    request.pageSize !== mokaPageSize ||
+    request.listEndpointPath !== '/api/outer/ats-apply/website/jobs/v2'
   )
     throw new SourceError('parse_changed', 'Moka browser request identity differs.');
   const signal = AbortSignal.any([
@@ -43,13 +44,17 @@ export async function collectMokaJobs(
   };
   signal.addEventListener('abort', close, { once: true });
   let last = Date.now();
-  let endpoint: 'jobs' | 'jobs/v2';
-  let limit: number;
+  const limit = mokaPageSize;
+  const selectedIds =
+    !request.probe && supportsMokaCategory(key) && request.categoryIds?.length
+      ? request.categoryIds
+      : undefined;
   /** 仅调官网已核实的列表与详情，限流在会话内连续执行，失败不回显内部响应。 */
   const invoke = async (input: {
     operation: 'list' | 'detail';
     page?: number;
     id?: string;
+    categoryIds?: readonly string[];
   }): Promise<unknown> => {
     await delay(
       Math.max(0, last + Math.max(1000, request.minimumRequestIntervalMs ?? 0) - Date.now()),
@@ -60,14 +65,18 @@ export async function collectMokaJobs(
     last = Date.now();
     const timer = setTimeout(close, request.timeoutMs);
     try {
-      const result = await page.evaluate(invokeMoka, {
+      const path =
+        input.operation === 'list' ? request.listEndpointPath : '/api/outer/ats-apply/website/job';
+      const url = new URL(path, entry);
+      const args = {
         orgId: site.orgId,
         siteId: site.siteId,
         site: site.site,
-        endpoint,
         limit,
+        ...(input.operation === 'list' && selectedIds ? { categoryIds: selectedIds } : {}),
         ...input,
-      });
+      };
+      const result = await withMokaRequest(page, url, () => page.evaluate(invokeMoka, args));
       if (Buffer.byteLength(JSON.stringify(result)) > request.maximumResponseBytes)
         throw new SourceError('parse_changed', 'Moka public response exceeds size limit.');
       return result;
@@ -87,11 +96,7 @@ export async function collectMokaJobs(
     const ready = await page.waitForFunction(mokaRuntimeReady, undefined, {
       timeout: request.timeoutMs,
     });
-    const selectedEndpoint = await ready.jsonValue();
     await ready.dispose();
-    if (!selectedEndpoint) throw new SourceError('parse_changed', 'Moka client unavailable.');
-    endpoint = selectedEndpoint;
-    limit = endpoint === 'jobs/v2' ? mokaPageSize : officialSyncPageSize;
     const pages: SourcePageCollection['pages'][number][] = [];
     let terminal = false;
     let previous = '';
@@ -108,6 +113,8 @@ export async function collectMokaJobs(
           job = parseMokaJob(await invoke({ operation: 'detail', id: listed.id }), key, true);
           if (job.id !== listed.id)
             throw new SourceError('parse_changed', 'Moka detail identity differs.');
+          // 详情只补正文等信息，分类证据须来自可筛选的列表。
+          if (listed.categoryId) job = { ...job, categoryId: listed.categoryId };
           if ('listedInternRole' in site && job.category !== listed.category)
             throw new SourceError('parse_changed', 'Moka detail category differs from listing.');
         }

@@ -69,7 +69,18 @@ export const bytedanceDefinition: ScriptedAdapterDefinition = {
   hosts: ['jobs.bytedance.com'],
   recordSchema: byteDanceJobSchema,
   transport: 'browser',
-  browser: { listEndpointPath: '/api/v1/search/job/posts', responseShape: 'ats-job-posts' },
+  browser: {
+    listEndpointPath: '/api/v1/search/job/posts',
+    responseShape: 'ats-job-posts',
+    direction: 'category',
+    // 父类请求也返回子类。使用一级编号关联静态映射。
+    categoryId(raw) {
+      const category = byteDanceJobSchema.safeParse(raw).data?.job_category;
+      const id =
+        category?.depth === 1 ? category.id : category?.depth === 2 ? category.parent?.id : null;
+      return typeof id === 'string' && /^\d+$/u.test(id) ? id : null;
+    },
+  },
   requiresRuntimeToken: 'signature',
   request: requestFor('bytedance.social', 2),
 };

@@ -75,24 +75,10 @@ describe('汽车电子和智能硬件招聘分区（AME-001、AME-004）', () =>
         Category: categories,
         PortalId: '325fe107-c882-4ea9-8b3a-1fa2268c80ef',
       });
-      if (request.url.endsWith('/GetJobAdSearchConditions'))
-        return {
-          Code: 200,
-          Data: [
-            {
-              Name: '职位类型',
-              Value: 'ClassificationOne',
-              Data: [
-                { Value: 21, Text: '智驾算法类' },
-                { Value: 15, Text: '软件开发类' },
-              ],
-            },
-          ],
-        };
       expect(body).toMatchObject({ PageSize: 100, ClassificationOne: [21, 15] });
       return { Code: 200, Count: rows.length, Data: rows };
     });
-    const jobs = await collect(key, { ...ctx, categoryIds: ['智驾算法类', '软件开发类'] });
+    const jobs = await collect(key, { ...ctx, categoryIds: ['21', '15'] });
     expect(jobs.map((job) => job.detailUrl)).toEqual(
       rows.map(
         (row, i) => `https://leapmotor.zhiye.com/${String(routes[i])}/detail?jobAdId=${row.Id}`,

@@ -302,23 +302,10 @@ describe('smart manufacturing public source contracts (MFG-001..007, CEH-001..00
       const body: unknown = JSON.parse(request.body ?? '{}');
       expect(body).toMatchObject({ Category: ['2'], PortalId: '' });
       expect(body).not.toHaveProperty('LocId');
-      if (request.url.endsWith('/GetJobAdSearchConditions')) {
-        expect(body).toMatchObject({ displayFilters: ['ClassificationOne'] });
-        return {
-          Code: 200,
-          Data: [
-            {
-              Name: '职位类型',
-              Value: 'ClassificationOne',
-              Data: [{ Value: 17, Text: '研发类' }],
-            },
-          ],
-        };
-      }
       expect(body).toMatchObject({ ClassificationOne: [17] });
       return { Code: 200, Count: 1, Data: [{ ...f.beisen, ClassificationOne: '研发类' }] };
     });
-    const result = await discover(key, { ...ctx, categoryIds: ['研发类'] });
+    const result = await discover(key, { ...ctx, categoryIds: ['17'] });
     expect(runtime.registry.resolve(key, {}).adapter.categoryId?.(result.jobs[0]?.raw)).toBe(
       '研发类',
     );
@@ -488,6 +475,7 @@ describe('smart manufacturing public source contracts (MFG-001..007, CEH-001..00
     ).rejects.toThrow(/identity/);
     const request: SourcePageCollectionRequest = {
       sourceKey: 'dji.social',
+      categoryIds: ['201267', '217424'],
       requestId: 'fixture',
       url: djiSites.social,
       allowedHosts: ['apply.careers.dji.com'],
@@ -502,6 +490,8 @@ describe('smart manufacturing public source contracts (MFG-001..007, CEH-001..00
     const fakePage = {
       goto: vi.fn(),
       url: () => djiSites.social,
+      on: vi.fn(),
+      off: vi.fn(),
       waitForFunction: vi.fn(),
       close: vi.fn().mockResolvedValue(undefined),
       evaluate: vi.fn().mockResolvedValue({
@@ -513,6 +503,9 @@ describe('smart manufacturing public source contracts (MFG-001..007, CEH-001..00
       collectDjiPages(fakePage as unknown as Page, { ...request, url: 'https://example.com' }, {}),
     ).rejects.toThrow(/identity/);
     const collected = await collectDjiPages(fakePage as unknown as Page, request, {});
+    expect(fakePage.evaluate.mock.calls[0]?.[1]).toMatchObject({
+      categoryIds: ['201267', '217424'],
+    });
     expect(collected.pages[0]?.records).toHaveLength(1);
     expect(collected.diagnostics).toMatchObject({
       expectedCount: 1,

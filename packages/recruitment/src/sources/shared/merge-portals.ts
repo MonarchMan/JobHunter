@@ -36,8 +36,12 @@ export function mergeOfficialPortals<C>(
     const prefix = adapter.metadata.canonicalEntryUrl.replace(/#\/jobs$/u, '#/job/');
     return { label, adapter, owns: owns ?? ((url: string) => url.startsWith(prefix)) };
   });
+  // 合并来源共用请求范围。任一门户无法提供分类时，不能沿用首站的筛选能力。
+  const { categoryId, ...base } = primary;
+  const canFilter = categoryId && portals.every(({ adapter }) => adapter.categoryId);
   return {
-    ...primary,
+    ...base,
+    ...(canFilter ? { categoryId } : {}),
     normalize(input, context) {
       // 部分门户隐藏招聘性质，项目名的映射只在原始分区内有效。
       const owner = portals.find((portal) => portal.owns(input.discovered.sourceUrl))?.adapter;

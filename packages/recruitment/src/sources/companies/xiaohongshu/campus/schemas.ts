@@ -5,6 +5,7 @@ export const xiaohongshuCampusJobSchema = z
   .object({
     positionId: z.union([z.string().min(1), z.number().int()]),
     positionName: z.string().min(1),
+    direction: z.string().trim().min(1).nullish().catch(null),
     workplace: z.string().nullable().optional(),
     duty: z.string().min(1),
     qualification: z.string().nullable().optional(),

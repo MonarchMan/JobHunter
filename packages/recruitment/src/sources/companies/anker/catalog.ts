@@ -10,7 +10,10 @@ export const companySourceMember = defineOfficialPortalCompany({
   name: '安克创新',
   aliases: ['Anker', 'Anker Innovations', '安克创新科技股份有限公司'],
   industry: '智能制造',
-  protocol: { kind: 'feishu' },
+  protocol: {
+    kind: 'feishu',
+    directionBySource: { 'anker.intern': 'category', 'anker.campus': 'category' },
+  },
   portals: [
     { sourceId: 8191, supported: true, channel: 'intern', recruitmentType: 'campus', url: campus },
     {

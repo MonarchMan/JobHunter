@@ -4,7 +4,7 @@ import { defineOfficialPortalCompany } from '../../catalog/definitions/official-
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 360,
   slug: 'gigaai',
-  protocol: { kind: 'feishu' },
+  protocol: { kind: 'feishu', direction: 'category' },
   name: '极佳科技',
   aliases: ['GigaAI'],
   industry: '具身智能',

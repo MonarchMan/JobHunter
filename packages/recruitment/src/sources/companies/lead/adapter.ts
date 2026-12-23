@@ -9,5 +9,6 @@ export function createLeadAdapter(
     { slug: 'lead', name: '先导智能' },
     'leadchina.zhiye.com',
     channel,
+    channel === 'intern' ? {} : { direction: 'ClassificationOne' },
   );
 }

@@ -7,6 +7,7 @@ const portalId = '3267a3c2-e734-4376-8c2e-483b471b91f8';
 export const companySourceMember = defineBeisenCompany({
   id: 458,
   slug: 'cudt',
+  direction: ['social'],
   supportStatus: 'supported',
   name: '联通数科',
   industry: '通信',

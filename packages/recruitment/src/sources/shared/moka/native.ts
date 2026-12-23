@@ -1,5 +1,5 @@
 /** 只桥接两种已核实的官网 HTTP 客户端，不扫描导出、复制密钥或复用用户会话。 */
-export function mokaRuntimeReady(): false | 'jobs' | 'jobs/v2' {
+export function mokaRuntimeReady(): boolean {
   interface Require {
     m: Record<string, unknown>;
   }
@@ -20,8 +20,10 @@ export function mokaRuntimeReady(): false | 'jobs' | 'jobs/v2' {
         root.__jobhunterMokaRequire = require;
       },
     ]);
-  if (typeof root.__jobhunterMokaRequire?.m['0wyxq0'] === 'function') return 'jobs/v2';
-  return typeof root.__jobhunterMokaRequire?.m.L6B4yH === 'function' ? 'jobs' : false;
+  return (
+    typeof root.__jobhunterMokaRequire?.m['0wyxq0'] === 'function' ||
+    typeof root.__jobhunterMokaRequire?.m.L6B4yH === 'function'
+  );
 }
 
 /** 固定已核实的公司和站点；仅允许公开职位列表、单条职位详情，不提供任意 API。 */
@@ -30,8 +32,8 @@ export async function invokeMoka(input: {
   siteId: string;
   site: 'campus' | 'social';
   operation: 'list' | 'detail';
-  endpoint: 'jobs' | 'jobs/v2';
   limit: number;
+  categoryIds?: readonly string[];
   page?: number;
   id?: string;
 }): Promise<unknown> {
@@ -64,28 +66,24 @@ export async function invokeMoka(input: {
   };
   if (permitted[`${input.orgId}:${input.siteId}` as keyof typeof permitted] !== input.site)
     throw new Error('Unsupported official Moka site.');
-  const modern = typeof root.__jobhunterMokaRequire?.m['0wyxq0'] === 'function';
-  // 运行中客户端切换会改变分页步长，须停止本轮，不能跨接口续页。
-  if (
-    input.endpoint !== (modern ? 'jobs/v2' : 'jobs') ||
-    !Number.isSafeInteger(input.limit) ||
-    input.limit < 1 ||
-    input.limit > (modern ? 50 : 100)
-  )
+  // 两套页面提供相同的公开列表能力，客户端模块只决定初始化方式。
+  if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 50)
     throw new Error('Official Moka pagination changed.');
-  const factory = root.__jobhunterMokaRequire?.(modern ? '0wyxq0' : 'L6B4yH').default;
+  const client = root.__jobhunterMokaRequire;
+  const moduleId = typeof client?.m['0wyxq0'] === 'function' ? '0wyxq0' : 'L6B4yH';
+  if (typeof client?.m[moduleId] !== 'function') throw new Error('Official Moka client changed.');
+  const factory = client(moduleId).default;
   if (typeof factory !== 'function') throw new Error('Official Moka client changed.');
   if (input.operation === 'list' && Number.isSafeInteger(input.page) && (input.page ?? 0) > 0)
-    return factory(
-      modern ? '/api/outer/ats-apply/website/jobs/v2' : '/api/outer/ats-apply/website/jobs',
-    ).post({
+    return factory('/api/outer/ats-apply/website/jobs/v2').post({
       orgId: input.orgId,
-      siteId: modern ? input.siteId : Number(input.siteId),
+      siteId: input.siteId,
       site: input.site,
       limit: input.limit,
       offset: ((input.page ?? 1) - 1) * input.limit,
       needStat: true,
       jobIdTopList: [],
+      ...(input.categoryIds?.length ? { zhinengIds: input.categoryIds } : {}),
       customFields: {},
       locale: 'zh-CN',
     });

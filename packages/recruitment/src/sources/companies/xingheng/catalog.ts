@@ -7,6 +7,7 @@ const portalId = 'b3e5aa5d-0115-46d1-b093-2496e820b5a2';
 export const companySourceMember = defineBeisenCompany({
   id: 244,
   slug: 'xingheng',
+  direction: ['campus', 'social'],
   supportStatus: 'supported',
   name: '星恒电源',
   industry: '新能源',

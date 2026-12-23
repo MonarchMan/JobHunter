@@ -45,6 +45,7 @@ function definition(
     browser: {
       listEndpointPath: '/api/apig/channelhw/recruitmentPosition/pub/getJobPage',
       responseShape: 'huawei-campus',
+      categoryId: (raw) => huaweiCampusJobSchema.safeParse(raw).data?.category ?? null,
       ...(scope.category === 'campus' ? { includeRecord: includeHuaweiGraduate } : {}),
       assertPageUrl(url) {
         assertHuaweiEntry(key, url);

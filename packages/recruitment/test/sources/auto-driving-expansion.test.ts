@@ -150,11 +150,10 @@ describe('智能驾驶企业公开招聘（AME-001、AME-004）', () => {
         PortalId: 'bc107655-81f9-4b13-b330-f0f13d5dcd5a',
         Category: ['3'],
       });
-      const dictionary = input.url.endsWith('/GetJobAdSearchConditions');
-      if (!dictionary) expect(body).toMatchObject({ ClassificationOne: [5] });
-      const data = dictionary
-        ? [{ Value: 'ClassificationOne', Name: '职位类型', Data: [{ Value: 5, Text: '算法类' }] }]
-        : [{ ...manufacturingFixtures.beisen, CategoryId: '3', ClassificationOne: '算法类' }];
+      expect(body).toMatchObject({ ClassificationOne: [5] });
+      const data = [
+        { ...manufacturingFixtures.beisen, CategoryId: '3', ClassificationOne: '算法类' },
+      ];
       return Promise.resolve({
         status: 200,
         url: input.url,
@@ -162,7 +161,7 @@ describe('智能驾驶企业公开招聘（AME-001、AME-004）', () => {
         body: { Code: 200, Count: 1, Data: data } as T,
       });
     };
-    const result = await read(key, { ...context, categoryIds: ['算法类'], http: { request } });
+    const result = await read(key, { ...context, categoryIds: ['5'], http: { request } });
     expect(result.jobs).toEqual([
       [
         manufacturingFixtures.id,

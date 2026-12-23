@@ -6,6 +6,7 @@ const suite = 'SU621d903fbef57c221e5ca37f';
 const site: DayeeCompany = {
   id: 556,
   slug: 'citiccard',
+  direction: ['social'],
   name: '中信银行信用卡中心',
   industry: '银行',
   aliases: ['中信卡中心', '中信银行股份有限公司信用卡中心'],

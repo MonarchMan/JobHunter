@@ -1,8 +1,5 @@
-import {
-  canonicalizeJobTaxonomy,
-  decideExplicitClosure,
-  decideJobMerge,
-} from '@jobhunter/recruitment/domain';
+import { sourceTaxonomy } from './family-scope.js';
+import { decideExplicitClosure, decideJobMerge } from '@jobhunter/recruitment/domain';
 import {
   contentHash,
   type Clock,
@@ -115,7 +112,7 @@ export class JobDetailService {
         { sourceId: source.id, companyId: source.companyId, config: registered.config },
       );
       signal.throwIfAborted();
-      const taxonomy = canonicalizeJobTaxonomy(normalizedSourceJob.job);
+      const taxonomy = sourceTaxonomy(registered.adapter, discovered.raw, normalizedSourceJob.job);
       const normalized = {
         ...normalizedSourceJob.job,
         jobFamily: taxonomy.jobFamily,

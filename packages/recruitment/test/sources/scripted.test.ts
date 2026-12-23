@@ -290,6 +290,33 @@ describe('script-reference source adapters', () => {
     });
   });
 
+  it('字节跳动按一级类别查询并接受其下属二级职位', async () => {
+    const adapter = createByteDanceAdapter();
+    const collection = await collectionFixture('bytedance');
+    const raw = collection.pages[0]?.records[0];
+    const parent = { id: '100', name: '研发', depth: 1 };
+    const child = { id: '101', name: '算法', depth: 2, parent };
+    expect(adapter.categoryId?.({ ...raw, job_category: parent })).toBe('100');
+    expect(adapter.categoryId?.({ ...raw, job_category: child })).toBe('100');
+    expect(adapter.categoryId?.({ ...raw, job_category: { ...child, parent: null } })).toBeNull();
+    const ctx = context(
+      { request: () => Promise.reject(Error('Unexpected HTTP')) },
+      scriptedConfigSchema.parse({}),
+      {
+        snapshot: () => Promise.reject(Error('Unexpected snapshot')),
+        collect(request) {
+          const url = new URL(request.url);
+          expect(url.searchParams.get('category')).toBe('100,200');
+          expect(url.searchParams.get('limit')).toBe('100');
+          expect(url.searchParams.has('location')).toBe(false);
+          return Promise.resolve(collection);
+        },
+      },
+    );
+    for await (const event of adapter.discover({ ...ctx, categoryIds: ['100', '200'] }))
+      expect(event.type).toBeDefined();
+  });
+
   it('collects browser-rendered ByteDance pages and normalizes official detail URLs', async () => {
     const collection = await collectionFixture('bytedance');
     const page: SourcePageClient = {

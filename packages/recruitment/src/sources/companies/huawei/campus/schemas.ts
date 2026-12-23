@@ -11,6 +11,11 @@ export const huaweiCampusJobSchema = z
     jobDesc: z.string().min(1).nullable().optional(),
     jobRequire: z.string().nullable().optional(),
     categoryName: z.string().nullable().optional(),
+    category: z
+      .string()
+      .regex(/^JFC\d+$/u)
+      .nullish()
+      .catch(null),
     deptName: z.string().nullable().optional(),
     lastUpdateDate: z.string().nullable().optional(),
   })

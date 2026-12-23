@@ -20,6 +20,7 @@ export const oppoInternJobSchema = z
     recruitmentTypeName: z.string().min(1),
     recruitmentType: z.enum(['Intern', 'Graduate', 'doctor']),
     positionTypeName: z.string().nullable().optional(),
+    positionType: z.string().trim().min(1).nullish().catch(null),
     positionName: z.string().min(1),
     // 官网允许博士岗位只提供职责或要求；两者均空时由适配器声明缺正文。
     positionDesc: z.string().trim(),

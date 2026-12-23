@@ -6,7 +6,7 @@ const social = 'https://01ai.jobs.feishu.cn/index/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 306,
   slug: 'lingyi',
-  protocol: { kind: 'feishu' },
+  protocol: { kind: 'feishu', direction: 'category' },
   name: '零一万物',
   aliases: ['01.AI'],
   industry: '人工智能',

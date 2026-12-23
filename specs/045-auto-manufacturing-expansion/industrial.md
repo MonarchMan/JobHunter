@@ -2,7 +2,7 @@
 
 ## 接入边界
 
-- [零一汽车](https://zeron.jobs.feishu.cn/campus/position/list)的校招和[社招](https://zeron.jobs.feishu.cn/social/position/list)都带实习，按官网职位性质分流。社招未提供稳定的职类字段，校招的分类混有身份条件，保留本地筛选。
+- [零一汽车](https://zeron.jobs.feishu.cn/campus/position/list)的校招和[社招](https://zeron.jobs.feishu.cn/social/position/list)都带实习，按官网职位性质分流。社招未提供稳定的职类字段，校招在全量证据充分时使用 `functionCategory` 并保留本地筛选。
 - [经纬恒润](https://zhaopin.hirain.com/)指向 Moka 租户 jingweihengrun。同一渠道各入口共享访问间隔，按官网 UUID 合并，保留实际详情链接。按用工性质和招聘项目识别实习，职能类型保留用于本地分类。
 - [节卡机器人](https://www.jaka.com/zh/position/)校招来自官网中文列表，正文、要求和编号随列表返回，保留列表链接。社招指向[北森](https://jaka.zhiye.com/social/jobs)，按官网 ClassificationOne 分类，实测编号 5 对应研发。
 - [奥普特](https://www.optmv.com/join/society.html)社招在公司网站与大易分别发布不同岗位，两套编号分开。公司网站只使用同站详情链接。大易[校招](https://opt.hotjob.cn/SU6a8562191ad6db7cf8087df0/pb/school.html)和[社招](https://opt.hotjob.cn/SU6a8562191ad6db7cf8087df0/pb/social.html)核实 postTypeCode，研发类编号为 `0/1227/109903`。

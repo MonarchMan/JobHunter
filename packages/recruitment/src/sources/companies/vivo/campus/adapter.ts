@@ -1,5 +1,6 @@
 import type { JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
 import { createInlinePagedJsonAdapter } from '../../../shared/paged-json/index.js';
+import { withBeisenDirection } from '../../../shared/beisen/adapter.js';
 import {
   vivoCampusConfigSchema,
   vivoCampusJobSchema,
@@ -17,7 +18,7 @@ function createVivoCampusChannelAdapter(options: {
   readonly categoryId: '2' | '3';
   readonly category: 'internship' | 'campus';
 }): JobSourceAdapter<VivoCampusConfig, never> {
-  return createInlinePagedJsonAdapter({
+  const adapter = createInlinePagedJsonAdapter({
     metadata: {
       key: options.key,
       version: '1.0.0',
@@ -31,7 +32,7 @@ function createVivoCampusChannelAdapter(options: {
     },
     configSchema: vivoCampusConfigSchema,
     pageSize: (config) => config.pageSize,
-    request: ({ config, page, requestId, signal, timeoutMs }) => ({
+    request: ({ config, page, requestId, signal, timeoutMs, categoryIds }) => ({
       sourceKey: options.key,
       requestId,
       url: 'https://hr-campus.vivo.com/api/Jobad/GetJobAdPageList',
@@ -51,7 +52,8 @@ function createVivoCampusChannelAdapter(options: {
         KeyWords: config.keyword,
         SpecialType: 0,
         PortalId: '',
-        DisplayFields: ['Category', 'LocId', 'HeadCount', 'WorkWeChatQrCode'],
+        DisplayFields: ['Category', 'LocId', 'HeadCount', 'WorkWeChatQrCode', 'ClassificationTwo'],
+        ...(categoryIds?.length ? { ClassificationTwo: categoryIds.map(Number) } : {}),
         Category: options.categoryId,
       }),
     }),
@@ -98,6 +100,7 @@ function createVivoCampusChannelAdapter(options: {
       };
     },
   });
+  return withBeisenDirection(adapter, 'ClassificationTwo');
 }
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */

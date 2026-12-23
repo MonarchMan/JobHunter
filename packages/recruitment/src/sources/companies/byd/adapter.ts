@@ -16,6 +16,7 @@ const api = 'https://job.byd.com/portal/api/portal-api';
 const idSchema = z.string().regex(/^\d+$/);
 const socialRow = z.object({
   id: idSchema,
+  positionTypeId: idSchema.nullish().catch(null),
   positionName: z.string().min(1),
   city: z.string().nullish(),
   orgName: z.string().nullish(),
@@ -68,20 +69,20 @@ export function createBydAdapter(
   const nature = channel === 'intern' ? '008502' : '008501';
   const category = channel === 'intern' ? 'internship' : channel;
   const batches = new WeakMap<SourceRequestContext<RequiredJsonConfig>, string>();
-  return createRequiredJsonAdapter({
+  const adapter = createRequiredJsonAdapter({
     company: { slug: 'byd', name: '比亚迪' },
     channel,
     entryUrl: `https://job.byd.com/portal/pc/#/${channel === 'social' ? 'social/socialMainPageSocial' : 'school/home'}`,
     hosts: ['job.byd.com'],
     pageSize: officialSyncPageSize,
     detailUrl: (id) => bydDetailUrl(channel, id),
-    async readPage(context, page, pageSize) {
+    async readPage(context, page, pageSize, categoryIds) {
       if (channel === 'social') {
         const data = parsePublic(
           z.object({ total: z.number().int().nonnegative(), data: z.array(socialRow) }),
           publicData(
             await read(context, 'position/queryList', {
-              positionTypeArr: [],
+              positionTypeArr: categoryIds ?? [],
               positionProvinceArr: [],
               positionCityArr: [],
               positionOrgArr: [],
@@ -96,7 +97,11 @@ export function createBydAdapter(
         );
         return {
           total: data.total,
-          records: data.data.map((r) => ({ id: r.id, category: 'social' as const })),
+          records: data.data.map((r) => ({
+            id: r.id,
+            category: 'social' as const,
+            ...(r.positionTypeId ? { direction: r.positionTypeId } : {}),
+          })),
         };
       }
       // 1、同步开始时读取当前官方届次；2、列表保持本轮同一届次；3、页回显必须匹配。
@@ -128,7 +133,7 @@ export function createBydAdapter(
         campusNature: nature,
         abroad: '',
         degree: '',
-        jobType: [],
+        jobType: categoryIds ?? [],
         researchDirection: [],
         workPlace: [],
         keywords: '',
@@ -150,7 +155,11 @@ export function createBydAdapter(
         throw new SourceError('parse_changed', 'BYD page or recruitment nature differs.');
       return {
         total: envelope.page.totalCount,
-        records: records.map((r) => ({ id: r.id, category })),
+        records: records.map((r) => ({
+          id: r.id,
+          category,
+          direction: r.jobType,
+        })),
       };
     },
     async readDetail(context, id) {
@@ -217,4 +226,14 @@ export function createBydAdapter(
       };
     },
   });
+  const summary = z.object({ direction: z.string().trim().min(1) });
+  return {
+    ...adapter,
+    categoryId(raw) {
+      const direction = summary.safeParse(raw).data?.direction;
+      if (!direction) return null;
+      // 社招编号保留前导零。校园的多个方向用半角逗号分隔，官网按任一命中。
+      return channel === 'social' ? direction : direction.split(',').map((item) => item.trim());
+    },
+  };
 }

@@ -42,6 +42,7 @@ export function createCtripAdapter(key: CtripKey): JobSourceAdapter<CtripConfig,
       externalIdFingerprintVersion: null,
     },
     configSchema: ctripConfigSchema,
+    categoryId: (raw) => parseCtripJob(raw, key).jobFamilyGroupCode ?? null,
     async *discover(context) {
       // 1、官网总数用于显式采样；顺序同步按实际短页确认结束。
       const first = await read(context, 1);

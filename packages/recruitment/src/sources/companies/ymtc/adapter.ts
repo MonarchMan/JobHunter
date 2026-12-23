@@ -9,5 +9,6 @@ export function createYmtcAdapter(
     { slug: 'ymtc', name: '长江存储' },
     'ymtc.zhiye.com',
     channel,
+    channel === 'intern' ? {} : { direction: 'ClassificationOne' },
   );
 }

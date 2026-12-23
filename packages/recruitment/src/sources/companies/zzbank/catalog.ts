@@ -6,6 +6,7 @@ const suite = 'SU64f9783c1eb8051fabaf3fbc';
 const site: DayeeCompany = {
   id: 561,
   slug: 'zzbank',
+  direction: ['social'],
   name: '郑州银行',
   industry: '银行',
   aliases: ['郑州银行股份有限公司'],

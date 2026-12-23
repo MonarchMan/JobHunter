@@ -7,6 +7,7 @@ const portalId = 'f1f86fea-3b92-4111-b411-f3992e681f6b';
 export const companySourceMember = defineBeisenCompany({
   id: 610,
   slug: 'csc108',
+  direction: ['social'],
   supportStatus: 'supported',
   name: '中信建投证券',
   industry: '量化与证券',

@@ -48,22 +48,15 @@ function qingyunResponse(topicDetail: string, topicRequirement: string): unknown
 }
 
 describe('Tencent internship detail variants', () => {
-  it('expands all family children and falls back if the live dictionary is incomplete', async () => {
+  it('腾讯直接传入静态子类编号，不再请求父类字典', async () => {
     const adapter = createTencentInternAdapter();
-    for (const ids of [['2'], ['2', '3']]) {
+    for (const ids of [['75'], ['75', '76']]) {
       const bodies: unknown[] = [];
       const http: SourceHttpClient = {
         request: <T>(r: SourceHttpRequest): Promise<SourceHttpResponse<T>> => {
           if (r.body) bodies.push(JSON.parse(r.body));
-          const data =
-            r.method === 'GET'
-              ? {
-                  '2': [
-                    { id: 75, fid: 2 },
-                    { id: 76, fid: 2 },
-                  ],
-                }
-              : { count: 1, positionList: [discovered.raw] };
+          expect(r.method).toBe('POST');
+          const data = { count: 1, positionList: [discovered.raw] };
           return Promise.resolve({
             status: 200,
             url: r.url,
@@ -86,7 +79,7 @@ describe('Tencent internship detail variants', () => {
         expect(event.type).toBeTruthy();
       expect(bodies).toMatchObject([
         {
-          positionFidList: ids.length === 1 ? ['75', '76'] : [],
+          positionFidList: ids,
           projectMappingIdList: [2, 104, 20],
           workCityList: [],
           recruitCityList: [],

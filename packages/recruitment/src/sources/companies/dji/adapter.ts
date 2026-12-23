@@ -36,6 +36,10 @@ export function createDjiAdapter(
     },
     parsePage: parseDjiPage,
     parseRecord: parseDjiJob,
+    categoryId(raw) {
+      const id = parseDjiJob(raw).zhineng?.id;
+      return id ? String(id) : null;
+    },
     fields(row) {
       const description = convert(row.jobDescription, { wordwrap: false }).trim();
       if (!description) throw new SourceError('parse_changed', 'DJI official body is missing.');

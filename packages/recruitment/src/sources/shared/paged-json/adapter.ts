@@ -51,6 +51,7 @@ export interface ParsedInlinePage<TRecord> {
 export interface InlinePagedJsonDefinition<TConfig, TRecord> {
   readonly metadata: SourceMetadata;
   readonly categoryId?: (raw: unknown) => string | null;
+  readonly singleCategoryOnly?: true;
   readonly configSchema: z.ZodType<TConfig>;
   readonly pageSize: (config: TConfig) => number;
   readonly request: (context: {
@@ -205,6 +206,7 @@ export function createInlinePagedJsonAdapter<TConfig, TRecord>(
     metadata: definition.metadata,
     configSchema: definition.configSchema,
     ...(definition.categoryId ? { categoryId: definition.categoryId } : {}),
+    ...(definition.singleCategoryOnly ? { singleCategoryOnly: true } : {}),
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
       if (definition.browser && context.page?.collect) {

@@ -83,10 +83,15 @@ describe('Ctrip production protocol (SWT-018)', () => {
     )(`${key}: shared source contract ($name)`, (test) => test.run());
     it(`${key}: uses official filters, stable URLs and language preference only`, async () => {
       const ctx = context(key);
-      const request = ctripRequest(key, ctx, 2);
+      const categoryIds = ['JFG_22', 'JFG_65'];
+      const request = ctripRequest(key, { ...ctx, categoryIds }, 2);
+      expect(createCtripAdapter(key).categoryId?.({ ...job, jobFamilyGroupCode: 'JFG_22' })).toBe(
+        'JFG_22',
+      );
       expect(JSON.parse(request.body ?? '{}')).toMatchObject({
         condition: {
           kind: [job.kind],
+          jobFamilyGroupCode: categoryIds,
           category: Number(job.category),
           city: [],
           country: [],

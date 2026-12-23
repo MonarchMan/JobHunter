@@ -114,7 +114,8 @@ describe('Didi original browser lifecycle (SWT-014)', () => {
       expect(page.waitForFunction).toHaveBeenCalledOnce();
       expect(page.evaluate).toHaveBeenCalledTimes(3);
       expect(beforeRequest).toHaveBeenCalledOnce();
-      expect(page.off).toHaveBeenCalledTimes(3);
+      expect(page.off.mock.calls).toEqual(page.on.mock.calls);
+      expect(page.off).toHaveBeenCalledTimes(6);
       expect(context.close).not.toHaveBeenCalled();
       expect(page.close).not.toHaveBeenCalled();
       await syncScope.disposeAsync();
@@ -159,7 +160,7 @@ describe('Didi original browser lifecycle (SWT-014)', () => {
       category: 'access_blocked',
       safeDiagnostic: 'Moka 招聘门户拒绝访问（HTTP 403）。',
     });
-    expect(h.page.off).toHaveBeenCalledOnce();
+    expect(h.page.off.mock.calls).toEqual(h.page.on.mock.calls);
   });
   it('HTTP 200 验证页与正常页面脚本加载超时分别归类', async () => {
     const h = harness();

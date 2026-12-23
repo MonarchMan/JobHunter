@@ -7,6 +7,7 @@ const portalId = '35823a61-8749-4b1c-bbc7-6dcf31cd8cbc';
 export const companySourceMember = defineBeisenCompany({
   id: 241,
   slug: 'calb',
+  direction: ['campus', 'social'],
   supportStatus: 'supported',
   name: '中创新航',
   industry: '新能源',

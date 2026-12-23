@@ -6,6 +6,7 @@ const suite = 'SU69a4f2ba8e515379dc0034e8';
 const site: DayeeCompany = {
   id: 208,
   slug: 'lishen',
+  direction: ['social'],
   name: '力神',
   industry: '新能源',
   aliases: ['天津力神电池股份有限公司', '力神电池'],

@@ -62,6 +62,8 @@ describe('Worker source browser ownership', () => {
       Promise.resolve({
         url: () => 'https://example.com',
         goto: vi.fn().mockResolvedValue({ status: () => 405 }),
+        on: vi.fn(),
+        off: vi.fn(),
         close: vi.fn().mockResolvedValue(undefined),
       }),
     );

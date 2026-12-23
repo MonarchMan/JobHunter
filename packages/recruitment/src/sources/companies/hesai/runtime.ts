@@ -30,6 +30,7 @@ export const companySourceRuntime: CompanySourceRuntime = {
       const adapter = createFeishuChannelAdapter({
         company,
         key: 'hesai.intern.social',
+        direction: 'category',
         channel: 'intern',
         entryUrl: social,
       });
@@ -40,7 +41,12 @@ export const companySourceRuntime: CompanySourceRuntime = {
     },
     'hesai.social': (registry) => {
       registry.register(
-        createFeishuChannelAdapter({ company, channel: 'social', entryUrl: social }),
+        createFeishuChannelAdapter({
+          company,
+          channel: 'social',
+          entryUrl: social,
+          direction: 'category',
+        }),
       );
     },
   },

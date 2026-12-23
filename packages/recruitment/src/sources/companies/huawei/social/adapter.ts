@@ -27,13 +27,16 @@ export function createHuaweiSocialAdapter(): JobSourceAdapter<HuaweiSocialConfig
     },
     configSchema: huaweiSocialConfigSchema,
     pageSize: (config) => config.pageSize,
-    request: ({ config, page, requestId, signal, timeoutMs }) => {
+    singleCategoryOnly: true,
+    categoryId: (raw) => huaweiSocialJobSchema.safeParse(raw).data?.jobFamilyCode ?? null,
+    request: ({ config, page, requestId, signal, timeoutMs, categoryIds }) => {
       const endpoint = new URL(
         `https://career.huawei.com/reccampportal/services/portal/portalpub/getJob/newHr/page/${String(config.pageSize)}/${String(page)}`,
       );
       endpoint.searchParams.set('curPage', String(page));
       endpoint.searchParams.set('pageSize', String(config.pageSize));
-      endpoint.searchParams.set('jobFamilyCode', '');
+      const family = categoryIds?.length === 1 ? categoryIds[0] : null;
+      endpoint.searchParams.set('jobFamilyCode', family ?? '');
       endpoint.searchParams.set('deptCode', '');
       endpoint.searchParams.set('keywords', config.keyword);
       endpoint.searchParams.set('searchType', '1');

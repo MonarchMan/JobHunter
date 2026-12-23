@@ -28,6 +28,7 @@ export async function invokeDjiList(input: {
   channel: 'intern' | 'campus' | 'social';
   page: number;
   limit: number;
+  categoryIds?: readonly string[];
 }): Promise<unknown> {
   const root = globalThis as unknown as {
     __jobhunterDjiRequire?: (key: string) => {
@@ -53,6 +54,7 @@ export async function invokeDjiList(input: {
     offset: (input.page - 1) * input.limit,
     needStat: true,
     jobIdTopList: [],
+    ...(input.categoryIds?.length ? { zhinengIds: input.categoryIds } : {}),
     customFields: {},
     site: input.channel === 'campus' ? 'campus' : 'social',
     locale: 'zh-CN',

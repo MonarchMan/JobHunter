@@ -5,7 +5,7 @@ import {
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
 import { isMokaPlaceholder } from './placeholder.js';
-import { checkMokaNavigation, checkMokaResponse } from './navigation.js';
+import { checkMokaNavigation, checkMokaResponse, withMokaRequest } from './navigation.js';
 
 const embeddedBodySelector =
   'img, video, audio, a[href], iframe, object, embed, svg, canvas, table';
@@ -31,7 +31,18 @@ export async function readMokaPublicPage(
       throw new SourceError('invalid_config', 'Invalid Moka public page route.');
     request.signal.throwIfAborted();
     request.signal.addEventListener('abort', close, { once: true });
-    // 门户首屏在数据加载前也显示「暂无职位」。等待本次列表请求完成后再判定空态。
+    const endpoint = new URL(
+      route === '/jobs' ? request.listEndpointPath : '/api/outer/ats-apply/website/job',
+      url,
+    );
+    return await withMokaRequest(page, endpoint, read);
+  } finally {
+    request.signal.removeEventListener('abort', close);
+    await page.close().catch(() => undefined);
+  }
+
+  /** 门户首屏在加载前也显示「暂无职位」，须等列表响应并持续观察到正文解析结束。 */
+  async function read(): Promise<SourcePageCollection> {
     const [, listResponse] = await Promise.all([
       page.goto(url.href, { waitUntil: 'domcontentloaded', timeout }).then(async (navigation) => {
         if (new URL(page.url()).origin !== url.origin)
@@ -44,6 +55,7 @@ export async function readMokaPublicPage(
       route === '/jobs'
         ? page.waitForResponse(
             (r) =>
+              new URL(r.url()).origin === url.origin &&
               new URL(r.url()).pathname === request.listEndpointPath &&
               r.request().method() === 'POST',
             { timeout },
@@ -190,8 +202,5 @@ export async function readMokaPublicPage(
       ],
       coverage: 'complete',
     };
-  } finally {
-    request.signal.removeEventListener('abort', close);
-    await page.close().catch(() => undefined);
   }
 }

@@ -34,7 +34,8 @@ export function createVivoSocialAdapter(): JobSourceAdapter<VivoSocialConfig, ne
     },
     configSchema: vivoSocialConfigSchema,
     pageSize: (config) => config.pageSize,
-    request: ({ config, page, requestId, signal, timeoutMs }) => ({
+    categoryId: (raw) => vivoSocialJobSchema.safeParse(raw).data?.job_category_id ?? null,
+    request: ({ config, page, requestId, signal, timeoutMs, categoryIds }) => ({
       sourceKey: 'vivo.social',
       requestId,
       url: 'https://hr.vivo.com/api/social/webSite/portal/page',
@@ -53,7 +54,7 @@ export function createVivoSocialAdapter(): JobSourceAdapter<VivoSocialConfig, ne
         company_id: 1,
         group_id: 1,
         user_id: null,
-        job_category_id_list: [],
+        job_category_id_list: categoryIds ?? [],
         keyword: config.keyword,
         max_results: config.pageSize,
         page,

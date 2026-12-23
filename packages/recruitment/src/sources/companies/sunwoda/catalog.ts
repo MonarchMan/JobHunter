@@ -19,6 +19,7 @@ export const companySourceMember = defineBeisenCompany({
     },
     {
       id: 601,
+      direction: 'Classification4',
       channel: 'campus',
       host: 'sunwodacampus.zhiye.com',
       route: 'campus',

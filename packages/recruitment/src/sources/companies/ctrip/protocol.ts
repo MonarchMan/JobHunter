@@ -36,6 +36,7 @@ const jobSchema = z.object({
   cityName: z.string().nullable(),
   buName: z.string().nullable().optional(),
   jobFamilyGroupName: z.string().nullable().optional(),
+  jobFamilyGroupCode: z.string().trim().min(1).nullish().catch(null),
   publishDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
 /** 白名单中间记录，保留原始公开正文供确定性归一化。 */
@@ -127,7 +128,7 @@ export function ctripUrl(key: CtripKey, id?: string): string {
 /** 固定语言偏好不是认证凭据；不附带会话、签名或浏览器指纹。 */
 export function ctripRequest(
   key: CtripKey,
-  context: SourceRequestContext<CtripConfig>,
+  context: SourceRequestContext<CtripConfig> & { readonly categoryIds?: readonly string[] },
   page: number,
   id?: string,
 ): SourceHttpRequest {
@@ -155,7 +156,7 @@ export function ctripRequest(
               city: [],
               bucode: [],
               jobFamilyCode: [],
-              jobFamilyGroupCode: [],
+              jobFamilyGroupCode: context.categoryIds ?? [],
               category: Number(site.category),
             }
           : { fromId: [id] },

@@ -47,8 +47,13 @@ function requestHeaders(entryUrl: string): Readonly<Record<string, string>> {
 }
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
-function listBody(config: PinduoduoConfig, page: number): string {
-  return JSON.stringify({ page, pageSize: config.pageSize, t: config.token });
+function listBody(config: PinduoduoConfig, page: number, categoryIds?: readonly string[]): string {
+  return JSON.stringify({
+    page,
+    pageSize: config.pageSize,
+    t: config.token,
+    ...(categoryIds?.length ? { jobList: categoryIds } : {}),
+  });
 }
 
 /** 执行来源数据的解析、转换、请求或分页逻辑。 */
@@ -114,6 +119,7 @@ function createPinduoduoChannelAdapter(
       externalIdFingerprintVersion: null,
     },
     configSchema: pinduoduoConfigSchema,
+    categoryId: (raw) => pinduoduoJobSchema.safeParse(raw).data?.job ?? null,
     /** 执行来源适配器的该项操作。 */
     async *discover(context): AsyncIterable<DiscoveryEvent> {
       yield* discoverNumberedPages(context.signal, context.config.pageSize, async (page) => {
@@ -125,7 +131,7 @@ function createPinduoduoChannelAdapter(
           signal: context.signal,
           method: 'POST',
           headers: requestHeaders(entryUrl),
-          body: listBody(context.config, page),
+          body: listBody(context.config, page, context.categoryIds),
           responseType: 'json',
           timeoutMs: context.timeoutMs,
         });

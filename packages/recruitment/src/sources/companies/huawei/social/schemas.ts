@@ -20,6 +20,7 @@ export const huaweiSocialJobSchema = z
     mainBusiness: z.string().min(1),
     jobRequire: z.string().min(1),
     jobFamilyName: z.string().nullable().optional(),
+    jobFamilyCode: z.string().trim().min(1).nullish().catch(null),
     deptName: z.string().nullable().optional(),
     lastUpdateDate: z.string().nullable().optional(),
     workYear: z.number().int().nonnegative().nullable().optional(),

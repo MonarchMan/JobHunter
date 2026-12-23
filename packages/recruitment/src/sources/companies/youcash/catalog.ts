@@ -6,7 +6,7 @@ const campus = 'https://is35svcbne.jobs.feishu.cn/youcash/position/list';
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 401,
   slug: 'youcash',
-  protocol: { kind: 'feishu' },
+  protocol: { kind: 'feishu', directionBySource: { 'youcash.social': 'category' } },
   name: '中邮消费金融',
   aliases: ['中邮消费金融有限公司', '中邮消金'],
   industry: '金融科技',

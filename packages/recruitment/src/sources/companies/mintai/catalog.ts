@@ -7,6 +7,7 @@ const portalId = 'b3f745d5-ba66-464a-b32d-ab4ff6ab127d';
 export const companySourceMember = defineBeisenCompany({
   id: 551,
   slug: 'mintai',
+  direction: 'ClassificationOne',
   supportStatus: 'supported',
   name: '民泰银行',
   industry: '银行',

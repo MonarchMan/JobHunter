@@ -8,6 +8,7 @@ import {
   type DiscoveredJob,
   type JobSourceAdapter,
   type SourceHttpClient,
+  type SourceHttpRequest,
   type SourcePageCollection,
 } from '@jobhunter/recruitment/source-contracts';
 import { describe, expect, it } from 'vitest';
@@ -32,6 +33,7 @@ import {
   xiaomiInternConfigSchema,
 } from '../../../src/sources/index.js';
 import type { oppoInternListSchema } from '../../../src/sources/index.js';
+import { createFirstPartySourceComposition } from '../../../src/sources/catalog/default-runtime.js';
 
 const companyId = parseId('018f0000-0000-7000-8000-000000000111', 'Company');
 const sourceId = parseId('018f0000-0000-7000-8000-000000000214', 'JobSource');
@@ -126,6 +128,58 @@ async function runContract<TConfig, TDetail>(
 }
 
 describe('new official source adapters', () => {
+  it('按各入口协议传递分类并保留原始项目和城市范围', async () => {
+    const { registry } = createFirstPartySourceComposition();
+    // 在请求边界结束采集，直接断言生产适配器发出的参数。
+    const capture = async (
+      key: string,
+      categoryIds: string[],
+    ): Promise<{ body: unknown; url: URL }> => {
+      const { adapter, config } = registry.resolve(key, {});
+      const requests: SourceHttpRequest[] = [];
+      const ctx = {
+        ...context(config, null),
+        categoryIds,
+        http: {
+          request(request: SourceHttpRequest) {
+            requests.push(request);
+            return Promise.reject(Error('Captured request'));
+          },
+        },
+      };
+      await expect(collectDiscovery(adapter.discover(ctx))).rejects.toThrow();
+      const [request] = requests;
+      if (!request) throw Error(key);
+      return { body: JSON.parse(request.body ?? '{}') as unknown, url: new URL(request.url) };
+    };
+    const ids = ['A', 'B'];
+    for (const key of ['oppo.intern', 'oppo.campus']) {
+      expect((await capture(key, ids)).body).toMatchObject({
+        positionTypeList: ids,
+        projectList:
+          key === 'oppo.intern' ? [{ projectId: 29 }] : [{ projectId: 30 }, { projectId: 31 }],
+        workCityCodeList: [],
+      });
+    }
+    expect((await capture('oppo.social', ids)).body).toMatchObject({
+      jobTypeList: ids,
+      recruitTypeList: ['SOCIAL-RECRUITMENT'],
+      workCityCodeList: [],
+    });
+    expect((await capture('vivo.social', ids)).body).toMatchObject({
+      job_category_id_list: ids,
+      city_code_list: [],
+    });
+    for (const key of ['xiaohongshu.intern', 'xiaohongshu.campus', 'xiaohongshu.social']) {
+      expect((await capture(key, ['rd'])).body).toMatchObject({ direction: 'rd' });
+      expect((await capture(key, ids)).body).not.toHaveProperty('direction');
+    }
+    expect((await capture('didi.social', ['24'])).url.searchParams.get('jobType')).toBe('24');
+    expect((await capture('huawei.social', ['J26'])).url.searchParams.get('jobFamilyCode')).toBe(
+      'J26',
+    );
+  });
+
   it('passes the common source contract for all five adapters', async () => {
     const xiaomi = await fixture('xiaomi/intern/page-1.json');
     await runContract(

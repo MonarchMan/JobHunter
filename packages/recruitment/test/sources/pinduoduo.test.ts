@@ -58,6 +58,36 @@ function fixtureHttp(): SourceHttpClient {
 describe('Pinduoduo campus intern source adapter', () => {
   const adapter = createPinduoduoAdapter();
 
+  it('使用实际十条步长，在每一页保留职位类别并集', async () => {
+    const requests: unknown[] = [];
+    const sample = fixture.result.list[0];
+    if (!sample) throw Error('缺少拼多多职位样本');
+    const ctx = context({
+      request<T>(request: SourceHttpRequest) {
+        requests.push(JSON.parse(request.body ?? '{}'));
+        const list = Array.from({ length: requests.length === 1 ? 10 : 1 }, (_, i) => ({
+          ...sample,
+          job: 'general',
+          id: String(requests.length * 10 + i),
+        }));
+        return Promise.resolve(
+          response({ ...fixture, result: { total: 11, list } } as T, request.url),
+        );
+      },
+    });
+    const jobList = ['storage', 'general'];
+    const result = await collectDiscovery(
+      adapter.discover({
+        ...ctx,
+        config: pinduoduoConfigSchema.parse({ pageSize: 100 }),
+        categoryIds: jobList,
+      }),
+    );
+    expect(result.ids).toHaveLength(11);
+    expect(requests).toEqual([1, 2].map((page) => ({ page, pageSize: 10, t: null, jobList })));
+    expect(adapter.categoryId?.({ ...sample, job: 'general' })).toBe('general');
+  });
+
   it('discovers the checked-in intern list and reports complete coverage', async () => {
     const discovery = await collectDiscovery(adapter.discover(context()));
     expect(discovery.completion).toMatchObject({
