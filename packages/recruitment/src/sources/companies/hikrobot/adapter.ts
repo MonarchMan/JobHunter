@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import { convert } from 'html-to-text';
 import { SourceError, type SourceRequestContext } from '@jobhunter/recruitment/source-contracts';
 import {
@@ -71,7 +72,7 @@ export function createHikrobotSocialAdapter(
     channel,
     hosts: [socialHost],
     entryUrl: `https://${socialHost}/society/index?recruitType=${channel === 'social' ? '1' : '3'}`,
-    pageSize: 20,
+    pageSize: officialSyncPageSize,
     detailUrl,
     async readPage(context, page, pageSize) {
       const data = parsePublic(
@@ -182,10 +183,10 @@ export function createHikrobotCampusAdapter(
     company: { slug: 'hikrobot', name: '海康机器人' },
     channel,
     hosts: [campusHost],
-    pageSize: 10,
+    pageSize: officialSyncPageSize,
     entryUrl: `https://${campusHost}/school`,
     detailUrl,
-    async readPage(context, page) {
+    async readPage(context, page, pageSize) {
       const data = parsePublic(
         z.object({ total: z.number().int().nonnegative(), list: z.array(campusRow) }),
         await request(
@@ -200,7 +201,7 @@ export function createHikrobotCampusAdapter(
             keyWord: '',
             jobNature: channel === 'campus' ? '应届生' : '实习生',
             pageNum: page,
-            pageSize: 10,
+            pageSize,
             adNeedDept: '海康机器人',
           },
           true,

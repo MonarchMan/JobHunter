@@ -1,4 +1,5 @@
 import type { CompanySourceRuntime } from '../../catalog/runtime.js';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import { companySourceMember } from './catalog.js';
 import { z } from 'zod';
 import { createRequiredJsonAdapter, parsePublic } from '../../shared/required-json/adapter.js';
@@ -22,7 +23,7 @@ export const companySourceRuntime: CompanySourceRuntime = {
           channel: category,
           entryUrl: source.baseUrl,
           hosts: [new URL(source.baseUrl).hostname, apiHost],
-          pageSize: 10,
+          pageSize: officialSyncPageSize,
           allowEmptyList: true,
           detailUrl,
           async readPage(context, page, pageSize) {

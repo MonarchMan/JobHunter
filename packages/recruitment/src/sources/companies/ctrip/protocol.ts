@@ -4,6 +4,7 @@ import {
   type SourceRequestContext,
 } from '@jobhunter/recruitment/source-contracts';
 import { z } from 'zod';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 
 /** 官网当前开放的三个招聘分区；留用实习未开放，不创建占位来源。 */
 export const ctripSites = {
@@ -16,7 +17,7 @@ export type CtripKey = keyof typeof ctripSites;
 /** 固定已验证容量；采样必须显式配置，生产默认顺序分页。 */
 export const ctripConfigSchema = z
   .object({
-    pageSize: z.literal(10).default(10),
+    pageSize: z.literal(officialSyncPageSize).default(officialSyncPageSize),
     maximumPages: z.number().int().min(1).max(1000).default(1000),
     pageSampling: z.enum(['sequential', 'first-last']).default('sequential'),
   })
@@ -158,7 +159,7 @@ export function ctripRequest(
               category: Number(site.category),
             }
           : { fromId: [id] },
-      pager: { index: String(page), size: '10' },
+      pager: { index: String(page), size: String(context.config.pageSize) },
       head: { language: 'zh_CN', version: '1' },
     }),
   };

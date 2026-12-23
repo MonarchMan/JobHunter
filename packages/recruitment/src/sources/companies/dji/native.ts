@@ -27,6 +27,7 @@ export function djiRuntimeReady(): boolean {
 export async function invokeDjiList(input: {
   channel: 'intern' | 'campus' | 'social';
   page: number;
+  limit: number;
 }): Promise<unknown> {
   const root = globalThis as unknown as {
     __jobhunterDjiRequire?: (key: string) => {
@@ -38,6 +39,9 @@ export async function invokeDjiList(input: {
     typeof factory !== 'function' ||
     !['intern', 'campus', 'social'].includes(input.channel) ||
     !Number.isSafeInteger(input.page) ||
+    !Number.isSafeInteger(input.limit) ||
+    input.limit < 1 ||
+    input.limit > 50 ||
     input.page < 1
   )
     throw new Error('DJI official list invocation changed.');
@@ -45,8 +49,8 @@ export async function invokeDjiList(input: {
     orgId: 'dji',
     siteId:
       input.channel === 'intern' ? '168240' : input.channel === 'campus' ? '143359' : '170070',
-    limit: 30,
-    offset: (input.page - 1) * 30,
+    limit: input.limit,
+    offset: (input.page - 1) * input.limit,
     needStat: true,
     jobIdTopList: [],
     customFields: {},

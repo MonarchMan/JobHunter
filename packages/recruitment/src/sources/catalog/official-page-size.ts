@@ -1,5 +1,8 @@
-/** 官网同步统一目标页长，由来源配置策略与飞书、北森共享适配器使用。 */
+/** 官网同步统一目标页长，由来源配置策略和列表适配器共用。 */
 export const officialSyncPageSize = 100;
+
+/** Moka jobs/v2 拒绝超过 50 条的请求，公开职位页也使用这一容量。 */
+export const mokaPageSize = Math.min(officialSyncPageSize, 50);
 
 /** 需生成有效配置的物理来源。部分逻辑渠道覆盖多个入口，按适配器键列出。 */
 const configurableVariants: Readonly<Record<string, readonly string[]>> = {
@@ -7,12 +10,14 @@ const configurableVariants: Readonly<Record<string, readonly string[]>> = {
   baidu: ['intern', 'campus', 'social'],
   bilibili: ['intern', 'campus', 'social'],
   bytedance: ['intern', 'campus', 'social'],
+  ctrip: ['intern', 'campus', 'social'],
   dewu: ['intern', 'campus', 'social'],
-  didi: ['intern'],
+  didi: ['intern', 'campus', 'campus.elite', 'social'],
   huawei: ['intern', 'campus', 'social'],
   jd: ['intern', 'campus', 'social'],
   kuaishou: ['intern', 'intern.campus', 'campus', 'social'],
   meituan: ['intern', 'campus', 'social'],
+  mihoyo: ['intern', 'campus', 'social'],
   netease: ['intern', 'campus.internet', 'campus.games', 'campus.leihuo', 'social'],
   oppo: ['intern', 'campus', 'social'],
   pinduoduo: ['intern', 'campus'],
@@ -43,8 +48,9 @@ export function withOfficialSyncPageSize(adapterKey: string, config: unknown): u
     Array.isArray(config)
   )
     return config;
-  // 滴滴实习的官网客户端固定按 50 条步进，存量配置也须对齐。
-  if (adapterKey === 'didi.intern') return { ...config, pageSize: 50 };
+  // 滴滴社招使用独立协议，仅实习与校招门户受 Moka 上限约束。
+  if (adapterKey.startsWith('didi.') && adapterKey !== 'didi.social')
+    return { ...config, pageSize: mokaPageSize };
   // 百度三个渠道共用同一列表协议，21 条及以上均被官网拒绝。
   const pageSize = adapterKey.startsWith('baidu.')
     ? Math.min(officialSyncPageSize, 20)

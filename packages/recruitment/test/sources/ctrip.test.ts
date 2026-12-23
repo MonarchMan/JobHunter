@@ -92,7 +92,7 @@ describe('Ctrip production protocol (SWT-018)', () => {
           country: [],
           fromId: [],
         },
-        pager: { index: '2', size: '10' },
+        pager: { index: '2', size: '100' },
       });
       expect(request.headers).toEqual({
         'Content-Type': 'application/json;charset=UTF-8',
@@ -109,18 +109,18 @@ describe('Ctrip production protocol (SWT-018)', () => {
     });
   }
   assertExamples([
-    ['complete', 21, (p: number) => envelope(rows((p - 1) * 10, p === 3 ? 1 : 10), 21), null],
-    ['complete', 21, (p: number) => envelope(rows((p - 1) * 10, p === 3 ? 0 : 10), 21), null],
+    ['complete', 201, (p: number) => envelope(rows((p - 1) * 100, p === 3 ? 1 : 100), 201), null],
+    ['complete', 201, (p: number) => envelope(rows((p - 1) * 100, p === 3 ? 0 : 100), 201), null],
     [
       'partial',
-      21,
-      (p: number) => envelope(rows(0, p === 3 ? 1 : 10), 21),
+      201,
+      (p: number) => envelope(rows(0, p === 3 ? 1 : 100), 201),
       'pagination_not_advanced',
     ],
     [
       'complete',
-      21,
-      (p: number) => envelope(rows((p - 1) * 10, p === 3 ? 1 : 10), p === 1 ? 21 : 22),
+      201,
+      (p: number) => envelope(rows((p - 1) * 100, p === 3 ? 1 : 100), p === 1 ? 201 : 202),
       null,
     ],
   ] as const)('pagination %s / %s / %s / %s', async (coverage, _total, response, reason) => {
@@ -135,7 +135,7 @@ describe('Ctrip production protocol (SWT-018)', () => {
       const requested: number[] = [];
       const ctx = context('ctrip.social', (p) => {
         requested.push(p);
-        return envelope(rows((p - 1) * 10, p === 6 ? 7 : 10), 57);
+        return envelope(rows((p - 1) * 100, p === 6 ? 7 : 100), 507);
       });
       const result = await collectDiscovery(
         createCtripAdapter('ctrip.social').discover({
@@ -154,7 +154,7 @@ describe('Ctrip production protocol (SWT-018)', () => {
     const calls: number[] = [];
     const ctx = context('ctrip.social', (p) => {
       calls.push(p);
-      return envelope(rows(0, 10), 100);
+      return envelope(rows(0, 100), 100);
     });
     const adapter = createCtripAdapter('ctrip.social');
     expect((await adapter.healthCheck(ctx)).status).toBe('healthy');

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { officialSyncPageSize as pageSize } from '../../catalog/official-page-size.js';
 import { convert } from 'html-to-text';
 import { SourceError, type JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
 import type { CompanySourceRuntime } from '../../catalog/runtime.js';
@@ -6,7 +7,6 @@ import { createInlinePagedJsonAdapter } from '../../shared/paged-json/adapter.js
 import { companySourceMember } from './catalog.js';
 
 const host = 'www.chilwee.com';
-const pageSize = 10;
 
 /** 列表及行内详情共用一次请求，按官网分区字段校验每条记录。 */
 function createAdapter(

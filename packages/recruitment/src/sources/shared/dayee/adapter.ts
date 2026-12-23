@@ -1,4 +1,5 @@
 import { convert } from 'html-to-text';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import { z } from 'zod';
 import type { SourceChannel } from '../../catalog/types.js';
 import type { DayeeSite } from '../../catalog/definitions/dayee.js';
@@ -102,7 +103,8 @@ export function createDayeeAdapter(
     channel,
     entryUrl: site.entryUrl,
     hosts: [entry.hostname],
-    pageSize: 12,
+    // 首次请求目标容量，后续按租户实际回显的容量翻页。
+    pageSize: officialSyncPageSize,
     allowEmptyList: true,
     detailUrl,
     async readPage(context, page, pageSize, ids) {

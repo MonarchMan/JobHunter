@@ -206,7 +206,7 @@ describe('工业控制与机器人招聘入口（AME-002、AME-004）', () => {
       page: {
         snapshot: () => Promise.reject(new Error('不应读取快照')),
         collect(request) {
-          expect(request.url).toBe(base + 'jobs?page=1&pageSize=30');
+          expect(request.url).toBe(base + 'jobs?page=1&pageSize=50');
           expect(request.mokaExpandedCards).toBe('headers');
           return Promise.resolve({
             coverage: 'complete',

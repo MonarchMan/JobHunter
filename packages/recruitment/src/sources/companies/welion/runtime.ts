@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { officialSyncPageSize as pageSize } from '../../catalog/official-page-size.js';
 import { convert } from 'html-to-text';
 import type { CompanySourceRuntime } from '../../catalog/runtime.js';
 import { createInlinePagedJsonAdapter } from '../../shared/paged-json/adapter.js';
@@ -13,7 +14,6 @@ const jobSchema = z.object({
   is_deleted: z.boolean(),
   is_disabled: z.boolean(),
 });
-const pageSize = 5;
 const apiHost = '2501-admin.liuuu.net';
 const entry = companySourceMember.catalog.find((item) => item.channel.type === 'social')
   ?.sources[0];

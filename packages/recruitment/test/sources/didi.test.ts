@@ -389,7 +389,7 @@ describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
   it('uses fixed capacity and explicit bounded first/last selection', () => {
     expect(() => didiConfigSchema('didi.social').parse({ pageSize: 50 })).toThrow();
     expect(() => didiConfigSchema('didi.intern').parse({ keyword: '研发' })).toThrow();
-    expect(didiPageNumbers(1036, 16, 2, 'first-last')).toEqual([1, 65]);
+    expect(didiPageNumbers(1036, 100, 2, 'first-last')).toEqual([1, 11]);
     expect(didiPageNumbers(151, 30, 3, 'first-last')).toEqual([1, 3, 6]);
     expect(didiPageNumbers(0, 30, 2, 'first-last')).toEqual([1]);
   });

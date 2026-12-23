@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import {
   SourceError,
   type JobSourceAdapter,
@@ -34,7 +35,7 @@ export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string,
       externalIdFingerprintVersion: null,
     },
     configSchema: z.object({}).strict(),
-    pageSize: () => 30,
+    pageSize: () => officialSyncPageSize,
     request: unavailable,
     parsePage: unavailable,
     browser: {
@@ -119,7 +120,7 @@ export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string,
         timeoutMs: context.timeoutMs,
         maximumPages: 1000,
         maximumResponseBytes: 2 * 1024 * 1024,
-        pageSize: 30,
+        pageSize: officialSyncPageSize,
         listEndpointPath: '/api/outer/ats-apply/website/jobs',
         responseShape: 'moka-public-jobs',
       });

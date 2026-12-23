@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { parseId } from '@jobhunter/common/domain';
 import type {
   DiscoverContext,
+  SourceHttpRequest,
+  SourceHttpResponse,
   SourcePageClient,
   DiscoveryEvent,
 } from '@jobhunter/recruitment/source-contracts';
+import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
 import { createMokaAdapter } from '../../src/sources/shared/moka/runtime.js';
 import { shotoIds } from '../../src/sources/companies/shoto/runtime.js';
 import { parseZttCampus } from '../../src/sources/companies/ztt/campus.js';
@@ -44,6 +47,46 @@ function context(
 }
 
 describe('新能源公开招聘门户', () => {
+  it('企业列表按各自协议发送统一页长并接受空终页', async () => {
+    const { registry } = createFirstPartySourceComposition();
+    for (const key of [
+      'welion.social',
+      'chilwee.campus',
+      'chilwee.social',
+      'greelto.campus',
+      'greelto.social',
+      'greelto.social.staff',
+    ]) {
+      const { adapter: source, config } = registry.resolve(key, {});
+      const ctx = context(() => Promise.reject(Error('Unexpected browser request')));
+      const events: DiscoveryEvent[] = [];
+      const http = {
+        request<T>(request: SourceHttpRequest) {
+          const params = new URL(request.url).searchParams;
+          let body: unknown;
+          if (key === 'welion.social') {
+            expect(params.get('size')).toBe('100');
+            body = { code: 0, data: [], meta: { total: 0, more: false, size: 100 } };
+          } else if (key.startsWith('chilwee.')) {
+            expect(params.get('pageSize')).toBe('100');
+            body = { code: 200, total: 0, rows: [] };
+          } else {
+            expect(JSON.parse(request.body ?? '{}')).toMatchObject({ page: 1, pageSize: 100 });
+            body = { status: 200, data: { page: 1, records: 0, rows: [] } };
+          }
+          return Promise.resolve({
+            status: 200,
+            url: request.url,
+            headers: new Headers(),
+            body,
+          } as SourceHttpResponse<T>);
+        },
+      };
+      for await (const event of source.discover({ ...ctx, config, http })) events.push(event);
+      expect(events.at(-1), key).toMatchObject({ coverage: 'complete', pages: 1 });
+    }
+  });
+
   it('读到下一页按钮禁用才完成，保留筛选参数、实际发现数和重复诊断', async () => {
     const ctx = context((request) => {
       const params = new URLSearchParams(new URL(request.url).hash.split('?')[1]);

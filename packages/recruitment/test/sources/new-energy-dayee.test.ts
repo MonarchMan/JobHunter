@@ -66,6 +66,24 @@ async function discover(
 }
 
 describe('大易企业分区与主体核对', () => {
+  it('首次请求 100，按租户回显的 15 条继续分页', async () => {
+    const sizes: string[] = [];
+    const ctx = context((request) => {
+      const params = new URLSearchParams(request.body);
+      sizes.push(String(params.get('pageSize')));
+      const currentPage = Number(params.get('currentPage'));
+      const pageData = Array.from({ length: currentPage === 1 ? 15 : 1 }, (_, i) => ({
+        ...row,
+        postId: String(currentPage * 100 + i),
+      }));
+      return { pageForm: { currentPage, pageSize: 15, dataCount: 16, pageData } };
+    });
+    expect((await discover(ctx)).at(-1)).toMatchObject({
+      coverage: 'complete',
+      discoveredCount: 16,
+    });
+    expect(sizes).toEqual(['100', '15']);
+  });
   it('大易保留组织与实习条件，列表证据足够时按标题和职类共同判断', async () => {
     const source = createDayeeAdapter({ slug: 'sample', name: '样本' }, 'intern', {
       entryUrl: 'https://example.com/SUabc123/pb/interns.html',

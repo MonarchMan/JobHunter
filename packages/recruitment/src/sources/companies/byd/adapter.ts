@@ -1,5 +1,6 @@
 import CryptoJS from 'crypto-js';
 import { z } from 'zod';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import { SourceError, type SourceRequestContext } from '@jobhunter/recruitment/source-contracts';
 import type { SourceChannel } from '../../catalog/types.js';
 import type { JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
@@ -72,9 +73,9 @@ export function createBydAdapter(
     channel,
     entryUrl: `https://job.byd.com/portal/pc/#/${channel === 'social' ? 'social/socialMainPageSocial' : 'school/home'}`,
     hosts: ['job.byd.com'],
-    pageSize: channel === 'social' ? 20 : 10,
+    pageSize: officialSyncPageSize,
     detailUrl: (id) => bydDetailUrl(channel, id),
-    async readPage(context, page) {
+    async readPage(context, page, pageSize) {
       if (channel === 'social') {
         const data = parsePublic(
           z.object({ total: z.number().int().nonnegative(), data: z.array(socialRow) }),
@@ -88,8 +89,8 @@ export function createBydAdapter(
               searchType: 1,
               zpType: '00251',
               // 官网名为 pageNum，实际语义是从零开始的记录偏移量。
-              pageNum: (page - 1) * 20,
-              pageSize: 20,
+              pageNum: (page - 1) * pageSize,
+              pageSize,
             }),
           ),
         );
@@ -131,7 +132,7 @@ export function createBydAdapter(
         researchDirection: [],
         workPlace: [],
         keywords: '',
-        pageSize: 10,
+        pageSize,
         pageIndex: page,
       });
       const records = parsePublic(z.array(schoolRow), publicData(result));
@@ -139,7 +140,7 @@ export function createBydAdapter(
         z.object({
           page: z.object({
             pageIndex: z.number().int(),
-            pageSize: z.literal(10),
+            pageSize: z.literal(pageSize),
             totalCount: z.number().int().nonnegative(),
           }),
         }),

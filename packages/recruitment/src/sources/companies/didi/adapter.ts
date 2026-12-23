@@ -90,7 +90,7 @@ export function createDidiAdapter(key: DidiKey): JobSourceAdapter<DidiConfig, Di
     // 1、始终从配置容量首页确认总数，禁止额外的地点/职位过滤。
     const pages: SourcePageCollection['pages'][number][] = [];
     const read = async (page: number): Promise<number> => {
-      const path = `/recruit-portal-service/api/job/front/list?page=${String(page)}&recruitType=1&size=16`;
+      const path = `/recruit-portal-service/api/job/front/list?page=${String(page)}&recruitType=1&size=${String(site.pageSize)}`;
       const parsed = parseDidiPage(await socialRequest(context, path), key, page);
       pages.push({
         page,
@@ -105,10 +105,10 @@ export function createDidiAdapter(key: DidiKey): JobSourceAdapter<DidiConfig, Di
     const maximum = health ? 1 : context.config.maximumPages;
     const sampled =
       context.config.pageSampling === 'first-last' &&
-      Math.ceil(total / 16) > maximum &&
+      Math.ceil(total / site.pageSize) > maximum &&
       maximum >= 2;
     const numbers = sampled
-      ? didiPageNumbers(total, 16, maximum, 'first-last')
+      ? didiPageNumbers(total, site.pageSize, maximum, 'first-last')
       : Array.from({ length: maximum }, (_, index) => index + 1);
     // 2、请求由 SourceHttpClient 的来源限流门控制；逐页串行而非并发扫描。
     const boundary = new PageBoundary();
@@ -117,11 +117,14 @@ export function createDidiAdapter(key: DidiKey): JobSourceAdapter<DidiConfig, Di
       if (context.signal.aborted) throw new SourceError('temporary', 'Didi discovery was aborted.');
       if (page !== 1) await read(page);
       if (sampled) continue;
-      const step = boundary.advance(pages.at(-1)?.records.map((row) => String(row.id)) ?? [], 16);
+      const step = boundary.advance(
+        pages.at(-1)?.records.map((row) => String(row.id)) ?? [],
+        site.pageSize,
+      );
       stalled = step === 'pagination_not_advanced';
       if (step !== 'next') break;
     }
-    const partial = sampled || (pages.at(-1)?.records.length ?? 0) >= 16;
+    const partial = sampled || (pages.at(-1)?.records.length ?? 0) >= site.pageSize;
     return validateDidiCollection(
       {
         pages,
@@ -138,7 +141,7 @@ export function createDidiAdapter(key: DidiKey): JobSourceAdapter<DidiConfig, Di
         },
       },
       key,
-      16,
+      site.pageSize,
     );
   };
   return {

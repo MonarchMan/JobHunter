@@ -231,7 +231,7 @@ describe('first-party source seed and sync', () => {
                     ? key === 'mihoyo.intern'
                       ? { ...job, jobRequire: '' }
                       : job
-                    : { total: 1, pageNo: 1, pageSize: 10, list: partial ? [] : [job] },
+                    : { total: 1, pageNo: 1, pageSize: 100, list: partial ? [] : [job] },
                 } as never,
                 request.url,
               ),
@@ -559,7 +559,7 @@ describe('first-party source seed and sync', () => {
             const body = request.url.includes('/view/')
               ? fixture.socialDetail
               : partial
-                ? { meta: { code: 0 }, data: { total: 1, page: 1, size: 16, items: [] } }
+                ? { meta: { code: 0 }, data: { total: 1, page: 1, size: 100, items: [] } }
                 : fixture.socialList;
             return Promise.resolve(response(body as TBody, request.url));
           },

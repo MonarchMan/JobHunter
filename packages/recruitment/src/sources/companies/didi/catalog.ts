@@ -1,4 +1,5 @@
 import type { CompanySourceMember } from '../../catalog/industry-package.js';
+import { mokaPageSize, officialSyncPageSize } from '../../catalog/official-page-size.js';
 
 /** 滴滴的纯目录：稳定身份与来源配置在此集中维护。 */
 const company = {
@@ -31,7 +32,7 @@ export const companySourceMember: CompanySourceMember = {
             recruitmentType: 'mixed',
             baseUrl: 'https://app.mokahr.com/apply/didiglobal/6222#/jobs',
             config: {
-              pageSize: 50,
+              pageSize: mokaPageSize,
             },
             enabledByDefault: true,
             supportStatus: 'supported',
@@ -61,7 +62,7 @@ export const companySourceMember: CompanySourceMember = {
             recruitmentType: 'campus',
             baseUrl: 'https://campus.didiglobal.com/campus_apply/didiglobal/96064#/jobs',
             config: {
-              pageSize: 30,
+              pageSize: mokaPageSize,
             },
             enabledByDefault: true,
             supportStatus: 'supported',
@@ -80,7 +81,7 @@ export const companySourceMember: CompanySourceMember = {
             recruitmentType: 'campus',
             baseUrl: 'https://app.mokahr.com/campus-recruitment/didiglobal/116021#/jobs',
             config: {
-              pageSize: 30,
+              pageSize: mokaPageSize,
             },
             enabledByDefault: false,
             supportStatus: 'experimental',
@@ -110,7 +111,7 @@ export const companySourceMember: CompanySourceMember = {
             recruitmentType: 'social',
             baseUrl: 'https://talent.didiglobal.com/social/list/1',
             config: {
-              pageSize: 16,
+              pageSize: officialSyncPageSize,
             },
             enabledByDefault: true,
             supportStatus: 'supported',

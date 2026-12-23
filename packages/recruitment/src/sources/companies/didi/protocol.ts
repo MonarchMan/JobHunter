@@ -1,5 +1,6 @@
 import { SourceError, type SourcePageCollection } from '@jobhunter/recruitment/source-contracts';
 import { z } from 'zod';
+import { mokaPageSize, officialSyncPageSize } from '../../catalog/official-page-size.js';
 
 /** 国内三渠道、四个物理来源采用官方导航指向的独立站点，不混入海外站。 */
 export const didiSites = {
@@ -8,7 +9,7 @@ export const didiSites = {
     host: 'talent.didiglobal.com',
     entry: 'https://talent.didiglobal.com/social/list/1',
     detail: 'https://talent.didiglobal.com/social/p/',
-    pageSize: 16,
+    pageSize: officialSyncPageSize,
     siteId: null,
   },
   'didi.intern': {
@@ -16,7 +17,7 @@ export const didiSites = {
     host: 'app.mokahr.com',
     entry: 'https://app.mokahr.com/apply/didiglobal/6222#/jobs',
     detail: 'https://app.mokahr.com/apply/didiglobal/6222#/job/',
-    pageSize: 50,
+    pageSize: mokaPageSize,
     siteId: '6222',
   },
   'didi.campus': {
@@ -24,7 +25,7 @@ export const didiSites = {
     host: 'campus.didiglobal.com',
     entry: 'https://campus.didiglobal.com/campus_apply/didiglobal/96064#/jobs',
     detail: 'https://campus.didiglobal.com/campus_apply/didiglobal/96064#/job/',
-    pageSize: 30,
+    pageSize: mokaPageSize,
     siteId: '96064',
   },
   'didi.campus.elite': {
@@ -32,7 +33,7 @@ export const didiSites = {
     host: 'app.mokahr.com',
     entry: 'https://app.mokahr.com/campus-recruitment/didiglobal/116021#/jobs',
     detail: 'https://app.mokahr.com/campus-recruitment/didiglobal/116021#/job/',
-    pageSize: 30,
+    pageSize: mokaPageSize,
     siteId: '116021',
   },
 } as const;
@@ -234,7 +235,7 @@ export function parseDidiPage(
         total: z.number().int().nonnegative(),
         items: z.array(socialListSchema),
         page: z.number().int().positive(),
-        size: z.literal(16),
+        size: z.literal(officialSyncPageSize),
       }),
       socialData(value),
     );

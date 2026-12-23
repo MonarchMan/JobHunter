@@ -141,7 +141,10 @@ export async function collectDidiMoka(
     }
     const pages: SourcePageCollection['pages'][number][] = [];
     const read = async (number: number): Promise<ReturnType<typeof parseDidiPage>> => {
-      const parsed = parseDidiPage(await invoke({ key, operation: 'list', page: number }), key);
+      const parsed = parseDidiPage(
+        await invoke({ key, operation: 'list', page: number, pageSize: size }),
+        key,
+      );
       pages.push({
         page: number,
         url: site.entry,

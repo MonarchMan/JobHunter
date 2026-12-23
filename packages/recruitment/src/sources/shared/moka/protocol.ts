@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import { convert } from 'html-to-text';
 import { SourceError, type SourcePageCollection } from '@jobhunter/recruitment/source-contracts';
 import { parsePublic } from '../required-json/adapter.js';
@@ -268,7 +269,7 @@ export function validateMokaCollection(
   let invalid = false;
   for (const [index, page] of value.pages.entries()) {
     changed ||= page.total !== total;
-    invalid ||= page.page !== index + 1 || page.records.length > 30;
+    invalid ||= page.page !== index + 1 || page.records.length > officialSyncPageSize;
     for (const raw of page.records) {
       const job = parseMokaPublicJob(raw);
       if (ids.has(job.id)) duplicates++;

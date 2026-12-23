@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import { convert } from 'html-to-text';
 import { SourceError, type JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
 import { createInlinePagedJsonAdapter } from '../../shared/paged-json/adapter.js';
@@ -30,7 +31,7 @@ export function createUnitreeAdapter(): JobSourceAdapter<Record<string, never>, 
       externalIdFingerprintVersion: null,
     },
     configSchema: z.object({}).strict(),
-    pageSize: () => 50,
+    pageSize: () => officialSyncPageSize,
     request: ({ page, requestId, signal, timeoutMs }) => ({
       sourceKey: 'unitree.social',
       requestId,
@@ -38,7 +39,7 @@ export function createUnitreeAdapter(): JobSourceAdapter<Record<string, never>, 
       timeoutMs,
       method: 'GET',
       responseType: 'json',
-      url: `https://api.unitree.com/website/job/list?perPage=50&page=${String(page)}`,
+      url: `https://api.unitree.com/website/job/list?perPage=${String(officialSyncPageSize)}&page=${String(page)}`,
       allowedHosts: ['api.unitree.com'],
     }),
     parsePage(body) {

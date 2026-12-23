@@ -26,14 +26,17 @@ function harness(): {
     timeoutMs: 1000,
     maximumPages: 2,
     maximumResponseBytes: 1024 * 1024,
-    pageSize: 30,
+    pageSize: 100,
     listEndpointPath: '/api/outer/ats-apply/website/jobs',
     responseShape: 'moka-public-jobs',
   };
   const page = {
     goto: vi.fn().mockResolvedValue(undefined),
     url: vi.fn().mockReturnValue(request.url),
-    waitForFunction: vi.fn().mockResolvedValue(undefined),
+    waitForFunction: vi.fn().mockResolvedValue({
+      jsonValue: () => Promise.resolve('jobs/v2'),
+      dispose: vi.fn(),
+    }),
     close: vi.fn().mockResolvedValue(undefined),
     isClosed: vi.fn().mockReturnValue(false),
     evaluate: vi.fn().mockImplementation((_fn: unknown, input: { operation: string }) =>
@@ -50,6 +53,28 @@ function harness(): {
   return { page, request, run: () => collectMokaJobs(page as unknown as Page, request) };
 }
 describe('semiconductor Moka anonymous browser lifecycle', () => {
+  it.each([
+    ['jobs', 100],
+    ['jobs/v2', 50],
+  ] as const)('按 %s 的容量读取下一页', async (endpoint, limit) => {
+    const h = harness();
+    h.page.waitForFunction.mockResolvedValue({
+      jsonValue: () => Promise.resolve(endpoint),
+      dispose: vi.fn(),
+    });
+    const jobs = Array.from({ length: limit }, (_, i) => ({
+      ...fixture,
+      id: `018f0000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+    }));
+    const jobStats = { orgId: 'cambricon', total: limit };
+    h.page.evaluate.mockResolvedValueOnce({ jobs, jobStats }).mockResolvedValueOnce({
+      jobs: [],
+      jobStats,
+    });
+    const result = await h.run();
+    expect(result.coverage).toBe('complete');
+    expect(h.page.evaluate.mock.calls[1]?.[1]).toMatchObject({ endpoint, limit, page: 2 });
+  });
   it.each([
     ['goto', 'page.goto: net::ERR_CONNECTION_CLOSED', 'temporary'],
     ['evaluate', 'Failed to fetch', 'temporary'],

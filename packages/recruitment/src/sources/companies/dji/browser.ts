@@ -6,6 +6,7 @@ import {
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
 import { djiSites, parseDjiPage } from './protocol.js';
+import { mokaPageSize } from '../../catalog/official-page-size.js';
 import { djiRuntimeReady, invokeDjiList } from './native.js';
 import type { BrowserCollectionOptions } from '../../shared/browser/collector.js';
 import { checkMokaNavigation } from '../../shared/moka/navigation.js';
@@ -29,7 +30,7 @@ export async function collectDjiPages(
     request.url !== djiSites[channel] ||
     request.allowedHosts.length !== 1 ||
     request.allowedHosts[0] !== 'apply.careers.dji.com' ||
-    request.pageSize !== 30 ||
+    request.pageSize !== mokaPageSize ||
     request.listEndpointPath !== '/api/outer/ats-apply/website/jobs/v2'
   )
     throw new SourceError('parse_changed', 'DJI browser request identity differs.');
@@ -70,14 +71,18 @@ export async function collectDjiPages(
       const timer = setTimeout(close, request.timeoutMs);
       let result: unknown;
       try {
-        result = await page.evaluate(invokeDjiList, { channel, page: number } as const);
+        result = await page.evaluate(invokeDjiList, {
+          channel,
+          page: number,
+          limit: mokaPageSize,
+        } as const);
       } finally {
         clearTimeout(timer);
       }
       if (Buffer.byteLength(JSON.stringify(result)) > request.maximumResponseBytes)
         throw new SourceError('parse_changed', 'DJI page exceeds size limit.');
       const data = parseDjiPage(result);
-      if (data.records.length > 30)
+      if (data.records.length > mokaPageSize)
         throw new SourceError('parse_changed', 'DJI page capacity differs.');
       total ??= data.total;
       changed ||= total !== data.total;
@@ -103,7 +108,7 @@ export async function collectDjiPages(
       };
       if (request.onPage) await request.onPage(output);
       else pages.push(output);
-      if (data.records.length < 30) {
+      if (data.records.length < mokaPageSize) {
         reason = null;
         break;
       }

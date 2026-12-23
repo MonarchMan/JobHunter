@@ -1,4 +1,5 @@
 import type { CompanySourceMember } from '../../catalog/industry-package.js';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 
 /** 米哈游的纯目录：稳定身份与来源配置在此集中维护。 */
 const company = {
@@ -31,7 +32,7 @@ export const companySourceMember: CompanySourceMember = {
             recruitmentType: 'mixed',
             baseUrl: 'https://jobs.mihoyo.com/#/campus/position',
             config: {
-              pageSize: 10,
+              pageSize: officialSyncPageSize,
             },
             enabledByDefault: true,
             supportStatus: 'supported',
@@ -61,7 +62,7 @@ export const companySourceMember: CompanySourceMember = {
             recruitmentType: 'campus',
             baseUrl: 'https://jobs.mihoyo.com/#/campus/position',
             config: {
-              pageSize: 10,
+              pageSize: officialSyncPageSize,
             },
             enabledByDefault: true,
             supportStatus: 'supported',
@@ -91,7 +92,7 @@ export const companySourceMember: CompanySourceMember = {
             recruitmentType: 'social',
             baseUrl: 'https://jobs.mihoyo.com/#/position',
             config: {
-              pageSize: 10,
+              pageSize: officialSyncPageSize,
             },
             enabledByDefault: true,
             supportStatus: 'supported',

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import { convert } from 'html-to-text';
 import type { SourceChannel } from '../../catalog/types.js';
 import type { JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
@@ -85,7 +86,7 @@ function createPortalAdapter(
     channel,
     entryUrl: `https://www.lixiang.com/employ/${portal === 'social' ? 'social' : 'campus'}/list.html`,
     hosts: ['www.lixiang.com', 'api-web.lixiang.com'],
-    pageSize: 10,
+    pageSize: officialSyncPageSize,
     detailUrl,
     async resolveCategories(context, keys) {
       // 官网将一级直挂和二级职位都放在 second_job_function_title，同名节点取并集。
@@ -105,16 +106,19 @@ function createPortalAdapter(
       if (!keys.every((name) => nodes.some((node) => node.title === name))) return [];
       return nodes.filter((node) => keys.includes(node.title)).map((node) => String(node.id));
     },
-    async readPage(context, page, _size, ids) {
+    async readPage(context, page, pageSize, ids) {
       const filter = ids?.length ? `&job_function_ids=${encodeURIComponent(ids.join(','))}` : '';
       const data = parsePublic(
         z.object({
           items: z.array(rowSchema),
           total_count: z.number().int().nonnegative(),
           page: z.number().int(),
-          page_size: z.literal(10),
+          page_size: z.literal(pageSize),
         }),
-        await read(context, `${portal}/job-page?page=${String(page)}&page_size=10${filter}`),
+        await read(
+          context,
+          `${portal}/job-page?page=${String(page)}&page_size=${String(pageSize)}${filter}`,
+        ),
       );
       if (data.page !== page)
         throw new SourceError('parse_changed', 'Li Auto response page differs.');

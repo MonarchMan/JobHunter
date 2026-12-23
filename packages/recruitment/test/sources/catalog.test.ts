@@ -157,10 +157,12 @@ describe('first-party source catalog', () => {
           : [[source.adapterKey, source.config.pageSize] as const];
       }),
     );
-    expect(pageSizes.size).toBe(56);
-    expect(pageSizes.get('didi.intern')).toBe(50);
+    expect(pageSizes.size).toBe(65);
+    for (const key of ['didi.intern', 'didi.campus', 'didi.campus.elite']) {
+      expect(pageSizes.get(key)).toBe(50);
+    }
     for (const [key, size] of pageSizes) {
-      if (key === 'didi.intern') continue;
+      if (key.startsWith('didi.') && key !== 'didi.social') continue;
       expect(size).toBe(key.startsWith('baidu.') ? 20 : 100);
     }
     for (const key of ['meituan.intern', 'dewu.intern', 'dewu.campus']) {

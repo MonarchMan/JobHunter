@@ -143,20 +143,25 @@ describe('smart manufacturing public source contracts (MFG-001..007, CEH-001..00
           const type = channel === 'intern' ? '5' : channel === 'campus' ? '1' : '2';
           expect(JSON.parse(request.body ?? '{}')).toMatchObject({
             pageNum: 1,
+            pageSize: 100,
             recruitTypes: [Number(type)],
           });
           return { code: 200, data: { total: 1, records: [{ ...f.inovance, recruitType: type }] } };
         }
-        if (key === 'unitree.social') return { code: 100, data: { count: 1, items: [f.unitree] } };
+        if (key === 'unitree.social') {
+          expect(new URL(request.url).searchParams.get('perPage')).toBe('100');
+          return { code: 100, data: { count: 1, items: [f.unitree] } };
+        }
         if (key === 'hikrobot.social' || key === 'hikrobot.intern.social') {
           if (request.method === 'POST') {
             expect(JSON.parse(request.body ?? '{}')).toMatchObject({
               companyId: '581c0c7064c04f2cb02aae8ede1881d1',
+              pageSize: 100,
               recruitType: channel === 'intern' ? '3' : '1',
             });
             return hik({
               pageNum: 1,
-              pageSize: 20,
+              pageSize: 100,
               hasNextPage: false,
               isLastPage: true,
               total: 1,
@@ -329,18 +334,18 @@ describe('smart manufacturing public source contracts (MFG-001..007, CEH-001..00
     const key = 'hikrobot.social';
     const last = {
       pageNum: 1,
-      pageSize: 20,
-      total: 20,
+      pageSize: 100,
+      total: 100,
       hasNextPage: false,
       isLastPage: true,
-      list: Array.from({ length: 20 }, (_, i) => ({ postSecureId: String(i).padStart(32, '0') })),
+      list: Array.from({ length: 100 }, (_, i) => ({ postSecureId: String(i).padStart(32, '0') })),
     };
     const reply = vi.fn(() => hik(last));
     const result = await discover(key, context(key, reply));
     expect(reply).toHaveBeenCalledTimes(1);
     expect(result.complete).toMatchObject({
       coverage: 'complete',
-      discoveredCount: 20,
+      discoveredCount: 100,
       diagnostics: { reason: null, absenceReliable: true },
     });
     await expect(
@@ -453,13 +458,13 @@ describe('smart manufacturing public source contracts (MFG-001..007, CEH-001..00
           context('inovance.campus', () => ({ code: 200, data: { total: 1, records: [row] } })),
         ),
       ).rejects.toThrow();
-    const full = Array.from({ length: 20 }, (_, index) => ({
+    const full = Array.from({ length: 100 }, (_, index) => ({
       ...f.inovance,
       adId: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
     }));
     const stalled = await discover(
       'inovance.campus',
-      context('inovance.campus', () => ({ code: 200, data: { total: 40, records: full } })),
+      context('inovance.campus', () => ({ code: 200, data: { total: 200, records: full } })),
     );
     expect(stalled.complete).toMatchObject({
       coverage: 'partial',
@@ -490,7 +495,7 @@ describe('smart manufacturing public source contracts (MFG-001..007, CEH-001..00
       timeoutMs: 30000,
       maximumPages: 10,
       maximumResponseBytes: 1000000,
-      pageSize: 30,
+      pageSize: 50,
       listEndpointPath: '/api/outer/ats-apply/website/jobs/v2',
       responseShape: 'dji-moka',
     };

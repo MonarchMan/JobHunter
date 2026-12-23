@@ -1,5 +1,6 @@
 import { convert } from 'html-to-text';
 import { z } from 'zod';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import { SourceError, type SourceRequestContext } from '@jobhunter/recruitment/source-contracts';
 import { isPlaceholderAtsBody } from '../../shared/normalization/ats-job-body.js';
 import { normalizeJobTaxonomy } from '../../shared/normalization/job-taxonomy.js';
@@ -97,7 +98,7 @@ export function createLenovoCampusAdapter(
     channel: project.channel,
     entryUrl: campusEntry(project.type),
     hosts: [host],
-    pageSize: 10,
+    pageSize: officialSyncPageSize,
     allowEmptyList: true,
     detailUrl,
     async readPage(context, page, pageSize) {

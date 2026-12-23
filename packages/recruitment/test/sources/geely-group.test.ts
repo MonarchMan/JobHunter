@@ -32,7 +32,7 @@ async function read(key: string, employer: string): Promise<unknown[]> {
         if (!detail) {
           const department = key === 'zeekr.social' ? '1928800' : '1912645';
           expect(request.url).toBe(
-            base + '#/jobs?department%5B0%5D=' + department + '&page=1&pageSize=30',
+            base + '#/jobs?department%5B0%5D=' + department + '&page=1&pageSize=50',
           );
         }
         const expandedCard = {

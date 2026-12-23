@@ -84,7 +84,7 @@ export function createMihoyoAdapter(key: MihoyoKey): JobSourceAdapter<MihoyoConf
       // 1、官网总数用于显式采样；顺序同步按实际短页确认结束。
       const first = await read(context, 1);
       const total = first.total;
-      const expectedPages = Math.max(1, Math.ceil(total / 10));
+      const expectedPages = Math.max(1, Math.ceil(total / context.config.pageSize));
       const maximum = context.config.maximumPages;
       const sampled =
         context.config.pageSampling === 'first-last' && expectedPages > maximum && maximum >= 2;
@@ -105,7 +105,7 @@ export function createMihoyoAdapter(key: MihoyoKey): JobSourceAdapter<MihoyoConf
           throw new SourceError('temporary', 'Mihoyo discovery was aborted.');
         const value = page === 1 ? first : await read(context, page);
         totalChanged ||= value.total !== total;
-        invalid ||= value.records.length > 10;
+        invalid ||= value.records.length > context.config.pageSize;
         fetchedPages += 1;
         for (const job of value.records) {
           if (ids.has(job.id)) {
@@ -122,7 +122,7 @@ export function createMihoyoAdapter(key: MihoyoKey): JobSourceAdapter<MihoyoConf
         if (sampled) continue;
         const step = boundary.advance(
           value.records.map((row) => row.id),
-          10,
+          context.config.pageSize,
         );
         terminal = step === 'terminal';
         stalled = step === 'pagination_not_advanced';

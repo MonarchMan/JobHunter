@@ -15,6 +15,7 @@ import {
 } from './protocol.js';
 import { mokaRuntimeReady, invokeMoka } from './native.js';
 import { checkMokaNavigation } from './navigation.js';
+import { mokaPageSize, officialSyncPageSize } from '../../catalog/official-page-size.js';
 
 /** 在单个隔离匿名页面串行采集官方列表及必需正文，网络和详情调用均有截止时间。 */
 export async function collectMokaJobs(
@@ -29,7 +30,7 @@ export async function collectMokaJobs(
   if (
     request.url !== entry ||
     !request.allowedHosts.includes('app.mokahr.com') ||
-    request.pageSize !== 30 ||
+    request.pageSize !== officialSyncPageSize ||
     request.listEndpointPath !== '/api/outer/ats-apply/website/jobs'
   )
     throw new SourceError('parse_changed', 'Moka browser request identity differs.');
@@ -42,6 +43,8 @@ export async function collectMokaJobs(
   };
   signal.addEventListener('abort', close, { once: true });
   let last = Date.now();
+  let endpoint: 'jobs' | 'jobs/v2';
+  let limit: number;
   /** 仅调官网已核实的列表与详情，限流在会话内连续执行，失败不回显内部响应。 */
   const invoke = async (input: {
     operation: 'list' | 'detail';
@@ -61,6 +64,8 @@ export async function collectMokaJobs(
         orgId: site.orgId,
         siteId: site.siteId,
         site: site.site,
+        endpoint,
+        limit,
         ...input,
       });
       if (Buffer.byteLength(JSON.stringify(result)) > request.maximumResponseBytes)
@@ -79,7 +84,14 @@ export async function collectMokaJobs(
     if (new URL(page.url()).hostname !== 'app.mokahr.com')
       throw new SourceError('access_blocked', 'Moka browser left the official host.');
     await checkMokaNavigation(page, navigation);
-    await page.waitForFunction(mokaRuntimeReady, undefined, { timeout: request.timeoutMs });
+    const ready = await page.waitForFunction(mokaRuntimeReady, undefined, {
+      timeout: request.timeoutMs,
+    });
+    const selectedEndpoint = await ready.jsonValue();
+    await ready.dispose();
+    if (!selectedEndpoint) throw new SourceError('parse_changed', 'Moka client unavailable.');
+    endpoint = selectedEndpoint;
+    limit = endpoint === 'jobs/v2' ? mokaPageSize : officialSyncPageSize;
     const pages: SourcePageCollection['pages'][number][] = [];
     let terminal = false;
     let previous = '';
@@ -108,7 +120,9 @@ export async function collectMokaJobs(
         total: parsed.total,
         capturedAt: Date.now(),
       });
-      if (records.length < 30) {
+      if (records.length > limit)
+        throw new SourceError('parse_changed', 'Moka page exceeds requested capacity.');
+      if (records.length < limit) {
         terminal = true;
         break;
       }

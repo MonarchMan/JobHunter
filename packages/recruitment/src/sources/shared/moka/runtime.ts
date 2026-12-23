@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { mokaPageSize } from '../../catalog/official-page-size.js';
 import {
   SourceError,
   type AdapterRegistry,
@@ -153,7 +154,7 @@ export function createMokaAdapter(
     channel,
     entryUrl: entry,
     hosts,
-    pageSize: 30,
+    pageSize: mokaPageSize,
     detailCategory: true,
     allowEmptyList: true,
     detailUrl,
@@ -161,7 +162,7 @@ export function createMokaAdapter(
       // 保留官网入口声明的筛选参数，再设置页码；页码必须由界面再次确认。
       const params = new URLSearchParams(site.hash.split('?')[1]);
       params.set('page', String(number));
-      params.set('pageSize', '30');
+      params.set('pageSize', String(mokaPageSize));
       const page = await collectMokaPage(
         context,
         key,

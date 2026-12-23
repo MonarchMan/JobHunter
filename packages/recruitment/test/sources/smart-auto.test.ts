@@ -52,7 +52,7 @@ function context(reply: (r: SourceHttpRequest) => unknown): DiscoverContext<Requ
 }
 /** 理想官方分页回显。 */
 function liPage(items: unknown[], total = items.length, page = 1): unknown {
-  return { code: 0, data: { items, total_count: total, page, page_size: 10 } };
+  return { code: 0, data: { items, total_count: total, page, page_size: 100 } };
 }
 /** 收集真实发现事件，同时保留供详情测试使用的摘要。 */
 async function collectDiscovery<C, D>(
@@ -150,13 +150,14 @@ describe('smart-auto industry (AUTO-001..005)', () => {
     const a = createBydAdapter('social');
     const ctx = context((r) => {
       expect(r.sourceKey).toBe('byd.social');
-      const b = JSON.parse(r.body ?? '{}') as { pageNum: number };
+      const b = JSON.parse(r.body ?? '{}') as { pageNum: number; pageSize: number };
+      expect(b.pageSize).toBe(100);
       offsets.push(b.pageNum);
       return {
         code: 0,
         data: {
-          total: 21,
-          data: Array.from({ length: b.pageNum === 0 ? 20 : 1 }, (_, i) => ({
+          total: 101,
+          data: Array.from({ length: b.pageNum === 0 ? 100 : 1 }, (_, i) => ({
             ...f.bydSocial,
             id: String(90001 + b.pageNum + i),
           })),
@@ -164,8 +165,8 @@ describe('smart-auto industry (AUTO-001..005)', () => {
       };
     });
     const result = await collectDiscovery(a, ctx);
-    expect(offsets).toEqual([0, 20]);
-    expect(result.jobs).toHaveLength(21);
+    expect(offsets).toEqual([0, 100]);
+    expect(result.jobs).toHaveLength(101);
     const url = bydDetailUrl('social', '2125423639426760706');
     expect(canonicalizeOfficialUrl(url, ['job.byd.com'])).toBe(url);
     expect(() => bydDetailUrl('social', '../bad')).toThrow();
@@ -184,7 +185,7 @@ describe('smart-auto industry (AUTO-001..005)', () => {
         return {
           code: 0,
           data: [f.bydSchool],
-          page: { pageIndex: 1, pageSize: 10, totalCount: 1 },
+          page: { pageIndex: 1, pageSize: 100, totalCount: 1 },
         };
       }
       return { code: 0, data: f.bydSchool };
@@ -275,10 +276,14 @@ describe('smart-auto industry (AUTO-001..005)', () => {
                 job_mode: '101',
                 title: '实习字样不改变正式社招性质',
               },
-              ...Array.from({ length: 8 }, (_, i) => ({ ...f.li, id: 90100 + i, job_mode: '201' })),
+              ...Array.from({ length: 98 }, (_, i) => ({
+                ...f.li,
+                id: 90100 + i,
+                job_mode: '201',
+              })),
             ]
           : [{ ...internship, id: 90003 }],
-        11,
+        101,
         page,
       );
     });
@@ -305,8 +310,8 @@ describe('smart-auto industry (AUTO-001..005)', () => {
     const adapter = createLixiangSocialInternAdapter();
     const ctx = context(() =>
       liPage(
-        Array.from({ length: 10 }, (_, i) => ({ ...f.li, id: 90001 + i })),
-        20,
+        Array.from({ length: 100 }, (_, i) => ({ ...f.li, id: 90001 + i })),
+        200,
       ),
     );
     ctx.config.maximumPages = 1;
@@ -421,7 +426,7 @@ describe('smart-auto industry (AUTO-001..005)', () => {
         }),
       );
       expect(pages).toEqual([
-        { page: 1, requestedSize: 12 },
+        { page: 1, requestedSize: 100 },
         { page: 2, requestedSize: pageSize },
       ]);
       expect(result.jobs).toHaveLength(pageSize + 1);
@@ -690,11 +695,11 @@ describe('smart-auto industry (AUTO-001..005)', () => {
     for (const mode of ['repeat', 'truncate', 'change'] as const) {
       const ctx = context((r) => {
         const page = Number(new URL(r.url).searchParams.get('page'));
-        const rows = Array.from({ length: mode === 'change' && page === 2 ? 1 : 10 }, (_, i) => ({
+        const rows = Array.from({ length: mode === 'change' && page === 2 ? 1 : 100 }, (_, i) => ({
           ...f.li,
-          id: 90001 + i + (mode === 'repeat' ? 0 : page * 10),
+          id: 90001 + i + (mode === 'repeat' ? 0 : page * 100),
         }));
-        return liPage(rows, mode === 'change' && page === 2 ? 11 : 30, page);
+        return liPage(rows, mode === 'change' && page === 2 ? 101 : 300, page);
       });
       if (mode === 'truncate') ctx.config.maximumPages = 1;
       const result = await collectDiscovery(a, ctx);

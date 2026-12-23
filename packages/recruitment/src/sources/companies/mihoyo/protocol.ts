@@ -4,6 +4,7 @@ import {
   type SourceRequestContext,
 } from '@jobhunter/recruitment/source-contracts';
 import { z } from 'zod';
+import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 
 /** 官网招聘分区和职位性质共同决定渠道，不按职位名或固定届次猜测。 */
 export const mihoyoSites = {
@@ -16,7 +17,7 @@ export type MihoyoKey = keyof typeof mihoyoSites;
 /** 显式有界采样；正常生产默认顺序采集。 */
 export const mihoyoConfigSchema = z
   .object({
-    pageSize: z.literal(10).default(10),
+    pageSize: z.literal(officialSyncPageSize).default(officialSyncPageSize),
     maximumPages: z.number().int().min(1).max(1000).default(1000),
     pageSampling: z.enum(['sequential', 'first-last']).default('sequential'),
   })
@@ -90,7 +91,7 @@ export function parseMihoyoPage(
       list: z.array(z.unknown()),
       total: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
       pageNo: z.number().int().positive(),
-      pageSize: z.literal(10),
+      pageSize: z.literal(officialSyncPageSize),
     }),
     data(value),
   );
@@ -141,7 +142,7 @@ export function mihoyoRequest(
       ...(id === undefined
         ? {
             pageNo: page,
-            pageSize: 10,
+            pageSize: context.config.pageSize,
             ...(categoryIds?.length ? { competencyTypes: categoryIds } : {}),
             ...(site.hireType === 1 ? { jobNatures: [site.nature] } : {}),
           }

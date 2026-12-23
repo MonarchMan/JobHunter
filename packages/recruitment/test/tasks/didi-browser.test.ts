@@ -182,8 +182,8 @@ describe('Didi original browser lifecycle (SWT-014)', () => {
       diagnostics: { reason: 'sampled_pages', expectedCount: 101 },
     });
     expect(h.page.evaluate.mock.calls.map((args) => args[1] as unknown)).toEqual([
-      { key: 'didi.intern', operation: 'list', page: 1 },
-      { key: 'didi.intern', operation: 'list', page: 3 },
+      { key: 'didi.intern', operation: 'list', page: 1, pageSize: 50 },
+      { key: 'didi.intern', operation: 'list', page: 3, pageSize: 50 },
     ]);
     expect(h.page.close).toHaveBeenCalledOnce();
     expect((await harness({ maximumPages: 1 }).run()).pages).toHaveLength(1);
@@ -238,14 +238,14 @@ describe('Didi original browser lifecycle (SWT-014)', () => {
       vi.stubGlobal('__jobhunterDidiRequire', require);
       vi.stubGlobal('webpackChunkmage_cli_jsonp', { push: vi.fn() });
       expect(didiMokaRuntimeReady()).toBe(true);
-      await invokeDidiMoka({ key, operation: 'list', page: 3 });
+      await invokeDidiMoka({ key, operation: 'list', page: 3, pageSize: didiSites[key].pageSize });
       expect(require).toHaveBeenCalledWith('0wyxq0');
       expect(factory).toHaveBeenCalledWith('/api/outer/ats-apply/website/jobs/v2');
       expect(post).toHaveBeenLastCalledWith({
         orgId: 'didiglobal',
         siteId: didiSites[key].siteId,
-        limit: key === 'didi.intern' ? 50 : 30,
-        offset: key === 'didi.intern' ? 100 : 60,
+        limit: 50,
+        offset: 100,
         needStat: true,
         jobIdTopList: [],
         customFields: {},

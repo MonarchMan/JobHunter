@@ -27,6 +27,7 @@ export async function invokeDidiMoka(input: {
   key: 'didi.intern' | 'didi.campus' | 'didi.campus.elite';
   operation: 'list' | 'detail';
   page?: number;
+  pageSize?: number;
   id?: string;
 }): Promise<unknown> {
   // 1、仅接受当前已验证的 Moka HTTP 模块，不扫描其他导出。
@@ -40,11 +41,19 @@ export async function invokeDidiMoka(input: {
   if (!['didi.intern', 'didi.campus', 'didi.campus.elite'].includes(input.key))
     throw new Error('Unsupported Moka site.');
   const campus = input.key !== 'didi.intern';
-  // 页面函数独立运行，不能捕获宿主模块。实习站已验证最大容量为 50。
-  const limit = campus ? 30 : 50;
+  // 页面函数独立运行，页长由宿主显式传入。
+  const limit = input.pageSize;
   const siteId = input.key === 'didi.campus.elite' ? '116021' : campus ? '96064' : '6222';
   // 2、固定公开列表与岗位详情操作，无登录、候选人或任意 API 能力。
-  if (input.operation === 'list' && Number.isSafeInteger(input.page) && (input.page ?? 0) > 0)
+  if (
+    input.operation === 'list' &&
+    Number.isSafeInteger(input.page) &&
+    (input.page ?? 0) > 0 &&
+    limit !== undefined &&
+    Number.isSafeInteger(limit) &&
+    limit > 0 &&
+    limit <= 50
+  )
     return factory('/api/outer/ats-apply/website/jobs/v2').post({
       orgId: 'didiglobal',
       siteId,

@@ -74,7 +74,7 @@ describe('联想校园门户（CEH-002）', () => {
       expect(url.pathname).toBe('/gateway/jobBase/list');
       expect(Object.fromEntries(url.searchParams)).toEqual({
         pageNum: '1',
-        pageSize: '10',
+        pageSize: '100',
         projectType: String(type),
       });
       return { code: 0, result: { rows: [], total: 0 } };
@@ -93,7 +93,7 @@ describe('联想校园门户（CEH-002）', () => {
     const context = fixture(key, (url) => {
       const page = url.searchParams.get('pageNum') ?? '';
       pages.push(page);
-      const ids = page === '1' ? Array.from({ length: 10 }, (_, i) => i + 1) : [10, 11];
+      const ids = page === '1' ? Array.from({ length: 100 }, (_, i) => i + 1) : [100, 101];
       return {
         code: 0,
         result: { rows: ids.map((id) => ({ id, projectType: 1 })), total: 8 },
@@ -103,7 +103,7 @@ describe('联想校园门户（CEH-002）', () => {
     expect(pages).toEqual(['1', '2']);
     expect(events.at(-1)).toMatchObject({
       coverage: 'complete',
-      discoveredCount: 11,
+      discoveredCount: 101,
       diagnostics: { duplicateIds: 1, absenceReliable: false },
     });
   });

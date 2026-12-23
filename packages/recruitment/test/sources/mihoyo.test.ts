@@ -30,7 +30,7 @@ function envelope(data: unknown): unknown {
 }
 /** 合成具有回显的分页响应。 */
 function page(records: unknown[], total = records.length, pageNo = 1): unknown {
-  return envelope({ list: records, total, pageNo, pageSize: 10 });
+  return envelope({ list: records, total, pageNo, pageSize: 100 });
 }
 /** 测试 HTTP 仅返回 fixture，列表和详情均使用生产请求路径。 */
 function context(
@@ -75,7 +75,7 @@ it('expands overlapping directions without a city restriction and keeps unknown 
   ]);
   expect(JSON.parse(request.body ?? '{}')).toEqual({
     pageNo: 2,
-    pageSize: 10,
+    pageSize: 100,
     hireType: 1,
     channelDetailIds: [1],
     jobNatures: [3],
@@ -147,7 +147,7 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
         hireType: job.hireType,
         ...(job.hireType === 1 ? { jobNatures: [job.jobNatureId] } : {}),
         pageNo: 2,
-        pageSize: 10,
+        pageSize: 100,
       });
       expect(request.headers).toEqual({ 'Content-Type': 'application/json' });
       const adapter = createMihoyoAdapter(key);
@@ -168,12 +168,12 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
     });
   }
   assertExamples([
-    ['complete', (p: number) => page(rows((p - 1) * 10, p === 3 ? 1 : 10), 21, p), null],
-    ['complete', (p: number) => page(rows((p - 1) * 10, p === 3 ? 0 : 10), 21, p), null],
-    ['partial', (p: number) => page(rows(0, p === 3 ? 1 : 10), 21, p), 'pagination_not_advanced'],
+    ['complete', (p: number) => page(rows((p - 1) * 100, p === 3 ? 1 : 100), 201, p), null],
+    ['complete', (p: number) => page(rows((p - 1) * 100, p === 3 ? 0 : 100), 201, p), null],
+    ['partial', (p: number) => page(rows(0, p === 3 ? 1 : 100), 201, p), 'pagination_not_advanced'],
     [
       'complete',
-      (p: number) => page(rows((p - 1) * 10, p === 3 ? 1 : 10), p === 1 ? 21 : 22, p),
+      (p: number) => page(rows((p - 1) * 100, p === 3 ? 1 : 100), p === 1 ? 201 : 202, p),
       null,
     ],
   ] as const)('checks pagination %s %s %s', async (coverage, response, reason) => {
@@ -189,7 +189,7 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
     const calls: number[] = [];
     const ctx = context('mihoyo.social', (p) => {
       calls.push(p);
-      return page(rows((p - 1) * 10, p === 6 ? 7 : 10), 57, p);
+      return page(rows((p - 1) * 100, p === 6 ? 7 : 100), 507, p);
     });
     const result = await collectDiscovery(
       createMihoyoAdapter('mihoyo.social').discover({
@@ -233,7 +233,7 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
         ),
       ).toThrow();
     expect(() => mihoyoUrl('mihoyo.social', '../x')).toThrow();
-    expect(() => mihoyoConfigSchema.parse({ pageSize: 100 })).toThrow();
+    expect(() => mihoyoConfigSchema.parse({ pageSize: 10 })).toThrow();
   });
   it('skips only verified open details with both body fields blank', () => {
     const key = 'mihoyo.social';
@@ -269,7 +269,7 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
     const calls: number[] = [];
     const ctx = context('mihoyo.social', (p) => {
       calls.push(p);
-      return page(rows(0, 10), 100, p);
+      return page(rows(0, 100), 100, p);
     });
     expect((await adapter.healthCheck(ctx)).status).toBe('healthy');
     expect(calls).toEqual([1]);

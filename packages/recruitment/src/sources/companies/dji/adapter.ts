@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { mokaPageSize } from '../../catalog/official-page-size.js';
 import { convert } from 'html-to-text';
 import { SourceError, type JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
 import type { SourceChannel } from '../../catalog/types.js';
@@ -22,7 +23,7 @@ export function createDjiAdapter(
       externalIdFingerprintVersion: null,
     },
     configSchema: z.object({}).strict(),
-    pageSize: () => 30,
+    pageSize: () => mokaPageSize,
     request: () => {
       throw new SourceError(
         'access_blocked',

@@ -89,7 +89,7 @@ describe('荣耀官网招聘分区（CEH-002）', () => {
         isFrompb: 'true',
         recruitType: String(type),
         currentPage: '1',
-        pageSize: '12',
+        pageSize: '100',
         postTypeCode: '0/1227/10002,0/1227/37850532',
       });
       return { pageForm: { currentPage: 1, pageSize: 15, dataCount: 1, pageData: [row] } };
