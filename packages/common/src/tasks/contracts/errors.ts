@@ -6,6 +6,7 @@ export const taskErrorCategorySchema = z.enum([
   'network_temporary',
   'io_temporary',
   'upstream_5xx',
+  'access_blocked',
   'parse_changed',
   'invalid_config',
   'validation_failed',

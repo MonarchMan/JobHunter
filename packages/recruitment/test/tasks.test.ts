@@ -847,7 +847,10 @@ describe('source.job-detail retry diagnostics', () => {
       services: {},
       checkpoint: vi.fn(),
     };
-    await expect(handler.execute(context, payload)).rejects.toThrow('验证请求');
+    await expect(handler.execute(context, payload)).rejects.toMatchObject({
+      category: 'access_blocked',
+      safeSummary: '验证请求',
+    });
     const checkpoint: unknown = context.checkpoint.mock.lastCall?.[0];
     const skipped = [
       { index: 0, reason: 'missing_official_body' },

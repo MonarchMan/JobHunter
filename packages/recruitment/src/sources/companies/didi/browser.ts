@@ -12,14 +12,19 @@ import {
   validateDidiCollection,
 } from './protocol.js';
 import { didiMokaRuntimeReady, invokeDidiMoka } from './native.js';
-import type { Page } from 'playwright';
-import type { BrowserCollectionOptions } from '../../shared/browser/collector.js';
+import type { Page, Response } from 'playwright';
+import type {
+  BrowserCollectionOptions,
+  BrowserPageSession,
+} from '../../shared/browser/collector.js';
+import { checkMokaNavigation, checkMokaResponse } from '../../shared/moka/navigation.js';
 
 /** 只驱动滴滴官方 Moka 公开列表/详情；页面、超时与清理由 Worker 管理。 */
 export async function collectDidiMoka(
   page: Page,
   request: SourcePageCollectionRequest,
   options: BrowserCollectionOptions,
+  session?: BrowserPageSession,
 ): Promise<SourcePageCollection> {
   if (
     request.sourceKey !== 'didi.intern' &&
@@ -48,8 +53,16 @@ export async function collectDidiMoka(
     void page.close().catch(() => undefined);
   };
   signal.addEventListener('abort', close, { once: true });
-  // 首次调用也保留冷却，避免 required 详情的连续独立会话绕过分页间隔。
-  let last = Date.now();
+  // 复用详情不再导航，宿主为本次操作预扣的额度直接用于第一条请求。
+  let prepaid = session?.lastRequestAt !== undefined;
+  let last = session?.lastRequestAt ?? Date.now();
+  const entry = new URL(site.entry);
+  /** 同域不同租户不可混用，复用前仍核对当前页面。 */
+  const checkPortal = (): void => {
+    const current = new URL(page.url());
+    if (current.origin !== entry.origin || current.pathname !== entry.pathname)
+      throw new SourceError('access_blocked', 'Didi browser left the official site.');
+  };
   /** 单请求有截止时间；对外使用安全摘要，底层异常供日志诊断。 */
   const invoke = async (input: Parameters<typeof invokeDidiMoka>[0]): Promise<unknown> => {
     if (signal.aborted) throw new SourceError('temporary', 'Didi collection was aborted.');
@@ -58,16 +71,30 @@ export async function collectDidiMoka(
       undefined,
       { signal },
     );
-    await request.beforeRequest?.(signal);
+    if (!prepaid) await request.beforeRequest?.(signal);
+    prepaid = false;
+    checkPortal();
     last = Date.now();
+    if (session) session.lastRequestAt = last;
+    // 官网客户端可能把 HTTP 拒绝包装成通用脚本异常，仅核对本次职位请求的状态。
+    let failed: Response | undefined;
+    const observe = (response: Response): void => {
+      if (response.status() < 400) return;
+      const url = new URL(response.url());
+      if (url.origin === entry.origin && url.pathname === request.listEndpointPath)
+        failed = response;
+    };
+    page.on('response', observe);
     const timer = setTimeout(close, request.timeoutMs);
     try {
       const result = await page.evaluate(invokeDidiMoka, input);
+      if (failed) checkMokaResponse(failed);
       if (Buffer.byteLength(JSON.stringify(result)) > request.maximumResponseBytes)
         throw new SourceError('parse_changed', 'Didi response exceeds size limit.');
       return result;
     } catch (error) {
       if (error instanceof SourceError) throw error;
+      if (failed) checkMokaResponse(failed);
       throw new SourceError(
         page.isClosed() ? 'temporary' : 'parse_changed',
         'Didi official client call failed.',
@@ -75,26 +102,33 @@ export async function collectDidiMoka(
       );
     } finally {
       clearTimeout(timer);
+      page.off('response', observe);
     }
   };
   try {
     // 1、无职位列表的公开首页初始化原始客户端，不使用用户 profile 或登录态。
     if (signal.aborted) throw new SourceError('temporary', 'Didi collection was aborted.');
-    await page.goto(site.entry.replace('#/jobs', '#/'), {
-      waitUntil: 'domcontentloaded',
-      timeout: request.timeoutMs,
-    });
-    if (new URL(page.url()).hostname !== site.host)
-      throw new SourceError('access_blocked', 'Didi browser left the official site.');
-    await page
-      .waitForFunction(didiMokaRuntimeReady, undefined, { timeout: request.timeoutMs })
-      .catch((error: unknown) => {
-        throw new SourceError(
-          signal.aborted || page.isClosed() ? 'temporary' : 'parse_changed',
-          'Didi official runtime did not become ready.',
-          { cause: error },
-        );
+    if (!prepaid) {
+      const navigation = await page.goto(site.entry.replace('#/jobs', '#/'), {
+        waitUntil: 'domcontentloaded',
+        timeout: request.timeoutMs,
       });
+      checkPortal();
+      await checkMokaNavigation(page, navigation);
+      await page
+        .waitForFunction(didiMokaRuntimeReady, undefined, { timeout: request.timeoutMs })
+        .catch((error: unknown) => {
+          throw new SourceError(
+            signal.aborted ||
+              page.isClosed() ||
+              (error instanceof Error && error.name === 'TimeoutError')
+              ? 'temporary'
+              : 'parse_changed',
+            'Didi official runtime did not become ready.',
+            { cause: error },
+          );
+        });
+    }
     // 2、详情集合只允许单个已知 ID；不得遍历候选人、相似职位或投递接口。
     if (detail && id) {
       const job = parseDidiMokaJob(await invoke({ key, operation: 'detail', id }), key, true);
@@ -163,6 +197,6 @@ export async function collectDidiMoka(
     throw new SourceError('temporary', 'Didi browser collection failed.', { cause: error });
   } finally {
     signal.removeEventListener('abort', close);
-    await page.close().catch(() => undefined);
+    if (!session) await page.close().catch(() => undefined);
   }
 }

@@ -11,9 +11,15 @@ export interface BrowserCollectionOptions {
   readonly pageSampling?: 'sequential' | 'first-last';
 }
 
+/** 仅在宿主留用同一页面时传递；时间戳同时标记官网已初始化。 */
+export interface BrowserPageSession {
+  lastRequestAt?: number;
+}
+
 /** 采集器只借用隔离页面，不持有进程或跨调用保存会话。 */
 export type BrowserCollector = (
   page: Page,
   request: SourcePageCollectionRequest,
   options: BrowserCollectionOptions,
+  session?: BrowserPageSession,
 ) => Promise<SourcePageCollection>;

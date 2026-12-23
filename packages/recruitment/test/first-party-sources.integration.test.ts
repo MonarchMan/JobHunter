@@ -5,6 +5,8 @@ import { JobSyncService } from '@jobhunter/recruitment/sync/job-sync-service';
 import { parseId, utcInstant, type Clock, type UtcInstant } from '@jobhunter/common/domain';
 import {
   AdapterRegistry,
+  SourceError,
+  type SourcePageCollectionRequest,
   type SourceHttpClient,
   type SourceHttpRequest,
   type SourceHttpResponse,
@@ -541,6 +543,9 @@ describe('first-party source seed and sync', () => {
       registry.register(createDidiAdapter(key));
       let partial = false;
       let detailFailure = false;
+      let blocked = false;
+      let cancel: AbortController | undefined;
+      const scopes: SourcePageCollectionRequest['syncScope'][] = [];
       const service = new JobSyncService({
         uow: new SqliteUnitOfWork(handle.client),
         registry,
@@ -562,6 +567,10 @@ describe('first-party source seed and sync', () => {
         page: {
           snapshot: () => Promise.reject(new Error('No network.')),
           collect: (request) => {
+            scopes.push(request.syncScope);
+            if (request.responseShape === 'didi-moka-detail') cancel?.abort();
+            if (blocked && request.responseShape === 'didi-moka-detail')
+              return Promise.reject(new SourceError('access_blocked', 'Moka 拒绝访问。'));
             if (detailFailure && request.responseShape === 'didi-moka-detail')
               return Promise.reject(new Error('Synthetic detail failure.'));
             return Promise.resolve({
@@ -602,6 +611,30 @@ describe('first-party source seed and sync', () => {
         },
       });
       const sourceId = parseId(source.source.id, 'JobSource');
+      if (key === 'didi.intern') {
+        blocked = true;
+        await expect(
+          service.run({ sourceId, trigger: 'manual' }, new AbortController().signal),
+        ).resolves.toMatchObject({
+          status: 'partial',
+          coverage: 'partial',
+          errorCategory: 'access_blocked',
+          stats: { created: 0, isolated: 0, staled: 0, closed: 0 },
+        });
+        expect(scopes).toHaveLength(2);
+        expect(scopes[0]).toBe(scopes[1]);
+        expect(scopes[0]?.disposed).toBe(true);
+        blocked = false;
+        cancel = new AbortController();
+        await expect(
+          service.run({ sourceId, trigger: 'manual' }, cancel.signal),
+        ).resolves.toMatchObject({
+          status: 'cancelled',
+          stats: { created: 0, staled: 0, closed: 0 },
+        });
+        expect(scopes.at(-1)?.disposed).toBe(true);
+        cancel = undefined;
+      }
       // required 详情失败必须隔离，不能产生岗位或延迟补充任务。
       if (key === 'didi.social' || key === 'didi.intern') {
         detailFailure = true;
@@ -623,6 +656,10 @@ describe('first-party source seed and sync', () => {
         stats: { created: 1 },
       });
       // 2、社招按实际空页结束，实习保留浏览器报告的部分覆盖，两者都保护旧职位。
+      if (key === 'didi.intern') {
+        expect(scopes[0]).not.toBe(scopes.at(-1));
+        expect(scopes.every((scope) => scope?.disposed)).toBe(true);
+      }
       partial = true;
       await expect(
         service.run({ sourceId, trigger: 'manual' }, new AbortController().signal),

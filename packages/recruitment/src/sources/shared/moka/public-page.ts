@@ -5,6 +5,7 @@ import {
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
 import { isMokaPlaceholder } from './placeholder.js';
+import { checkMokaNavigation, checkMokaResponse } from './navigation.js';
 
 const embeddedBodySelector =
   'img, video, audio, a[href], iframe, object, embed, svg, canvas, table';
@@ -33,16 +34,10 @@ export async function readMokaPublicPage(
     // 门户首屏在数据加载前也显示「暂无职位」。等待本次列表请求完成后再判定空态。
     const [, listResponse] = await Promise.all([
       page.goto(url.href, { waitUntil: 'domcontentloaded', timeout }).then(async (navigation) => {
-        if (navigation?.status() === 429)
-          throw new SourceError('rate_limited', 'Moka public page returned HTTP 429.');
-        if (
-          !navigation?.ok() ||
-          new URL(page.url()).origin !== url.origin ||
-          (await page
-            .getByText(/^(访问验证|安全验证)$/)
-            .first()
-            .isVisible())
-        )
+        if (new URL(page.url()).origin !== url.origin)
+          throw new SourceError('access_blocked', 'Moka public page left the official host.');
+        await checkMokaNavigation(page, navigation);
+        if (!navigation?.ok())
           throw new SourceError('access_blocked', 'Moka public page could not be opened.');
         return navigation;
       }),
@@ -116,10 +111,7 @@ export async function readMokaPublicPage(
     const result = page.locator('[class^="results-"]');
     const anchors = result.locator('a[href^="#/job/"]');
     const empty = page.getByText(/^(暂无职位|暂无相关职位|暂无符合条件的职位|暂无匹配职位)$/);
-    if (listResponse?.status() === 429)
-      throw new SourceError('rate_limited', 'Moka listing returned HTTP 429.');
-    if (listResponse?.status() === 401 || listResponse?.status() === 403)
-      throw new SourceError('access_blocked', 'Moka listing requires authorization.');
+    if (listResponse) checkMokaResponse(listResponse);
     if (!listResponse?.ok() || (await listResponse.finished()))
       throw new SourceError('temporary', 'Moka list response failed.');
     try {

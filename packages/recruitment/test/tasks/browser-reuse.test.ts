@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { chromium, type Browser } from 'playwright';
+import { chromium, type Browser, type BrowserContext } from 'playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSourcePageClient } from '@jobhunter/recruitment/tasks/browser-source';
 import type { SourcePageCollectionResponseShape } from '@jobhunter/recruitment/source-contracts';
@@ -55,6 +55,49 @@ const request = {
 afterEach(() => vi.restoreAllMocks());
 
 describe('Worker source browser ownership', () => {
+  it('Moka 网页仅同轮同门户共享上下文，每个职位独立开页', async () => {
+    const fake = fakeBrowser();
+    vi.spyOn(chromium, 'launch').mockResolvedValue(fake.browser);
+    const opened = vi.fn().mockImplementation(() =>
+      Promise.resolve({
+        url: () => 'https://example.com',
+        goto: vi.fn().mockResolvedValue({ status: () => 405 }),
+        close: vi.fn().mockResolvedValue(undefined),
+      }),
+    );
+    vi.spyOn(fake.browser, 'newContext').mockImplementation(() => {
+      const context = { close: vi.fn().mockResolvedValue(undefined), newPage: opened };
+      fake.contexts.push(context);
+      return Promise.resolve(context as unknown as BrowserContext);
+    });
+    const syncScope = new AsyncDisposableStack();
+    const client = createSourcePageClient();
+    try {
+      for (const [portal, id] of [
+        ['123', '1'],
+        ['123', '2'],
+        ['456', '3'],
+      ] as const) {
+        await expect(
+          client.collect?.({
+            ...request,
+            syncScope,
+            url: `https://example.com/social-recruitment/sample/${portal}/#/job/11223344-1234-4000-8000-12345678901${id}`,
+            responseShape: 'moka-public-page',
+            maximumPages: 1,
+            listEndpointPath: '/api/outer/ats-apply/website/jobs/v2',
+          }),
+        ).rejects.toMatchObject({ category: 'access_blocked' });
+      }
+      expect(opened).toHaveBeenCalledTimes(3);
+      expect(fake.contexts).toHaveLength(2);
+      for (const context of fake.contexts) expect(context.close).not.toHaveBeenCalled();
+    } finally {
+      await syncScope.disposeAsync();
+      await client.close();
+    }
+    for (const context of fake.contexts) expect(context.close).toHaveBeenCalledOnce();
+  });
   it('公共 JSON、共享 ATS 和同站点列表及详情按协议分派', () => {
     expect(resolveBrowserCollector('ats-job-posts')).toBe(collectJsonPages);
     expect(resolveBrowserCollector('bilibili-intern')).toBe(collectJsonPages);

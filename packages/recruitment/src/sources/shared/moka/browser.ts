@@ -14,6 +14,7 @@ import {
   type MokaKey,
 } from './protocol.js';
 import { mokaRuntimeReady, invokeMoka } from './native.js';
+import { checkMokaNavigation } from './navigation.js';
 
 /** 在单个隔离匿名页面串行采集官方列表及必需正文，网络和详情调用均有截止时间。 */
 export async function collectMokaJobs(
@@ -71,12 +72,13 @@ export async function collectMokaJobs(
   };
   try {
     // 1、正常加载官方页面；2、使用其公开 HTTP 客户端，不重放匿名签名或解密代码。
-    await page.goto(entry.replace('#/jobs', '#/'), {
+    const navigation = await page.goto(entry.replace('#/jobs', '#/'), {
       waitUntil: 'domcontentloaded',
       timeout: request.timeoutMs,
     });
     if (new URL(page.url()).hostname !== 'app.mokahr.com')
       throw new SourceError('access_blocked', 'Moka browser left the official host.');
+    await checkMokaNavigation(page, navigation);
     await page.waitForFunction(mokaRuntimeReady, undefined, { timeout: request.timeoutMs });
     const pages: SourcePageCollection['pages'][number][] = [];
     let terminal = false;

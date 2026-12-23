@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { taskErrorCategorySchema } from '../contracts/errors.js';
 import { threadStorageFailureSchema } from './thread-storage-error.js';
 
 /** 线程消息只传校验后的任务与关联身份；凭据和大型正文不进入诊断。 */
@@ -49,17 +50,7 @@ export const fromThreadSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('error'),
     id: z.uuid(),
-    category: z.enum([
-      'rate_limited',
-      'network_temporary',
-      'io_temporary',
-      'upstream_5xx',
-      'parse_changed',
-      'invalid_config',
-      'validation_failed',
-      'cancelled',
-      'permanent',
-    ]),
+    category: taskErrorCategorySchema,
     summary: z.string().max(240),
     storageFailure: threadStorageFailureSchema.optional(),
     diagnostic: z.record(z.string(), z.unknown()).optional(),

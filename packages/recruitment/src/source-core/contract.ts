@@ -34,6 +34,8 @@ export type SourcePageCollectionResponseShape =
 /** 来源适配器使用的数据结构或契约。 */
 export interface SourcePageCollectionRequest {
   readonly sourceKey: string;
+  /** 同轮列表与必需详情共享的资源释放边界；不暴露浏览器对象及释放权限。 */
+  readonly syncScope?: Pick<AsyncDisposableStack, 'defer' | 'disposed'>;
   /** 复合入口的注册键用于限流，驱动仍用原始协议键核对站点。 */
   readonly rateLimitKey?: string;
   /** 由宿主从当前物理来源的内置目录注入，只额外授权该官网落地页及其同源列表。 */

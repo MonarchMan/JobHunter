@@ -195,6 +195,7 @@ export class JobSyncService {
   }
 
   async #processJob(input: {
+    readonly transport: ReturnType<typeof sourceTransport>;
     readonly source: SyncSourceRecord;
     readonly runId: SyncRunId;
     readonly adapter: ReturnType<AdapterRegistry['resolve']>['adapter'];
@@ -280,7 +281,7 @@ export class JobSyncService {
             requestId: `${input.runId}:${job.externalJobId}:required-detail`,
             signal: input.signal,
             timeoutMs: input.source.syncPolicy.requestTimeoutMs,
-            ...sourceTransport(input.source.adapterKey, this.#http, this.#page),
+            ...input.transport,
           });
           input.signal.throwIfAborted();
           fetchingDetail = false;
@@ -539,7 +540,16 @@ export class JobSyncService {
     let lastProgressAt: number | null = null;
     let completion: Extract<DiscoveryEvent, { type: 'complete' }> | null = null;
     let runError: unknown = null;
+    const resources = new AsyncDisposableStack();
     try {
+      // 发现与按需详情沿用本轮传输边界；探活、异步补全和下一次同步不继承。
+      const transport = sourceTransport(
+        source.adapterKey,
+        this.#http,
+        this.#page,
+        false,
+        resources,
+      );
       const context = {
         sourceId: source.id,
         companyId: source.companyId,
@@ -547,7 +557,7 @@ export class JobSyncService {
         config: registered.config,
         signal,
         timeoutMs: source.syncPolicy.requestTimeoutMs,
-        ...sourceTransport(source.adapterKey, this.#http, this.#page),
+        ...transport,
         cursor: source.cursor,
       };
       const scope = new FamilyScope(
@@ -567,6 +577,7 @@ export class JobSyncService {
         if (completion) throw new SourceError('parse_changed', 'Job event followed completion.');
         stats.discovered += 1;
         await this.#processJob({
+          transport,
           source,
           runId,
           adapter: registered.adapter,
@@ -595,6 +606,13 @@ export class JobSyncService {
         throw new SourceError('parse_changed', 'Discovery ended without completion.');
     } catch (error) {
       runError = error;
+    } finally {
+      // 清理失败不能覆盖原始错误，也不能让本轮据此执行缺失下架。
+      try {
+        await resources.disposeAsync();
+      } catch (cause) {
+        runError ??= new SourceError('temporary', 'Browser session cleanup failed.', { cause });
+      }
     }
 
     let coverage: SyncCoverage =

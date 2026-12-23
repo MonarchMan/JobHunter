@@ -1,5 +1,6 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
-import type { Page } from 'playwright';
+import { chromium, type Browser, type Page, type Response } from 'playwright';
+import { createSourcePageClient } from '@jobhunter/recruitment/tasks/browser-source';
 import type {
   SourcePageCollectionRequest,
   SourcePageCollection,
@@ -12,16 +13,18 @@ vi.mock('node:timers/promises', () => ({ setTimeout: vi.fn().mockResolvedValue(u
 /** 释放每个合成样本独立使用的夹具状态。 */
 function resetExampleFixture(): void {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 }
 afterEach(resetExampleFixture);
 
 /** 合成官网响应，不使用网络或真实会话。 */
 function harness(overrides: Partial<SourcePageCollectionRequest> = {}): {
   page: Record<
-    'goto' | 'url' | 'waitForFunction' | 'close' | 'isClosed' | 'evaluate',
+    'goto' | 'url' | 'waitForFunction' | 'close' | 'isClosed' | 'evaluate' | 'on' | 'off',
     ReturnType<typeof vi.fn>
   >;
   run: () => Promise<SourcePageCollection>;
+  request: SourcePageCollectionRequest;
 } {
   const request: SourcePageCollectionRequest = {
     sourceKey: 'didi.intern',
@@ -39,6 +42,8 @@ function harness(overrides: Partial<SourcePageCollectionRequest> = {}): {
     ...overrides,
   };
   const page = {
+    on: vi.fn(),
+    off: vi.fn(),
     goto: vi.fn().mockResolvedValue(undefined),
     url: vi.fn().mockReturnValue(request.url),
     waitForFunction: vi.fn().mockResolvedValue(undefined),
@@ -61,10 +66,113 @@ function harness(overrides: Partial<SourcePageCollectionRequest> = {}): {
         }),
       ),
   };
-  return { page, run: () => collectDidiMoka(page as unknown as Page, request, {}) };
+  return { page, request, run: () => collectDidiMoka(page as unknown as Page, request, {}) };
 }
 
 describe('Didi original browser lifecycle (SWT-014)', () => {
+  it('同轮列表和两条详情只初始化一次，下一轮重新隔离且不重复扣详情额度', async () => {
+    const beforeRequest = vi.fn().mockResolvedValue(undefined);
+    const { page, request } = harness({ maximumPages: 1, beforeRequest });
+    const context = {
+      newPage: vi.fn().mockResolvedValue(page),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    const browser = {
+      newContext: vi.fn().mockResolvedValue(context),
+      on: vi.fn(),
+      isConnected: () => true,
+      close: vi.fn(),
+    };
+    vi.spyOn(chromium, 'launch').mockResolvedValue(browser as unknown as Browser);
+    const client = createSourcePageClient();
+    const syncScope = new AsyncDisposableStack();
+    try {
+      const list = await client.collect?.({ ...request, syncScope });
+      expect(list?.pages[0]?.records).toHaveLength(30);
+      for (const record of list?.pages[0]?.records.slice(0, 2) ?? []) {
+        page.evaluate.mockResolvedValueOnce({
+          id: record.id,
+          title: record.title,
+          status: 'open',
+          locations: [],
+          orgId: 'didiglobal',
+          hireMode: 1,
+          commitment: '实习',
+          jobDescription: '合成正文',
+        });
+        await client.collect?.({
+          ...request,
+          syncScope,
+          responseShape: 'didi-moka-detail',
+          listEndpointPath: '/api/outer/ats-apply/website/job',
+          url: didiSites['didi.intern'].detail + String(record.id),
+        });
+      }
+      expect(browser.newContext).toHaveBeenCalledOnce();
+      expect(context.newPage).toHaveBeenCalledOnce();
+      expect(page.goto).toHaveBeenCalledOnce();
+      expect(page.waitForFunction).toHaveBeenCalledOnce();
+      expect(page.evaluate).toHaveBeenCalledTimes(3);
+      expect(beforeRequest).toHaveBeenCalledOnce();
+      expect(page.off).toHaveBeenCalledTimes(3);
+      expect(context.close).not.toHaveBeenCalled();
+      expect(page.close).not.toHaveBeenCalled();
+      await syncScope.disposeAsync();
+      expect(context.close).toHaveBeenCalledOnce();
+      const next = new AsyncDisposableStack();
+      page.goto.mockResolvedValueOnce({ status: () => 405 });
+      await expect(client.collect?.({ ...request, syncScope: next })).rejects.toMatchObject({
+        category: 'access_blocked',
+      });
+      await next.disposeAsync();
+      expect(browser.newContext).toHaveBeenCalledTimes(2);
+      expect(context.close).toHaveBeenCalledTimes(2);
+    } finally {
+      await syncScope.disposeAsync();
+      await client.close();
+    }
+  });
+  it.each([
+    [405, 'access_blocked'],
+    [403, 'access_blocked'],
+    [429, 'rate_limited'],
+    [503, 'temporary'],
+  ])('HTTP %i 导航失败不等待脚本且分类为 %s', async (status, category) => {
+    const h = harness();
+    h.page.goto.mockResolvedValue({ status: () => status, headers: () => ({}) });
+    await expect(h.run()).rejects.toMatchObject({ category });
+    expect(h.page.waitForFunction).not.toHaveBeenCalled();
+    expect(h.page.evaluate).not.toHaveBeenCalled();
+    expect(h.page.close).toHaveBeenCalledOnce();
+  });
+  it('官网客户端包装了拒绝响应时仍保留访问受阻分类', async () => {
+    const h = harness();
+    h.page.evaluate.mockImplementationOnce(() => {
+      const observe = h.page.on.mock.calls[0]?.[1] as (response: Partial<Response>) => void;
+      observe({
+        status: () => 403,
+        url: () => 'https://app.mokahr.com' + h.request.listEndpointPath,
+      });
+      throw new Error('untrusted upstream response');
+    });
+    await expect(h.run()).rejects.toMatchObject({
+      category: 'access_blocked',
+      safeDiagnostic: 'Moka 招聘门户拒绝访问（HTTP 403）。',
+    });
+    expect(h.page.off).toHaveBeenCalledOnce();
+  });
+  it('HTTP 200 验证页与正常页面脚本加载超时分别归类', async () => {
+    const h = harness();
+    const isVisible = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    Object.assign(h.page, { getByText: () => ({ first: () => ({ isVisible }) }) });
+    h.page.goto.mockResolvedValue({ status: () => 200 });
+    await expect(h.run()).rejects.toMatchObject({ category: 'access_blocked' });
+    expect(h.page.waitForFunction).not.toHaveBeenCalled();
+    h.page.waitForFunction.mockRejectedValue(
+      Object.assign(new Error('timeout'), { name: 'TimeoutError' }),
+    );
+    await expect(h.run()).rejects.toMatchObject({ category: 'temporary' });
+  });
   it('requests only first/last, whitelists public records and closes the page', async () => {
     const h = harness();
     const value = await h.run();

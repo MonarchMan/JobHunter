@@ -4,6 +4,7 @@ const titles: Readonly<Record<string, string>> = {
   network_temporary: '网络请求未完成',
   io_temporary: '本地读写失败',
   upstream_5xx: '上游服务异常',
+  access_blocked: '招聘来源限制访问',
   parse_changed: '来源数据格式或身份校验失败',
   invalid_config: '配置或认证无效',
   validation_failed: '结果校验失败',

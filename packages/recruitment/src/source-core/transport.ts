@@ -7,6 +7,7 @@ export function sourceTransport(
   http: SourceHttpClient,
   page?: SourcePageClient,
   probe = false,
+  syncScope?: AsyncDisposableStack,
 ): { http: SourceHttpClient; page?: SourcePageClient } {
   const bound: SourceHttpClient = {
     request: (request) => http.request({ ...request, sourceKey: key }),
@@ -21,6 +22,7 @@ export function sourceTransport(
             collect({
               ...request,
               rateLimitKey: key,
+              ...(syncScope ? { syncScope } : {}),
               ...(probe
                 ? { probe: true, maximumPages: 1, pageSampling: 'sequential' as const }
                 : {}),

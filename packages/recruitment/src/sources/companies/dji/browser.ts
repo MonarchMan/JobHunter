@@ -8,6 +8,7 @@ import {
 import { djiSites, parseDjiPage } from './protocol.js';
 import { djiRuntimeReady, invokeDjiList } from './native.js';
 import type { BrowserCollectionOptions } from '../../shared/browser/collector.js';
+import { checkMokaNavigation } from '../../shared/moka/navigation.js';
 
 /** 浏览器执行公开列表客户端，逐页保留容量/总数证据；页面生命周期由 Worker 管理。 */
 export async function collectDjiPages(
@@ -43,9 +44,13 @@ export async function collectDjiPages(
   try {
     if (signal.aborted) throw new SourceError('temporary', 'DJI collection aborted.');
     // 1、普通匿名页面初始化官方客户端；不提取密钥或复用用户会话。
-    await page.goto(request.url, { waitUntil: 'domcontentloaded', timeout: request.timeoutMs });
+    const navigation = await page.goto(request.url, {
+      waitUntil: 'domcontentloaded',
+      timeout: request.timeoutMs,
+    });
     if (new URL(page.url()).hostname !== 'apply.careers.dji.com')
       throw new SourceError('access_blocked', 'DJI browser left official host.');
+    await checkMokaNavigation(page, navigation);
     await page.waitForFunction(djiRuntimeReady, undefined, { timeout: request.timeoutMs });
     const pages: SourcePageCollection['pages'][number][] = [];
     const ids = new Set<string>();

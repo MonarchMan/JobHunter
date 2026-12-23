@@ -11,9 +11,13 @@ import {
   classifyStatus,
   validateOfficialUrl,
   type SourcePageClient,
+  type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
 import { resolveBrowserCollector } from '../sources/browser-collectors.js';
-import type { BrowserCollectionOptions } from '../sources/shared/browser/collector.js';
+import type {
+  BrowserCollectionOptions,
+  BrowserPageSession,
+} from '../sources/shared/browser/collector.js';
 
 export { resolveBrowserExecutablePath };
 export { collectJsonPages } from '../sources/browser-json-collector.js';
@@ -40,36 +44,92 @@ async function launchBrowser(options: BrowserSourceOptions): Promise<Browser> {
   });
 }
 
-/** 每次请求有独立上下文。一次性探测拥有进程，Worker 请求只借用共享进程。 */
-function createSessionFactory(
+/** 宿主内部的匿名资源，禁止把页面对象传入同步用例。 */
+interface PortalSession {
+  readonly session: BrowserPageSession;
+  openPage(signal: AbortSignal, retain?: boolean): Promise<Page>;
+  readonly close: () => Promise<void>;
+}
+
+/** 单个匿名门户拥有独立上下文；仅固定客户端模式留用页面，DOM 模式每次新开。 */
+function createPortal(
   options: BrowserSourceOptions,
   sharedBrowser?: () => Promise<Browser>,
-): BrowserSessionFactory<SourcePageClient> {
+): PortalSession {
+  let ownedBrowser: Browser | undefined;
+  let context: BrowserContext | undefined;
+  let retained: Page | undefined;
+  const session: BrowserPageSession = {};
   return {
-    create(): Promise<BrowserSession<SourcePageClient>> {
-      let ownedBrowser: Browser | undefined;
-      let context: BrowserContext | undefined;
-      /** 异步启动可能晚于取消，迟到的上下文或独占进程也必须归还。 */
-      async function openPage(signal: AbortSignal): Promise<Page> {
-        signal.throwIfAborted();
+    session,
+    async openPage(signal: AbortSignal, retain = false): Promise<Page> {
+      signal.throwIfAborted();
+      if (retain && retained) {
+        if (retained.isClosed()) throw new SourceError('temporary', 'Browser session ended.');
+        return retained;
+      }
+      // 取消可能早于启动完成，迟到的进程和上下文仍须归还。
+      if (!context) {
         const browser = sharedBrowser
           ? await sharedBrowser()
-          : (ownedBrowser ??= await launchBrowser(options));
+          : (ownedBrowser = await launchBrowser(options));
         if (signal.aborted) {
           await ownedBrowser?.close();
           signal.throwIfAborted();
         }
-        context ??= await browser.newContext();
+        context = await browser.newContext();
         if (signal.aborted) {
           await context.close();
           signal.throwIfAborted();
         }
-        return context.newPage();
       }
+      const page = await context.newPage();
+      signal.throwIfAborted();
+      if (retain) retained = page;
+      return page;
+    },
+    async close(): Promise<void> {
+      try {
+        await context?.close();
+      } finally {
+        await ownedBrowser?.close();
+      }
+    },
+  };
+}
+
+/** 浏览器池仍逐操作调度；只有明确支持复用的协议才将资源归属提升到本轮同步。 */
+function createSessionFactory(
+  options: BrowserSourceOptions,
+  sharedBrowser?: () => Promise<Browser>,
+): BrowserSessionFactory<SourcePageClient> {
+  type Scope = NonNullable<SourcePageCollectionRequest['syncScope']>;
+  const runs = new WeakMap<Scope, Map<string, PortalSession>>();
+  /** 同一来源可能包含多个专题；不能只按域名或公司合并租户。 */
+  function portalFor(scope: Scope, request: SourcePageCollectionRequest): PortalSession {
+    if (scope.disposed) throw new SourceError('temporary', 'Browser sync scope ended.');
+    let portals = runs.get(scope);
+    if (!portals) {
+      portals = new Map();
+      runs.set(scope, portals);
+    }
+    const url = new URL(request.url);
+    const key = JSON.stringify([request.rateLimitKey, request.sourceKey, url.origin, url.pathname]);
+    let portal = portals.get(key);
+    if (!portal) {
+      portal = createPortal(options, sharedBrowser);
+      portals.set(key, portal);
+      scope.defer(portal.close);
+    }
+    return portal;
+  }
+  return {
+    create(): Promise<BrowserSession<SourcePageClient>> {
+      const single = createPortal(options, sharedBrowser);
       const pageClient: SourcePageClient = {
         async snapshot(request) {
           validateOfficialUrl(request.url, request.allowedHosts);
-          const page = await openPage(request.signal);
+          const page = await single.openPage(request.signal);
           const response = await page.goto(request.url, {
             waitUntil: 'domcontentloaded',
             timeout: request.timeoutMs,
@@ -85,20 +145,23 @@ function createSessionFactory(
           // 1、先校验来源和协议，拒绝未知请求时不触碰浏览器。
           validateOfficialUrl(request.url, request.allowedHosts);
           const collect = resolveBrowserCollector(request.responseShape);
-          // 2、站点驱动只在本次隔离页面内处理列表或详情。
-          return collect(await openPage(request.signal), request, options);
+          // 2、滴滴实习通过同一客户端依次取列表和详情，普通 Moka 网页只复用上下文。
+          const retain =
+            request.sourceKey === 'didi.intern' &&
+            (request.responseShape === 'didi-moka' || request.responseShape === 'didi-moka-detail');
+          if (
+            request.syncScope &&
+            !request.probe &&
+            (retain || request.responseShape === 'moka-public-page')
+          ) {
+            const portal = portalFor(request.syncScope, request);
+            const page = await portal.openPage(request.signal, retain);
+            return collect(page, request, options, retain ? portal.session : undefined);
+          }
+          return collect(await single.openPage(request.signal), request, options);
         },
       };
-      return Promise.resolve({
-        page: pageClient,
-        async close() {
-          try {
-            await context?.close();
-          } finally {
-            await ownedBrowser?.close();
-          }
-        },
-      });
+      return Promise.resolve({ page: pageClient, close: single.close });
     },
   };
 }
