@@ -432,6 +432,7 @@ describe('Web source management', () => {
         };
         const update = {
           sourceSyncChannel: 'intern',
+          sourceCategoryFilterEnabled: false,
           sourceAutomationEnabled: true,
           sourceAutomationFrequency: 'daily',
           sourceAutomationTime: '03:00',
@@ -501,7 +502,7 @@ describe('Web source management', () => {
       try {
         expect(container.services.settings.get()).toEqual({
           analysisModelAvailable: false,
-          sourceSync: { channel: 'intern' },
+          sourceSync: { channel: 'intern', categoryFilterEnabled: false },
           sourceAutomation: { enabled: true, frequency: 'daily', time: '03:00' },
           matchingAutomation: { rulesEnabled: true, modelEnabled: false, adviceEnabled: false },
           jobListPreferences: { defaultSort: 'published_desc', rememberFilters: false },
@@ -520,6 +521,7 @@ describe('Web source management', () => {
         });
         const update = {
           sourceSyncChannel: 'campus',
+          sourceCategoryFilterEnabled: true,
           sourceAutomationEnabled: false,
           sourceAutomationFrequency: 'weekly',
           sourceAutomationTime: '09:30',
@@ -539,7 +541,7 @@ describe('Web source management', () => {
         expect(container.services.settings.get().sourceSync.channel).toBe('intern');
         expect(container.services.settings.update(update)).toEqual({
           analysisModelAvailable: false,
-          sourceSync: { channel: 'campus' },
+          sourceSync: { channel: 'campus', categoryFilterEnabled: true },
           sourceAutomation: { enabled: false, frequency: 'weekly', time: '09:30' },
           matchingAutomation: { rulesEnabled: false, modelEnabled: false, adviceEnabled: false },
           jobListPreferences: { defaultSort: 'published_desc', rememberFilters: true },
@@ -926,6 +928,7 @@ it('persists individual schedules across reconciliation and restart, then replac
       const current = container.services.settings.get();
       const mutation = {
         sourceSyncChannel: current.sourceSync.channel,
+        sourceCategoryFilterEnabled: current.sourceSync.categoryFilterEnabled,
         sourceAutomationEnabled: current.sourceAutomation.enabled,
         sourceAutomationFrequency: current.sourceAutomation.frequency,
         sourceAutomationTime: current.sourceAutomation.time,

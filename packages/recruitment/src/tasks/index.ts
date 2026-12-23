@@ -203,6 +203,7 @@ export function createRecruitmentTasks(
     ? limitSourcePage(input.pageClient, networkSemaphore, policyFor, catalog)
     : undefined;
   const sync = new JobSyncService({
+    categoryFilterEnabled: () => settings.get().sourceSync.categoryFilterEnabled,
     uow,
     registry: adapters,
     http: sourceHttp,

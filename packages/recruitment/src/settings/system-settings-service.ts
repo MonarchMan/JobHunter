@@ -14,14 +14,12 @@ import {
   SOURCE_SCHEDULE_OVERRIDES_KEY,
   SOURCE_SYNC_CHANNEL_SETTING_KEY,
   matchingAutomationSettingSchema,
+  sourceSyncSettingSchema,
   type ApplicationSettingsRepository,
   type SourceSyncChannel,
 } from '../ports/settings.js';
 
-/** 当前来源同步渠道 Schema。 */
-export const sourceSyncSettingSchema = z
-  .object({ channel: z.enum(['intern', 'campus', 'social']) })
-  .strict();
+export { sourceSyncSettingSchema };
 export type SourceSyncSetting = z.infer<typeof sourceSyncSettingSchema>;
 export const sourceAutomationSettingSchema = z
   .object({
@@ -53,6 +51,7 @@ export interface SystemSettings {
 /** 应用层数据结构或端口契约。 */
 export interface SystemSettingsMutation {
   readonly sourceSyncChannel: SourceSyncChannel;
+  readonly sourceCategoryFilterEnabled: boolean;
   readonly sourceAutomationEnabled: boolean;
   readonly sourceAutomationFrequency: 'daily' | 'weekly';
   readonly sourceAutomationTime: string;
@@ -64,7 +63,10 @@ export interface SystemSettingsMutation {
   readonly aiStreamOutputEnabled: boolean;
 }
 
-const defaultSourceSyncSetting: SourceSyncSetting = { channel: 'intern' };
+const defaultSourceSyncSetting: SourceSyncSetting = {
+  channel: 'intern',
+  categoryFilterEnabled: false,
+};
 const defaultSourceAutomationSetting = {
   enabled: true,
   frequency: 'daily',
@@ -186,7 +188,11 @@ export class SystemSettingsService {
       this.#repository.set(SOURCE_SCHEDULE_OVERRIDES_KEY, {}, this.#clock.now());
     }
     // 1、读取现值；2、应用变更；3、写入设置；4、返回规范化结果。
-    this.#repository.setSourceSyncChannel(mutation.sourceSyncChannel, this.#clock.now());
+    this.#repository.setSourceSyncChannel(
+      mutation.sourceSyncChannel,
+      this.#clock.now(),
+      mutation.sourceCategoryFilterEnabled,
+    );
     this.#repository.set(
       SOURCE_AUTOMATION_SETTING_KEY,
       sourceAutomationSettingSchema.parse({

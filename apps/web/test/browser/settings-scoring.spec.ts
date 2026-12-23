@@ -221,6 +221,6 @@ test('底部保存采集设置，测试模型仍可单独执行', async ({ page 
   await page.reload();
   await expect(batches).toHaveValue(next);
   await expect(settings.getByLabel('API 密钥')).toHaveValue('');
-  await settings.getByRole('button', { name: '测试已保存模型' }).click();
+  await settings.getByRole('button', { name: '连接测试' }).click();
   await expect(notifications).toContainText('连接成功');
 });

@@ -38,6 +38,7 @@ describe('host industry selection', () => {
         const { settings, webSources, extensions } = previous.services;
         settings.update({
           sourceSyncChannel: 'campus',
+          sourceCategoryFilterEnabled: false,
           sourceAutomationEnabled: false,
           sourceAutomationFrequency: 'daily',
           sourceAutomationTime: '03:00',

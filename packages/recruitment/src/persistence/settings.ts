@@ -11,10 +11,10 @@ import {
   MATCHING_AUTOMATION_SETTING_KEY,
   SOURCE_SYNC_CHANNEL_SETTING_KEY,
   matchingAutomationSettingSchema,
+  sourceSyncSettingSchema,
   type SourceSyncChannel,
 } from '../ports/settings.js';
 
-const activeChannelSchema = z.object({ channel: z.enum(['intern', 'campus', 'social']) }).strict();
 const disabledChannelsKey = 'sources.disabledChannels';
 const disabledChannelsSchema = z.array(z.uuid());
 
@@ -84,7 +84,7 @@ export const defaultSettingsRegistry = new SettingsRegistry([
       })
       .strict(),
   },
-  { key: SOURCE_SYNC_CHANNEL_SETTING_KEY, schemaVersion: '1', schema: activeChannelSchema },
+  { key: SOURCE_SYNC_CHANNEL_SETTING_KEY, schemaVersion: '1', schema: sourceSyncSettingSchema },
   { key: disabledChannelsKey, schemaVersion: '1', schema: disabledChannelsSchema },
   {
     key: 'sources.automation',
@@ -199,7 +199,7 @@ export class SqliteSettingsStore {
   public setChannelEnabled(id: SourceChannelId, enabled: boolean, updatedAt: UtcInstant): void {
     this.#client
       .transaction(() => {
-        const { channel } = activeChannelSchema.parse(
+        const { channel } = sourceSyncSettingSchema.parse(
           this.get(SOURCE_SYNC_CHANNEL_SETTING_KEY) ?? { channel: 'intern' },
         );
         const row = this.#client
@@ -241,11 +241,24 @@ export class SqliteSettingsStore {
   }
 
   /** 在计划对账事务内应用招聘类型，同时停止不再适用的任务。 */
-  public setSourceSyncChannel(channel: SourceSyncChannel, updatedAt: UtcInstant): void {
+  public setSourceSyncChannel(
+    channel: SourceSyncChannel,
+    updatedAt: UtcInstant,
+    categoryFilterEnabled?: boolean,
+  ): void {
     const apply = this.#client.transaction(() => {
       // CLI 可直接操作已有数据库，未必经过目录播种。
       this.initializeChannelPreferences(updatedAt);
-      this.set(SOURCE_SYNC_CHANNEL_SETTING_KEY, { channel }, updatedAt);
+      // 启动对账和仅切换渠道的调用保留已有偏好。
+      const enabled =
+        categoryFilterEnabled ??
+        sourceSyncSettingSchema.parse(this.get(SOURCE_SYNC_CHANNEL_SETTING_KEY) ?? { channel })
+          .categoryFilterEnabled;
+      this.set(
+        SOURCE_SYNC_CHANNEL_SETTING_KEY,
+        { channel, categoryFilterEnabled: enabled },
+        updatedAt,
+      );
       this.#applyChannels(channel, updatedAt);
       // 计划只能由读取扩展偏好和来源独立设置的对账启用；这里先停用不再适用的计划。
       this.#client

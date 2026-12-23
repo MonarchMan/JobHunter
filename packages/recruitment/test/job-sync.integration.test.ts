@@ -293,6 +293,7 @@ async function setup(
   options: {
     readonly rejectAllJobs?: boolean;
     readonly target?: { family: '研发' | '产品' };
+    readonly categoryFilterEnabled?: () => boolean;
     readonly singleCategoryOnly?: true;
     readonly deferredDetails?: boolean;
     readonly requiredDetails?: boolean;
@@ -365,6 +366,9 @@ async function setup(
     ids,
     ...(options.target
       ? {
+          ...(options.categoryFilterEnabled
+            ? { categoryFilterEnabled: options.categoryFilterEnabled }
+            : {}),
           jobIntakePolicy: {
             allowedJobFamilies: () => (options.target ? [options.target.family] : []),
             isReady: () => true,
@@ -1560,7 +1564,8 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
 
   it('首轮直接请求并集，切换方向立即生效，受限轮次始终不累计缺失', async () => {
     const target: { family: '研发' | '产品' } = { family: '研发' };
-    const f = await setup({ requiredDetails: true, target });
+    let enabled = true;
+    const f = await setup({ requiredDetails: true, target, categoryFilterEnabled: () => enabled });
     f.scenario.jobs = [
       {
         id: 'a',
@@ -1609,17 +1614,41 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     expect(
       f.handle.client.prepare("SELECT missing_count FROM jobs WHERE external_job_id='b'").get(),
     ).toEqual({ missing_count: 0 });
+    enabled = false;
+    await expect(run(f)).resolves.toMatchObject({ stats: { discovered: 3, skippedOutOfScope: 1 } });
+    expect(f.scenario.filters?.at(-1)).toEqual([]);
+    expect(read.get()).toEqual({ missing_count: 1 });
+  });
+
+  it('默认全量读取官网列表，保留本地岗位筛选', async () => {
+    const f = await setup({ target: { family: '研发' } });
+    f.scenario.jobs = [
+      { id: 'a', title: '算法工程师', description: 'a', direction: '1', family: '研发' },
+      { id: 'b', title: '产品经理', description: 'b', direction: '3', family: '产品' },
+    ];
+    await expect(run(f)).resolves.toMatchObject({
+      stats: { discovered: 2, created: 1, skippedOutOfScope: 1 },
+    });
+    expect(f.scenario.filters).toEqual([[]]);
   });
 
   it('单选协议无法表示多个分类时始终全量', async () => {
-    const f = await setup({ target: { family: '研发' }, singleCategoryOnly: true });
+    const f = await setup({
+      target: { family: '研发' },
+      singleCategoryOnly: true,
+      categoryFilterEnabled: () => true,
+    });
     await run(f);
     await run(f);
     expect(f.scenario.filters).toEqual([[], []]);
   });
 
   it('空结果不反查，保留已入库职位，未知列表方向继续取详情', async () => {
-    const f = await setup({ requiredDetails: true, target: { family: '研发' } });
+    const f = await setup({
+      requiredDetails: true,
+      target: { family: '研发' },
+      categoryFilterEnabled: () => true,
+    });
     f.scenario.jobs = [
       { id: 'a', title: '算法工程师', description: 'a', direction: '1' },
       { id: 'b', title: '产品经理', description: 'b', direction: '2', family: '产品' },

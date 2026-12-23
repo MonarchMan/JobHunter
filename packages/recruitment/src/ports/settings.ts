@@ -5,6 +5,13 @@ export type { SourceSyncChannel } from '@jobhunter/recruitment/ports/source-mana
 
 /** 当前来源同步渠道的设置键。 */
 export const SOURCE_SYNC_CHANNEL_SETTING_KEY = 'sources.activeChannel' as const;
+/** 官网同步偏好。没有显式启用分类过滤时读取当前渠道全部列表。 */
+export const sourceSyncSettingSchema = z
+  .object({
+    channel: z.enum(['intern', 'campus', 'social']),
+    categoryFilterEnabled: z.boolean().default(false),
+  })
+  .strict();
 /** 自动同步计划的设置键。 */
 export const SOURCE_AUTOMATION_SETTING_KEY = 'sources.automation' as const;
 /** 独立来源同步计划，随全局同步计划变化清空。 */
@@ -33,5 +40,9 @@ export type ApplicationSettingKey =
 export interface ApplicationSettingsRepository {
   get(key: ApplicationSettingKey): unknown;
   set(key: ApplicationSettingKey, value: unknown, updatedAt: UtcInstant): void;
-  setSourceSyncChannel(channel: SourceSyncChannel, updatedAt: UtcInstant): void;
+  setSourceSyncChannel(
+    channel: SourceSyncChannel,
+    updatedAt: UtcInstant,
+    categoryFilterEnabled?: boolean,
+  ): void;
 }

@@ -69,6 +69,9 @@ function PreferenceToggle({
 /** 编辑本地工作流偏好，一次提交渠道、自动化和职位列表的当前选择。 */
 export function SettingsForm({ settings }: SettingsFormProperties): ReactElement {
   const [sourceSyncChannel, setSourceSyncChannel] = useState(settings.sourceSync.channel);
+  const [sourceCategoryFilterEnabled, setSourceCategoryFilterEnabled] = useState(
+    settings.sourceSync.categoryFilterEnabled,
+  );
   const [syncEnabled, setSyncEnabled] = useState(settings.sourceAutomation.enabled);
   const [syncFrequency, setSyncFrequency] = useState(settings.sourceAutomation.frequency);
   const [syncTime, setSyncTime] = useState(settings.sourceAutomation.time);
@@ -87,6 +90,7 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
   const { showToast } = useToast();
   const draft: WebSettingsMutation = {
     sourceSyncChannel,
+    sourceCategoryFilterEnabled,
     sourceAutomationEnabled: syncEnabled,
     sourceAutomationFrequency: syncFrequency,
     sourceAutomationTime: syncTime,
@@ -149,6 +153,11 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
           ))}
         </div>
         <p className={styles.fieldHelp}>切换渠道会取消原渠道尚未执行的同步任务。</p>
+        <PreferenceToggle
+          title="分类过滤"
+          checked={sourceCategoryFilterEnabled}
+          onChange={setSourceCategoryFilterEnabled}
+        />
       </PreferenceGroup>
       <PreferenceGroup title="自动同步">
         <PreferenceToggle title="定时同步职位" checked={syncEnabled} onChange={setSyncEnabled} />

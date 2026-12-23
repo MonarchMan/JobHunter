@@ -8,7 +8,7 @@ import {
 } from '../domain/recruitment-mail/schedule-types.js';
 import { webPaginationSchema } from '@jobhunter/common/web-contracts';
 import { isChannelLink, type ChannelLink } from '../sources/catalog/channel-link.js';
-import { matchingAutomationSettingSchema } from '../ports/settings.js';
+import { matchingAutomationSettingSchema, sourceSyncSettingSchema } from '../ports/settings.js';
 import { platformProviderKeys } from './platform.js';
 
 const channelLinkSchema = z.custom<ChannelLink>(isChannelLink).transform((link) => ({
@@ -147,11 +147,7 @@ export type WebSourceMutation = z.infer<typeof webSourceMutationSchema>;
 export const webSettingsSchema = z
   .object({
     analysisModelAvailable: z.boolean(),
-    sourceSync: z
-      .object({
-        channel: z.enum(['intern', 'campus', 'social']),
-      })
-      .strict(),
+    sourceSync: sourceSyncSettingSchema,
     sourceAutomation: z
       .object({
         enabled: z.boolean(),
@@ -177,6 +173,7 @@ export type WebSettings = z.infer<typeof webSettingsSchema>;
 export const webSettingsMutationSchema = z
   .object({
     sourceSyncChannel: z.enum(['intern', 'campus', 'social']),
+    sourceCategoryFilterEnabled: z.boolean(),
     sourceAutomationEnabled: z.boolean(),
     sourceAutomationFrequency: z.enum(['daily', 'weekly']),
     sourceAutomationTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),

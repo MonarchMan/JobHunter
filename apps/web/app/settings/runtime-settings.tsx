@@ -274,7 +274,7 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
                   })
                 }
               >
-                测试已保存模型
+                连接测试
               </button>
             </div>
           </form>

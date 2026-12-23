@@ -129,6 +129,7 @@ export class JobSyncService {
   readonly #normalizerVersion: string;
   readonly #unseenBatchSize: number;
   readonly #jobIntakePolicy: JobIntakePolicy | undefined;
+  readonly #categoryFilterEnabled: () => boolean;
 
   /** 执行应用组件对外暴露的操作。 */
   public constructor(input: {
@@ -139,6 +140,7 @@ export class JobSyncService {
     readonly clock: Clock;
     readonly ids: IdGenerator;
     readonly jobIntakePolicy?: JobIntakePolicy;
+    readonly categoryFilterEnabled?: () => boolean;
     readonly options: JobSyncServiceOptions;
   }) {
     this.#uow = input.uow;
@@ -150,6 +152,7 @@ export class JobSyncService {
     this.#normalizerVersion = input.options.normalizerVersion;
     this.#unseenBatchSize = input.options.unseenBatchSize ?? 100;
     this.#jobIntakePolicy = input.jobIntakePolicy;
+    this.#categoryFilterEnabled = input.categoryFilterEnabled ?? (() => false);
   }
 
   /** 只记录已有职位的身份观察和生命周期，不替换正文或创建评分。 */
@@ -566,7 +569,8 @@ export class JobSyncService {
         ...transport,
         cursor: source.cursor,
       };
-      const families = policy?.allowedJobFamilies() ?? [];
+      // 仅在开始发现时读取一次开关，整轮分页保持同一范围。本地准入始终使用原策略。
+      const families = this.#categoryFilterEnabled() ? (policy?.allowedJobFamilies() ?? []) : [];
       for await (const event of discoverByFamily(registered.adapter, families, context)) {
         if (signal.aborted) throw new SourceError('temporary', 'Sync was cancelled.');
         if (event.type === 'complete') {
