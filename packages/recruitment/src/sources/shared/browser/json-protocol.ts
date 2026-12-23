@@ -15,6 +15,8 @@ export interface BrowserListPage {
   readonly total: number;
   readonly limit: number;
   readonly offset: number | null;
+  /** 官网终页不再提供总数时，沿用首屏总数作为参考。 */
+  readonly terminalWithoutTotal?: boolean;
 }
 
 /** 官网首页的请求模板，不包含浏览器对象。 */
@@ -67,7 +69,7 @@ export interface BrowserJsonProtocol {
     body: unknown,
     pagination: Pagination,
     expectedOffset: number,
-  ) => { items: unknown; total: unknown };
+  ) => { items: unknown; total: unknown; terminalWithoutTotal?: boolean };
   /** 只有在 parse 已严格校验业务状态时才可声明 validated。 */
   readonly success?: 'validated' | { code?: string; status?: number };
   readonly id?: (raw: Record<string, unknown>) => unknown;
@@ -147,7 +149,13 @@ export function parseBrowserListPage(
     );
   }
   checkListStatus(protocol.success, response.body, items.length === 0);
-  return { items, total, limit, offset };
+  return {
+    items,
+    total,
+    limit,
+    offset,
+    ...(parsed.terminalWithoutTotal ? { terminalWithoutTotal: true } : {}),
+  };
 }
 
 /** 使用指定协议读取已捕获或重放的首页，然后逐页形成去重和覆盖证据。 */
@@ -189,7 +197,7 @@ export async function collectJsonListPages(
     const expectedOffset = (pageNumber - 1) * first.limit;
     const current = pageNumber === 1 ? first : await read(pageNumber, expectedOffset);
     const pageIds: string[] = [];
-    if (current.total !== first.total) totalChanged = true;
+    if (!current.terminalWithoutTotal && current.total !== first.total) totalChanged = true;
     if (current.limit !== first.limit || current.items.length > current.limit) {
       coverage = 'partial';
       paginationChanged = true;
@@ -239,7 +247,7 @@ export async function collectJsonListPages(
       page: pageNumber,
       url: currentUrl(),
       records,
-      total: current.total,
+      total: current.terminalWithoutTotal ? first.total : current.total,
       capturedAt: Date.now(),
     };
     fetchedPages++;

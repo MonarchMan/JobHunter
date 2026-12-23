@@ -59,7 +59,7 @@ const manual = {
 
 it('在执行时覆盖历史页长，保留其他站点参数和磁盘配置', async () => {
   await withDatabase((db) => {
-    const keys = ['jd.campus', 'baidu.social', 'qihoo360.social'];
+    const keys = ['jd.campus', 'baidu.social', 'qihoo360.social', 'didi.intern'];
     const entries = firstPartySourceCatalog.filter(({ sources }) =>
       sources.some((entry) => keys.includes(entry.adapterKey)),
     );
@@ -73,6 +73,7 @@ it('在执行时覆盖历史页长，保留其他站点参数和磁盘配置', a
     const cases = [
       { key: 'jd.campus', config: { pageSize: 50, planIdList: ['47'] }, expectedPageSize: 100 },
       { key: 'baidu.social', config: {}, expectedPageSize: 20 },
+      { key: 'didi.intern', config: { pageSize: 30 }, expectedPageSize: 50 },
       { key: 'qihoo360.social', config: { pageSize: 10000 }, expectedPageSize: 10000 },
     ];
     for (const { key, config, expectedPageSize } of cases) {

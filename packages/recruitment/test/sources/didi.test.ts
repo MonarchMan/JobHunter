@@ -96,7 +96,7 @@ function context(key: DidiKey, value?: SourcePageCollection): DiscoverContext<Di
   };
 }
 describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
-  it('only preclassifies internship rows with official department and taxonomy', () => {
+  it('实习列表缺少部门时仍可按标题和职能预筛，未知归类继续取详情', () => {
     const row = {
       ...listed('didi.intern'),
       title: '平台工程师',
@@ -106,8 +106,23 @@ describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
     const a = createDidiAdapter('didi.intern');
     expect(a.listFamily?.(row)).toBe('其他');
     expect(a.listFamily?.({ ...row, title: '平台后端工程师' })).toBe('研发');
+    expect(a.listFamily?.({ ...row, department: null, title: '后端工程师' })).toBe('研发');
     expect(a.listFamily?.({ ...row, taxonomy: null })).toBeNull();
     expect(createDidiAdapter('didi.social').listFamily?.(row)).toBeNull();
+  });
+  it('实习仅凭有效修改时间延长缓存，保留空地点以便详情补齐', () => {
+    const adapter = createDidiAdapter('didi.intern');
+    const read = (updatedAt: unknown): DidiJob | undefined =>
+      parseDidiPage(
+        { jobStats: { orgId: 'didiglobal', total: 1 }, jobs: [{ ...fixture.intern, updatedAt }] },
+        'didi.intern',
+      ).records[0];
+    const time = '2026-12-23T15:33:45';
+    expect(read(time)?.updatedAt).toBe(time);
+    expect(adapter.detailEvidence?.(read(time))).toEqual({ locations: [], hasUpdateTime: true });
+    for (const value of [undefined, null, '2026-02-30T00:00:00']) {
+      expect(adapter.detailEvidence?.(read(value)).hasUpdateTime).toBe(false);
+    }
   });
   it('reports safe schema paths without raw values (SWT-014)', () => {
     expect(() =>

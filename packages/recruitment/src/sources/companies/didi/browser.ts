@@ -34,6 +34,7 @@ export async function collectDidiMoka(
     throw new SourceError('parse_changed', 'Unknown Didi browser source.');
   const key = request.sourceKey;
   const site = didiSites[key];
+  const size = site.pageSize;
   const detail = request.responseShape === 'didi-moka-detail';
   const id =
     detail && request.url.startsWith(site.detail) ? request.url.slice(site.detail.length) : null;
@@ -42,7 +43,7 @@ export async function collectDidiMoka(
     (detail ? !id || !/^[\da-f-]{36}$/i.test(id) : request.url !== site.entry) ||
     request.listEndpointPath !==
       (detail ? '/api/outer/ats-apply/website/job' : '/api/outer/ats-apply/website/jobs/v2') ||
-    request.pageSize !== 30
+    request.pageSize !== size
   )
     throw new SourceError('parse_changed', 'Didi browser request identity changed.');
   const signal = AbortSignal.any([
@@ -155,17 +156,17 @@ export async function collectDidiMoka(
     const total = current.total;
     const maximum = Math.min(request.maximumPages, options.maximumPages ?? request.maximumPages);
     const sampling = request.pageSampling ?? options.pageSampling ?? 'sequential';
-    const sampled = sampling === 'first-last' && Math.ceil(total / 30) > maximum && maximum >= 2;
+    const sampled = sampling === 'first-last' && Math.ceil(total / size) > maximum && maximum >= 2;
     const numbers = sampled
-      ? didiPageNumbers(total, 30, maximum, sampling)
+      ? didiPageNumbers(total, size, maximum, sampling)
       : Array.from({ length: maximum }, (_, index) => index + 1);
     let stalled = false;
     for (const number of numbers.slice(1)) {
-      if (!sampled && current.records.length < 30) break;
+      if (!sampled && current.records.length < size) break;
       const next = await read(number);
       if (
         !sampled &&
-        next.records.length === 30 &&
+        next.records.length === size &&
         next.records.every((record, index) => record.id === current.records[index]?.id)
       ) {
         stalled = true;
@@ -173,7 +174,7 @@ export async function collectDidiMoka(
       }
       current = next;
     }
-    const partial = sampled || stalled || current.records.length >= 30;
+    const partial = sampled || stalled || current.records.length >= size;
     return validateDidiCollection(
       {
         pages,
@@ -190,7 +191,7 @@ export async function collectDidiMoka(
         },
       },
       key,
-      30,
+      size,
     );
   } catch (error) {
     if (error instanceof SourceError) throw error;

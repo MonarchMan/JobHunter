@@ -157,8 +157,10 @@ describe('first-party source catalog', () => {
           : [[source.adapterKey, source.config.pageSize] as const];
       }),
     );
-    expect(pageSizes.size).toBe(55);
+    expect(pageSizes.size).toBe(56);
+    expect(pageSizes.get('didi.intern')).toBe(50);
     for (const [key, size] of pageSizes) {
+      if (key === 'didi.intern') continue;
       expect(size).toBe(key.startsWith('baidu.') ? 20 : 100);
     }
     for (const key of ['meituan.intern', 'dewu.intern', 'dewu.campus']) {

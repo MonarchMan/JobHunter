@@ -158,11 +158,19 @@ export function createDidiAdapter(key: DidiKey): JobSourceAdapter<DidiConfig, Di
       externalIdFingerprintVersion: null,
     },
     configSchema: didiConfigSchema(key),
+    ...(key === 'didi.intern'
+      ? {
+          detailEvidence(raw: unknown) {
+            const job = parseDidiJob(raw, key);
+            return { locations: job.locations, hasUpdateTime: job.updatedAt !== undefined };
+          },
+        }
+      : {}),
     listFamily(raw) {
-      // 仅实习门户的列表与详情提供相同的职能和部门。社招列表缺少职能，必须继续取详情。
+      // 实习列表缺少部门名称。标题及职能优先于部门，不明确时交由详情兜底。
       if (key !== 'didi.intern') return null;
       const job = parseDidiJob(raw, key);
-      if (!job.taxonomy || !job.department) return null;
+      if (!job.taxonomy) return null;
       return canonicalizeJobTaxonomy({
         title: job.title,
         department: job.department,

@@ -244,6 +244,17 @@ export class JobSyncService {
       input.stats.skippedOutOfScope += 1;
       return;
     }
+    // 仅在所有地点均明确位于境外时提前跳过。空地点和混合地点留给详情核验。
+    const evidence = input.adapter.detailEvidence?.(job.raw);
+    if (
+      evidence?.locations.length &&
+      evidence.locations.every((location) => classifyJobRegion([location]) === 'non_domestic')
+    ) {
+      input.scope.observe(job.raw, family ?? null);
+      observeWithoutContent();
+      input.stats.skippedNonDomestic += 1;
+      return;
+    }
     // 官网来源哈希只标识列表输入，详情补全不会改变它。
     const listContentHash = contentHash(job.raw);
     const cachedDetail =
@@ -258,10 +269,12 @@ export class JobSyncService {
           )
         : null;
     const detailCacheIsCurrent = cachedDetail?.listContentHash === listContentHash;
+    // 修改时间随列表参与哈希，跨日复用仍以原始抓取时间为起点。
+    const cacheHours = evidence?.hasUpdateTime ? 36 : 6;
     const requiredDetailIsCurrent =
       detailCacheIsCurrent &&
       observedAt >= cachedDetail.fetchedAt &&
-      observedAt - cachedDetail.fetchedAt < 6 * 60 * 60_000;
+      observedAt - cachedDetail.fetchedAt < cacheHours * 60 * 60_000;
     let detail: unknown = cachedDetail?.detail ?? null;
 
     let normalized: NormalizedSourceJob | null = null;

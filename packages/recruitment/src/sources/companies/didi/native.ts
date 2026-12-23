@@ -40,14 +40,16 @@ export async function invokeDidiMoka(input: {
   if (!['didi.intern', 'didi.campus', 'didi.campus.elite'].includes(input.key))
     throw new Error('Unsupported Moka site.');
   const campus = input.key !== 'didi.intern';
+  // 页面函数独立运行，不能捕获宿主模块。实习站已验证最大容量为 50。
+  const limit = campus ? 30 : 50;
   const siteId = input.key === 'didi.campus.elite' ? '116021' : campus ? '96064' : '6222';
   // 2、固定公开列表与岗位详情操作，无登录、候选人或任意 API 能力。
   if (input.operation === 'list' && Number.isSafeInteger(input.page) && (input.page ?? 0) > 0)
     return factory('/api/outer/ats-apply/website/jobs/v2').post({
       orgId: 'didiglobal',
       siteId,
-      limit: 30,
-      offset: ((input.page ?? 1) - 1) * 30,
+      limit,
+      offset: ((input.page ?? 1) - 1) * limit,
       needStat: true,
       jobIdTopList: [],
       customFields: {},

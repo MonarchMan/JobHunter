@@ -31,7 +31,7 @@ export const companySourceMember: CompanySourceMember = {
             recruitmentType: 'mixed',
             baseUrl: 'https://app.mokahr.com/apply/didiglobal/6222#/jobs',
             config: {
-              pageSize: 30,
+              pageSize: 50,
             },
             enabledByDefault: true,
             supportStatus: 'supported',

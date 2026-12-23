@@ -287,6 +287,11 @@ export interface JobSourceAdapter<TConfig = unknown, TDetail = unknown> {
   readonly categoryId?: (raw: unknown) => string | null;
   /** 列表已包含完整归类证据时，返回与最终标准化相同的大类。 */
   readonly listFamily?: (raw: unknown) => CanonicalJobFamily | null;
+  /** 必需详情前可核实的列表证据。只有官网修改时间已计入列表哈希才允许跨日复用。 */
+  readonly detailEvidence?: (raw: unknown) => {
+    readonly locations: readonly string[];
+    readonly hasUpdateTime: boolean;
+  };
   readonly configSchema: z.ZodType<TConfig>;
   discover(context: DiscoverContext<TConfig>): AsyncIterable<DiscoveryEvent>;
   fetchDetail?: (job: DiscoveredJob, context: SourceRequestContext<TConfig>) => Promise<TDetail>;

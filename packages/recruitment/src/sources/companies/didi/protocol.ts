@@ -16,7 +16,7 @@ export const didiSites = {
     host: 'app.mokahr.com',
     entry: 'https://app.mokahr.com/apply/didiglobal/6222#/jobs',
     detail: 'https://app.mokahr.com/apply/didiglobal/6222#/job/',
-    pageSize: 30,
+    pageSize: 50,
     siteId: '6222',
   },
   'didi.campus': {
@@ -66,6 +66,7 @@ const jobSchema = z.object({
   education: z.string().nullable(),
   taxonomy: z.string().nullable(),
   publishedAt: z.number().int().nonnegative().nullable(),
+  updatedAt: z.string().optional(),
   jdNo: z.string().nullable(),
   excludedRecruitmentType: z.boolean().default(false),
 });
@@ -111,6 +112,7 @@ const mokaJobSchema = z.object({
   education: z.string().nullable().optional(),
   zhineng: z.object({ name: z.string() }).nullable().optional(),
   publishedAt: z.string().optional(),
+  updatedAt: z.unknown().optional(),
 });
 
 /** 安全提取正文展示文本，实体只用于纯文本，不重新解释为 HTML。 */
@@ -193,6 +195,8 @@ export function parseDidiMokaJob(value: unknown, key: DidiKey, detail = false): 
   )
     throw new SourceError('parse_changed', 'Didi Moka recruitment type changed.');
   const description = job.jobDescription ? didiText(job.jobDescription) : null;
+  // 官网修改时间只作缓存证据。格式缺失或日期非法时沿用短缓存。
+  const updatedAt = z.iso.datetime({ local: true }).safeParse(job.updatedAt);
   if ((detail || didiSites[key].channel === 'campus') && !description)
     throw new SourceError('parse_changed', 'Didi job description is missing.');
   return parseDidiJob(
@@ -209,6 +213,9 @@ export function parseDidiMokaJob(value: unknown, key: DidiKey, detail = false): 
       education: job.education ?? null,
       taxonomy: job.zhineng?.name ?? null,
       publishedAt: timestamp(job.publishedAt),
+      ...(key === 'didi.intern' && !detail && updatedAt.success
+        ? { updatedAt: updatedAt.data }
+        : {}),
       jdNo: null,
       excludedRecruitmentType,
     },

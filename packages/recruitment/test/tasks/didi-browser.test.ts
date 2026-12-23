@@ -35,7 +35,7 @@ function harness(overrides: Partial<SourcePageCollectionRequest> = {}): {
     timeoutMs: 1000,
     maximumPages: 2,
     pageSampling: 'first-last',
-    pageSize: 30,
+    pageSize: 50,
     maximumResponseBytes: 2 * 1024 * 1024,
     listEndpointPath: '/api/outer/ats-apply/website/jobs/v2',
     responseShape: 'didi-moka',
@@ -53,9 +53,9 @@ function harness(overrides: Partial<SourcePageCollectionRequest> = {}): {
       .fn()
       .mockImplementation((_fn: unknown, input: Parameters<typeof invokeDidiMoka>[0]) =>
         Promise.resolve({
-          jobStats: { orgId: 'didiglobal', total: 61 },
-          jobs: Array.from({ length: input.page === 3 ? 1 : 30 }, (_, i) => ({
-            id: `018f0000-0000-7000-8000-${String(((input.page ?? 1) - 1) * 30 + i + 1).padStart(12, '0')}`,
+          jobStats: { orgId: 'didiglobal', total: 101 },
+          jobs: Array.from({ length: input.page === 3 ? 1 : 50 }, (_, i) => ({
+            id: `018f0000-0000-7000-8000-${String(((input.page ?? 1) - 1) * 50 + i + 1).padStart(12, '0')}`,
             orgId: 'didiglobal',
             status: 'open',
             hireMode: 1,
@@ -88,7 +88,7 @@ describe('Didi original browser lifecycle (SWT-014)', () => {
     const syncScope = new AsyncDisposableStack();
     try {
       const list = await client.collect?.({ ...request, syncScope });
-      expect(list?.pages[0]?.records).toHaveLength(30);
+      expect(list?.pages[0]?.records).toHaveLength(50);
       for (const record of list?.pages[0]?.records.slice(0, 2) ?? []) {
         page.evaluate.mockResolvedValueOnce({
           id: record.id,
@@ -179,7 +179,7 @@ describe('Didi original browser lifecycle (SWT-014)', () => {
     expect(value.pages.map((p) => p.page)).toEqual([1, 3]);
     expect(value).toMatchObject({
       coverage: 'partial',
-      diagnostics: { reason: 'sampled_pages', expectedCount: 61 },
+      diagnostics: { reason: 'sampled_pages', expectedCount: 101 },
     });
     expect(h.page.evaluate.mock.calls.map((args) => args[1] as unknown)).toEqual([
       { key: 'didi.intern', operation: 'list', page: 1 },
@@ -244,8 +244,8 @@ describe('Didi original browser lifecycle (SWT-014)', () => {
       expect(post).toHaveBeenLastCalledWith({
         orgId: 'didiglobal',
         siteId: didiSites[key].siteId,
-        limit: 30,
-        offset: 60,
+        limit: key === 'didi.intern' ? 50 : 30,
+        offset: key === 'didi.intern' ? 100 : 60,
         needStat: true,
         jobIdTopList: [],
         customFields: {},

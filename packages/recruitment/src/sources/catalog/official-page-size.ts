@@ -8,6 +8,7 @@ const configurableVariants: Readonly<Record<string, readonly string[]>> = {
   bilibili: ['intern', 'campus', 'social'],
   bytedance: ['intern', 'campus', 'social'],
   dewu: ['intern', 'campus', 'social'],
+  didi: ['intern'],
   huawei: ['intern', 'campus', 'social'],
   jd: ['intern', 'campus', 'social'],
   kuaishou: ['intern', 'intern.campus', 'campus', 'social'],
@@ -42,6 +43,8 @@ export function withOfficialSyncPageSize(adapterKey: string, config: unknown): u
     Array.isArray(config)
   )
     return config;
+  // 滴滴实习的官网客户端固定按 50 条步进，存量配置也须对齐。
+  if (adapterKey === 'didi.intern') return { ...config, pageSize: 50 };
   // 百度三个渠道共用同一列表协议，21 条及以上均被官网拒绝。
   const pageSize = adapterKey.startsWith('baidu.')
     ? Math.min(officialSyncPageSize, 20)

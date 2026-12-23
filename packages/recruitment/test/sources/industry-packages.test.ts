@@ -427,7 +427,7 @@ describe('compiled industry plugins', () => {
       createHash('sha256')
         .update(JSON.stringify(stable(original)))
         .digest('hex'),
-    ).toBe('752cf2d9a7fdf3f0ef611ed79432d68f10c936b6f6cb814f5d0b927a070e9086');
+    ).toBe('aa559a8396646cf3260b0687b78c05d044113afa5e4e9ecf58b3595f54f0b6e8');
     const runtime = createFirstPartySourceComposition();
     expect(runtime.catalog).toEqual(firstPartySourceCatalog);
     expect(runtime.registry.keys()).toEqual(

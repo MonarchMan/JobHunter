@@ -100,6 +100,7 @@ interface FixtureJob {
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 interface AdapterScenario {
+  useListEvidence?: boolean;
   readonly filters?: string[][];
   reportedCount?: number;
   absenceReliable?: boolean;
@@ -135,6 +136,13 @@ function fixtureAdapter(
       externalIdFingerprintVersion: null,
     },
     configSchema: z.object({}).strict(),
+    detailEvidence(raw) {
+      const job = raw as FixtureJob;
+      return {
+        locations: scenario.useListEvidence ? (job.locations ?? []) : [],
+        hasUpdateTime: Boolean(scenario.useListEvidence && job.token),
+      };
+    },
     ...(scenario.filters
       ? {
           categoryId: (raw: unknown) => (raw as FixtureJob).direction ?? null,
@@ -1169,6 +1177,27 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     fixture.clock.advance(6 * 60 * 60_000);
     await run(fixture);
     expect(fixture.scenario.detailFetches).toBe(10);
+  });
+
+  it('明确境外时跳过详情，修改时间变化和跨日缓存到期均重新抓取', async () => {
+    const f = await setup({ requiredDetails: true });
+    f.scenario.useListEvidence = true;
+    f.scenario.jobs = f.scenario.jobs.map((job, index) => ({
+      ...job,
+      locations: index === 0 ? ['美国'] : index === 1 ? [] : ['上海'],
+      token: 'first',
+    }));
+    await run(f);
+    expect(f.scenario.detailFetches).toBe(2);
+    f.clock.advance(24 * 60 * 60_000);
+    await run(f);
+    expect(f.scenario.detailFetches).toBe(2);
+    f.scenario.jobs = f.scenario.jobs.map((j, i) => (i === 2 ? { ...j, token: 'changed' } : j));
+    await run(f);
+    expect(f.scenario.detailFetches).toBe(3);
+    f.clock.advance(12 * 60 * 60_000);
+    await run(f);
+    expect(f.scenario.detailFetches).toBe(4);
   });
 
   it('必需详情限流立即停止，只有已提交职位进入待评分集合', async () => {

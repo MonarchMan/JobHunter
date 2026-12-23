@@ -17,10 +17,23 @@ export const alibabaBrowserJson: BrowserJsonProtocol = {
       throw new SourceError('parse_changed', '阿里社招列表的业务集团筛选与入口不符。');
     return { limit: Number(body.pageSize), currentPage: Number(body.pageIndex) };
   },
-  parse(body) {
+  parse(body, pagination) {
     if (!isRecord(body) || !isRecord(body.content)) {
       throw new SourceError('parse_changed', 'Alibaba list response has no content object.');
     }
-    return { items: body.content.datas, total: body.content.totalCount };
+    // 官网越过最后一个满页时返回成功信封，分页字段归零且 datas 为 null。
+    // 仅接受后续页的这一完整组合，避免将失败响应误判为无职位。
+    const content = body.content;
+    if (
+      pagination.currentPage > 1 &&
+      body.success === true &&
+      content.datas === null &&
+      content.totalCount === 0 &&
+      content.pageSize === 0 &&
+      content.currentPage === 0
+    ) {
+      return { items: [], total: 0, terminalWithoutTotal: true };
+    }
+    return { items: content.datas, total: content.totalCount };
   },
 };
