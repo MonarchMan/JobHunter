@@ -48,10 +48,10 @@ export function SessionRow({
 
   useEffect(() => stopPress, []);
 
-  function openMenu(x: number, y: number): void {
+  function openMenu(x: number, y: number, fromTouch = false): void {
     if (!trigger.current || renaming) return;
     setName(session.title);
-    onMenu({ id: session.id, trigger: trigger.current, x, y });
+    onMenu({ id: session.id, trigger: trigger.current, x, y, fromTouch });
   }
 
   return (
@@ -65,7 +65,7 @@ export function SessionRow({
         const press = gesture.current;
         if (press?.opened) return;
         if (press) press.opened = true;
-        openMenu(event.clientX, event.clientY);
+        openMenu(event.clientX, event.clientY, !!press);
       }}
     >
       {session.pinnedAt !== null && <small>置顶</small>}
@@ -154,7 +154,7 @@ export function SessionRow({
               opened: false,
               timer: window.setTimeout(() => {
                 press.opened = true;
-                openMenu(x, y);
+                openMenu(x, y, true);
               }, 500),
             };
             gesture.current = press;

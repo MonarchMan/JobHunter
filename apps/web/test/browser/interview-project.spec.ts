@@ -53,16 +53,21 @@ test('会话按生成状态调整轮询，隐藏时停止并在恢复时立即�
     });
   });
   await page.goto('/interview');
-  await expect(page.getByText('正在生成…')).toBeVisible();
-  pending = false;
-  await page.clock.fastForward(2_100);
-  await expect(page.getByText('回复 1')).toBeVisible();
-  await page.clock.fastForward(10_000);
+  // 首屏已随 HTML 提供历史；恢复可见触发首次校验，之后才进入生成轮询。
+  const fullscreen = page.getByRole('button', { name: '进入全屏' });
+  await fullscreen.click();
+  await page.getByRole('button', { name: '退出全屏' }).click();
   const hide = (hidden: boolean): Promise<void> =>
     page.evaluate((value) => {
       Object.defineProperty(document, 'hidden', { configurable: true, value });
       document.dispatchEvent(new Event('visibilitychange'));
     }, hidden);
+  await hide(false);
+  await expect(page.getByText('正在生成…')).toBeVisible();
+  pending = false;
+  await page.clock.fastForward(2_100);
+  await expect(page.getByText('回复 1')).toBeVisible();
+  await page.clock.fastForward(10_000);
   await hide(true);
   await page.clock.fastForward(60_000);
   expect(reads).toBe(1);

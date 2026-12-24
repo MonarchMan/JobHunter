@@ -47,6 +47,13 @@ export const aiReplyTimeoutMs = 90_000;
 /** 并发发送或重试必须先刷新会话。 */
 export class AiReplyConflictError extends Error {}
 
+/** 已提交的生成占位和尾部增量；前一会话版本不符时，浏览器必须重新读取。 */
+export interface AiReplyReceipt {
+  readonly previousUpdatedAt: number | null;
+  readonly session: AiSession;
+  readonly messages: readonly AiMessage[];
+}
+
 /** 编排会话和当前画像关联；不保存回答修订或派生知识。 */
 export class AiSessionService {
   public constructor(
@@ -111,7 +118,7 @@ export class AiSessionService {
         projectId: patch.projectId === undefined ? current.projectId : patch.projectId,
         pinnedAt: patch.pinned === undefined ? current.pinnedAt : patch.pinned ? now : null,
         archivedAt: patch.archived === undefined ? current.archivedAt : patch.archived ? now : null,
-        updatedAt: now,
+        updatedAt: Math.max(now, current.updatedAt + 1),
       };
       this.input.repository.update(updated);
       return updated;
@@ -153,6 +160,23 @@ export class AiSessionService {
       checkPrompt(value.promptId);
       this.create(value, id);
       return this.send(id, text);
+    });
+  }
+
+  /** 在同一事务取得生成前的会话版本和提交后的尾部，供流式客户端无阻塞接收。 */
+  public prepareReply(
+    sessionId: string,
+    createReply: () => AiMessage,
+  ): { reply: AiMessage; receipt: AiReplyReceipt } {
+    const { repository } = this.input;
+    return repository.transaction(() => {
+      const previousUpdatedAt = repository.get(sessionId)?.updatedAt ?? null;
+      const reply = createReply();
+      const session = repository.get(sessionId);
+      if (session?.id !== reply.sessionId) throw new AiReplyConflictError();
+      // 发送最多会新增用户和助手消息，并取消上一条失败的助手回复。
+      const messages = repository.messages(sessionId, Number.MAX_SAFE_INTEGER, 3);
+      return { reply, receipt: { previousUpdatedAt, session, messages } };
     });
   }
   /** 只接受已存在的项目，角色由入口检查本地文件。 */
@@ -307,8 +331,8 @@ export class AiSessionService {
       }),
     };
   }
-  /** 返回后的校验和提交同属短事务，防止模型迟到覆盖编辑后的输入。 */
-  public complete(reply: AiMessage, hash: string, content: string): boolean {
+  /** 在短事务内复核并返回已提交消息，防止迟到结果覆盖修改后的输入。 */
+  public complete(reply: AiMessage, hash: string, content: string): AiMessage | null {
     return this.input.repository.transaction(() => {
       const target = this.detail(reply.sessionId).messages.at(-1);
       if (
@@ -316,12 +340,14 @@ export class AiSessionService {
         target.updatedAt !== reply.updatedAt ||
         target.status !== 'pending'
       )
-        return false;
+        return null;
       if (this.context(reply.sessionId, reply.id).hash !== hash) {
         this.input.repository.transition(reply, 'cancelled', '', this.input.clock.now());
-        return false;
+        return null;
       }
-      return this.input.repository.transition(reply, 'completed', content, this.input.clock.now());
+      const updatedAt = Math.max(reply.updatedAt + 1, this.input.clock.now());
+      if (!this.input.repository.transition(reply, 'completed', content, updatedAt)) return null;
+      return { ...reply, status: 'completed', content, updatedAt };
     });
   }
   /** 失败只更新回复状态，不把异常或输入正文写入消息。 */

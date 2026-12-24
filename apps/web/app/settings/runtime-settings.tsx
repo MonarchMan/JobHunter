@@ -101,7 +101,7 @@ function useRuntimeGroup<T extends Record<string, string>>(
   };
 }
 
-/** 运行设置统一保存，浏览器检测与已保存模型测试仍单独执行。 */
+/** 运行设置统一保存，浏览器检测与模型草稿测试单独执行。 */
 function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactElement {
   const collection = useRuntimeGroup(
     '平台采集',
@@ -269,8 +269,8 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
                 className="button-secondary"
                 onClick={() =>
                   void run(async () => {
-                    await changeSettings('POST', { action: 'model' });
-                    return '已保存的模型连接成功。';
+                    await changeSettings('POST', { action: 'model', ...model.draft });
+                    return '模型连接成功：' + model.draft.model.trim();
                   })
                 }
               >

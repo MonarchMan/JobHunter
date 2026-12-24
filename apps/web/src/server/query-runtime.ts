@@ -56,6 +56,7 @@ export interface WebRuntimeOptions {
   readonly migrationsFolder?: string;
   readonly sourcePackages?: readonly IndustrySourcePackage[];
   readonly sourcesInitializedByHost?: boolean;
+  readonly reloadConfig?: () => Promise<AppConfig>;
 }
 
 /** 装配读写共用的数据库和查询服务；初始化失败时不留下打开的连接。 */
@@ -151,8 +152,11 @@ export function createWebQueryRuntime(
 /** 从当前宿主配置创建基础装配；不接受来自页面或请求的初始化标记。 */
 export async function loadQueryRuntime(): Promise<WebQueryRuntime> {
   const workspaceRoot = process.env.JOBHUNTER_WORKSPACE_ROOT ?? process.cwd();
-  const config = await loadRuntimeAppConfig({ workspaceRoot, platformProviderKeys });
+  const reloadConfig = (): Promise<AppConfig> =>
+    loadRuntimeAppConfig({ workspaceRoot, platformProviderKeys });
+  const config = await reloadConfig();
   return createWebQueryRuntime(config, {
+    reloadConfig,
     migrationsFolder: path.join(workspaceRoot, 'packages', 'common', 'migrations', 'legacy'),
     sourcePackages: await getWebSourcePackages(),
     sourcesInitializedByHost:

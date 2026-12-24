@@ -1,7 +1,14 @@
 import { expect, test } from '@playwright/test';
 
-test('AI 对话默认通过 SSE 逐段显示并最终回读正式消息', async ({ page }) => {
+test('首屏及正常 SSE 回复无需详情请求，正式消息仍可从数据库读取', async ({ page }) => {
+  const reads: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'GET' && request.url().includes('/api/ai/sessions/'))
+      reads.push(request.url());
+  });
   await page.goto('/interview');
+  await expect(page.getByRole('textbox', { name: '消息', exact: true })).toBeEditable();
+  expect(reads).toEqual([]);
   await page.getByRole('button', { name: '新建会话' }).click();
   await page.getByRole('textbox', { name: '消息', exact: true }).fill('请继续追问');
   const request = page.waitForRequest(
@@ -15,7 +22,14 @@ test('AI 对话默认通过 SSE 逐段显示并最终回读正式消息', async 
   expect((await response).headers()['content-type']).toContain('text/event-stream');
   await expect(page.getByText('测试流式', { exact: true })).toBeVisible();
   await expect(page.getByText('测试流式回复', { exact: true })).toBeVisible();
-  await expect(page.getByRole('textbox', { name: '消息', exact: true })).toHaveValue('');
+  const input = page.getByRole('textbox', { name: '消息', exact: true });
+  await expect(input).toBeEditable();
+  await expect(input).toHaveValue('');
+  expect(reads).toEqual([]);
+  const persisted = await page.request.get((await request).url());
+  expect(await persisted.json()).toMatchObject({
+    data: { messages: [{ role: 'user' }, { content: '测试流式回复', status: 'completed' }] },
+  });
 });
 
 test('生成中切换到新草稿，原回复独立完成并保留输入', async ({ page }) => {
@@ -37,6 +51,46 @@ test('生成中切换到新草稿，原回复独立完成并保留输入', async
   await expect(input).toHaveValue('另一段草稿');
 });
 
+test('另一窗口修改会话后发送，流仍可继续且最终回读新版会话', async ({ page }) => {
+  await page.goto('/interview');
+  await page.getByRole('button', { name: '新建会话' }).click();
+  const input = page.getByRole('textbox', { name: '消息', exact: true });
+  const send = page.getByRole('button', { name: '发送', exact: true });
+  const posted = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().includes('/api/ai/sessions/'),
+  );
+  const title = '同步新版会话 ' + String(Date.now());
+  await input.fill(title);
+  await send.click();
+  const endpoint = (await posted).url();
+  await expect(input).toBeEditable();
+  const updated = await page.evaluate(
+    async ({ endpoint, title }) => {
+      const csrf = (await fetch('/api/csrf').then((response) => response.json())) as {
+        data: { token: string };
+      };
+      const id = endpoint.split('/').at(-1);
+      const response = await fetch('/api/ai/sessions', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', 'x-jobhunter-csrf': csrf.data.token },
+        body: JSON.stringify({ id, title }),
+      });
+      return response.status;
+    },
+    { endpoint, title: title + ' 新标题' },
+  );
+  expect(updated).toBe(200);
+  const reread = page.waitForResponse(
+    (response) => response.request().method() === 'GET' && response.url() === endpoint,
+  );
+  await input.fill('新版会话中的新消息');
+  await send.click();
+  expect((await reread).ok()).toBe(true);
+  await expect(input).toBeEditable();
+  await expect(page.getByRole('heading', { name: title + ' 新标题' })).toBeVisible();
+  await expect(page.getByText('测试流式回复', { exact: true })).toHaveCount(2);
+});
+
 test('停止流式回复后可以复用原回答重新生成', async ({ page }) => {
   await page.goto('/interview');
   await page.getByRole('button', { name: '新建会话' }).click();
@@ -54,7 +108,6 @@ test('停止流式回复后可以复用原回答重新生成', async ({ page }) 
 });
 
 test('流式连接提前结束时清除草稿，并回读正式内容', async ({ page }) => {
-  let reads = 0;
   await page.route('**/api/ai/sessions/*', async (route) => {
     if (route.request().method() === 'POST') {
       await route.fulfill({
@@ -64,27 +117,17 @@ test('流式连接提前结束时清除草稿，并回读正式内容', async ({
       return;
     }
     const id = route.request().url().split('/').at(-1);
-    reads++;
     await route.fulfill({
       json: {
         data: {
           session: { id, type: 'interview', title: '断流测试' },
-          messages:
-            reads === 1
-              ? []
-              : [
-                  {
-                    id: 'reply',
-                    role: 'assistant',
-                    status: reads === 2 ? 'pending' : 'completed',
-                    content: reads === 2 ? '' : '正式内容',
-                  },
-                ],
+          messages: [{ id: 'reply', role: 'assistant', status: 'completed', content: '正式内容' }],
         },
       },
     });
   });
   await page.goto('/interview');
+  await page.getByRole('button', { name: '新建会话' }).click();
   await page.getByRole('textbox', { name: '消息', exact: true }).fill('断流测试');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect(page.getByRole('alert').filter({ hasText: '回复连接中断' })).toBeVisible();

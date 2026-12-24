@@ -2,7 +2,7 @@
 import { useState, useEffect, useRef, useCallback, type ReactElement } from 'react';
 import { Icon } from '../components/ui-icon.js';
 import { AiPromptEditor } from './ai-prompt-editor.js';
-import { ConversationThread } from './conversation-thread.js';
+import { ConversationThread, type ConversationDetail } from './conversation-thread.js';
 import { ProjectDialog } from './project-dialog.js';
 import { SessionMenu, type SessionMenuAnchor } from './session-menu.js';
 import { SessionRow } from './session-row.js';
@@ -28,6 +28,7 @@ function activate(previous: Thread[], next: Thread): Thread[] {
 /** 左侧索引独立于当前阅读区，搜索和归档过滤不卸载生成中的会话。 */
 export function AiConversations(props: {
   sessions: readonly AiSession[];
+  initialDetail: ConversationDetail | null;
   projects: AiProject[];
   roles: Roles;
 }): ReactElement {
@@ -343,6 +344,7 @@ export function AiConversations(props: {
         <ConversationThread
           key={t.key}
           session={t.session}
+          initialDetail={props.initialDetail?.session.id === t.key ? props.initialDetail : null}
           active={t === current && !editor}
           projects={projects}
           roles={roles}

@@ -39,6 +39,32 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('保留工作台与职位入口的顺序，在其余菜单前加载会话和提示词接口', async () => {
+  warmupFixture(() => new Response('ok'));
+  await warmDevelopmentRoutes();
+
+  const entries = vi.mocked(fetch).mock.calls.map(([url, init]) => {
+    const requestUrl = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
+    const path = new URL(requestUrl).pathname;
+    if (path !== '/_next/mcp') return path;
+    if (typeof init?.body !== 'string') throw new Error('预期 JSON 编译请求');
+    const request = JSON.parse(init.body) as {
+      params: { arguments: { routeSpecifier: string } };
+    };
+    return request.params.arguments.routeSpecifier;
+  });
+  expect(entries.slice(0, 7)).toEqual([
+    '/plugin-media/_warmup',
+    '/',
+    '/jobs',
+    '/interview',
+    '/api/ai/sessions/_warmup',
+    '/api/ai/prompts',
+    '/api/ai/sessions',
+  ]);
+  expect(entries.filter((entry) => entry.startsWith('/api/ai/'))).toHaveLength(3);
+});
+
 it('等待唯一只读页面的正文结束，而非收到流式响应头就宣布预热完成', async () => {
   const stream = new TransformStream<Uint8Array, Uint8Array>();
   const writer = stream.writable.getWriter();

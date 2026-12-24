@@ -1,4 +1,4 @@
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
@@ -102,11 +102,15 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
     const user = service.detail(session.id).messages[0];
     if (!user) throw new Error('Expected user message');
     service.edit(session.id, user.id, '修改后的回答', user.updatedAt);
-    expect(service.complete(reply, before.hash, '迟到回复')).toBe(false);
+    expect(service.complete(reply, before.hash, '迟到回复')).toBeNull();
     expect(JSON.stringify(service.detail(session.id))).not.toContain('原回答');
     const second = service.send(session.id, '继续');
     const snapshot = service.context(session.id, second.id);
-    expect(service.complete(second, snapshot.hash, '好的，请说明项目的设计。')).toBe(true);
+    expect(service.complete(second, snapshot.hash, '好的，请说明项目的设计。')).toMatchObject({
+      id: second.id,
+      status: 'completed',
+      content: '好的，请说明项目的设计。',
+    });
     const current = profiles.getCurrentVersion(profile.id);
     if (!current) throw new Error('Expected current profile');
     profileService.applyManualCorrection({
@@ -119,30 +123,31 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
     expect(service.context(session.id, third.id).value.project).toBeNull();
     expect(service.detail(session.id).messages).toHaveLength(6);
     const ledger = new SqliteModelRequestRepository(db.client);
+    const model = new OpenAiCompatibleModelClient({
+      baseUrl: 'https://fixture.test/v1',
+      apiKey: 'fixture',
+      model: 'fixture',
+      fetchImplementation: () =>
+        Promise.resolve(
+          Response.json({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({ content: '可以继续，请说明你希望讨论的问题。' }),
+                },
+              },
+            ],
+            usage: { prompt_tokens: 50, completion_tokens: 20 },
+          }),
+        ),
+    });
     const executor = new AiReplyExecutor({
       service,
       prompts: { systemPrompt: () => '面试' },
       saveRequest: (record) => {
         ledger.saveStandalone('ai.reply', record);
       },
-      model: new OpenAiCompatibleModelClient({
-        baseUrl: 'https://fixture.test/v1',
-        apiKey: 'fixture',
-        model: 'fixture',
-        fetchImplementation: () =>
-          Promise.resolve(
-            Response.json({
-              choices: [
-                {
-                  message: {
-                    content: JSON.stringify({ content: '可以继续，请说明你希望讨论的问题。' }),
-                  },
-                },
-              ],
-              usage: { prompt_tokens: 50, completion_tokens: 20 },
-            }),
-          ),
-      }),
+      getModel: () => model,
     });
     const drafts: string[] = [];
     await executor.generate({
@@ -180,7 +185,43 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
     ]);
     // 直接请求失败只更新消息状态，新一轮对话仍可继续。
     const orphan = service.send(session.id, '直接请求失败场景');
-    service.fail(orphan);
+    const gateway = vi.fn(() =>
+      Promise.resolve(new Response('private gateway failure', { status: 502 })),
+    );
+    const observeTiming =
+      vi.fn<NonNullable<ConstructorParameters<typeof AiReplyExecutor>[0]['observeTiming']>>();
+    const failing = new AiReplyExecutor({
+      service,
+      prompts: { systemPrompt: () => '面试' },
+      getModel: () =>
+        new OpenAiCompatibleModelClient({
+          baseUrl: 'https://fixture.test/v1',
+          apiKey: 'fixture',
+          model: 'fixture',
+          fetchImplementation: gateway,
+        }),
+      saveRequest: (record) => {
+        ledger.saveStandalone('ai.reply', record);
+      },
+      observeTiming,
+    });
+    await expect(
+      failing.generate({ reply: orphan, stream: true, signal: new AbortController().signal }),
+    ).rejects.toMatchObject({ category: 'temporary' });
+    expect(gateway).toHaveBeenCalledOnce();
+    expect(observeTiming).toHaveBeenCalledOnce();
+    const timing = observeTiming.mock.calls[0]?.[0];
+    expect(timing).toMatchObject({
+      messageId: orphan.id,
+      operation: 'send',
+      outcome: 'temporary',
+      firstBodyMs: null,
+      attempts: [{ model: 'fixture', statusCode: 502, transportError: null, firstTokenMs: null }],
+    });
+    const attempt = timing?.attempts[0];
+    expect(attempt?.durationMs).toEqual(expect.any(Number));
+    expect(attempt?.requestId).toEqual(expect.any(String));
+    expect(JSON.stringify(observeTiming.mock.calls)).not.toContain('private gateway failure');
     expect(service.detail(session.id).messages.at(-1)?.status).toBe('failed');
     expect(() => service.send(session.id, '新一轮对话')).not.toThrow();
     db.client.prepare('DELETE FROM candidate_profiles WHERE id=?').run(profile.id);
@@ -223,7 +264,7 @@ it('恢复过期占位，同一回答只重试一次，迟到的结果和异常�
     expect(last()?.status).toBe('failed');
     const retry = service.retry(session.id, old.id, old.updatedAt);
     expect(() => service.retry(session.id, old.id, old.updatedAt)).toThrow(AiReplyConflictError);
-    expect(service.complete(old, snapshot.hash, '迟到')).toBe(false);
+    expect(service.complete(old, snapshot.hash, '迟到')).toBeNull();
     service.fail(old);
     expect(last()).toEqual(retry);
     expect(service.context(session.id, retry.id).value.messages).toEqual([
@@ -247,7 +288,7 @@ it('恢复过期占位，同一回答只重试一次，迟到的结果和异常�
       service,
       prompts,
       saveRequest: () => undefined,
-      model: {
+      getModel: () => ({
         metadata: {
           provider: 'fixture',
           model: 'fixture',
@@ -272,7 +313,7 @@ it('恢复过期占位，同一回答只重试一次，迟到的结果和异常�
             usage: { inputTokens: 1, outputTokens: 1, estimatedCostMicros: 500_001 },
           });
         },
-      },
+      }),
     });
     const first = last();
     if (!first) throw new Error('Missing first reply');

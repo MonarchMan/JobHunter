@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
+import { z } from 'zod';
 import {
-  hasConfiguredModel,
+  inferModelProvider,
   loadRuntimeAppConfig,
   type RuntimeAppConfigInput,
 } from '@jobhunter/common/config/index';
@@ -11,6 +12,7 @@ import type { CleanupOperationPlan } from '@jobhunter/common/operations/cleanup-
 import {
   readEditableSettings,
   type EditableSettings,
+  type modelSettingsFields,
   SettingsEditError,
 } from '@jobhunter/common/config/editable-settings';
 import { AnthropicModelClient, OpenAiCompatibleModelClient } from '@jobhunter/common/models';
@@ -68,23 +70,35 @@ export function detectDebugFile(browser: 'auto' | 'edge' | 'chrome'): boolean {
   return existsSync(browserPortFile(browser));
 }
 
-/** 用已保存的模型执行固定的短请求；丢弃正文及上游错误，拒绝跨地址重定向。 */
-export async function testSavedModel(signal: AbortSignal): Promise<void> {
-  const { model } = await loadRuntimeAppConfig(runtimeSettingsInput());
-  if (!model.modelName.value || !model.apiKey.value)
-    throw new SettingsEditError('请先保存模型名称和密钥。');
-  if (!hasConfiguredModel(model)) throw new SettingsEditError('请检查模型服务地址。');
+const probeOutput = z.object({ ok: z.literal(true) }).strict();
+
+/** 只探测草稿。密钥留空时仅可向同一地址发送已保存的凭据。 */
+export async function testModelConnection(
+  draft: z.infer<typeof modelSettingsFields>,
+  signal: AbortSignal,
+): Promise<void> {
+  if (!draft.model) throw new SettingsEditError('请输入模型名称。');
+  let apiKey = draft.apiKey;
+  if (!apiKey) {
+    const { model: saved } = await loadRuntimeAppConfig(runtimeSettingsInput());
+    if (draft.baseUrl !== saved.baseUrl.value)
+      throw new SettingsEditError('测试新服务地址时，请输入该地址的 API 密钥。');
+    apiKey = saved.apiKey.value?.reveal();
+  }
+  if (!apiKey) throw new SettingsEditError('请输入 API 密钥。');
   const Client =
-    model.provider.value === 'anthropic' ? AnthropicModelClient : OpenAiCompatibleModelClient;
+    inferModelProvider(draft.baseUrl) === 'anthropic'
+      ? AnthropicModelClient
+      : OpenAiCompatibleModelClient;
   const client = new Client({
-    baseUrl: model.baseUrl.value,
-    model: model.modelName.value,
-    apiKey: model.apiKey.value.reveal(),
+    baseUrl: draft.baseUrl,
+    model: draft.model,
+    apiKey,
     timeoutMs: 12_000,
     fetchImplementation: (address, init) => fetch(address, { ...init, redirect: 'error' }),
   });
   try {
-    await client.complete(
+    const result = await client.complete(
       {
         systemPrompt: 'Return {"ok":true}.',
         input: 'ping',
@@ -95,11 +109,13 @@ export async function testSavedModel(signal: AbortSignal): Promise<void> {
           required: ['ok'],
           additionalProperties: false,
         },
-        maxOutputTokens: 32,
+        maxOutputTokens: 128,
         tools: [],
       },
       AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     );
+    if (result.kind !== 'output' || !probeOutput.safeParse(result.output).success)
+      throw new Error('Invalid model probe response.');
   } catch {
     throw new SettingsEditError('模型连接失败，请检查服务地址、模型名称和密钥。');
   }

@@ -16,15 +16,22 @@ const compileResult = z.object({
 const routeSpecifiers = [
   '/',
   '/jobs',
+  '/interview',
   '/tasks',
   '/sources',
   '/my',
   '/settings',
   '/extensions',
-  '/interview',
   '/interview/experiences',
   '/interview/research',
   '/jobs/[id]',
+] as const;
+
+// AI 首次切换和打开提示词共用这个开发预热阶段。OPTIONS 不装配业务运行时、不读取正文。
+const interviewHandlerPaths = [
+  '/api/ai/sessions/_warmup',
+  '/api/ai/prompts',
+  '/api/ai/sessions',
 ] as const;
 
 // 这些处理器由 Next 自动响应 OPTIONS，首次加载模块时不读取任何记录，也不签发令牌。
@@ -33,8 +40,6 @@ const handlerPaths = [
   '/api/agent-runs/_warmup',
   '/api/platforms/_warmup',
   '/api/csrf',
-  '/api/ai/sessions',
-  '/api/ai/sessions/_warmup',
 ] as const;
 
 /** 可选处理器独立预热；单个 OPTIONS 失败不跳过其他处理器及只读页面。 */
@@ -87,6 +92,10 @@ export async function warmDevelopmentRoutes(): Promise<void> {
         compiled.issues.some(({ severity }) => ['bug', 'fatal', 'error'].includes(severity))
       )
         throw new Error(`预编译 ${routeSpecifier} 失败，请查看 Next 编译错误`);
+      // 2.a、在面试入口后准备最先会点到的接口，避免等到其他菜单都编译后才处理。
+      if (routeSpecifier === '/interview') {
+        for (const path of interviewHandlerPaths) await warmHandler(origin, path);
+      }
     }
     // 3、仅编译 API 仍会把模块的第一次加载留给用户点击，由框架的 OPTIONS 完成该步骤。
     for (const path of handlerPaths) await warmHandler(origin, path);

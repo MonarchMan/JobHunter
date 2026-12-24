@@ -5,10 +5,14 @@ const probes = vi.hoisted(() => ({
   loadBase: vi.fn(),
   loadFullModule: vi.fn(),
   complete: vi.fn(),
+  aiWorkspace: vi.fn(),
 }));
 // 这里只隔离查询与写入装配，连接通知由真实数据库集成测试覆盖。
 vi.mock('../src/server/revisions.js', () => ({ connectRevisions: vi.fn() }));
 vi.mock('../src/server/query-runtime.js', () => ({ loadQueryRuntime: probes.loadBase }));
+vi.mock('../src/server/ai-workspace-runtime.js', () => ({
+  createAiWorkspaceRuntime: probes.aiWorkspace,
+}));
 vi.mock('../src/server/write-runtime.js', () => {
   probes.loadFullModule();
   return { completeWebContainer: probes.complete };
@@ -40,6 +44,19 @@ it('同库宿主的并发查询不求值写模块，首次完整装配只扩展�
   expect(probes.loadFullModule).toHaveBeenCalledOnce();
   expect(probes.complete).toHaveBeenCalledExactlyOnceWith(base);
   expect(full.ensureTaskHost).toHaveBeenCalledOnce();
+});
+
+it('独立 AI 首屏和接口在同一连接上共享会话服务，不初始化来源写容器', async () => {
+  const { getSessionServices } = await import('../src/server/ai-session-http.js');
+  const base = { options: {}, services: probes.read };
+  const workspace = { aiSessions: {}, aiPrompts: {} };
+  probes.loadBase.mockResolvedValue(base);
+  probes.aiWorkspace.mockReturnValue(workspace);
+  const [page, api] = await Promise.all([getSessionServices(), getSessionServices()]);
+  expect(page).toBe(workspace);
+  expect(api).toBe(workspace);
+  expect(probes.aiWorkspace).toHaveBeenCalledExactlyOnceWith(base);
+  expect(probes.loadFullModule).not.toHaveBeenCalled();
 });
 
 it('平台浏览记录在任务宿主不可用时仍可通过本地写入口保存', async () => {
@@ -85,19 +102,18 @@ it('宿主模式扩展失败时保留查询连接，冷却后可在原实例上�
   expect(probes.complete).toHaveBeenLastCalledWith(base);
 });
 
-it('独立入口初始化失败时释放未发布的连接，后续查询重新初始化', async () => {
+it('独立入口协调失败时保留共享连接，后续查询重试协调', async () => {
   vi.useFakeTimers();
   const { getWebQueries } = await import('../src/server/web-queries.js');
-  const first = { options: {}, database: { close: vi.fn() } };
-  const second = { options: {}, database: { close: vi.fn() }, services: probes.read };
-  probes.loadBase.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+  const base = { options: {}, database: { close: vi.fn() }, services: probes.read };
+  probes.loadBase.mockResolvedValue(base);
   probes.complete
     .mockRejectedValueOnce(new Error('初始化失败'))
     .mockReturnValue({ services: probes.read });
   await expect(getWebQueries()).rejects.toThrow('初始化失败');
-  expect(first.database.close).toHaveBeenCalledOnce();
+  expect(base.database.close).not.toHaveBeenCalled();
   vi.advanceTimersByTime(1000);
   expect(await getWebQueries()).toBe(probes.read);
-  expect(probes.complete).toHaveBeenLastCalledWith(second);
-  expect(second.database.close).not.toHaveBeenCalled();
+  expect(probes.complete).toHaveBeenLastCalledWith(base);
+  expect(probes.loadBase).toHaveBeenCalledOnce();
 });

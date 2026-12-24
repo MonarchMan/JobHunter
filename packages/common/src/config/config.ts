@@ -186,7 +186,7 @@ export function hasConfiguredModel(model: AppConfig['model']): boolean {
 }
 
 /** 根据服务地址选择模型协议；地址无效时仍允许进入设置修正。 */
-function inferModelProvider(baseUrl: string): ModelProvider {
+export function inferModelProvider(baseUrl: string): ModelProvider {
   const parsed = URL.parse(baseUrl);
   if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) return 'openai-compatible';
 

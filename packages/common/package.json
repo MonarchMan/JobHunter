@@ -139,6 +139,11 @@
       "types": "./dist/agent/index.d.ts",
       "import": "./dist/agent/index.js"
     },
+    "./agent/errors": {
+      "development": "./src/agent/errors.ts",
+      "types": "./dist/agent/errors.d.ts",
+      "import": "./dist/agent/errors.js"
+    },
     "./logging": {
       "development": "./src/logging/index.ts",
       "types": "./dist/logging/index.d.ts",

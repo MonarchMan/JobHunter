@@ -11,10 +11,6 @@ import {
 } from '@jobhunter/recruitment/contracts/platform';
 import { SqliteResumePolishSuggestionStore } from '@jobhunter/user/persistence/resume-polish-suggestion-store';
 import { NodeResearchDelivery } from '@jobhunter/user/persistence/research-delivery';
-import { AiSessionService } from '@jobhunter/user/ai/service';
-import { AiReplyExecutor } from '@jobhunter/user/ai/reply';
-import { createAiPromptService } from './ai-prompts.js';
-import { SqliteAiSessionRepository } from '@jobhunter/user/persistence/ai-session-repository';
 import type { UsageService } from '@jobhunter/common/usage';
 import { ProfilePlatformSearchProvider } from '@jobhunter/matching/profile-platform-search';
 import { SqliteProfileDerivedDataManager } from '@jobhunter/matching/persistence/profile-derived-data-manager';
@@ -81,7 +77,6 @@ import {
   reconcileMailboxSchedules,
 } from '@jobhunter/recruitment/mail-application';
 import type { AppConfig } from '@jobhunter/common/config/index';
-import { createAppModelClient } from '@jobhunter/common/models';
 import { SqliteArtifactStore } from '@jobhunter/user/persistence/artifact-store';
 import { NodeResumeFileReader } from '@jobhunter/user/persistence/resume-file-reader';
 import { SqliteMatchingRepository } from '@jobhunter/matching/persistence';
@@ -111,7 +106,6 @@ import {
   type WebRuntimeOptions,
 } from './query-runtime.js';
 import { browserFixtureIdentity } from './browser-test-isolation.js';
-import { createBrowserTestAiModel } from './browser-test-ai-model.js';
 import {
   ensureConfiguredTaskHost,
   requestTaskService,
@@ -158,9 +152,6 @@ export interface WebApplicationServices extends Readonly<
   readonly calendar: WebCalendarQueryService;
   readonly applications: WebApplicationProgressService;
   readonly sourceSchedules: SourceScheduleReconciliationService;
-  readonly aiSessions: AiSessionService;
-  readonly aiPrompts: ReturnType<typeof createAiPromptService>;
-  readonly aiReplies: AiReplyExecutor;
   readonly experiences: InterviewExperienceService;
   readonly research: ExperienceResearchService;
 }
@@ -371,22 +362,6 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     automation: () => settings.get().sourceAutomation,
     overrides: () => settings.sourceScheduleOverrides(),
   });
-  const aiSessions = new AiSessionService({
-    repository: new SqliteAiSessionRepository(database.client),
-    profiles: profileRepository,
-    clock,
-    ids,
-  });
-  const modelRequests = new SqliteModelRequestRepository(database.client);
-  const aiPrompts = createAiPromptService(database.client, clock, config.bootstrap.dataRoot.value);
-  const aiReplies = new AiReplyExecutor({
-    service: aiSessions,
-    prompts: aiPrompts,
-    model: fixtureIdentity ? createBrowserTestAiModel() : createAppModelClient(config),
-    saveRequest: (record) => {
-      modelRequests.saveStandalone('ai.reply', record);
-    },
-  });
   if (!options.sourcesInitializedByHost)
     sourceSchedules.changeAndReconcile(() => settings.applySourceSyncChannelSelection());
   // 每个平台只装配本地投影和任务发布端口，读取快照不会创建浏览器会话。
@@ -493,9 +468,6 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
       new ApplicationProgressQueryService(recruitmentMailRepository),
     ),
     sourceSchedules,
-    aiSessions,
-    aiPrompts,
-    aiReplies,
     experiences: new InterviewExperienceService({
       repository: new SqliteInterviewExperienceRepository(database.client),
       artifacts,

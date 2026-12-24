@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  modelSettingsFields,
   saveEditableSettings,
   SettingsEditError,
 } from '@jobhunter/common/config/editable-settings';
@@ -22,12 +23,12 @@ import {
 import {
   detectDebugFile,
   runtimeSettingsInput,
-  testSavedModel,
+  testModelConnection,
 } from '../../../../src/server/settings-runtime.js';
 
 const operation = z.discriminatedUnion('action', [
   z.object({ action: z.literal('browser'), browser: z.enum(['auto', 'chrome', 'edge']) }).strict(),
-  z.object({ action: z.literal('model') }).strict(),
+  modelSettingsFields.extend({ action: z.literal('model') }),
   z.object({ action: z.enum(['create', 'verify', 'disable']), requestId: z.uuid() }).strict(),
   z
     .object({
@@ -116,14 +117,14 @@ export async function PATCH(request: Request): Promise<Response> {
   }
 }
 
-/** 显式检测使用已保存的模型；有持久副作用的维护交给现有任务宿主。 */
+/** 模型检测使用当前表单值且不写入配置；维护变更交给现有任务宿主。 */
 export async function POST(request: Request): Promise<Response> {
   if (!verifyMutationRequest(request)) return forbiddenResponse();
   try {
     const op = operation.parse(await request.json());
     if (op.action === 'browser') return dataResponse({ detected: detectDebugFile(op.browser) });
     if (op.action === 'model') {
-      await testSavedModel(request.signal);
+      await testModelConnection(op, request.signal);
       return dataResponse({ connected: true });
     }
     const { services } = await getWebMutationContainer();

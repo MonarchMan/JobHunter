@@ -80,14 +80,14 @@ export class SqliteAiSessionRepository implements AiSessionRepository {
     this.db.prepare('DELETE FROM projects WHERE id=?').run(id);
   }
   /** 展示从指定序号向前取一页，生成时读取完整历史。 */
-  public messages(sessionId: string, before?: number): AiMessage[] {
+  public messages(sessionId: string, before?: number, limit = 50): AiMessage[] {
     if (before !== undefined)
       return (
         this.db
           .prepare(
-            `SELECT ${messageColumns} FROM ai_messages WHERE session_id=? AND sequence<? ORDER BY sequence DESC LIMIT 50`,
+            `SELECT ${messageColumns} FROM ai_messages WHERE session_id=? AND sequence<? ORDER BY sequence DESC LIMIT ?`,
           )
-          .all(sessionId, before) as AiMessage[]
+          .all(sessionId, before, limit) as AiMessage[]
       ).reverse();
     return this.db
       .prepare(`SELECT ${messageColumns} FROM ai_messages WHERE session_id=? ORDER BY sequence`)

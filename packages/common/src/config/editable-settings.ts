@@ -31,6 +31,11 @@ const modelAddress = singleLine.refine((value) => {
   }
 });
 
+/** 模型保存和连接测试共用地址、名称和密钥的输入约束。 */
+export const modelSettingsFields = z
+  .object({ baseUrl: modelAddress, model: singleLine, apiKey: singleLine.optional() })
+  .strict();
+
 /** 每个分组独立保存，未提交的分组不参与写入。 */
 export const runtimeSettingChange = z.discriminatedUnion('group', [
   z
@@ -51,14 +56,7 @@ export const runtimeSettingChange = z.discriminatedUnion('group', [
     })
     .strict(),
   z.object({ group: z.literal('mail'), modelMode: z.enum(['off', 'configured']) }).strict(),
-  z
-    .object({
-      group: z.literal('model'),
-      baseUrl: modelAddress,
-      model: singleLine,
-      apiKey: singleLine.optional(),
-    })
-    .strict(),
+  modelSettingsFields.extend({ group: z.literal('model') }),
 ]);
 export type RuntimeSettingChange = z.infer<typeof runtimeSettingChange>;
 /** 可直接显示的本机设置错误，消息不得包含提交值。 */

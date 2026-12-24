@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
-import type { AiSessionService } from '@jobhunter/user/ai/service';
+import type { AiReplyReceipt, AiSessionService } from '@jobhunter/user/ai/service';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { Icon } from '../components/ui-icon.js';
@@ -10,12 +10,42 @@ import { mutate, type Roles } from './ai-workspace.js';
 import styles from './ai-conversations.module.css';
 
 /** 对话区只消费会话和消息，项目关联由服务端维护。 */
-type Detail = Pick<ReturnType<AiSessionService['detail']>, 'session' | 'messages'>;
+export type ConversationDetail = Pick<
+  ReturnType<AiSessionService['detail']>,
+  'session' | 'messages'
+>;
+type Detail = ConversationDetail;
 type Message = Detail['messages'][number];
+
+/** 只合并与已知会话版本衔接的尾部；保留用户已向上加载的旧消息。 */
+function acceptReceipt(current: Detail | null, receipt: AiReplyReceipt): Detail | null {
+  const first = receipt.messages[0];
+  if (!first) return null;
+  if (receipt.previousUpdatedAt === null) {
+    return !current && first.sequence === 1
+      ? { session: receipt.session, messages: receipt.messages }
+      : null;
+  }
+  if (
+    current?.session.id !== receipt.session.id ||
+    current.session.updatedAt !== receipt.previousUpdatedAt
+  )
+    return null;
+  const previous = current.messages.at(-1);
+  if ((previous?.sequence ?? 0) + 1 < first.sequence) return null;
+  return {
+    session: receipt.session,
+    messages: [
+      ...current.messages.filter((item) => item.sequence < first.sequence),
+      ...receipt.messages,
+    ],
+  };
+}
 
 /** 每个对话拥有独立的请求、输入、编辑和滚动位置。隐藏时停止轮询。 */
 export function ConversationThread({
   session,
+  initialDetail,
   active,
   roles,
   projects,
@@ -25,6 +55,7 @@ export function ConversationThread({
   onFullscreen,
 }: {
   session: Detail['session'] | null;
+  initialDetail: Detail | null;
   active: boolean;
   roles: Roles;
   projects: ReturnType<AiSessionService['projects']>;
@@ -38,7 +69,7 @@ export function ConversationThread({
   const project = projects.some((p) => p.id === selectedProject) ? selectedProject : '';
   const [choice, setChoice] = useState('');
   const promptId = choice || roles.defaultId;
-  const [detail, setDetail] = useState<Detail | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(initialDetail);
   const previousHeight = useRef(0);
   const scroll = useRef(0);
   const [text, setText] = useState('');
@@ -186,12 +217,15 @@ export function ConversationThread({
           projectId: project || null,
         };
     let announced = !!selected;
+    const announce = (session: Detail['session']): void => {
+      if (!announced) {
+        announced = true;
+        created(session);
+      }
+    };
     const readBack = async (): Promise<Detail | undefined> => {
       const result = await load(sessionId);
-      if (result && !announced) {
-        announced = true;
-        created(result.session);
-      }
+      if (result) announce(result.session);
       return result;
     };
     const controller = new AbortController();
@@ -203,6 +237,8 @@ export function ConversationThread({
     const accepted = (): void => {
       if (!retry) setText('');
     };
+    let applied: { detail: Detail; pending: Message } | undefined;
+    let complete: Message | undefined;
     try {
       const response = await fetch(`/api/ai/sessions/${sessionId}`, {
         method: 'POST',
@@ -216,16 +252,37 @@ export function ConversationThread({
         throw new Error(body.error?.message ?? '发送失败。');
       }
       if (response.headers.get('content-type')?.includes('text/event-stream')) {
-        await readReplyStream(
+        const final = await readReplyStream(
           response,
-          async () => {
+          sessionId,
+          (receipt) => {
             accepted();
-            await readBack();
+            if (controller.signal.aborted) return;
+            const merged = receipt && acceptReceipt(detail, receipt);
+            const pending = receipt?.messages.at(-1);
+            if (merged && pending && (!retry || pending.id === retry.id)) {
+              applied = { detail: merged, pending };
+              ++latestLoad.current;
+              setDetail(merged);
+              announce(merged.session);
+            } else {
+              // 版本已变化或旧开始帧缺少占位：后台核对，不能暂停读取流。
+              void readBack().catch(() => undefined);
+            }
           },
           (id, text) => {
             if (!controller.signal.aborted) setDraft({ id, text });
           },
         );
+        const base = applied;
+        if (
+          !controller.signal.aborted &&
+          selection.current === sessionId &&
+          base?.pending.id === final.id
+        ) {
+          complete = final;
+          setDetail({ ...base.detail, messages: [...base.detail.messages.slice(0, -1), final] });
+        }
       } else if (response.headers.get('content-type')?.includes('application/json')) {
         await response.json();
         accepted();
@@ -233,14 +290,16 @@ export function ConversationThread({
     } catch (error) {
       if (!controller.signal.aborted) throw error;
     } finally {
-      // 终止事件缺失、读流失败和正常结束都回到数据库状态。
+      // 完成帧已持久化；仅在异常、取消、版本不符或非流式响应时回读。
       setGeneration(null);
       setDraft(null);
-      const updated = await readBack().catch((failure: unknown) => {
-        if (announced) throw failure;
-        return undefined;
-      });
-      const status = updated?.messages.at(-1)?.status;
+      const updated = complete
+        ? undefined
+        : await readBack().catch((failure: unknown) => {
+            if (announced) throw failure;
+            return undefined;
+          });
+      const status = complete?.status ?? updated?.messages.at(-1)?.status;
       notify.current(
         false,
         false,
@@ -291,7 +350,7 @@ export function ConversationThread({
                 <span className={styles.threadIcon}>
                   <Icon name="interview" size={19} />
                 </span>
-                <h2>{session.title}</h2>
+                <h2>{detail.session.title}</h2>
                 <small className={styles.roleName}>
                   {roles.items.find((role) => role.id === session.promptId)?.name ?? '提示词缺失'}
                 </small>

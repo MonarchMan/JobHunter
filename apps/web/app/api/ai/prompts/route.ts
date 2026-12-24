@@ -1,4 +1,5 @@
 import { getSessionServices } from '../../../../src/server/ai-session-http.js';
+import { sessionError } from '../../../../src/server/ai-session-error.js';
 import { verifyMutationRequest } from '../../../../src/server/csrf.js';
 import {
   badRequestResponse,
@@ -6,7 +7,6 @@ import {
   dataResponse,
   forbiddenResponse,
 } from '../../../../src/server/http.js';
-import { interviewErrorResponse } from '../../../../src/server/interview-http.js';
 
 /** 编辑器打开时读取最新角色，不需要已有会话或在线任务宿主。 */
 export async function GET(request: Request): Promise<Response> {
@@ -14,7 +14,7 @@ export async function GET(request: Request): Promise<Response> {
     const { aiPrompts } = await getSessionServices();
     return dataResponse(aiPrompts.list(), { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
-    return interviewErrorResponse(error, request);
+    return sessionError(error, request);
   }
 }
 
@@ -32,6 +32,6 @@ export async function PATCH(request: Request): Promise<Response> {
     return dataResponse(aiPrompts.list());
   } catch (error) {
     if (error instanceof SyntaxError) return badRequestResponse('提示词请求格式无效。');
-    return interviewErrorResponse(error, request);
+    return sessionError(error, request);
   }
 }

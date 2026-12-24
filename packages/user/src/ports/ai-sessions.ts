@@ -41,7 +41,8 @@ export interface AiSessionRepository {
   projects(): AiProject[];
   saveProject(project: AiProject, now: number): void;
   deleteProject(id: string): void;
-  messages(sessionId: string, before?: number): readonly AiMessage[];
+  /** 省略 before 读取完整历史；指定上界时最多返回 limit 条。 */
+  messages(sessionId: string, before?: number, limit?: number): readonly AiMessage[];
   insert(message: AiMessage): void;
   edit(id: string, content: string, expectedUpdatedAt: number, now: number): boolean;
   /** 仅推进指定版本的助手消息，旧请求收尾不影响后续重试。 */

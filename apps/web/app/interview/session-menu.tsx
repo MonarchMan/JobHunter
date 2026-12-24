@@ -1,13 +1,6 @@
 'use client';
 
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactElement,
-} from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../components/ui-icon.js';
 import { endpoint, type AiProject, type AiSession } from './ai-workspace.js';
@@ -19,6 +12,7 @@ export interface SessionMenuAnchor {
   trigger: HTMLButtonElement;
   x: number;
   y: number;
+  fromTouch: boolean;
 }
 
 const gutter = 8;
@@ -90,9 +84,18 @@ export function SessionMenu({
   }, [moveOpen]);
 
   // 2、点击外部或滚动页面时收起；触屏松手移走焦点后仍可按 Escape 关闭。
-  useEffect(() => {
+  useLayoutEffect(() => {
+    let openingTouch = anchor.fromTouch;
     const dismissOutside = (event: Event): void => {
+      if (event.type === 'pointerdown') openingTouch = false;
       if (!(event.target instanceof Node) || !layer.current?.contains(event.target)) onClose();
+    };
+    const ignoreOpeningClick = (event: MouseEvent): void => {
+      // 长按时菜单已覆盖触点，松手生成的同一手势点击不能选中任何菜单项。
+      if (!openingTouch || event.detail === 0) return;
+      openingTouch = false;
+      event.preventDefault();
+      event.stopPropagation();
     };
     const escapeOutside = (event: globalThis.KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
@@ -102,11 +105,13 @@ export function SessionMenu({
       anchor.trigger.focus({ preventScroll: true });
     };
     window.addEventListener('pointerdown', dismissOutside);
+    window.addEventListener('click', ignoreOpeningClick, true);
     window.addEventListener('scroll', dismissOutside, true);
     window.addEventListener('resize', onClose);
     window.addEventListener('keydown', escapeOutside);
     return () => {
       window.removeEventListener('pointerdown', dismissOutside);
+      window.removeEventListener('click', ignoreOpeningClick, true);
       window.removeEventListener('scroll', dismissOutside, true);
       window.removeEventListener('resize', onClose);
       window.removeEventListener('keydown', escapeOutside);

@@ -698,49 +698,92 @@ await writeFile(
   'utf8',
 );
 
-// 浏览器用例使用本地 OpenAI 兼容端点，验证 Web 同步生成链路且不依赖公网模型。
+// 浏览器用例使用本地兼容端点，连接测试、对话和研究均走真实模型适配器。
 const modelServer = createServer((request, response) => {
+  const expectedKey = request.url?.startsWith('/other/')
+    ? 'browser-draft-key'
+    : 'browser-fixture-key';
+  if (request.headers.authorization !== `Bearer ${expectedKey}`) {
+    response.writeHead(401, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ error: { message: 'Fixture credential mismatch' } }));
+    return;
+  }
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => {
     body += chunk;
   });
   request.on('end', () => {
-    // 1、读取 Agent 输入中的允许证据；2、返回满足结构化契约的确定性问题。
     const payload = JSON.parse(body) as {
+      readonly model: string;
+      readonly stream?: boolean;
       readonly messages: readonly { readonly role: string; readonly content: string }[];
     };
     const userMessage = payload.messages.find((message) => message.role === 'user');
     const agentRequest = JSON.parse(userMessage?.content ?? '{}') as {
+      readonly outputContract?: { readonly name?: string };
       readonly input?: {
         readonly allowedEvidenceRefs?: readonly { readonly kind: string; readonly id: string }[];
       };
     };
-    // 深档必须引用已选资料；浅档仍使用简历项目引用。
+    const usage = { prompt_tokens: 100, completion_tokens: 40 };
+    const complete = (output: unknown): void => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(output) } }],
+          usage,
+        }),
+      );
+    };
+    // 1、让旧模型真实失败，新模型可用于验证同一进程中保存后的重试。
+    if (payload.model === 'fixture-retired') {
+      response.writeHead(404, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: 'Fixture model unavailable' } }));
+      return;
+    }
+    if (agentRequest.outputContract?.name === 'connection_test') {
+      complete({ ok: payload.model !== 'fixture-invalid-probe' });
+      return;
+    }
+    if (agentRequest.outputContract?.name === 'ai_reply') {
+      const content =
+        payload.model === 'fixture-replacement' ? '已由新模型重新生成' : '测试流式回复';
+      if (!payload.stream) {
+        const timer = setTimeout(() => {
+          complete({ content });
+        }, 1_000);
+        response.once('close', () => {
+          clearTimeout(timer);
+        });
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      const output = JSON.stringify({ content });
+      const end = output.length - 4;
+      const first = { choices: [{ delta: { content: output.slice(0, end) } }] };
+      response.write(`data: ${JSON.stringify(first)}\n\n`);
+      const timer = setTimeout(() => {
+        const choices = [{ delta: { content: output.slice(end) }, finish_reason: 'stop' }];
+        response.end(`data: ${JSON.stringify({ choices, usage })}\n\ndata: [DONE]\n\n`);
+      }, 3_000);
+      response.once('close', () => {
+        clearTimeout(timer);
+      });
+      return;
+    }
+    // 2、深档必须引用已选资料；浅档仍使用简历项目引用。
     const evidence =
       agentRequest.input?.allowedEvidenceRefs?.find((item) => item.kind === 'project_material') ??
       agentRequest.input?.allowedEvidenceRefs?.[0];
     setTimeout(() => {
-      response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(
-        JSON.stringify({
-          choices: [
-            {
-              finish_reason: 'stop',
-              message: {
-                content: JSON.stringify({
-                  question: '这个项目最初要解决什么问题，你如何判断目标已经达成？',
-                  intent: '确认项目背景和成功标准。',
-                  primaryDimension: 'background_goal',
-                  guidanceSlots: ['业务背景', '目标用户', '成功标准'],
-                  evidenceRefs: evidence ? [evidence] : [],
-                }),
-              },
-            },
-          ],
-          usage: { prompt_tokens: 100, completion_tokens: 40 },
-        }),
-      );
+      complete({
+        question: '这个项目最初要解决什么问题，你如何判断目标已经达成？',
+        intent: '确认项目背景和成功标准。',
+        primaryDimension: 'background_goal',
+        guidanceSlots: ['业务背景', '目标用户', '成功标准'],
+        evidenceRefs: evidence ? [evidence] : [],
+      });
     }, 800);
   });
 });
@@ -757,6 +800,7 @@ const require = createRequire(import.meta.url);
 const nextBin = require.resolve('next/dist/bin/next');
 const workspaceRoot = path.resolve(import.meta.dirname, '../../../..');
 const port = fixtureAddress.port;
+await writeFile(path.join(dataRoot, 'config.toml'), '[model]\nmodel = "browser-fixture"\n');
 const child = spawn(process.execPath, [nextBin, 'dev', '--hostname', '127.0.0.1', '--port', port], {
   stdio: 'inherit',
   env: {
@@ -764,7 +808,7 @@ const child = spawn(process.execPath, [nextBin, 'dev', '--hostname', '127.0.0.1'
     DATA_ROOT: dataRoot,
     JOBHUNTER_WORKSPACE_ROOT: workspaceRoot,
     BASE_URL: `http://127.0.0.1:${String(modelAddress.port)}/v1`,
-    MODEL: 'browser-fixture',
+    MODEL: undefined,
     API_KEY: 'browser-fixture-key',
     NEXT_DIST_DIR: process.env.NEXT_DIST_DIR ?? '.next-browser-fixture',
   },

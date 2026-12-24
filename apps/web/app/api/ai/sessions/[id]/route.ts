@@ -1,7 +1,9 @@
 import { AiReplyConflictError, createAiSessionSchema } from '@jobhunter/user/ai/service';
+import type { AiSessionService } from '@jobhunter/user/ai/service';
 import { aiReplyFailure } from '../../../../../src/server/ai-reply-error.js';
 import { z } from 'zod';
-import { getSessionServices, sessionError } from '../../../../../src/server/ai-session-http.js';
+import { sessionError } from '../../../../../src/server/ai-session-error.js';
+import { getSessionServices } from '../../../../../src/server/ai-session-http.js';
 import { verifyMutationRequest } from '../../../../../src/server/csrf.js';
 import { dataResponse, forbiddenResponse } from '../../../../../src/server/http.js';
 
@@ -45,6 +47,7 @@ export async function GET(_request: Request, context: Context): Promise<Response
 }
 /** 保存用户消息并在当前请求内生成回复；流式模式通过同一响应推送瞬时草稿。 */
 export async function POST(request: Request, context: Context): Promise<Response> {
+  const startedAt = performance.now();
   if (!verifyMutationRequest(request)) return forbiddenResponse();
   try {
     const streamOption = z.boolean().default(false);
@@ -67,10 +70,12 @@ export async function POST(request: Request, context: Context): Promise<Response
       ])
       .parse(await request.json());
     const services = await getSessionServices();
+    const aiReplies = await services.replies();
     const sessionId = (await context.params).id;
     // 1、客户端声明 SSE 能力，当前偏好由服务端在每次发送时读取。
     const stream = body.stream && services.settings.get().aiConversations.streamOutput;
-    const reply =
+    const timing = { startedAt, operation: 'retryMessageId' in body ? 'retry' : 'send' } as const;
+    const reserve = (): ReturnType<AiSessionService['send']> =>
       'retryMessageId' in body
         ? services.aiSessions.retry(sessionId, body.retryMessageId, body.expectedUpdatedAt)
         : body.create
@@ -80,15 +85,22 @@ export async function POST(request: Request, context: Context): Promise<Response
           : services.aiSessions.send(sessionId, body.content);
     // 2、占位已经提交，失败时也返回消息身份，便于复用同一回答重试。
     if (!stream) {
+      const reply = reserve();
       try {
         return dataResponse(
-          await services.aiReplies.generate({ reply, signal: request.signal, stream: false }),
+          await aiReplies.generate({
+            reply,
+            request: timing,
+            signal: request.signal,
+            stream: false,
+          }),
         );
       } catch (error) {
         const { status, ...failure } = aiReplyFailure(error);
         return Response.json({ error: { ...failure, messageId: reply.id } }, { status });
       }
     }
+    const { reply, receipt } = services.aiSessions.prepareReply(sessionId, reserve);
     const controller = new AbortController();
     const signal = AbortSignal.any([request.signal, controller.signal]);
     const encoder = new TextEncoder();
@@ -110,15 +122,18 @@ export async function POST(request: Request, context: Context): Promise<Response
             emit('draft', { messageId: reply.id, text: draft });
           }
         };
-        emit('start', { messageId: reply.id });
-        void services.aiReplies
+        emit('start', { messageId: reply.id, receipt });
+        void aiReplies
           .generate({
             reply,
+            request: timing,
             signal,
             stream: true,
             onDraft: (text) => {
               draft = text;
-              draftTimer ??= setTimeout(flushDraft, 50);
+              // 3、首段正文立即发送，积累的后续片段再合并为低频增量。
+              if (!published && text.trim()) flushDraft();
+              else if (published) draftTimer ??= setTimeout(flushDraft, 50);
             },
           })
           .then((message) => {
@@ -169,13 +184,14 @@ export async function PATCH(request: Request, context: Context): Promise<Respons
       .strict()
       .parse(await request.json());
     const services = await getSessionServices();
+    const aiReplies = await services.replies();
     const message = services.aiSessions.edit(
       (await context.params).id,
       body.messageId,
       body.content,
       body.expectedUpdatedAt,
     );
-    services.aiReplies.cancelSession((await context.params).id);
+    aiReplies.cancelSession((await context.params).id);
     return dataResponse(message);
   } catch (error) {
     return sessionError(error, request);
@@ -186,9 +202,10 @@ export async function DELETE(request: Request, context: Context): Promise<Respon
   if (!verifyMutationRequest(request)) return forbiddenResponse();
   try {
     const services = await getSessionServices();
+    const aiReplies = await services.replies();
     const sessionId = (await context.params).id;
     services.aiSessions.delete(sessionId);
-    services.aiReplies.cancelSession(sessionId);
+    aiReplies.cancelSession(sessionId);
     return dataResponse({ deleted: true });
   } catch (error) {
     return sessionError(error, request);
