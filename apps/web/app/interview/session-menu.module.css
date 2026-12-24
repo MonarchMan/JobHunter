@@ -1,0 +1,48 @@
+.menu {
+  position: fixed;
+  z-index: var(--z-dropdown);
+  width: min(12rem, calc(100vw - 1rem));
+  max-height: calc(100dvh - 1rem);
+  padding: 0.3rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-popover);
+}
+
+.menu [role='menuitem'] {
+  display: flex;
+  width: 100%;
+  min-height: 2.1rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.55rem;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.87rem;
+  text-align: start;
+  text-decoration: none;
+}
+
+.menu [role='menuitem']:not(:disabled):is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: var(--action-soft);
+  outline-offset: -2px;
+}
+
+.menu [aria-haspopup] svg:last-child {
+  margin-inline-start: auto;
+}
+
+.menu span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu .danger {
+  color: var(--danger);
+}

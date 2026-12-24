@@ -1,9 +1,11 @@
 'use client';
-import { useState, useEffect, useRef, type ReactElement } from 'react';
+import { useState, useEffect, useRef, useCallback, type ReactElement } from 'react';
 import { Icon } from '../components/ui-icon.js';
 import { AiPromptEditor } from './ai-prompt-editor.js';
 import { ConversationThread } from './conversation-thread.js';
-import { WorkspaceDialog, type Target } from './workspace-dialog.js';
+import { ProjectDialog } from './project-dialog.js';
+import { SessionMenu, type SessionMenuAnchor } from './session-menu.js';
+import { SessionRow } from './session-row.js';
 import {
   mutate,
   endpoint,
@@ -40,7 +42,13 @@ export function AiConversations(props: {
   const [open, setOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [editor, setEditor] = useState(false);
-  const [target, setTarget] = useState<Target | null>(null);
+  const [projectDialog, setProjectDialog] = useState<{ project: AiProject | null } | null>(null);
+  const [menu, setMenu] = useState<SessionMenuAnchor | null>(null);
+  const [renameId, setRenameId] = useState<string | null>(null);
+  const closeMenu = useCallback(() => {
+    setMenu(null);
+  }, []);
+  const menuSession = items.find((item) => item.id === menu?.id);
   const [query, setQuery] = useState('');
   const [archived, setArchived] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -106,45 +114,59 @@ export function AiConversations(props: {
     );
     reload();
   };
-  const patch = async (item: AiSession, change: object): Promise<void> => {
+  /** 移动成功后展开目标项目，让会话的去向可见。 */
+  const patch = async (
+    item: AiSession,
+    change: {
+      title?: string;
+      pinned?: boolean;
+      archived?: boolean;
+      projectId?: string | null;
+    },
+  ): Promise<boolean> => {
     try {
-      changed((await mutate(endpoint, 'PATCH', { id: item.id, ...change })) as AiSession);
+      const updated = (await mutate(endpoint, 'PATCH', { id: item.id, ...change })) as AiSession;
+      const destination = change.projectId;
+      if (destination)
+        setExpanded((prev) => (prev.includes(destination) ? prev : [...prev, destination]));
+      changed(updated);
+      return true;
     } catch {
       setError('更新对话失败。');
+      return false;
     }
   };
-  const row = (item: AiSession): ReactElement => {
-    const thread = threads.find((t) => t.session?.id === item.id);
-    return (
-      <div key={item.id} className={styles.row} data-active={current.session?.id === item.id}>
-        {item.pinnedAt !== null && <small>置顶</small>}
-        <button
-          className={styles.rowTitle}
-          aria-current={current.session?.id === item.id}
-          title={item.title}
-          onClick={() => {
-            choose(item);
-          }}
-        >
-          {item.title}
-        </button>
-        {thread?.busy ? (
-          <small role="status">生成中</small>
-        ) : (
-          thread?.result && <small>{thread.result}</small>
-        )}
-        <button
-          className={styles.edit}
-          aria-label={'管理 ' + item.title}
-          onClick={() => {
-            setTarget({ session: item });
-          }}
-        >
-          <Icon name="more" size={16} />
-        </button>
-      </div>
-    );
+  /** 确认后永久删除指定会话；其他已打开会话和草稿仍保留。 */
+  const remove = async (item: AiSession): Promise<void> => {
+    if (!window.confirm('永久删除此对话和所有消息？')) return;
+    try {
+      await mutate(`${endpoint}/${item.id}`, 'DELETE', {});
+      setThreads((prev) => {
+        const next = prev.filter((t) => t.session?.id !== item.id);
+        return next.length ? next : [{ session: null, key: 'initial', project: '' }];
+      });
+      reload();
+    } catch {
+      setError('删除对话失败。');
+    }
   };
+  const row = (item: AiSession): ReactElement => (
+    <SessionRow
+      key={item.id}
+      session={item}
+      thread={threads.find((t) => t.session?.id === item.id)}
+      active={current.session?.id === item.id}
+      renaming={renameId === item.id}
+      onChoose={() => {
+        choose(item);
+      }}
+      onMenu={setMenu}
+      onRename={(title) => patch(item, { title })}
+      onCancelRename={() => {
+        setRenameId((id) => (id === item.id ? null : id));
+      }}
+    />
+  );
   const add = (project?: AiProject): ReactElement => (
     <button
       className={styles.icon}
@@ -200,7 +222,7 @@ export function AiConversations(props: {
                 aria-label="新建项目"
                 title="新建项目"
                 onClick={() => {
-                  setTarget({ project: null });
+                  setProjectDialog({ project: null });
                 }}
               >
                 <Icon name="plus" size={16} />
@@ -233,7 +255,7 @@ export function AiConversations(props: {
                       className={styles.edit}
                       aria-label={'管理项目 ' + project.name}
                       onClick={() => {
-                        setTarget({ project });
+                        setProjectDialog({ project });
                       }}
                     >
                       <Icon name="more" size={16} />
@@ -353,37 +375,37 @@ export function AiConversations(props: {
           }}
         />
       ))}
-      {target && (
-        <WorkspaceDialog
-          target={target}
+      {menu && menuSession && !editor && !fullscreen && (
+        <SessionMenu
+          key={menu.id}
+          anchor={menu}
+          session={menuSession}
           projects={projects}
-          close={() => {
-            setTarget(null);
+          onClose={closeMenu}
+          onPatch={(change) => void patch(menuSession, change)}
+          onRename={() => {
+            setRenameId(menu.id);
           }}
-          patch={(change) => {
-            if ('session' in target) void patch(target.session, change);
-            setTarget(null);
+          onDelete={() => void remove(menuSession)}
+        />
+      )}
+      {projectDialog && (
+        <ProjectDialog
+          project={projectDialog.project}
+          close={() => {
+            setProjectDialog(null);
           }}
           saved={(change) => {
-            setTarget(null);
-            if (Array.isArray(change)) {
-              setProjects(change);
-              setThreads((prev) =>
-                prev.map((t) =>
-                  t.session?.projectId && !change.some((p) => p.id === t.session?.projectId)
-                    ? { ...t, session: { ...t.session, projectId: null } }
-                    : t,
-                ),
-              );
-              reload();
-            } else if (change) changed(change);
-            else if ('session' in target) {
-              setThreads((prev) => {
-                const next = prev.filter((t) => t.session?.id !== target.session.id);
-                return next.length ? next : [{ session: null, key: 'initial', project: '' }];
-              });
-              reload();
-            }
+            setProjectDialog(null);
+            setProjects(change);
+            setThreads((prev) =>
+              prev.map((t) =>
+                t.session?.projectId && !change.some((p) => p.id === t.session?.projectId)
+                  ? { ...t, session: { ...t.session, projectId: null } }
+                  : t,
+              ),
+            );
+            reload();
           }}
         />
       )}

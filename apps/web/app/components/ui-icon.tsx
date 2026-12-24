@@ -33,10 +33,13 @@ export type IconName =
   | 'warning'
   | 'folder'
   | 'folderPlus'
+  | 'pin'
+  | 'archive'
   | 'plus'
   | 'pause'
   | 'play'
   | 'edit'
+  | 'copy'
   | 'save'
   | 'trash'
   | 'download'
@@ -184,6 +187,8 @@ const paths: Readonly<Record<IconName, ReactElement>> = {
       <path d="M3 8l5-5m8 0 5 5M3 16l5 5m8 0 5-5" />
     </>
   ),
+  pin: <path d="m14 3 7 7-4 1-3 3v3l-2 2-7-7 2-2h3l3-3 1-4ZM8.5 15.5 3 21" />,
+  archive: <path d="M4 4h16v5H4zM5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9m-9 4h4" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,
   check: <path d="m5 12 4 4L19 6" />,
   folder: (
@@ -203,6 +208,12 @@ const paths: Readonly<Record<IconName, ReactElement>> = {
     <>
       <path d="M12 20h9" />
       <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="8" y="8" width="12" height="12" rx="2" />
+      <path d="M4 14V6a2 2 0 0 1 2-2h8" />
     </>
   ),
   trash: <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />,

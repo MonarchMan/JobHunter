@@ -413,48 +413,55 @@ export function ConversationThread({
                         </div>
                       </form>
                     ) : (
-                      <p className={styles.messageText}>{messageText(message)}</p>
+                      <>
+                        <p className={styles.messageText}>{messageText(message)}</p>
+                        <div className={styles.messageActions}>
+                          {message.content && (
+                            <button
+                              type="button"
+                              aria-label="复制"
+                              title="复制"
+                              onClick={() =>
+                                void navigator.clipboard.writeText(message.content).catch(() => {
+                                  setError('复制失败。');
+                                })
+                              }
+                            >
+                              <Icon name="copy" size={14} />
+                            </button>
+                          )}
+                          {message.role === 'user' && (
+                            <button
+                              type="button"
+                              aria-label="修改回答"
+                              title="修改回答"
+                              disabled={busy}
+                              onClick={() => {
+                                setEditing(message.id);
+                                setEdited(message.content);
+                              }}
+                            >
+                              <Icon name="edit" size={14} />
+                            </button>
+                          )}
+                          {message.role === 'assistant' &&
+                            message.id === last?.id &&
+                            (message.status === 'failed' || message.status === 'cancelled') && (
+                              <button
+                                type="button"
+                                aria-label="重新生成"
+                                title="重新生成"
+                                disabled={busy || editing !== null}
+                                onClick={() => {
+                                  action(() => sendReply(message));
+                                }}
+                              >
+                                <Icon name="refresh" size={14} />
+                              </button>
+                            )}
+                        </div>
+                      </>
                     )}
-                    {message.content && editing !== message.id && (
-                      <button
-                        className={styles.edit}
-                        onClick={() =>
-                          void navigator.clipboard.writeText(message.content).catch(() => {
-                            setError('复制失败。');
-                          })
-                        }
-                      >
-                        复制
-                      </button>
-                    )}
-                    {message.role === 'assistant' &&
-                    message.id === last?.id &&
-                    (message.status === 'failed' || message.status === 'cancelled') ? (
-                      <button
-                        type="button"
-                        className={styles.edit}
-                        disabled={busy || editing !== null}
-                        onClick={() => {
-                          action(() => sendReply(message));
-                        }}
-                      >
-                        重新生成
-                      </button>
-                    ) : null}
-                    {message.role === 'user' && editing !== message.id ? (
-                      <button
-                        type="button"
-                        className={styles.edit}
-                        disabled={busy}
-                        onClick={() => {
-                          setEditing(message.id);
-                          setEdited(message.content);
-                        }}
-                      >
-                        <Icon name="edit" size={14} />
-                        修改回答
-                      </button>
-                    ) : null}
                   </li>
                 ))}
               </ol>

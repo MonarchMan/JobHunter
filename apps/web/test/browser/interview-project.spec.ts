@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 test('手机继续已有面试时可直接回答，并能用键盘展开会话设置', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -13,6 +14,23 @@ test('手机继续已有面试时可直接回答，并能用键盘展开会话�
   await settings.focus();
   await page.keyboard.press('Enter');
   await expect(page.getByLabel('搜索对话')).toBeVisible();
+  // 3、触屏长按只打开菜单，松手不会选中会话或收起侧栏。
+  const session = page.getByRole('button', { name: '项目面试', exact: true });
+  await session.scrollIntoViewIfNeeded();
+  const box = await session.boundingBox();
+  if (!box) throw new Error('会话行未显示。');
+  const touch = await page.context().newCDPSession(page);
+  await touch.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+  });
+  const menu = page.getByRole('menu', { name: '会话操作' });
+  await expect(menu).toBeInViewport();
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await settings.focus();
   await page.keyboard.press('Space');
   await expect(settings).toHaveAttribute('aria-expanded', 'false');
   await expect(settings).toBeFocused();
@@ -104,10 +122,13 @@ test('历史会话持续可读，新会话支持两种类别和回答覆盖编�
   await page.getByRole('button', { name: '原始回答', exact: true }).click();
   await expect(input).toHaveValue('旧会话草稿');
 });
-test('从项目发起对话，支持改名、消息检索、归档恢复和删除项目后继续阅读', async ({ page }) => {
+test('从项目发起对话，并通过会话右键菜单管理、移动和导出', async ({ page }) => {
   await page.goto('/interview');
   const button = (name: string): ReturnType<typeof page.getByRole> =>
     page.getByRole('button', { name, exact: true });
+  const menu = page.getByRole('menu', { name: '会话操作' });
+  const item = (name: string): ReturnType<typeof menu.getByRole> =>
+    menu.getByRole('menuitem', { name, exact: true });
   await button('新建项目').click();
   await page.getByLabel('项目名称').fill('临时练习');
   const selections = [['/tmp/a', '/tmp/b', '/tmp/a'], [], ['/tmp/c']];
@@ -132,16 +153,57 @@ test('从项目发起对话，支持改名、消息检索、归档恢复和删�
   await expect(button('临时练习')).toHaveAttribute('aria-expanded', 'false');
   await expect(button('对话原文检索')).toHaveCount(0);
   await button('临时练习').click();
-  await button('管理 对话原文检索').click();
+  await button('对话原文检索').click({ button: 'right' });
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    '置顶',
+    '重命名',
+    '移至项目',
+    '导出 Markdown',
+    '归档',
+    '删除',
+  ]);
+  await expect(button('管理 对话原文检索')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(button('对话原文检索')).toBeFocused();
+  await button('对话原文检索').press('Shift+F10');
+  await item('置顶').click();
+  await expect(page.getByText('置顶', { exact: true })).toBeVisible();
+  await button('对话原文检索').click({ button: 'right' });
+  await expect(item('取消置顶')).toBeVisible();
+  await item('重命名').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByLabel('会话名称').fill('已重命名');
-  await button('保存').click();
+  await page.getByLabel('会话名称').press('Enter');
+  await button('已重命名').click({ button: 'right' });
+  await item('移至项目').focus();
+  await page.keyboard.press('ArrowRight');
+  const moves = page.getByRole('menu', { name: '移至项目' });
+  const removeFromProject = moves.getByRole('menuitem', { name: '移出当前项目' });
+  await expect(moves.getByRole('menuitem').first()).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(item('移至项目')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await removeFromProject.click();
+  await expect(page.getByText('暂无对话', { exact: true })).toBeVisible();
+  await button('已重命名').click({ button: 'right' });
+  await item('移至项目').hover();
+  await moves.getByRole('menuitem', { name: '临时练习' }).click();
+  await expect(page.getByText('暂无对话', { exact: true })).toHaveCount(0);
+  await button('已重命名').click({ button: 'right' });
+  const downloaded = page.waitForEvent('download');
+  await item('导出 Markdown').click();
+  const download = await downloaded;
+  expect(download.suggestedFilename()).toBe('conversation.md');
+  expect(await readFile(await download.path(), 'utf8')).toContain(
+    '# 已重命名\n\n## 我\n\n对话原文检索',
+  );
   await page.getByLabel('搜索对话').fill('原文检索');
-  await button('管理 已重命名').click();
-  await button('归档').click();
+  await button('已重命名').click({ button: 'right' });
+  await item('归档').click();
   await expect(button('已重命名')).toHaveCount(0);
   await button('已归档').click();
-  await button('管理 已重命名').click();
-  await button('恢复对话').click();
+  await button('已重命名').click({ button: 'right' });
+  await item('恢复对话').click();
   await expect(button('已重命名')).toHaveCount(0);
   await button('返回全部').click();
   await button('管理项目 临时练习').click();
@@ -155,4 +217,12 @@ test('从项目发起对话，支持改名、消息检索、归档恢复和删�
   await expect(
     page.getByRole('list', { name: '对话消息' }).getByText('对话原文检索'),
   ).toBeVisible();
+  await button('已重命名').click({ button: 'right' });
+  page.once('dialog', (dialog) => void dialog.dismiss());
+  await item('删除').click();
+  await expect(button('已重命名')).toBeVisible();
+  await button('已重命名').click({ button: 'right' });
+  page.once('dialog', (dialog) => void dialog.accept());
+  await item('删除').click();
+  await expect(button('已重命名')).toHaveCount(0);
 });
