@@ -3,6 +3,12 @@ import { expect, test } from '@playwright/test';
 /** 新增官网公司的图片使用本地资产，在桌面与窄屏均能解码。 */
 test('renders official company logos from local files (UIR-016, SEM-006)', async ({ page }) => {
   const companies = [
+    ['vivo', 'vivo'],
+    ['京东', 'jd'],
+    ['阿里巴巴', 'alibaba'],
+    ['网易', 'netease'],
+    ['字节跳动', 'bytedance'],
+    ['腾讯', 'tencent'],
     ['快手', 'kuaishou'],
     ['哔哩哔哩', 'bilibili'],
     ['滴滴', 'didi'],
