@@ -56,7 +56,25 @@
   max-height: 10rem;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
+
+/* 小时和分钟各用 6px 轨道，滑块两侧各留 1px。 */
+@supports selector(::-webkit-scrollbar) {
+  .options {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
+  .options::-webkit-scrollbar {
+    width: 0.375rem;
+  }
+
+  .options::-webkit-scrollbar-thumb {
+    border-width: 1px;
+  }
+}
+
 .options > button {
   display: block;
   width: 100%;
