@@ -398,6 +398,7 @@ describe('FetchSourceHttpClient', () => {
   assertExamples([
     [403, 'access_blocked'],
     [404, 'not_found'],
+    [405, 'temporary'],
     [500, 'temporary'],
   ] as const)('classifies HTTP %i as %s', async (status, category) => {
     const client = new FetchSourceHttpClient({

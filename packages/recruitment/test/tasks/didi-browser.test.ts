@@ -121,7 +121,7 @@ describe('Didi original browser lifecycle (SWT-014)', () => {
       await syncScope.disposeAsync();
       expect(context.close).toHaveBeenCalledOnce();
       const next = new AsyncDisposableStack();
-      page.goto.mockResolvedValueOnce({ status: () => 405 });
+      page.goto.mockResolvedValueOnce({ status: () => 403 });
       await expect(client.collect?.({ ...request, syncScope: next })).rejects.toMatchObject({
         category: 'access_blocked',
       });
@@ -134,7 +134,7 @@ describe('Didi original browser lifecycle (SWT-014)', () => {
     }
   });
   it.each([
-    [405, 'access_blocked'],
+    [405, 'temporary'],
     [403, 'access_blocked'],
     [429, 'rate_limited'],
     [503, 'temporary'],

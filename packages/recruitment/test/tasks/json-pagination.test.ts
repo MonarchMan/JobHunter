@@ -181,17 +181,26 @@ describe('浏览器分页交付', () => {
     }
   });
 
-  it('连续 405 和其他 4xx 不扩大为重试或有效列表', async () => {
+  it('首页连续 405 耗尽官网重试窗口后报告临时网络错误，其他 4xx 保持原分类', async () => {
     const repeated = fixture({ initialStatuses: [405, 405, 405, 405, 200] });
     await expect(repeated.run()).rejects.toMatchObject({
-      category: 'parse_changed',
-      safeDiagnostic: 'Official source returned unexpected HTTP 405.',
+      category: 'temporary',
+      safeDiagnostic: 'Official source returned HTTP 405.',
     });
     expect(repeated.initialResponseCount()).toBe(4);
 
     const other = fixture({ initialStatuses: [400, 200] });
     await expect(other.run()).rejects.toMatchObject({ category: 'parse_changed' });
     expect(other.initialResponseCount()).toBe(1);
+  });
+
+  it('第二页 405 保留状态码并终止分页，不在采集器中额外重试', async () => {
+    const h = fixture({ replayStatus: 405 });
+    await expect(h.run()).rejects.toMatchObject({
+      category: 'temporary',
+      safeDiagnostic: 'Official source returned HTTP 405.',
+    });
+    expect(h.calls).toEqual([2]);
   });
 
   it('官网跳转后复用实际接口，校验阿里控股范围并按配置重读首页', async () => {

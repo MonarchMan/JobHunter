@@ -80,7 +80,8 @@ export function classifyStatus(status: number, headers: Headers = new Headers())
       ...(retryAfterAt === undefined ? {} : { retryAfterAt }),
     });
   }
-  if (status >= 500 || status === 408) {
+  // 官网同一列表可能先返回空 405 再成功，交由任务层按网络错误重试。
+  if (status >= 500 || status === 408 || status === 405) {
     throw new SourceError('temporary', `Official source returned HTTP ${String(status)}.`);
   }
   if (status >= 400) {

@@ -126,23 +126,24 @@ describe('semiconductor Moka anonymous browser lifecycle', () => {
       listener({
         url: () => 'https://app.mokahr.com/api/outer/ats-apply/website/jobs/v2',
         status: () => 405,
+        headers: () => ({}),
         failure: () => ({ errorText: 'net::ERR_INTERNET_DISCONNECTED' }),
       });
       throw new Error('脚本异常');
     });
     await expect(h.run()).rejects.toMatchObject(
       event === 'response'
-        ? { category: 'access_blocked', message: 'Moka 招聘门户拒绝访问（HTTP 405）。' }
+        ? { category: 'temporary', message: 'Official source returned HTTP 405.' }
         : { category: 'temporary', cause: { message: 'net::ERR_INTERNET_DISCONNECTED' } },
     );
     expect(h.page.off.mock.calls).toEqual(h.page.on.mock.calls);
   });
   it('阻断页终止采集，不能继续加载客户端或误记为空列表', async () => {
     const h = harness();
-    h.page.goto.mockResolvedValue({ status: () => 405 });
+    h.page.goto.mockResolvedValue({ status: () => 403 });
     await expect(h.run()).rejects.toMatchObject({
       category: 'access_blocked',
-      message: 'Moka 招聘门户拒绝访问（HTTP 405）。',
+      message: 'Moka 招聘门户拒绝访问（HTTP 403）。',
     });
     expect(h.page.evaluate).not.toHaveBeenCalled();
     expect(h.page.close).toHaveBeenCalledOnce();

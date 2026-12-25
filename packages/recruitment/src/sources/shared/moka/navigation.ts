@@ -42,7 +42,7 @@ export async function withMokaRequest<T>(
 /** Moka 的公开入口和职位请求可能返回拦截页；不得把拒绝访问当成空列表或结构漂移。 */
 export function checkMokaResponse(response: Response): void {
   const status = response.status();
-  if (status === 401 || status === 403 || status === 405)
+  if (status === 401 || status === 403)
     throw new SourceError('access_blocked', `Moka 招聘门户拒绝访问（HTTP ${String(status)}）。`);
   if (status >= 400) classifyStatus(status, new Headers(response.headers()));
 }
