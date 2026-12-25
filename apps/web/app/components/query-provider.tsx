@@ -1,6 +1,7 @@
 'use client';
 
 import { QueryClientProvider, QueryClient } from '@tanstack/react-query';
+import { usePathname } from 'next/navigation.js';
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import {
   revisionScopes,
@@ -172,12 +173,27 @@ export function subscribeChanges(client: QueryClient): () => void {
   };
 }
 
+/** 对话直接按会话刷新。首次进入其他页面后，保留分区订阅以维护跨页缓存。 */
+function RevisionSubscription({ client }: { client: QueryClient }): null {
+  const conversation = usePathname() === '/interview';
+  const [enabled, setEnabled] = useState(!conversation);
+  useEffect(() => {
+    if (!conversation) setEnabled(true);
+  }, [conversation]);
+  useEffect(() => (enabled ? subscribeChanges(client) : undefined), [client, enabled]);
+  return null;
+}
+
 /** 首次服务端渲染和浏览器各自拥有客户端，避免用户数据在服务端请求间共享。 */
 export function PageQueries({ children }: { children: ReactNode }): ReactElement {
   // 服务端只生成一次首屏，不重复序列化整张表来计算跨导航留存预算。
   const [client] = useState(() =>
     typeof window === 'undefined' ? new QueryClient() : createPageClient(),
   );
-  useEffect(() => subscribeChanges(client), [client]);
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={client}>
+      <RevisionSubscription client={client} />
+      {children}
+    </QueryClientProvider>
+  );
 }

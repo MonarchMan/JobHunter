@@ -229,12 +229,15 @@
 }
 
 .messages li {
-  display: grid;
-  justify-items: start;
-  gap: 0.125rem;
   min-width: 0;
   width: fit-content;
   max-width: min(90%, 58ch);
+}
+
+/* 正文独占一行，原生操作按钮靠右排列。切回时无需为每条历史重新计算网格列宽。 */
+.userMessage,
+.assistantMessage {
+  text-align: end;
 }
 
 .userMessage {
@@ -242,7 +245,7 @@
 }
 
 .messageText {
-  justify-self: stretch;
+  text-align: start;
   margin: 0;
   padding: 0.65rem 0.9rem;
   border-radius: var(--radius-control);
@@ -261,18 +264,14 @@
   background: color-mix(in srgb, var(--action-soft) 68%, var(--surface));
 }
 
-.messageActions {
-  display: flex;
-  justify-self: end;
-  gap: 0.25rem;
+.messages li > button + button {
+  margin-left: 0.25rem;
 }
 
-.messageActions:empty {
-  display: none;
-}
-
-.messageActions button {
+.messages li > .messageText ~ button {
   display: inline-grid;
+  vertical-align: top;
+  margin-top: 0.125rem;
   width: 1.75rem;
   min-height: 1.75rem;
   padding: 0;
@@ -283,7 +282,7 @@
   color: var(--muted-ink);
 }
 
-.messageActions button:not(:disabled):is(:hover, :focus-visible) {
+.messages li > .messageText ~ button:not(:disabled):is(:hover, :focus-visible) {
   background: var(--action-soft);
   color: var(--nav-selected-ink);
 }
@@ -322,12 +321,12 @@
 }
 
 .messageForm {
+  text-align: start;
   width: min(28rem, 100%);
 }
 
 .userMessage:has(.messageForm) {
   width: min(28rem, 100%);
-  justify-items: stretch;
 }
 
 .actions {

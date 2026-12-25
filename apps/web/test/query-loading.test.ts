@@ -61,12 +61,15 @@ it('同库宿主的并发查询不求值写模块，首次完整装配只扩展�
 });
 
 it('AI 首屏和接口不加载招聘查询模块，切到职位后复用原连接', async () => {
-  const { getSessionServices } = await import('../src/server/ai-session-http.js');
+  const { currentSessionServices, getSessionServices } =
+    await import('../src/server/ai-session-http.js');
   const base = { options: { sourcesInitializedByHost: true }, services: probes.read };
   const workspace = { aiSessions: {}, aiPrompts: {} };
   probes.loadBase.mockResolvedValue(base);
   probes.aiWorkspace.mockReturnValue(workspace);
+  expect(currentSessionServices()).toBeUndefined();
   const [page, api] = await Promise.all([getSessionServices(), getSessionServices()]);
+  expect(currentSessionServices()).toBe(workspace);
   expect(page).toBe(workspace);
   expect(api).toBe(workspace);
   expect(probes.aiWorkspace).toHaveBeenCalledExactlyOnceWith(base);

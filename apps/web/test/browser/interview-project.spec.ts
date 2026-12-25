@@ -1,6 +1,63 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
+test('无脚本首屏直接呈现会话和输入区，面经加载占位不遮挡对话', async ({ browser, baseURL }) => {
+  if (!baseURL) throw new Error('缺少夹具地址');
+  const page = await browser.newPage({ baseURL, javaScriptEnabled: false });
+  try {
+    await page.goto('/interview');
+    await expect(page.getByLabel('消息', { exact: true })).toBeVisible();
+    await expect(page.getByRole('list', { name: '对话消息' })).toBeVisible();
+    const history = page.getByRole('list', { name: '对话消息' });
+    await expect(history.getByRole('paragraph').last()).toBeVisible();
+    await expect(page.getByRole('status', { name: '正在加载面试准备' })).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+});
+
+test('直达对话不建立分区订阅，首次离开时连接，返回时保留原订阅', async ({ page }) => {
+  await page.addInitScript(() => {
+    class Stream extends EventTarget {
+      constructor(url: string) {
+        super();
+        if (url === '/api/data-revisions') performance.mark('分区订阅');
+      }
+      close(): void {
+        performance.mark('断开订阅');
+      }
+    }
+    Object.defineProperty(window, 'EventSource', { value: Stream });
+  });
+  const count = (name: string): Promise<number> =>
+    page.evaluate((key) => performance.getEntriesByName(key).length, name);
+  const nav = page.getByRole('navigation', { name: '主导航' });
+  await page.goto('/interview');
+  await page.getByRole('button', { name: '新建会话' }).click();
+  await expect(page.getByRole('button', { name: '进入全屏' })).toBeHidden();
+  expect(await count('分区订阅')).toBe(0);
+  await nav.getByRole('link', { name: '职位', exact: true }).click();
+  await expect.poll(() => count('分区订阅')).toBe(1);
+  await nav.getByRole('link', { name: '面试准备', exact: true }).click();
+  await expect(page.getByRole('button', { name: '新建会话' })).toBeVisible();
+  expect(await count('分区订阅')).toBe(1);
+  expect(await count('断开订阅')).toBe(0);
+});
+
+test('首次选择与原详情接口返回相同的最近一页，拒绝混合索引参数', async ({ request }) => {
+  const list = await request.get('/api/ai/sessions');
+  const { data } = (await list.json()) as { data: { id: string }[] };
+  const id = data[0]?.id;
+  if (!id) throw new Error('缺少夹具会话');
+  const latest = await request.get('/api/ai/sessions', { params: { detail: id } });
+  const history = await request.get('/api/ai/sessions/' + id);
+  expect(latest.ok()).toBe(true);
+  expect(await latest.json()).toEqual(await history.json());
+  for (const query of ['detail=', 'detail=a&detail=b', 'detail=a&q=b']) {
+    expect((await request.get('/api/ai/sessions?' + query)).status()).toBe(400);
+  }
+});
+
 test('等待脚本时保留侧栏布局，接管交互后的首次点击能打开会话', async ({ page }) => {
   const release = Promise.withResolvers<undefined>();
   let held = false;
@@ -29,16 +86,24 @@ test('等待脚本时保留侧栏布局，接管交互后的首次点击能打�
   await expect(
     workspace.getByText('为什么把模型调用放在事务提交之后，失败时如何保持任务可重试？'),
   ).toBeVisible();
+  // 解除启动等待后，全屏仍隔离侧栏，退出时恢复键盘操作。
+  await workspace.getByRole('button', { name: '进入全屏' }).click();
+  await expect(sidebar).toHaveAttribute('inert', '');
+  await page.keyboard.press('Escape');
+  await expect(sidebar).not.toHaveAttribute('inert', '');
+  await expect(sidebar).not.toHaveAttribute('aria-busy', 'true');
+  await session.focus();
+  await expect(session).toBeFocused();
 });
 
 test('按需读取会话和提示词，切换时丢弃迟到的正文并保留草稿', async ({ page }) => {
   const release = Promise.withResolvers<undefined>();
   let details = 0;
   let prompts = 0;
-  await page.route('**/api/ai/sessions?*', (route) =>
+  await page.route('**/api/ai/sessions?q=*', (route) =>
     route.fulfill({ json: { data: [{ id: 'other', title: '另一段历史', pinnedAt: null }] } }),
   );
-  await page.route('**/api/ai/sessions/*', async (route) => {
+  await page.route('**/api/ai/sessions?detail=*', async (route) => {
     const attempt = ++details;
     if (attempt === 1) await release.promise;
     await route.fulfill({
@@ -90,6 +155,47 @@ test('按需读取会话和提示词，切换时丢弃迟到的正文并保留�
   expect(prompts).toBe(1);
 });
 
+test('键盘首次选择失败时只在前台重读，恢复后不重复发起首读', async ({ page }) => {
+  const session = { id: 'keyboard', title: '键盘打开的会话', pinnedAt: null };
+  let reads = 0;
+  await page.clock.install();
+  await page.route('**/api/ai/sessions?q=*', (route) =>
+    route.fulfill({ json: { data: [session] } }),
+  );
+  await page.route('**/api/ai/sessions?detail=keyboard', async (route) => {
+    if (++reads === 1) {
+      await route.fulfill({ status: 503, json: { error: { message: '暂时不可用' } } });
+      return;
+    }
+    const messages = [
+      { id: 'one', role: 'assistant', sequence: 1, content: '恢复后的正文', status: 'completed' },
+    ];
+    await route.fulfill({ json: { data: { session, messages } } });
+  });
+  await page.goto('/interview');
+  await expect(page.locator('section[aria-label="AI 对话"] aside')).not.toHaveAttribute(
+    'aria-busy',
+    'true',
+  );
+  await page.getByLabel('搜索对话').fill(session.title);
+  const row = page.getByRole('button', { name: session.title, exact: true });
+  await row.press('Enter');
+  await expect(page.getByText('读取会话失败。')).toBeVisible();
+  const hide = (hidden: boolean): Promise<void> =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  await hide(true);
+  await page.clock.fastForward(10_000);
+  expect(reads).toBe(1);
+  await hide(false);
+  await expect(page.getByText('恢复后的正文')).toBeVisible();
+  await expect(page.getByText('读取会话失败。')).toHaveCount(0);
+  await page.clock.fastForward(5_000);
+  expect(reads).toBe(2);
+});
+
 test('切回最近会话复用历史并保留阅读位置，隐藏列表不接受焦点且最多一个', async ({ page }) => {
   const sessions = ['甲', '乙', '丙'].map((name, index) => ({
     id: 'history-' + String(index),
@@ -97,14 +203,12 @@ test('切回最近会话复用历史并保留阅读位置，隐藏列表不接�
     pinnedAt: null,
   }));
   const reads: string[] = [];
-  await page.route('**/api/ai/sessions?*', (route) => route.fulfill({ json: { data: sessions } }));
-  await page.route('**/api/ai/sessions/history-*', async (route) => {
-    const session = sessions.find((item) =>
-      route
-        .request()
-        .url()
-        .endsWith('/' + item.id),
-    );
+  await page.route('**/api/ai/sessions?q=*', (route) =>
+    route.fulfill({ json: { data: sessions } }),
+  );
+  await page.route('**/api/ai/sessions?detail=history-*', async (route) => {
+    const id = new URL(route.request().url()).searchParams.get('detail');
+    const session = sessions.find((item) => item.id === id);
     if (!session) throw new Error('读取了未选中的会话');
     reads.push(session.id);
     const messages = Array.from({ length: 24 }, (_, index) => ({
@@ -269,7 +373,7 @@ test('历史会话持续可读，新会话支持两种类别和回答覆盖编�
   // 已提交的新会话可直接输入，不等待第二次详情请求。
   const reads: string[] = [];
   page.on('request', (request) => {
-    if (request.method() === 'GET' && request.url().includes('/api/ai/sessions/'))
+    if (request.method() === 'GET' && /\/api\/ai\/sessions(?:\/|\?detail=)/u.test(request.url()))
       reads.push(request.url());
   });
   await page.getByRole('textbox', { name: '消息', exact: true }).fill('原始回答');

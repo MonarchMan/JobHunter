@@ -18,6 +18,17 @@ export interface Thread {
   result?: string;
 }
 export const endpoint = '/api/ai/sessions';
+/** 只交接一次点击触发的读取，组件接管后沿用自己的轮询和中止机制。 */
+export interface SessionRead {
+  controller: AbortController;
+  response: Promise<Response>;
+}
+
+/** 初次打开只取最近一页。选中后再发请求，不预取未选中的正文。 */
+export function readLatest(id: string, signal: AbortSignal): Promise<Response> {
+  return fetch(endpoint + '?detail=' + encodeURIComponent(id), { signal });
+}
+
 /** 统一携带本地请求保护，错误只显示服务端的安全文案。 */
 export const mutate = async (url: string, method: string, value: unknown): Promise<unknown> => {
   const response = await fetch(url, {

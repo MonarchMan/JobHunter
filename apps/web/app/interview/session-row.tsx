@@ -21,7 +21,7 @@ export const SessionRow = memo(function SessionRow({
   thread: Thread | undefined;
   active: boolean;
   renaming: boolean;
-  onChoose: (session: AiSession) => void;
+  onChoose: (session: AiSession, firstOpen: boolean) => void;
   onMenu: (anchor: SessionMenuAnchor) => void;
   onRename: (session: AiSession, title: string) => Promise<boolean>;
   onCancelRename: (id: string) => void;
@@ -136,7 +136,7 @@ export const SessionRow = memo(function SessionRow({
           aria-keyshortcuts="Shift+F10"
           title={session.title}
           onClick={(event) => {
-            if (event.detail === 0 || !gesture.current?.opened) onChoose(session);
+            if (event.detail === 0 || !gesture.current?.opened) onChoose(session, !thread);
           }}
           onKeyDown={(event) => {
             if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {

@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test('首屏及正常 SSE 回复无需详情请求，正式消息仍可从数据库读取', async ({ page }) => {
   const reads: string[] = [];
   page.on('request', (request) => {
-    if (request.method() === 'GET' && request.url().includes('/api/ai/sessions/'))
+    if (request.method() === 'GET' && /\/api\/ai\/sessions(?:\/|\?detail=)/u.test(request.url()))
       reads.push(request.url());
   });
   await page.goto('/interview');

@@ -14,14 +14,14 @@ import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { Icon } from '../components/ui-icon.js';
 import { readReplyStream } from './reply-stream.js';
-import { mutate, type Roles } from './ai-workspace.js';
+import { mutate, readLatest, type Roles, type SessionRead } from './ai-workspace.js';
 import styles from './ai-conversations.module.css';
 
 /** 对话区只消费会话和消息，项目关联由服务端维护。 */
-export type ConversationDetail = Pick<
-  ReturnType<AiSessionService['detail']>,
-  'session' | 'messages'
->;
+export interface ConversationDetail {
+  session: ReturnType<AiSessionService['detail']>['session'];
+  messages: readonly Omit<AiReplyReceipt['messages'][number], 'sessionId' | 'createdAt'>[];
+}
 type Detail = ConversationDetail;
 type Message = Detail['messages'][number];
 
@@ -51,44 +51,42 @@ const MessageBubble = memo(function MessageBubble({
   return (
     <>
       <p className={styles.messageText}>{content || placeholder}</p>
-      <div className={styles.messageActions}>
-        {message.content && (
-          <button
-            type="button"
-            className={styles.copyMessage}
-            aria-label="复制"
-            title="复制"
-            onClick={() =>
-              void navigator.clipboard.writeText(message.content).catch(() => {
-                onError('复制失败。');
-              })
-            }
-          />
-        )}
-        {message.role === 'user' && (
-          <button
-            type="button"
-            className={styles.editMessage}
-            aria-label="修改回答"
-            title="修改回答"
-            disabled={disabled}
-            onClick={() => {
-              onEdit(message);
-            }}
-          />
-        )}
-        {onRetry && (
-          <button
-            type="button"
-            aria-label="重新生成"
-            title="重新生成"
-            disabled={disabled}
-            onClick={onRetry}
-          >
-            <Icon name="refresh" size={14} />
-          </button>
-        )}
-      </div>
+      {message.content && (
+        <button
+          type="button"
+          className={styles.copyMessage}
+          aria-label="复制"
+          title="复制"
+          onClick={() =>
+            void navigator.clipboard.writeText(message.content).catch(() => {
+              onError('复制失败。');
+            })
+          }
+        />
+      )}
+      {message.role === 'user' && (
+        <button
+          type="button"
+          className={styles.editMessage}
+          aria-label="修改回答"
+          title="修改回答"
+          disabled={disabled}
+          onClick={() => {
+            onEdit(message);
+          }}
+        />
+      )}
+      {onRetry && (
+        <button
+          type="button"
+          aria-label="重新生成"
+          title="重新生成"
+          disabled={disabled}
+          onClick={onRetry}
+        >
+          <Icon name="refresh" size={14} />
+        </button>
+      )}
     </>
   );
 });
@@ -162,6 +160,7 @@ function acceptReceipt(current: Detail | null, receipt: AiReplyReceipt): Detail 
 /** 每个对话拥有独立的请求、输入、编辑和滚动位置。隐藏时停止轮询。 */
 export const ConversationThread = memo(function ConversationThread({
   threadKey,
+  takeRead,
   session,
   initialDetail,
   active,
@@ -174,6 +173,7 @@ export const ConversationThread = memo(function ConversationThread({
   onFullscreen,
 }: {
   threadKey: string;
+  takeRead: (id: string) => SessionRead | undefined;
   session: Detail['session'] | null;
   initialDetail: Detail | null;
   active: boolean;
@@ -261,9 +261,13 @@ export const ConversationThread = memo(function ConversationThread({
     messages.scrollTop = messages.scrollHeight;
   }, [active, detail?.session.id, detail?.messages.length, last?.id, draft?.id, draft?.text]);
   /** 响应只写入当前会话，旧请求和已取消的轮询不能覆盖新消息。 */
-  const load = async (id: string, signal?: AbortSignal): Promise<Detail | undefined> => {
+  const load = async (
+    id: string,
+    signal?: AbortSignal,
+    started?: Promise<Response>,
+  ): Promise<Detail | undefined> => {
     const request = ++latestLoad.current;
-    const response = await fetch(`/api/ai/sessions/${id}`, { signal: signal ?? null });
+    const response = await (started ?? fetch(`/api/ai/sessions/${id}`, { signal: signal ?? null }));
     const body = (await response.json()) as { data: Detail; error?: { message: string } };
     if (!response.ok) throw new Error(body.error?.message ?? '读取会话失败。');
     if (request !== latestLoad.current || selection.current !== id || signal?.aborted) return;
@@ -278,10 +282,11 @@ export const ConversationThread = memo(function ConversationThread({
     setError((previous) => (previous === '读取会话失败。' ? '' : previous));
     return body.data;
   };
-  // 切换提交时即撤销上个会话的轮询。首读仍在微任务里发出，避免重复挂载触发两次 GET。
+  // 切换提交时撤销上个会话的轮询。开发模式重复挂载结束后再接管点击发出的请求。
   useLayoutEffect(() => {
     if (!active || !selected || busy) return;
     let request: AbortController | undefined;
+    let attempt = 0;
     let timer: number | undefined;
     // 1、保存操作自行读取新消息，空闲会话无需持续重读整个对话。
     const schedule = (): void => {
@@ -289,14 +294,18 @@ export const ConversationThread = memo(function ConversationThread({
         timer = window.setTimeout(() => void refresh(), !loaded || pending ? 2_000 : 30_000);
     };
     async function refresh(): Promise<void> {
-      if (document.hidden) return;
-      const controller = new AbortController();
+      // 同轮清理早于微任务执行，已撤销的挂载不能消耗首读或重复发起 GET。
+      const current = ++attempt;
+      await Promise.resolve();
+      if (current !== attempt || document.hidden) return;
+      const initial = !loaded ? takeRead(selected) : undefined;
+      const controller = initial?.controller ?? new AbortController();
       request = controller;
       try {
-        // 同轮挂载可能立即撤销或切换会话。让清理先执行，避免重复请求同一份历史。
-        await Promise.resolve();
-        if (controller.signal.aborted) return;
-        await load(selected, controller.signal);
+        const first = loaded
+          ? undefined
+          : (initial?.response ?? readLatest(selected, controller.signal));
+        await load(selected, controller.signal, first);
       } catch {
         if (!controller.signal.aborted) setError('读取会话失败。');
       }
@@ -304,11 +313,13 @@ export const ConversationThread = memo(function ConversationThread({
     }
     // 2、隐藏时只中止后台读取，回来时主动核对其他窗口的编辑与回复进度。
     const stop = (): void => {
+      attempt++;
       request?.abort();
       window.clearTimeout(timer);
     };
     const onVisibilityChange = (): void => {
       stop();
+      if (document.hidden) takeRead(selected)?.controller.abort();
       if (!document.hidden) void refresh();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -318,7 +329,7 @@ export const ConversationThread = memo(function ConversationThread({
       document.removeEventListener('visibilitychange', onVisibilityChange);
       stop();
     };
-  }, [active, selected, loaded, pending, busy]);
+  }, [active, selected, loaded, pending, busy, takeRead]);
   const action = (operation: () => Promise<void>): void => {
     setBusy(true);
     setError('');

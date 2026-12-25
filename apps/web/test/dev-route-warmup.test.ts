@@ -81,10 +81,10 @@ it('优先编译对话页，稍后准备详情，两者完成后再准备其他�
   });
   expect(entries.slice(0, 7)).toEqual([
     '/interview',
-    '/api/ai/sessions/_warmup',
+    '/api/ai/sessions',
     '/api/ai/prompts',
     '/plugin-media/_warmup',
-    '/api/ai/sessions',
+    '/api/ai/sessions/_warmup',
     '/',
     '/jobs',
   ]);

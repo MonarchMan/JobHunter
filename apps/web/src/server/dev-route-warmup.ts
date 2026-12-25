@@ -108,7 +108,7 @@ export async function warmDevelopmentRoutes(): Promise<void> {
     const origin = `http://${host === '::1' ? '[::1]' : host}:${String(port)}`;
     // 1、立即编译对话页，详情稍后加入。两项均收尾后再处理其他入口。
     const detail = new Promise<void>((resolve) => setTimeout(resolve, 1_500)).then(() =>
-      warmHandler(origin, '/api/ai/sessions/_warmup'),
+      warmHandler(origin, '/api/ai/sessions'),
     );
     try {
       await compilePage(origin, '/interview');
@@ -117,7 +117,7 @@ export async function warmDevelopmentRoutes(): Promise<void> {
     }
     // 2、先准备提示词，图片、列表和其他菜单在对话空闲时逐个加载。
     await warmHandler(origin, '/api/ai/prompts');
-    for (const path of ['/plugin-media/_warmup', '/api/ai/sessions']) {
+    for (const path of ['/plugin-media/_warmup', '/api/ai/sessions/_warmup']) {
       await waitForIdle();
       await warmHandler(origin, path);
     }

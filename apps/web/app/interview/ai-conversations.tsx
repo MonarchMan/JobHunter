@@ -17,6 +17,8 @@ import { SessionRow } from './session-row.js';
 import {
   mutate,
   endpoint,
+  readLatest,
+  type SessionRead,
   type AiSession,
   type AiProject,
   type Thread,
@@ -32,13 +34,16 @@ function ConversationSidebar({
   fullscreen: boolean;
   children: ReactNode;
 }): ReactElement {
-  const [ready, setReady] = useState(false);
-  // 侧栏子节点已完成挂载，在本次绘制前开放交互。只更新外壳，复用所有行。
+  const sidebar = useRef<HTMLElement>(null);
+  // 服务端固定输出等待状态。子节点接管后同步更新原生属性，避免整页再提交一轮。
   useLayoutEffect(() => {
-    setReady(true);
-  }, []);
+    const element = sidebar.current;
+    if (!element) return;
+    element.inert = fullscreen;
+    element.removeAttribute('aria-busy');
+  }, [fullscreen]);
   return (
-    <aside className={styles.settings} inert={!ready || fullscreen} aria-busy={!ready || undefined}>
+    <aside ref={sidebar} className={styles.settings} inert aria-busy="true">
       {children}
     </aside>
   );
@@ -129,17 +134,38 @@ export function AiConversations(props: {
       window.clearTimeout(timer);
     };
   }, [query, archived, offset, refresh]);
-  // 2、草稿不写库，直到发送后才获得稳定的服务端会话标识。
-  const choose = useCallback((session: AiSession | null, project = ''): void => {
-    const key = crypto.randomUUID();
-    setThreads((prev) => {
-      const existing = prev.find((t) =>
-        session ? t.session?.id === session.id : !t.session && !t.busy && t.project === project,
-      );
-      return activate(prev, existing ? { ...existing, session } : { key, session, project });
-    });
-    setOpen(false);
+  // 2、点击时先发出读取，让它与新视图的挂载并行。只有对应视图可以接管一次。
+  const opening = useRef<(SessionRead & { id: string }) | null>(null);
+  const takeRead = useCallback((id: string): SessionRead | undefined => {
+    const pending = opening.current;
+    if (pending?.id !== id) return;
+    opening.current = null;
+    return pending;
   }, []);
+  useLayoutEffect(() => () => opening.current?.controller.abort(), []);
+  const choose = useCallback(
+    (session: AiSession | null, firstOpen: boolean, project = ''): void => {
+      opening.current?.controller.abort();
+      opening.current = null;
+      if (session && firstOpen && !document.hidden) {
+        const controller = new AbortController();
+        const response = readLatest(session.id, controller.signal);
+        // 切换过快时可能没有组件接管。已接管的原 Promise 仍交给视图展示失败。
+        void response.catch(() => undefined);
+        opening.current = { id: session.id, controller, response };
+      }
+      // 2.a、草稿不写库，直到发送后才获得稳定的服务端会话标识。
+      const key = crypto.randomUUID();
+      setThreads((prev) => {
+        const existing = prev.find((t) =>
+          session ? t.session?.id === session.id : !t.session && !t.busy && t.project === project,
+        );
+        return activate(prev, existing ? { ...existing, session } : { key, session, project });
+      });
+      setOpen(false);
+    },
+    [],
+  );
   const changed = useCallback(
     (updated: AiSession): void => {
       setThreads((prev) =>
@@ -240,7 +266,7 @@ export function AiConversations(props: {
       aria-label={project ? '在 ' + project.name + ' 下新建对话' : '新建会话'}
       title="新建对话"
       onClick={() => {
-        choose(null, project?.id);
+        choose(null, false, project?.id);
       }}
     >
       <Icon name="plus" size={17} />
@@ -406,22 +432,28 @@ export function AiConversations(props: {
           }}
         />
       )}
-      {threads.map((t, index) => (
-        <ConversationThread
-          key={t.key}
-          session={t.session}
-          initialDetail={props.initialDetail?.session.id === t.key ? props.initialDetail : null}
-          active={t === current && !editor}
-          retainHistory={editor ? index === 0 : index === 1 && current.previousKey === t.key}
-          projects={projects}
-          roles={roles}
-          initialProject={t.project}
-          onFullscreen={setFullscreen}
-          threadKey={t.key}
-          created={onCreated}
-          report={report}
-        />
-      ))}
+      {/* 按稳定键放置视图，切回时只切换可见性，避免移动整段历史节点。 */}
+      {threads
+        .toSorted((a, b) => a.key.localeCompare(b.key))
+        .map((t) => (
+          <ConversationThread
+            key={t.key}
+            session={t.session}
+            initialDetail={props.initialDetail?.session.id === t.key ? props.initialDetail : null}
+            active={t === current && !editor}
+            retainHistory={
+              editor ? t === current : t === threads[1] && current.previousKey === t.key
+            }
+            projects={projects}
+            roles={roles}
+            initialProject={t.project}
+            onFullscreen={setFullscreen}
+            threadKey={t.key}
+            takeRead={takeRead}
+            created={onCreated}
+            report={report}
+          />
+        ))}
       {menu && menuSession && !editor && !fullscreen && (
         <SessionMenu
           key={menu.id}
