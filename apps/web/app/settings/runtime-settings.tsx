@@ -365,7 +365,7 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
   const [backups, setBackups] = useState(initial.backups);
   const [restoreBackup, setRestoreBackup] = useState<BackupListView | null>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+  const { showToast } = useToast();
   const lifetime = useRef<AbortController | null>(null);
   const independentTask = useRef<Promise<void> | null>(null);
   useEffect(() => {
@@ -383,7 +383,6 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
       if (!signal) throw new Error('页面尚未就绪，请重试。');
       // 1、等手动预览完成，再按当前草稿获取令牌，避免维护任务互相冲突或复用过期令牌。
       await independentTask.current;
-      setMessage('');
       let result: Awaited<ReturnType<typeof runMaintenance>>;
       if (enabled) {
         const scope = await runMaintenance({ action: 'preview', days: Number(days) }, signal);
@@ -430,7 +429,6 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
     const signal = lifetime.current?.signal;
     if (!signal || independentTask.current) return;
     setBusy(true);
-    setMessage('');
     if (action === 'preview') setPreview(null);
     if (action === 'cleanupPreview') setCleanupPreview(null);
     independentTask.current = runMaintenance(
@@ -457,12 +455,14 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
               ...current.filter((item) => item.directory !== directory),
             ]);
           }
-          setMessage(action === 'create' ? '备份已完成。' : '最近备份校验通过。');
+          showToast(action === 'create' ? '备份已完成。' : '最近备份校验通过。');
         } else if ('kind' in result) setCleanupPreview(result);
         else if ('enabled' in result) setPreview(result);
       })
       .catch((error: unknown) => {
-        if (!signal.aborted) setMessage(error instanceof Error ? error.message : '提交失败。');
+        if (!signal.aborted) {
+          showToast(error instanceof Error ? error.message : '提交失败。', 'error');
+        }
       })
       .finally(() => {
         independentTask.current = null;
@@ -473,7 +473,6 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
     const signal = lifetime.current?.signal;
     if (!signal || !cleanupPreview || independentTask.current) return;
     setBusy(true);
-    setMessage('');
     independentTask.current = runMaintenance(
       { action: 'cleanupConfirm', confirmationToken: cleanupPreview.confirmationToken },
       signal,
@@ -481,10 +480,12 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
       .then((result) => {
         if (!('deleted' in result)) throw new Error('未收到清理结果，请到任务页查看。');
         setCleanupPreview(null);
-        setMessage(`系统数据清理完成，共删除 ${String(result.deleted)} 项。`);
+        showToast(`系统数据清理完成，共删除 ${String(result.deleted)} 项。`);
       })
       .catch((error: unknown) => {
-        if (!signal.aborted) setMessage(error instanceof Error ? error.message : '提交失败。');
+        if (!signal.aborted) {
+          showToast(error instanceof Error ? error.message : '提交失败。', 'error');
+        }
       })
       .finally(() => {
         independentTask.current = null;
@@ -605,7 +606,6 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
                   retention.enabled ? String(retention.policy.retentionDays) : defaultRetentionDays,
                 );
                 setPreview(null);
-                setMessage('');
               }}
             />
           </label>
@@ -745,9 +745,6 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
           )}
         </Group>
       </div>
-      <p role="status" className={styles.feedback}>
-        {message}
-      </p>
     </section>
   );
 }

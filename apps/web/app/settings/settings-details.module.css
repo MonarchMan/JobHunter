@@ -69,7 +69,6 @@
 }
 
 .fieldHelp,
-.feedback,
 .emptyMailbox,
 .configLocation {
   margin: 0;
@@ -77,10 +76,6 @@
   font-size: 0.875rem;
   line-height: 1.55;
   overflow-wrap: anywhere;
-}
-
-.feedback:empty {
-  display: none;
 }
 
 .retentionPreview {

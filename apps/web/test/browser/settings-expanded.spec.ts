@@ -32,10 +32,17 @@ test('系统清理预览确认与备份恢复指引复用维护任务结果', as
     backup: '018f0000-0000-7000-8000-000000000903',
   };
   const commands: string[] = [];
+  const hostError = '任务宿主配置已变化，请关闭并重新启动 Web 后重试。';
+  let rejectPreview = true;
   await page.route('**/api/settings/runtime', async (route) => {
     const request = route.request();
     if (request.method() !== 'POST') return route.continue();
     const payload = request.postDataJSON() as { action: string };
+    if (payload.action === 'cleanupPreview' && rejectPreview) {
+      rejectPreview = false;
+      await route.fulfill({ status: 409, json: { error: { message: hostError } } });
+      return;
+    }
     commands.push(payload.action);
     const taskId =
       payload.action === 'cleanupPreview'
@@ -64,11 +71,38 @@ test('系统清理预览确认与备份恢复指引复用维护任务结果', as
           : { createdAt: '2026-12-21T08:00:00.000Z', directory: 'C:/fixture-backup' };
     await route.fulfill({ json: { data: { status: 'succeeded', result } } });
   });
-  await page.goto('/settings#settings-maintenance');
-  await page.getByRole('button', { name: '预览系统清理' }).click();
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  await page.goto('/settings#settings-runtime');
+  const nav = page.getByRole('navigation', { name: '设置分区' });
+  const maintenanceLink = nav.getByRole('link', { name: '数据管理' });
+  const panel = page.locator('#settings-maintenance');
+  const preview = panel.getByRole('button', { name: '预览系统清理' });
+  const notices = page.getByRole('region', { name: '通知' });
+  await expect(nav.getByRole('link', { name: '运行设置' })).toHaveAttribute(
+    'aria-current',
+    'location',
+  );
+  await expect(preview).toBeVisible();
+  await maintenanceLink.click();
+  await expect(maintenanceLink).toHaveAttribute('aria-current', 'location');
+  await expect
+    .poll(() =>
+      panel.evaluate((section) =>
+        Math.abs(
+          section.getBoundingClientRect().top -
+            Number.parseFloat(getComputedStyle(section).scrollMarginTop),
+        ),
+      ),
+    )
+    .toBeLessThan(2);
+  await preview.click();
+  await expect(notices.getByRole('alert')).toContainText(hostError);
+  await expect(panel).not.toContainText(hostError);
+  await expect(maintenanceLink).toHaveAttribute('aria-current', 'location');
+  await preview.click();
   await expect(page.getByRole('button', { name: '确认清理 10 项' })).toBeVisible();
   await page.getByRole('button', { name: '确认清理 10 项' }).click();
-  await expect(page.getByText('系统数据清理完成，共删除 10 项。')).toBeVisible();
+  await expect(notices.getByText('系统数据清理完成，共删除 10 项。')).toBeVisible();
   await page.getByRole('button', { name: '立即备份' }).click();
   await expect(page.getByText('备份列表（1）')).toBeVisible();
   await page.getByText('备份列表（1）').click();
