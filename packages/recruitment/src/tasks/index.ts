@@ -1,5 +1,6 @@
 import type { TaskRuntimeContext, TaskCapability } from '@jobhunter/common/task-runtime';
 import { ExtensionService } from '@jobhunter/recruitment/extensions';
+import { officialRequestPolicy } from './official-request-policy.js';
 import { collectionRetryGuards } from '../sync/collection-retry.js';
 import { SqliteExtensionPreferences } from '@jobhunter/recruitment/persistence/extension-preferences';
 import type { JobIntakePolicy } from '../contracts/job-intake.js';
@@ -75,8 +76,9 @@ import {
 function limitSourcePage(
   client: SourcePageClient,
   semaphore: AsyncSemaphore,
-  policyFor: (key: string) => SourceRateLimitPolicy,
+  policyFor: (key: string, intervalMs?: number) => SourceRateLimitPolicy,
   catalog: SourceComposition['catalog'],
+  defaultIntervalMs: number,
 ): SourcePageClient {
   const collect = client.collect?.bind(client);
   // 使用静态目录中的物理来源键，不能把同企业其他渠道或网页自报的域名一并授权。
@@ -90,7 +92,7 @@ function limitSourcePage(
     async snapshot(request) {
       try {
         return await semaphore.run(request.signal, () => client.snapshot(request), {
-          ...policyFor(request.sourceKey),
+          ...policyFor(request.sourceKey, request.requestIntervalMs),
           key: request.sourceKey,
         });
       } catch (error) {
@@ -105,7 +107,8 @@ function limitSourcePage(
           async collect(request) {
             try {
               const key = request.rateLimitKey ?? request.sourceKey;
-              const policy = policyFor(key);
+              const intervalMs = request.requestIntervalMs ?? defaultIntervalMs;
+              const policy = policyFor(key, intervalMs);
               const catalogOrigin = origins.get(key);
               // 整个浏览器会话共用一个名额，后续翻页仅申请来源额度。
               const beforeRequest = (signal: AbortSignal): Promise<void> =>
@@ -115,6 +118,15 @@ function limitSourcePage(
                 () =>
                   collect({
                     ...request,
+                    // 首次导航可能早于首批列表响应，后续翻页还需遵守页面自身的等待时间。
+                    ...(intervalMs > 0
+                      ? {
+                          minimumRequestIntervalMs: Math.max(
+                            intervalMs,
+                            request.minimumRequestIntervalMs ?? 0,
+                          ),
+                        }
+                      : {}),
                     beforeRequest,
                     ...(catalogOrigin ? { catalogOrigin } : {}),
                   }),
@@ -141,6 +153,7 @@ export function createRecruitmentTasks(
   input: {
     readonly sourceComposition: SourceComposition;
     readonly pageClient?: SourcePageClient;
+    readonly officialRequestIntervalMs?: number;
     readonly platformRequestIntervalMs?: number;
     readonly platformBatchesPerRun?: number;
     readonly platformBrowser?: 'auto' | 'chrome' | 'edge';
@@ -190,17 +203,18 @@ export function createRecruitmentTasks(
   const guards = collectionRetryGuards(syncSources, extensions);
   const uow = new SqliteUnitOfWork(database.client, blockedSources);
   // 页面访问和 HTTP 请求共用宿主中的同一份来源预算。
-  const policyFor = (sourceKey: string): SourceRateLimitPolicy => {
+  const intervalMs = input.officialRequestIntervalMs ?? 0;
+  const policyFor = (sourceKey: string, interval = intervalMs): SourceRateLimitPolicy => {
     const policy = sourcePolicies.get(sourceKey);
     if (!policy) throw new SourceError('invalid_config', 'Missing source rate limit policy.');
-    return policy;
+    return officialRequestPolicy(policy, interval);
   };
   const sourceHttp = new FetchSourceHttpClient({
-    runRequest: (key, signal, send) =>
-      networkSemaphore.run(signal, send, { ...policyFor(key), key }),
+    runRequest: (key, signal, send, interval) =>
+      networkSemaphore.run(signal, send, { ...policyFor(key, interval), key }),
   });
   const sourcePage = input.pageClient
-    ? limitSourcePage(input.pageClient, networkSemaphore, policyFor, catalog)
+    ? limitSourcePage(input.pageClient, networkSemaphore, policyFor, catalog, intervalMs)
     : undefined;
   const sync = new JobSyncService({
     categoryFilterEnabled: () => settings.get().sourceSync.categoryFilterEnabled,

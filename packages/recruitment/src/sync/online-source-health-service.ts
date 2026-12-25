@@ -57,7 +57,10 @@ export class OnlineSourceHealthService {
         const health = await withAbort(signal, () =>
           registered.adapter.healthCheck({
             ...context,
-            ...sourceTransport(source.adapterKey, context.http, context.page, true),
+            ...sourceTransport(source.adapterKey, context.http, context.page, {
+              probe: true,
+              requestIntervalMs: source.requestIntervalMs,
+            }),
           }),
         );
         results.push({ sourceId: source.id, adapterKey: source.adapterKey, health });

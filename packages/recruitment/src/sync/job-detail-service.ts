@@ -103,7 +103,9 @@ export class JobDetailService {
         config: registered.config,
         signal,
         timeoutMs: source.syncPolicy.requestTimeoutMs,
-        ...sourceTransport(source.adapterKey, this.#http, this.#page),
+        ...sourceTransport(source.adapterKey, this.#http, this.#page, {
+          requestIntervalMs: source.requestIntervalMs,
+        }),
       });
       fetchingDetail = false;
       signal.throwIfAborted();

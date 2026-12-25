@@ -44,6 +44,8 @@ export interface SourceSyncPolicy {
 
 /** 应用层数据结构或端口契约。 */
 export interface SyncSourceRecord {
+  /** 本轮采集的独立间隔快照，缺省时由宿主应用全局设置。 */
+  readonly requestIntervalMs?: number;
   readonly extensionDisabled?: boolean;
   readonly id: JobSourceId;
   readonly companyId: CompanyId;

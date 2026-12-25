@@ -25,6 +25,10 @@ startupTimeoutMs = 90000
 shutdownGraceMs = 10000
 heartbeatTimeoutMs = 45000
 
+[official]
+# 每个公司官网渠道的最小请求间隔，0 沿用渠道策略。
+requestIntervalMs = 0
+
 [platform]
 browser = "auto"
 batchesPerRun = 10

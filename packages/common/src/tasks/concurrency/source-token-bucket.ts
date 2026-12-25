@@ -12,9 +12,12 @@ interface SourceRateLimitGate {
 export interface SourceRateLimitPolicy {
   readonly requestsPerMinute: number;
   readonly burst: number;
+  /** 本次请求的额外间隔，变更时复用固定的来源预算和最近发放时间。 */
+  readonly minimumIntervalMs?: number | undefined;
 }
 
 interface Waiter {
+  readonly minimumIntervalMs: number;
   readonly signal: AbortSignal;
   readonly reserve: (() => Promise<() => void>) | undefined;
   readonly resolve: () => void;
@@ -24,6 +27,7 @@ interface Waiter {
 
 /** 来源适配器使用的数据结构或契约。 */
 interface BucketState {
+  lastGrantedAt: number;
   tokens: number;
   updatedAt: number;
   reserving: boolean;
@@ -58,6 +62,7 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
   public beforeRequest(input: {
     readonly sourceKey: string;
     readonly signal: AbortSignal;
+    readonly minimumIntervalMs?: number | undefined;
     /** 仅队首令牌可用后申请网络名额，返回归还名额的函数。 */
     readonly reserve?: () => Promise<() => void>;
   }): Promise<void> {
@@ -71,13 +76,22 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
 
     const state = this.#state(input.sourceKey, policy);
     this.#refill(state, policy);
-    if (!input.reserve && !state.reserving && state.queue.length === 0 && state.tokens >= 1) {
+    const minimumIntervalMs = input.minimumIntervalMs ?? 0;
+    if (
+      !input.reserve &&
+      !state.reserving &&
+      state.queue.length === 0 &&
+      state.tokens >= 1 &&
+      state.updatedAt >= state.lastGrantedAt + minimumIntervalMs
+    ) {
       state.tokens -= 1;
+      state.lastGrantedAt = state.updatedAt;
       return Promise.resolve();
     }
 
     return new Promise<void>((resolve, reject) => {
       const waiter: Waiter = {
+        minimumIntervalMs,
         signal: input.signal,
         reserve: input.reserve,
         resolve,
@@ -107,6 +121,7 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
     const existing = this.#states.get(sourceKey);
     if (existing) return existing;
     const created: BucketState = {
+      lastGrantedAt: -Infinity,
       tokens: policy.burst,
       updatedAt: this.#now(),
       reserving: false,
@@ -135,11 +150,26 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
       state.timer = null;
     }
     this.#refill(state, policy);
-    while (state.tokens >= 1) {
+    while (state.queue.length > 0) {
       const index = state.reserving ? state.queue.findIndex((item) => !item.reserve) : 0;
-      if (index < 0) return;
-      const [waiter] = state.queue.splice(index, 1);
+      const waiter = state.queue[index];
       if (!waiter) return;
+      // 请求间隔取自各自的采集快照。新任务不能通过重建令牌桶取得额外额度。
+      const delayMs = Math.ceil(
+        Math.max(
+          ((1 - state.tokens) * 60_000) / policy.requestsPerMinute,
+          state.lastGrantedAt + waiter.minimumIntervalMs - state.updatedAt,
+        ),
+      );
+      if (delayMs > 0) {
+        state.timer = setTimeout(() => {
+          state.timer = null;
+          this.#schedule(sourceKey, state, policy);
+        }, delayMs);
+        state.timer.unref();
+        return;
+      }
+      state.queue.splice(index, 1);
       waiter.signal.removeEventListener('abort', waiter.cancel);
       if (waiter.reserve) {
         state.reserving = true;
@@ -156,13 +186,17 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
             }
             this.#refill(state, policy);
             // 会话翻页可能已用掉该令牌。归还名额，保留原队首顺序等待下一个令牌。
-            if (state.tokens < 1) {
+            if (
+              state.tokens < 1 ||
+              state.updatedAt < state.lastGrantedAt + waiter.minimumIntervalMs
+            ) {
               release();
               state.queue.unshift(waiter);
               waiter.signal.addEventListener('abort', waiter.cancel, { once: true });
               return;
             }
             state.tokens -= 1;
+            state.lastGrantedAt = state.updatedAt;
             waiter.resolve();
           }, waiter.reject)
           .finally(() => {
@@ -172,17 +206,8 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
         continue;
       }
       state.tokens -= 1;
+      state.lastGrantedAt = state.updatedAt;
       waiter.resolve();
     }
-    if (state.queue.length === 0) return;
-    const delayMs = Math.max(
-      1,
-      Math.ceil(((1 - state.tokens) * 60_000) / policy.requestsPerMinute),
-    );
-    state.timer = setTimeout(() => {
-      state.timer = null;
-      this.#schedule(sourceKey, state, policy);
-    }, delayMs);
-    state.timer.unref();
   }
 }

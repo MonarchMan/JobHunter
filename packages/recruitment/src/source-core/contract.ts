@@ -38,6 +38,8 @@ export type SourcePageCollectionResponseShape =
 /** 来源适配器使用的数据结构或契约。 */
 export interface SourcePageCollectionRequest {
   readonly sourceKey: string;
+  /** 由物理来源快照绑定。站点翻页自身的最短间隔仍单独保留。 */
+  readonly requestIntervalMs?: number | undefined;
   /** 同轮列表与必需详情共享的资源释放边界；不暴露浏览器对象及释放权限。 */
   readonly syncScope?: Pick<AsyncDisposableStack, 'defer' | 'disposed'>;
   /** 复合入口的注册键用于限流，驱动仍用原始协议键核对站点。 */
@@ -97,6 +99,7 @@ export interface SourcePageCollection {
 export interface SourcePageClient {
   snapshot(request: {
     readonly sourceKey: string;
+    readonly requestIntervalMs?: number | undefined;
     readonly requestId: string;
     readonly url: string;
     readonly allowedHosts: readonly string[];

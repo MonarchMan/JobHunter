@@ -59,6 +59,7 @@ export interface AppConfig {
   readonly logLevel: SourcedValue<'debug' | 'info' | 'warn' | 'error'>;
   readonly consoleLogLevel?: SourcedValue<'debug' | 'info' | 'warn' | 'error'>;
   readonly logFormat?: SourcedValue<'auto' | 'pretty' | 'json'>;
+  readonly officialRequestIntervalMs: SourcedValue<number>;
   readonly platforms: {
     readonly browser?: SourcedValue<'auto' | 'chrome' | 'edge'>;
     readonly batchesPerRun: SourcedValue<number>;
@@ -375,6 +376,12 @@ export function resolveAppConfig(input: {
     {},
     worker?.queues,
   );
+  const officialRequestIntervalMs = choose(
+    undefined,
+    environmentInteger(environment.OFFICIAL_REQUEST_INTERVAL_MS, 'official request interval'),
+    0,
+    input.runtime?.official?.requestIntervalMs,
+  );
   const requestIntervalMs = choose(
     input.cli?.platformRequestIntervalMs,
     environmentInteger(environment.PLATFORM_REQUEST_INTERVAL_MS, 'platform request interval'),
@@ -435,6 +442,10 @@ export function resolveAppConfig(input: {
       value: z.enum(['debug', 'info', 'warn', 'error']).parse(consoleLogLevel.value),
     },
     logFormat: { ...logFormat, value: z.enum(['auto', 'pretty', 'json']).parse(logFormat.value) },
+    officialRequestIntervalMs: {
+      ...officialRequestIntervalMs,
+      value: z.number().int().min(0).max(60_000).parse(officialRequestIntervalMs.value),
+    },
     platforms: {
       browser: choose(
         undefined,

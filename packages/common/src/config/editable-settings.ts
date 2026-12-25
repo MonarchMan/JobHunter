@@ -40,6 +40,12 @@ export const modelSettingsFields = z
 export const runtimeSettingChange = z.discriminatedUnion('group', [
   z
     .object({
+      group: z.literal('officialCollection'),
+      intervalMs: z.number().int().min(0).max(60_000),
+    })
+    .strict(),
+  z
+    .object({
       group: z.literal('collection'),
       batches: z.number().int().min(1).max(20),
       intervalMs: z.number().int().min(0).max(60_000),
@@ -74,6 +80,7 @@ function readText(file: string): string {
 
 /** 设置页只读投影，凭据字段仅提供是否已配置的标志。 */
 export interface EditableSettings {
+  officialIntervalMs: number;
   batches: number;
   intervalMs: number;
   browser: 'auto' | 'edge' | 'chrome';
@@ -90,6 +97,7 @@ export function readEditableSettings(input: RuntimeAppConfigInput): EditableSett
   const text = readText(path.join(input.workspaceRoot, '.env'));
   const config = resolveRuntimeText(input, text, readText(runtimeTomlPath(input, text)));
   return {
+    officialIntervalMs: config.officialRequestIntervalMs.value,
     batches: config.platforms.batchesPerRun.value,
     intervalMs: config.platforms.requestIntervalMs.value,
     browser: config.platforms.browser?.value ?? 'auto',
@@ -133,6 +141,15 @@ export function saveEditableSettings(input: RuntimeAppConfigInput, raw: unknown)
   let nextEnv = original;
   // 1、按组构造最小变更。凭据不会进入 TOML 编辑集合。
   switch (change.group) {
+    case 'officialCollection':
+      set(
+        'OFFICIAL_REQUEST_INTERVAL_MS',
+        'official',
+        'requestIntervalMs',
+        change.intervalMs,
+        config.officialRequestIntervalMs.value,
+      );
+      break;
     case 'collection':
       set(
         'PLATFORM_BATCHES_PER_RUN',

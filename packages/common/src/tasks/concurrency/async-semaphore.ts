@@ -45,7 +45,11 @@ export class AsyncSemaphore {
     policy: SourceRateLimitPolicy,
     signal: AbortSignal,
   ): Promise<void> {
-    return this.#sourceGate(sourceKey, policy).beforeRequest({ sourceKey, signal });
+    return this.#sourceGate(sourceKey, policy).beforeRequest({
+      sourceKey,
+      signal,
+      minimumIntervalMs: policy.minimumIntervalMs,
+    });
   }
 
   /** 相同键不能以不同速率重复注册，避免跨线程放大来源额度。 */
@@ -89,6 +93,7 @@ export class AsyncSemaphore {
       if (source) {
         await this.#sourceGate(source.key, source).beforeRequest({
           sourceKey: source.key,
+          minimumIntervalMs: source.minimumIntervalMs,
           signal,
           reserve: async () => {
             release = await this.#acquire(signal);

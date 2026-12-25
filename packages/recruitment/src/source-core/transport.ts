@@ -6,22 +6,27 @@ export function sourceTransport(
   key: string,
   http: SourceHttpClient,
   page?: SourcePageClient,
-  probe = false,
-  syncScope?: AsyncDisposableStack,
+  options: {
+    probe?: boolean;
+    syncScope?: AsyncDisposableStack;
+    requestIntervalMs?: number | undefined;
+  } = {},
 ): { http: SourceHttpClient; page?: SourcePageClient } {
+  const { probe, syncScope, requestIntervalMs } = options;
   const bound: SourceHttpClient = {
-    request: (request) => http.request({ ...request, sourceKey: key }),
+    request: (request) => http.request({ ...request, sourceKey: key, requestIntervalMs }),
   };
   if (!page) return { http: bound };
   const collect = page.collect?.bind(page);
   const client: SourcePageClient = {
-    snapshot: (request) => page.snapshot({ ...request, sourceKey: key }),
+    snapshot: (request) => page.snapshot({ ...request, sourceKey: key, requestIntervalMs }),
     ...(collect
       ? {
           collect: (request) =>
             collect({
               ...request,
               rateLimitKey: key,
+              requestIntervalMs,
               ...(syncScope ? { syncScope } : {}),
               ...(probe
                 ? { probe: true, maximumPages: 1, pageSampling: 'sequential' as const }

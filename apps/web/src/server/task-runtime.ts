@@ -37,6 +37,7 @@ export function createProductionTaskApplication(
         | 'pageClient'
         | 'platformBatchesPerRun'
         | 'platformBrowser'
+        | 'officialRequestIntervalMs'
         | 'platformRequestIntervalMs'
         | 'platformRequestIntervalMsByProvider'
       >
@@ -137,6 +138,7 @@ export function createConfiguredTaskApplication(
           ),
           ...runtimeOptions,
           pageClient,
+          officialRequestIntervalMs: config.officialRequestIntervalMs.value,
           platformRequestIntervalMs: config.platforms.requestIntervalMs.value,
           platformBatchesPerRun: config.platforms.batchesPerRun.value,
           platformBrowser: config.platforms.browser?.value ?? 'auto',

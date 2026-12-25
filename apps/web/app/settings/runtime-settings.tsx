@@ -104,6 +104,15 @@ function useRuntimeGroup<T extends Record<string, string>>(
 
 /** 运行设置统一保存，浏览器检测与模型草稿测试单独执行。 */
 function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactElement {
+  const official = useRuntimeGroup(
+    '公司官网采集',
+    initial,
+    (value) => ({ seconds: String(value.officialIntervalMs / 1000) }),
+    ({ seconds }) => ({
+      group: 'officialCollection',
+      intervalMs: Math.round(Number(seconds) * 1000),
+    }),
+  );
   const collection = useRuntimeGroup(
     '平台采集',
     initial,
@@ -152,6 +161,26 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
         </h2>
       </div>
       <div className={[styles.groupList, workflowStyles.settingsForm].join(' ')}>
+        <Group title="公司官网采集">
+          <form {...official.form} className={workflowStyles.schedule}>
+            <label>
+              最小请求间隔（秒）
+              <input
+                name="officialSeconds"
+                type="number"
+                required
+                min={0}
+                max={60}
+                step="0.001"
+                value={official.draft.seconds}
+                onChange={(e) => {
+                  official.update({ seconds: e.target.value });
+                }}
+              />
+            </label>
+            <p className={workflowStyles.fieldHelp}>各渠道独立计时，填 0 沿用渠道默认间隔。</p>
+          </form>
+        </Group>
         <Group title="平台采集">
           <form {...collection.form} className={workflowStyles.schedule}>
             <label>

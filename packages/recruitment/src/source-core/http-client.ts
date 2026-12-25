@@ -9,6 +9,7 @@ export interface SourceRateLimitGate {
 
 /** 来源适配器使用的数据结构或契约。 */
 export interface SourceHttpRequest {
+  readonly requestIntervalMs?: number | undefined;
   readonly sourceKey: string;
   readonly requestId: string;
   readonly url: string;
@@ -46,6 +47,7 @@ export interface FetchSourceHttpClientOptions {
     sourceKey: string,
     signal: AbortSignal,
     send: () => Promise<T>,
+    requestIntervalMs?: number,
   ) => Promise<T>;
   readonly userAgent?: string;
   readonly defaultTimeoutMs?: number;
@@ -172,47 +174,52 @@ export class FetchSourceHttpClient implements SourceHttpClient {
     try {
       for (let redirects = 0; redirects <= this.#maximumRedirects; redirects += 1) {
         await this.#gate?.beforeRequest({ sourceKey: request.sourceKey, signal });
-        const { response, bytes } = await this.#runRequest(request.sourceKey, signal, async () => {
-          // 首次排队不消耗传输预算。跳转重新申请名额，仍沿用第一次发送时开始的超时。
-          if (redirects === 0)
-            signal = AbortSignal.any([request.signal, AbortSignal.timeout(timeoutMs)]);
-          const response = await withAbort(signal, () =>
-            this.#fetch(current, {
-              method: request.method ?? 'GET',
-              ...(request.body === undefined ? {} : { body: request.body }),
-              headers: {
-                accept:
-                  request.responseType === 'json' ? 'application/json' : 'text/html,*/*;q=0.8',
-                'user-agent': this.#userAgent,
-                'x-jobhunter-request-id': request.requestId,
-                ...request.headers,
-              },
-              redirect: 'manual',
-              signal,
-            }),
-          );
-          if (response.status >= 300) {
-            // 只让明确登记的业务错误进入适配器。大响应、非 JSON 和未知错误保留原分类。
-            if (
-              response.status >= 500 &&
-              request.responseType === 'json' &&
-              request.acceptServerError
-            ) {
-              const bytes = await withAbort(signal, () =>
-                readLimited(response, Math.min(maximumBytes, 4096)),
-              ).catch(() => null);
-              if (bytes) return { response, bytes };
+        const { response, bytes } = await this.#runRequest(
+          request.sourceKey,
+          signal,
+          async () => {
+            // 首次排队不消耗传输预算。跳转重新申请名额，仍沿用第一次发送时开始的超时。
+            if (redirects === 0)
+              signal = AbortSignal.any([request.signal, AbortSignal.timeout(timeoutMs)]);
+            const response = await withAbort(signal, () =>
+              this.#fetch(current, {
+                method: request.method ?? 'GET',
+                ...(request.body === undefined ? {} : { body: request.body }),
+                headers: {
+                  accept:
+                    request.responseType === 'json' ? 'application/json' : 'text/html,*/*;q=0.8',
+                  'user-agent': this.#userAgent,
+                  'x-jobhunter-request-id': request.requestId,
+                  ...request.headers,
+                },
+                redirect: 'manual',
+                signal,
+              }),
+            );
+            if (response.status >= 300) {
+              // 只让明确登记的业务错误进入适配器。大响应、非 JSON 和未知错误保留原分类。
+              if (
+                response.status >= 500 &&
+                request.responseType === 'json' &&
+                request.acceptServerError
+              ) {
+                const bytes = await withAbort(signal, () =>
+                  readLimited(response, Math.min(maximumBytes, 4096)),
+                ).catch(() => null);
+                if (bytes) return { response, bytes };
+              }
+              // 释放重定向和错误响应的未读正文，清理失败不覆盖官网状态及重试时间。
+              await response.body?.cancel().catch(() => undefined);
+              classifyStatus(response.status, response.headers);
+              return { response, bytes: null };
             }
-            // 释放重定向和错误响应的未读正文，清理失败不覆盖官网状态及重试时间。
-            await response.body?.cancel().catch(() => undefined);
-            classifyStatus(response.status, response.headers);
-            return { response, bytes: null };
-          }
-          return {
-            response,
-            bytes: await withAbort(signal, () => readLimited(response, maximumBytes)),
-          };
-        });
+            return {
+              response,
+              bytes: await withAbort(signal, () => readLimited(response, maximumBytes)),
+            };
+          },
+          request.requestIntervalMs,
+        );
         if (bytes === null) {
           const location = response.headers.get('location');
           if (!location || redirects === this.#maximumRedirects) {

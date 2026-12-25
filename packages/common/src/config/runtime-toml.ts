@@ -24,6 +24,7 @@ const schema = z
         threadPool: threadPoolOptionsSchema,
       })
       .partial(),
+    official: z.strictObject({ requestIntervalMs: interval }).partial(),
     platform: z
       .strictObject({
         browser: z.enum(['auto', 'chrome', 'edge']),

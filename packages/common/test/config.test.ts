@@ -16,6 +16,40 @@ import { resolveModelPricing } from '../src/config/model-pricing.js';
 import { saveEditableSettings } from '../src/config/editable-settings.js';
 
 describe('工作区启动参数与数据目录 TOML 配置', () => {
+  it('独立保存官网间隔，校验边界并保护启动环境覆盖值', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'jobhunter-official-'));
+    const input = { workspaceRoot: root, environment: {} };
+    const group = 'officialCollection';
+    try {
+      expect(() => resolveRuntimeText(input, 'OFFICIAL_REQUEST_INTERVAL_MS=500', '')).toThrow(
+        'config.toml',
+      );
+      const saved = saveEditableSettings(input, {
+        group: 'collection',
+        batches: 2,
+        intervalMs: 500,
+      });
+      expect(saved.officialIntervalMs).toBe(0);
+      expect(saveEditableSettings(input, { group, intervalMs: 30125 })).toMatchObject({
+        officialIntervalMs: 30125,
+        intervalMs: 500,
+      });
+      for (const intervalMs of [-1, 0.5, 60001]) {
+        expect(() => saveEditableSettings(input, { group, intervalMs })).toThrow();
+      }
+      expect(() =>
+        saveEditableSettings(
+          { ...input, environment: { OFFICIAL_REQUEST_INTERVAL_MS: '60000' } },
+          { group, intervalMs: 0 },
+        ),
+      ).toThrow('启动环境');
+      expect((await loadRuntimeAppConfig(input)).officialRequestIntervalMs.value).toBe(30125);
+      expect(saveEditableSettings(input, { group, intervalMs: 0 }).officialIntervalMs).toBe(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('模板可直接加载，指定的间隔和价格分别接受标量覆盖', async () => {
     const template = await readFile(
       new URL('../../../config.example.toml', import.meta.url),

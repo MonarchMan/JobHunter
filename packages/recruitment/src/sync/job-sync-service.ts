@@ -552,13 +552,10 @@ export class JobSyncService {
     const resources = new AsyncDisposableStack();
     try {
       // 发现与按需详情沿用本轮传输边界；探活、异步补全和下一次同步不继承。
-      const transport = sourceTransport(
-        source.adapterKey,
-        this.#http,
-        this.#page,
-        false,
-        resources,
-      );
+      const transport = sourceTransport(source.adapterKey, this.#http, this.#page, {
+        syncScope: resources,
+        requestIntervalMs: source.requestIntervalMs,
+      });
       const context = {
         sourceId: source.id,
         companyId: source.companyId,
