@@ -2,6 +2,7 @@ import { logDiagnostic } from '@jobhunter/common/logging';
 import { currentTaskExecution } from '@jobhunter/common/tasks';
 import { currentJobContentSql } from './current-job-sql.js';
 import { withOfficialSyncPageSize } from '../sources/catalog/official-page-size.js';
+import { SOURCE_COLLECTION_OVERRIDES_KEY, sourceCollectionSchema } from '../ports/settings.js';
 import type {
   CachedSourceJobDetail,
   FinishSyncRunInput,
@@ -71,6 +72,7 @@ interface SourceRow {
   readonly company_id: string;
   readonly adapter_key: string;
   readonly config_json: string;
+  readonly collection_json: string | null;
   readonly sync_policy_version: string;
   readonly sync_policy_json: string;
   readonly enabled: number;
@@ -132,6 +134,8 @@ export class SqliteSyncRepository implements SyncRepository {
     const row = this.#client
       .prepare(
         `SELECT s.id, s.company_id, s.adapter_key, s.config_json, s.sync_policy_version,
+                (SELECT json_extract(value_json, '$."' || s.id || '"')
+                 FROM application_settings WHERE key = ?) AS collection_json,
                 s.sync_policy_json,
                 CASE WHEN s.enabled = 1 AND company.enabled = 1 AND channel.enabled = 1
                           AND s.support_status <> 'blocked'
@@ -143,15 +147,25 @@ export class SqliteSyncRepository implements SyncRepository {
          JOIN source_channels channel ON channel.id = s.channel_id
          WHERE s.id = ?`,
       )
-      .get(sourceId) as SourceRow | undefined;
+      .get(SOURCE_COLLECTION_OVERRIDES_KEY, sourceId) as SourceRow | undefined;
     if (!row) return null;
+    // 与来源同一读快照取得参数，分页和必要详情不再重新读取设置。
+    const collection = sourceCollectionSchema.parse(
+      JSON.parse(row.collection_json ?? '{}') as unknown,
+    );
     const extensionDisabled = this.blockedSources?.().has(row.id) ?? false;
     return {
       id: parseId(row.id, 'JobSource'),
       companyId: parseId(row.company_id, 'Company'),
       adapterKey: row.adapter_key,
-      // 页长由目录策略管理，读取存量配置时仍保留其他站点参数。
-      config: withOfficialSyncPageSize(row.adapter_key, JSON.parse(row.config_json) as unknown),
+      config: withOfficialSyncPageSize(
+        row.adapter_key,
+        JSON.parse(row.config_json) as unknown,
+        collection.pageSize,
+      ),
+      ...(collection.requestIntervalMs !== undefined
+        ? { requestIntervalMs: collection.requestIntervalMs }
+        : {}),
       syncPolicyVersion: row.sync_policy_version,
       syncPolicy: syncPolicySchema.parse(JSON.parse(row.sync_policy_json) as unknown),
       enabled: row.enabled === 1 && !extensionDisabled,

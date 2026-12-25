@@ -12,6 +12,9 @@ import {
   MATCHING_AUTOMATION_SETTING_KEY,
   SOURCE_AUTOMATION_SETTING_KEY,
   SOURCE_SCHEDULE_OVERRIDES_KEY,
+  SOURCE_COLLECTION_OVERRIDES_KEY,
+  sourceCollectionOverridesSchema,
+  type SourceCollectionOverrides,
   SOURCE_SYNC_CHANNEL_SETTING_KEY,
   matchingAutomationSettingSchema,
   sourceSyncSettingSchema,
@@ -150,18 +153,47 @@ export class SystemSettingsService {
     );
   }
 
-  /** 校验后保存单个覆盖项；null 恢复全局，不触碰运行历史。 */
-  public setSourceSchedule(id: string, value: SourceScheduleOverride | null): void {
-    z.uuid().parse(id);
-    let overrides = this.sourceScheduleOverrides();
+  /** 采集参数独立于计划，不随全局同步时间变化而重置。 */
+  public sourceCollectionOverrides(): SourceCollectionOverrides {
+    return sourceCollectionOverridesSchema.parse(
+      this.#repository.get(SOURCE_COLLECTION_OVERRIDES_KEY) ?? {},
+    );
+  }
+
+  /** 在来源变更事务中合并本次提交的来源。空配置恢复继承，其他公司保持原样。 */
+  public setSourceCollection(changes: SourceCollectionOverrides): void {
+    const overrides = new Map(Object.entries(this.sourceCollectionOverrides()));
+    for (const [id, value] of Object.entries(sourceCollectionOverridesSchema.parse(changes))) {
+      if (value.pageSize === undefined && value.requestIntervalMs === undefined)
+        overrides.delete(id);
+      else overrides.set(id, value);
+    }
+    this.#repository.set(
+      SOURCE_COLLECTION_OVERRIDES_KEY,
+      Object.fromEntries(overrides),
+      this.#clock.now(),
+    );
+  }
+
+  /** 同一渠道的成员共用一个覆盖项。显式保存才移除旧入口设置，恢复时不再回退到旧值。 */
+  public setChannelSchedule(
+    channel: { id: string; sources: readonly { id: string }[] },
+    value: SourceScheduleOverride | null,
+  ): void {
+    const overrides = new Map(Object.entries(this.sourceScheduleOverrides()));
+    for (const member of channel.sources) overrides.delete(member.id);
     if (value) {
       const parsed = sourceScheduleSchema.parse(value);
       validateScheduleTiming(parsed.cronExpression, parsed.timezone);
-      overrides[id] = parsed;
+      overrides.set(channel.id, parsed);
     } else {
-      overrides = Object.fromEntries(Object.entries(overrides).filter(([key]) => key !== id));
+      overrides.delete(channel.id);
     }
-    this.#repository.set(SOURCE_SCHEDULE_OVERRIDES_KEY, overrides, this.#clock.now());
+    this.#repository.set(
+      SOURCE_SCHEDULE_OVERRIDES_KEY,
+      Object.fromEntries(overrides),
+      this.#clock.now(),
+    );
   }
 
   /** 校验并写入设置变更。 */

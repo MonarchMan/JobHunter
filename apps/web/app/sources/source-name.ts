@@ -1,3 +1,12 @@
+/** 卡片和渠道设置使用相同的渠道与健康状态名称。 */
+export const channelLabels = { intern: '实习', campus: '校招', social: '社招' } as const;
+export const healthLabels = {
+  unknown: '未知',
+  healthy: '健康',
+  degraded: '退化',
+  unhealthy: '异常',
+} as const;
+
 /** 多入口使用业务名称区分，其余官网按公司与招聘类别命名，不暴露适配器标识。 */
 const sourceNames: Readonly<Record<string, string>> = {
   'kuaishou.intern': '快手日常实习',

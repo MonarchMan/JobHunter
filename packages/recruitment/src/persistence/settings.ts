@@ -10,6 +10,8 @@ import {
   AI_CONVERSATION_PREFERENCES_SETTING_KEY,
   MATCHING_AUTOMATION_SETTING_KEY,
   SOURCE_SYNC_CHANNEL_SETTING_KEY,
+  SOURCE_COLLECTION_OVERRIDES_KEY,
+  sourceCollectionOverridesSchema,
   matchingAutomationSettingSchema,
   sourceSyncSettingSchema,
   type SourceSyncChannel,
@@ -63,6 +65,11 @@ export const defaultSettingsRegistry = new SettingsRegistry([
   { key: 'cleanup.policy', schemaVersion: '1', schema: cleanupPolicySchema },
   { key: extensionPreferenceKey, schemaVersion: '1', schema: activationSchema },
   { key: 'sources.scheduleOverrides', schemaVersion: '1', schema: sourceScheduleOverridesSchema },
+  {
+    key: SOURCE_COLLECTION_OVERRIDES_KEY,
+    schemaVersion: '1',
+    schema: sourceCollectionOverridesSchema,
+  },
   { key: 'platform.retention', schemaVersion: '1', schema: platformRetentionStateSchema },
   {
     key: 'ui.jobList',

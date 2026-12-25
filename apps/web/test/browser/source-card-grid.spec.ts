@@ -5,7 +5,7 @@ test('官网公司实时搜索覆盖全部分页，宽窄屏工具栏位于页�
   await page.goto('/sources?page=2&pageSize=9&pageRows=3');
   const search = page.getByRole('searchbox', { name: '搜索公司' });
   const industry = page.getByRole('combobox', { name: '行业' });
-  await expect(industry).toHaveText('全部行业');
+  await expect(industry).toHaveText('全部');
   const cards = page.locator('[data-company-source-card]');
   const tabs = page.getByRole('navigation', { name: '招聘来源分类' });
   const sync = page.getByRole('button', { name: '全部同步 全部官网来源' });
@@ -121,8 +121,8 @@ test('行业扩展直达对应公司，多选与公司搜索、翻页及窄屏�
   await industry.click();
   await page.getByRole('option', { name: '互联网/科技' }).click();
   await expect(page.getByRole('heading', { name: '没有匹配的公司' })).toBeVisible();
-  await page.getByRole('option', { name: '全部行业' }).click();
-  await expect(industry).toHaveText('全部行业');
+  await page.getByRole('option', { name: '全部' }).click();
+  await expect(industry).toHaveText('全部');
   await expect(cards).toHaveCount(1);
   await expect(search).toHaveValue('HUAWEI');
   expect(new URL(page.url()).searchParams.has('industry')).toBe(false);
@@ -135,7 +135,7 @@ test('停用行业的链接保留行业名并允许清空，不回退到全量�
   await expect(page.getByRole('heading', { name: /行业扩展已停用/ })).toBeVisible();
   await expect(page.locator('[data-company-source-card]')).toHaveCount(0);
   await industry.click();
-  await page.getByRole('option', { name: '全部行业' }).click();
+  await page.getByRole('option', { name: '全部' }).click();
   await expect(page.locator('[data-company-source-card]').first()).toBeVisible();
 });
 

@@ -1,6 +1,9 @@
 import { AdapterRegistry } from '@jobhunter/recruitment/source-contracts';
 import { describe, expect, it } from 'vitest';
-import { withOfficialSyncPageSize } from '../../src/sources/catalog/official-page-size.js';
+import {
+  officialPageSizeOptions,
+  withOfficialSyncPageSize,
+} from '../../src/sources/catalog/official-page-size.js';
 import {
   firstPartyPhysicalSourceCatalog,
   firstPartySourceCatalog,
@@ -29,6 +32,27 @@ const originalSources = [
 });
 
 describe('first-party source catalog', () => {
+  it('可调页长的上下限均通过已注册协议校验，固定协议拒绝覆盖', () => {
+    const registry = new AdapterRegistry();
+    registerFirstPartyAdapters(registry);
+    for (const { source } of firstPartyPhysicalSourceCatalog) {
+      const key = source.adapterKey;
+      const options = officialPageSizeOptions(key);
+      const defaults = withOfficialSyncPageSize(key, source.config);
+      if (!options) {
+        expect(withOfficialSyncPageSize(key, source.config, 7), key).toEqual(defaults);
+        continue;
+      }
+      expect(defaults.pageSize, key).toBe(options.defaultValue);
+      expect(withOfficialSyncPageSize(key, source.config, options.max + 1), key).toEqual(defaults);
+      if (source.supportStatus === 'blocked') continue;
+      for (const size of [1, options.max]) {
+        const config = withOfficialSyncPageSize(key, source.config, size);
+        expect(registry.resolve(key, config).config, key).toMatchObject({ pageSize: size });
+      }
+    }
+  });
+
   it('preserves original source identities while canonicalizing channel slugs', () => {
     expect(
       originalSources.map((record) => ({

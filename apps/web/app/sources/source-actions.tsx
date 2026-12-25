@@ -1,9 +1,8 @@
 'use client';
 
-import type { WebSource, WebSourceChannel } from '@jobhunter/recruitment/contracts/web';
+import type { WebSource } from '@jobhunter/recruitment/contracts/web';
 import type { ReactElement } from 'react';
-import { useRef, useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation.js';
+import { useRef, useState } from 'react';
 import { Icon } from '../components/ui-icon.js';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import styles from './source-actions.module.css';
@@ -91,47 +90,6 @@ export function SourceChannelSyncAction({
         <span className={tipStyles.tooltip} role="tooltip">
           {actionLabel}
         </span>
-      </button>
-    </div>
-  );
-}
-
-export function SourceChannelToggle({
-  channel,
-}: Readonly<{ channel: WebSourceChannel }>): ReactElement {
-  const [busy, setBusy] = useState(false);
-  const router = useRouter();
-  const [refreshing, startRefresh] = useTransition();
-  const { showToast } = useToast();
-  const toggle = async (): Promise<void> => {
-    setBusy(true);
-    try {
-      const response = await fetch(`/api/source-channels/${channel.id}`, {
-        method: 'PATCH',
-        headers: await mutationHeaders(),
-        body: JSON.stringify({ kind: 'enable', enabled: !channel.enabled }),
-      });
-      const result = (await response.json()) as ActionResponse;
-      if (!response.ok) throw new Error(result.error?.message ?? '渠道设置保存失败。');
-      showToast('渠道设置已保存。');
-      startRefresh(() => {
-        router.refresh();
-      });
-    } catch (cause) {
-      showToast(cause instanceof Error ? cause.message : '渠道设置保存失败。', 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div>
-      <button
-        type="button"
-        className={channel.enabled ? styles.disableChannel : 'button-muted'}
-        disabled={busy || refreshing}
-        onClick={() => void toggle()}
-      >
-        {channel.enabled ? '停用' : '启用'}
       </button>
     </div>
   );
@@ -225,8 +183,11 @@ export function SourceHealthAction({
 }: Readonly<{ source: WebSource; contextLabel?: string }>): ReactElement {
   const [token] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
-  const { showToast } = useToast();
+  // 模态抽屉位于页面通知之上，结果留在触发检查的来源内。
+  const [submitted, setSubmitted] = useState(false);
+  const [failure, setFailure] = useState('');
   const check = async (): Promise<void> => {
+    setFailure('');
     setBusy(true);
     try {
       const response = await fetch(`/api/sources/${source.id}/health`, {
@@ -236,24 +197,28 @@ export function SourceHealthAction({
       });
       const result = (await response.json()) as ActionResponse;
       if (!response.ok) throw new Error(result.error?.message ?? '健康检查创建失败。');
-      showToast('健康检查任务已创建。');
+      setSubmitted(true);
     } catch (error) {
-      showToast(error instanceof Error ? error.message : '健康检查创建失败。', 'error');
+      setFailure(error instanceof Error ? error.message : '健康检查创建失败。');
     } finally {
       setBusy(false);
     }
   };
   return (
-    <button
-      type="button"
-      className="button-muted"
-      aria-label={`健康检查 ${contextLabel}`}
-      disabled={busy}
-      onClick={() => {
-        void check();
-      }}
-    >
-      健康检查
-    </button>
+    <>
+      <button
+        type="button"
+        className="button-muted"
+        aria-label={`健康检查 ${contextLabel}`}
+        disabled={busy || submitted}
+        onClick={() => {
+          void check();
+        }}
+      >
+        {busy ? '提交中…' : '健康检查'}
+      </button>
+      {failure && <p role="alert">{failure}</p>}
+      {submitted && <p role="status">健康检查任务已创建。</p>}
+    </>
   );
 }

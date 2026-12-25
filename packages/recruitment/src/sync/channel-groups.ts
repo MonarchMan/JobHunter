@@ -1,13 +1,10 @@
 import type { SourceOverview } from '../ports/source-management.js';
 
-/** 同一渠道的主来源先执行，补充来源随后。不同周期的来源不能提前触发。 */
-export function channelGroups(
-  sources: readonly SourceOverview[],
-  schedule: (source: SourceOverview) => string = () => '',
-): SourceOverview[][] {
+/** 同一逻辑渠道共用一次执行，主来源先执行，补充来源随后。 */
+export function channelGroups(sources: readonly SourceOverview[]): SourceOverview[][] {
   const groups = new Map<string, SourceOverview[]>();
   for (const source of sources) {
-    const key = JSON.stringify([source.channelId, schedule(source)]);
+    const key = source.channelId;
     const group = groups.get(key) ?? [];
     group.push(source);
     groups.set(key, group);

@@ -2,7 +2,11 @@ import { channelGroups, syncTarget } from './channel-groups.js';
 import type { SourceScheduleRepository, SourceSyncChannel } from '../ports/source-management.js';
 import type { ScheduleService } from '@jobhunter/common/tasks';
 import type { JobIntakePolicy } from '../contracts/job-intake.js';
-import type { SourceScheduleOverride } from '../settings/source-schedule.js';
+import {
+  channelSchedule,
+  globalSourceSchedule,
+  type SourceScheduleOverride,
+} from '../settings/source-schedule.js';
 
 /** 来源同步自动化策略，由入口装配提供设置快照。 */
 export interface SourceAutomationPolicy {
@@ -55,51 +59,33 @@ export class SourceScheduleReconciliationService {
   #reconcileSchedules(): { readonly total: number; readonly enabled: number } {
     const ready = this.#jobIntakePolicy.isReady();
     const activeChannel = this.#activeChannel();
-    const automation = this.#automation();
+    const fallback = globalSourceSchedule(this.#automation());
     const overrides = this.#overrides();
-    const [hour, minute] = automation.time.split(':').map(Number);
-    const cronExpression = `${String(minute)} ${String(hour)} * * ${automation.frequency === 'weekly' ? '1' : '*'}`;
     let enabled = 0;
     const sources = this.#sources.list();
-    // 1、先应用各来源的覆盖设置，再合并同渠道同周期的有效来源。
-    const plans = new Map(
-      sources.map((source) => {
-        const override = overrides[source.id];
-        return [
-          source.id,
-          {
-            cronExpression: override?.cronExpression ?? cronExpression,
-            timezone: override?.timezone ?? 'Asia/Shanghai',
-            enabled:
-              (override?.enabled ?? automation.enabled) &&
-              ready &&
-              source.channel === activeChannel &&
-              source.effectiveEnabled &&
-              !source.extensionDisabled,
-          },
-        ];
-      }),
-    );
-    const groups = channelGroups(
-      sources.filter((s) => plans.get(s.id)?.enabled),
-      (s) => JSON.stringify(plans.get(s.id)),
-    );
-    const leaders = new Map(groups.map((group) => [group[0]?.id, group]));
-    // 2、显式停用其余物理来源的旧计划，防止重复触发。
-    for (const source of sources) {
-      const plan = plans.get(source.id);
-      if (!plan) throw new Error('Missing schedule.');
-      const group = leaders.get(source.id);
-      this.#schedules.upsert({
-        id: source.id,
-        scheduleKey: `source.sync:${source.id}`,
-        taskType: 'source.sync',
-        payload: { ...syncTarget(group ?? [source]), trigger: 'schedule' },
-        cronExpression: plan.cronExpression,
-        timezone: plan.timezone,
-        enabled: !!group,
-      });
-      if (group) enabled++;
+    // 1、先选逻辑渠道的计划，再筛选能参与本轮的物理来源。
+    for (const members of channelGroups(sources)) {
+      const first = members[0];
+      if (!first) continue;
+      const plan = channelSchedule(first.channelId, members, overrides) ?? fallback;
+      const group =
+        plan.enabled && ready && first.channel === activeChannel
+          ? members.filter((source) => source.effectiveEnabled && !source.extensionDisabled)
+          : [];
+      // 2、仅由首个有效入口承载周期任务，保留其他入口的稳定调度键并停用。
+      for (const source of members) {
+        const leader = source === group[0];
+        this.#schedules.upsert({
+          id: source.id,
+          scheduleKey: `source.sync:${source.id}`,
+          taskType: 'source.sync',
+          payload: { ...syncTarget(leader ? group : [source]), trigger: 'schedule' },
+          cronExpression: plan.cronExpression,
+          timezone: plan.timezone,
+          enabled: leader,
+        });
+        if (leader) enabled++;
+      }
     }
     return { total: sources.length, enabled };
   }

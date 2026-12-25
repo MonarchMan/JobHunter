@@ -161,7 +161,7 @@ export function OfficialSources({
         <MultiSelectField
           name="industry"
           label="行业"
-          allLabel="全部行业"
+          allLabel="全部"
           options={industryOptions}
           value={industryKeys}
           onValueChange={(keys) => {
@@ -261,6 +261,7 @@ export function OfficialSources({
                 <CompanySourceCard
                   key={companyId}
                   channels={channels}
+                  settings={data.settings}
                   syncReady={syncReady}
                   activeSyncChannel={activeSyncChannel}
                   initialChannel={

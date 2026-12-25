@@ -416,9 +416,8 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
       sources,
       tasks,
       schedules: sourceSchedules,
-      configureSchedule: (sourceId, value) => {
-        settings.setSourceSchedule(sourceId, value);
-      },
+      settings,
+      defaultIntervalMs: config.officialRequestIntervalMs.value,
     }),
     usage: base.services.usage,
     activity: () => queue.activity(),

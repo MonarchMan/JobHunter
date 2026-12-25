@@ -13,7 +13,10 @@ import { utcInstant, type JobSourceId } from '@jobhunter/common/domain';
 import { SqliteSettingsStore } from './settings.js';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
-import type { FirstPartySourceChannelSeed } from '../sources/catalog/types.js';
+import type {
+  FirstPartyPhysicalSourceSeed,
+  FirstPartySourceChannelSeed,
+} from '../sources/catalog/types.js';
 import type { ChannelLinks } from '../sources/catalog/channel-link.js';
 
 // 公司搜索在分页前完成，计数与公司 ID 查询使用同一谓词。
@@ -117,11 +120,12 @@ function recruitmentChannels(channel: SourceRow['channel']): WebSource['recruitm
 /** 招聘类型属于物理入口。目录缺失时不能根据渠道名猜测官网类型。 */
 function source(
   row: SourceRow,
-  types: ReadonlyMap<string, WebSource['recruitmentType']>,
+  catalog: ReadonlyMap<string, FirstPartyPhysicalSourceSeed>,
   blocked?: ReadonlySet<string>,
 ): WebSource {
-  const recruitmentType = types.get(row.id);
-  if (!recruitmentType) throw new TypeError(`Source missing from catalog: ${row.adapter_key}`);
+  const entry = catalog.get(row.id);
+  if (!entry) throw new TypeError(`Source missing from catalog: ${row.adapter_key}`);
+  const { recruitmentType, defaultRateLimit } = entry;
   return webSourceSchema.parse({
     id: row.id,
     companyId: row.company_id,
@@ -132,6 +136,10 @@ function source(
     adapterKey: row.adapter_key,
     coverageRole: row.coverage_role,
     recruitmentType,
+    // 仅单令牌来源有固定最小间隔，允许突发时不能将平均速率当作硬下限展示。
+    ...(defaultRateLimit.burst === 1
+      ? { minimumRequestIntervalMs: 60_000 / defaultRateLimit.requestsPerMinute }
+      : {}),
     recruitmentChannels: recruitmentChannels(row.channel),
     enabled: row.enabled === 1,
     ...(blocked?.has(row.id) ? { extensionDisabled: true } : {}),
@@ -212,7 +220,7 @@ function channelHealth(sources: readonly WebSource[]): WebSourceChannel['healthS
 export class SqliteWebSourceRepository implements WebSourceRepository {
   readonly #client: Database.Database;
   readonly #links = new Map<string, ChannelLinks>();
-  readonly #recruitmentTypes = new Map<string, WebSource['recruitmentType']>();
+  readonly #catalog = new Map<string, FirstPartyPhysicalSourceSeed>();
 
   public constructor(
     client: Database.Database,
@@ -222,7 +230,7 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
     this.#client = client;
     for (const { channel, sources } of catalog) {
       if (channel.links) this.#links.set(channel.id, channel.links);
-      for (const entry of sources) this.#recruitmentTypes.set(entry.id, entry.recruitmentType);
+      for (const entry of sources) this.#catalog.set(entry.id, entry);
     }
   }
 
@@ -278,16 +286,14 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
       this.#client
         .prepare(`${selection} ${companyFilter} ORDER BY company.name, source.id`)
         .all(...(companyIds ? [companyIds] : [])) as SourceRow[]
-    ).map((row) => source(row, this.#recruitmentTypes, blocked));
+    ).map((row) => source(row, this.#catalog, blocked));
   }
 
   /** 执行数据库组件对外暴露的操作。 */
   public get(id: JobSourceId): WebSource | null {
     const row = this.#client.prepare(`${selection} WHERE source.id = ?`).get(id) as
       SourceRow | undefined;
-    return row
-      ? source(row, this.#recruitmentTypes, this.extensionVisibility?.().blockedSources)
-      : null;
+    return row ? source(row, this.#catalog, this.extensionVisibility?.().blockedSources) : null;
   }
 
   /** 仅修改该物理来源的开关；同值保存不触碰更新时间。 */
@@ -302,6 +308,11 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
   /** 为官网列表读取可见渠道；隐藏项不计入健康状态与分页。 */
   public listChannels(): readonly WebSourceChannel[] {
     return this.#readChannels(true);
+  }
+
+  /** 保存时只接受该公司当前可见的渠道和物理来源。 */
+  public companyChannels(companyId: string): readonly WebSourceChannel[] {
+    return this.#readChannels(true, JSON.stringify([companyId]));
   }
 
   /** 只统计有可见渠道的公司，停用但仍在目录中的渠道照常计入。 */

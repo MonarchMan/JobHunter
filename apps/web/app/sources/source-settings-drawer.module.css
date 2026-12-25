@@ -1,0 +1,270 @@
+:global(html):has(.drawer:modal) {
+  overflow: hidden;
+}
+
+.drawer {
+  --inset: 1.5rem;
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(27.5rem, 100%);
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-dialog);
+  cursor: auto;
+}
+
+.drawer[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  animation: slideIn var(--motion-standard) var(--ease-out);
+}
+
+.drawer::backdrop {
+  background: var(--overlay-backdrop);
+}
+
+@keyframes slideIn {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer[open] {
+    animation: none;
+  }
+}
+
+.header,
+.footer,
+.row,
+.frequency,
+.number {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.header,
+.footer {
+  padding: 1rem var(--inset);
+}
+
+.header,
+.row {
+  justify-content: space-between;
+}
+
+.header {
+  border-bottom: 1px solid var(--line);
+}
+
+.header h2,
+.group h3,
+.drawer p {
+  margin: 0;
+}
+
+.header h2 {
+  font-size: 1.2rem;
+  overflow-wrap: anywhere;
+}
+
+.group h3 {
+  font-size: 1rem;
+}
+
+.body,
+.plan {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.body {
+  padding: 1.25rem var(--inset) 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 0.9rem;
+}
+
+.channels {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  background: var(--surface-muted);
+  border-radius: 0.625rem;
+}
+
+.channels button {
+  flex: 1;
+  min-height: 2.25rem;
+  padding: 0 0.5rem;
+  background: transparent;
+  color: var(--muted-ink);
+}
+
+.channels button[aria-pressed='true'],
+.channels button:hover:not(:disabled) {
+  background: var(--nav-selected-bg);
+  color: var(--nav-selected-ink);
+}
+
+.channels button[aria-pressed='true'] {
+  font-weight: var(--font-weight-strong);
+}
+
+.group {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+  padding-block: 1.35rem;
+}
+
+.group + .group,
+.health,
+.footer {
+  border-top: 1px solid var(--line);
+}
+
+.row {
+  min-height: 1.5rem;
+}
+
+.row > [role='combobox'] {
+  max-width: 78%;
+}
+
+.reset {
+  color: var(--nav-selected-ink);
+  background: transparent;
+  font-size: 0.8125rem;
+  min-height: 1.5rem;
+  padding: 0;
+}
+
+.reset:disabled {
+  color: var(--muted-ink);
+}
+
+.frequency {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.frequency > [role='combobox'] {
+  flex: 0 1 auto;
+  width: 7rem;
+}
+
+.frequency > [role='combobox']:nth-of-type(n + 2) {
+  width: 5.5rem;
+}
+
+.number {
+  width: 9.5rem;
+  color: var(--muted-ink);
+}
+
+.number input {
+  min-height: 2.25rem;
+  font-size: 0.875rem;
+}
+
+.number input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.health {
+  flex-wrap: wrap;
+  margin-top: 0.35rem;
+  padding-top: 1.35rem;
+  color: var(--muted-ink);
+}
+
+.health button {
+  min-height: 2.25rem;
+  padding: 0 0.85rem;
+}
+
+.health span::before {
+  content: '';
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.health [data-health='healthy'] {
+  color: var(--success);
+}
+
+.health [data-health='degraded'] {
+  color: var(--warning);
+}
+
+.drawer [role='alert'],
+.health [data-health='unhealthy'] {
+  color: var(--danger);
+}
+
+.drawer [role='alert'],
+.note {
+  font-size: 0.8125rem;
+}
+
+.note {
+  color: var(--muted-ink);
+}
+
+.footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.health p,
+.footer p {
+  flex-basis: 100%;
+}
+
+.health p {
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.discard {
+  background: var(--danger);
+}
+
+@media (max-width: 540px) {
+  .drawer {
+    --inset: 1rem;
+    width: 100%;
+  }
+}
+
+@media (max-width: 360px) {
+  .frequency {
+    gap: 0.25rem;
+  }
+
+  .frequency > [role='combobox'] {
+    padding-inline: 0.25rem;
+    width: 6rem;
+  }
+
+  .frequency > [role='combobox']:nth-of-type(n + 2) {
+    width: 5rem;
+  }
+}

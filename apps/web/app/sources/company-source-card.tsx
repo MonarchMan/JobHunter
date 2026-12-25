@@ -1,12 +1,17 @@
 'use client';
 
-import type { WebSource, WebSourceChannel } from '@jobhunter/recruitment/contracts/web';
+import type {
+  WebSource,
+  WebSourceChannel,
+  WebSourceSettings,
+} from '@jobhunter/recruitment/contracts/web';
 import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Icon } from '../components/ui-icon.js';
 import { SourceJobCounts } from './source-job-counts.js';
-import { SourceScheduleEditor } from './source-schedule-editor.js';
+import { SourceSettingsDrawer } from './source-settings-drawer.js';
+import tipStyles from '../components/button-tooltip.module.css';
 import { scheduleLabel } from './schedule-label.js';
-import { sourceName } from './source-name.js';
+import { channelLabels, healthLabels, sourceName } from './source-name.js';
 import { CompanyLogo } from '../components/company-logo.js';
 import { ContextLink } from '../components/layout/context-navigation.js';
 import { officialJobsHref, taskDetailHref } from '../../src/shared/context-navigation.js';
@@ -14,11 +19,7 @@ import { SelectField } from '../components/forms/select-field.js';
 import { tableRowClick } from '../components/lists/table-row-activation.js';
 import { labelStatus, supportStatusLabels } from '../components/status-labels.js';
 import { hasSyncRunIssue } from '../tasks/task-presentation.js';
-import {
-  SourceHealthAction,
-  SourceChannelSyncAction,
-  SourceChannelToggle,
-} from './source-actions.js';
+import { SourceChannelSyncAction } from './source-actions.js';
 import styles from './company-source-card.module.css';
 
 const successDate = new Intl.DateTimeFormat('zh-CN');
@@ -35,19 +36,6 @@ function classNames(...names: readonly (string | false | undefined)[]): string {
 
 type RecruitmentChannel = WebSourceChannel['channel'];
 type SelectedChannel = 'all' | RecruitmentChannel;
-
-const channelLabels: Record<RecruitmentChannel, string> = {
-  intern: '实习',
-  campus: '校招',
-  social: '社招',
-};
-
-const healthLabels = {
-  unknown: '未知',
-  healthy: '健康',
-  degraded: '退化',
-  unhealthy: '异常',
-} as const;
 
 const healthWeight: Record<WebSource['healthStatus'], number> = {
   healthy: 0,
@@ -101,18 +89,16 @@ function SourceLinks({
   );
 }
 
-/** 卡片显示当前来源的摘要，弹窗补充职位存量和可编辑的同步设置。 */
+/** 卡片和弹窗均只读，弹窗补充职位存量及运行状态。 */
 function SourcePanel({
   source,
   channel,
-  syncReady,
-  channelInfo,
+  channelSchedule,
   detailed = false,
 }: Readonly<{
   source: WebSource;
   channel: RecruitmentChannel;
-  syncReady: boolean;
-  channelInfo?: WebSourceChannel;
+  channelSchedule: WebSource['schedule'];
   detailed?: boolean;
 }>): ReactElement {
   const [open, setOpen] = useState(false);
@@ -161,15 +147,7 @@ function SourcePanel({
       <dl className={classNames('facts', styles['source-facts'])} data-source-facts>
         <div>
           <dt>同步计划</dt>
-          <dd>
-            {detailed ? (
-              <SourceScheduleEditor source={source} syncReady={syncReady} />
-            ) : source.schedule?.enabled ? (
-              scheduleLabel(source.schedule.cronExpression)
-            ) : (
-              '无'
-            )}
-          </dd>
+          <dd>{channelSchedule ? scheduleLabel(channelSchedule.cronExpression) : '无'}</dd>
         </div>
         {detailed ? (
           <div>
@@ -213,12 +191,6 @@ function SourcePanel({
           </button>
         ) : null}
       </SourceLinks>
-      {detailed ? (
-        <footer className={styles.dialogFooter}>
-          <SourceHealthAction source={source} contextLabel={`${source.companyName} ${label}`} />
-          {channelInfo ? <SourceChannelToggle channel={channelInfo} /> : null}
-        </footer>
-      ) : null}
       {open ? (
         <SourceDetails
           onClose={() => {
@@ -229,8 +201,7 @@ function SourcePanel({
           <SourcePanel
             source={source}
             channel={channel}
-            syncReady={syncReady}
-            {...(channelInfo ? { channelInfo } : {})}
+            channelSchedule={channelSchedule}
             detailed
           />
         </SourceDetails>
@@ -239,7 +210,7 @@ function SourcePanel({
   );
 }
 
-/** 模态详情隔离低频操作，支持 Escape、关闭按钮及背景点击退出。 */
+/** 只读详情支持 Escape、关闭按钮及背景点击退出。 */
 function SourceDetails({
   children,
   onClose,
@@ -279,24 +250,18 @@ function SourceDetails({
   );
 }
 
-/** 单次展示一个物理来源；渠道切换由父级 key 重置，刷新后防止索引越界。 */
+/** 与渠道设置共享物理来源选择，刷新后按稳定标识重新定位。 */
 function SourceSwitcher({
   sources,
   channel,
-  syncReady,
-  channelInfo,
-  initialSourceId,
+  selectedId,
+  onSelect,
 }: Readonly<{
   sources: readonly WebSource[];
   channel: RecruitmentChannel;
-  syncReady: boolean;
-  channelInfo?: WebSourceChannel;
-  initialSourceId?: string | undefined;
+  selectedId: string | undefined;
+  onSelect: (id: string) => void;
 }>): ReactElement | null {
-  const [selectedId, setSelectedId] = useState<string | null>(initialSourceId ?? null);
-  useEffect(() => {
-    if (initialSourceId) setSelectedId(initialSourceId);
-  }, [initialSourceId]);
   const index = Math.max(
     0,
     sources.findIndex((source) => source.id === selectedId),
@@ -315,7 +280,7 @@ function SourceSwitcher({
           className={classNames(styles.sourceArrow, styles.previousSource)}
           aria-label="上一个物理来源"
           onClick={() => {
-            setSelectedId(previous.id);
+            onSelect(previous.id);
           }}
         >
           <svg
@@ -333,12 +298,12 @@ function SourceSwitcher({
           </svg>
         </button>
       ) : null}
+      {/* 共享周期取自有效成员。未启用的补充入口也展示渠道计划，自身下次执行仍为空。 */}
       <SourcePanel
         key={source.id}
         source={source}
         channel={channel}
-        syncReady={syncReady}
-        {...(channelInfo ? { channelInfo } : {})}
+        channelSchedule={sources.find((member) => member.schedule?.enabled)?.schedule ?? null}
       />
       {sources.length > 1 ? (
         <span className="sr-only" role="status">
@@ -351,7 +316,7 @@ function SourceSwitcher({
           className={classNames(styles.sourceArrow, styles.nextSource)}
           aria-label="下一个物理来源"
           onClick={() => {
-            setSelectedId(next.id);
+            onSelect(next.id);
           }}
         >
           <svg
@@ -422,12 +387,14 @@ function CompanyOverview({
 /** 局部刷新保留未变渠道的引用，其他公司的进度变化无需重建本卡片。 */
 export const CompanySourceCard = memo(function CompanySourceCard({
   channels,
+  settings,
   syncReady,
   activeSyncChannel,
   initialChannel,
   initialSourceId,
 }: Readonly<{
   channels: readonly WebSourceChannel[];
+  settings: WebSourceSettings;
   syncReady: boolean;
   activeSyncChannel: RecruitmentChannel;
   initialChannel?: string | null;
@@ -435,9 +402,15 @@ export const CompanySourceCard = memo(function CompanySourceCard({
 }>): ReactElement {
   const initial = channels.find((channel) => channel.channel === initialChannel)?.channel ?? 'all';
   const [selected, setSelected] = useState<SelectedChannel>(initial);
+  const [sourceId, setSourceId] = useState(initialSourceId);
+  const [editing, setEditing] = useState(false);
+  const settingsButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (initialChannel) setSelected(initial);
-  }, [initial, initialChannel]);
+    if (initialChannel) {
+      setSelected(initial);
+      setSourceId(initialSourceId);
+    }
+  }, [initial, initialChannel, initialSourceId]);
   const sources = useMemo(() => channels.flatMap((channel) => channel.sources), [channels]);
   const selectedChannel =
     selected === 'all' ? null : (channels.find((channel) => channel.channel === selected) ?? null);
@@ -530,6 +503,7 @@ export const CompanySourceCard = memo(function CompanySourceCard({
         <div className={styles['company-source-controls']} data-company-source-controls>
           <label className={styles['company-channel-selector']} data-company-channel-selector>
             <SelectField
+              compact
               name={`source-channel-${channels[0]?.id ?? companyName}`}
               label={`${companyName}招聘渠道`}
               value={selected}
@@ -537,6 +511,7 @@ export const CompanySourceCard = memo(function CompanySourceCard({
                 // 1、只接受当前卡片提供的渠道，切换时继续复用统计与同步操作。
                 if (value === 'all' || channels.some((channel) => channel.channel === value)) {
                   setSelected(value as SelectedChannel);
+                  setSourceId(undefined);
                 }
               }}
               options={[
@@ -552,6 +527,21 @@ export const CompanySourceCard = memo(function CompanySourceCard({
             className={styles['company-source-header-actions']}
             data-company-source-header-actions
           >
+            <button
+              ref={settingsButton}
+              type="button"
+              className={classNames('button-secondary', styles.settingsButton)}
+              aria-label={`${companyName}渠道设置`}
+              aria-haspopup="dialog"
+              onClick={() => {
+                setEditing(true);
+              }}
+            >
+              <Icon name="settings" size={20} />
+              <span className={tipStyles.tooltip} role="tooltip">
+                渠道设置
+              </span>
+            </button>
             <SourceChannelSyncAction
               channelIds={visibleChannels
                 .filter(
@@ -604,13 +594,26 @@ export const CompanySourceCard = memo(function CompanySourceCard({
           <SourceSwitcher
             key={selected}
             sources={visibleSources}
-            {...(selectedChannel ? { channelInfo: selectedChannel } : {})}
             channel={selectedChannel?.channel ?? 'campus'}
-            syncReady={syncReady}
-            initialSourceId={initialSourceId}
+            selectedId={sourceId}
+            onSelect={setSourceId}
           />
         )}
       </div>
+      {editing && (
+        <SourceSettingsDrawer
+          channels={channels}
+          settings={settings}
+          activeSyncChannel={activeSyncChannel}
+          syncReady={syncReady}
+          initialChannel={selectedChannel?.channel ?? activeSyncChannel}
+          initialSourceId={sourceId}
+          onClose={() => {
+            setEditing(false);
+            settingsButton.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
     </article>
   );
 });

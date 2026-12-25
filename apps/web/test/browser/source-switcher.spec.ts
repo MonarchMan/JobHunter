@@ -27,7 +27,23 @@ test('switches physical sources without stacking panels on desktop and mobile', 
     }
     await expect(card).toBeVisible();
     const selector = card.getByRole('combobox', { name: '滴滴招聘渠道', exact: true });
+    // 卡片操作区在宽窄屏下均与紧凑下拉框等高，展开后完整显示渠道名称。
+    const buttons = card.locator('[data-company-source-controls] button');
+    await expect(buttons).toHaveCount(3);
+    const sizes = await buttons.evaluateAll((items) =>
+      items.map((item) => item.getBoundingClientRect().height),
+    );
+    expect(sizes).toEqual([32, 32, 32]);
     await selector.click();
+    await expect(page.getByRole('listbox')).toBeVisible();
+    expect(
+      await page.getByRole('option').evaluateAll((items) =>
+        items.every((item) => {
+          const text = item.firstElementChild;
+          return text && text.scrollWidth <= text.clientWidth;
+        }),
+      ),
+    ).toBe(true);
     await page.getByRole('option', { name: '校招', exact: true }).click();
     const panels = card.locator('[data-company-source-panel]');
     const previous = card.getByRole('button', { name: '上一个物理来源' });
@@ -45,9 +61,8 @@ test('switches physical sources without stacking panels on desktop and mobile', 
     await expect(dialog.getByRole('link', { name: '任务', exact: true })).toHaveCount(0);
     await expect(dialog.getByText('下次执行', { exact: true })).toBeVisible();
     await expect(dialog.getByRole('heading', { name: '高级设置' })).toHaveCount(0);
-    await expect(dialog.getByRole('button', { name: /健康检查/ })).toBeVisible();
-    await expect(dialog.locator('footer button').first()).toHaveText('健康检查');
-    await expect(dialog.getByRole('button', { name: /^(停用|启用)$/, exact: true })).toBeVisible();
+    await expect(dialog.getByRole('button')).toHaveCount(1);
+    await expect(dialog.getByRole('button', { name: '关闭详情' })).toBeVisible();
     await expect(dialog.locator('details')).toHaveCount(0);
     await dialog.getByRole('button', { name: '关闭详情' }).click();
     await expect(dialog).toHaveCount(0);

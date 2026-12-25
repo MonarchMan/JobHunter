@@ -7,6 +7,7 @@ import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
 import { HandlerRegistry, ScheduleService } from '@jobhunter/common/tasks';
 import { SqliteSettingsStore } from '@jobhunter/recruitment/persistence/settings';
+import { SqliteSyncRepository } from '@jobhunter/recruitment/persistence/sync-repository';
 import { createSourceSyncTaskHandler } from '@jobhunter/recruitment/sync/job-sync-handler';
 import {
   firstPartySourceCatalog,
@@ -348,7 +349,7 @@ describe('Web source management', () => {
             trigger: 'manual',
           },
         ]);
-        // 两个入口共享定时计划时均应显示启用，单独更改时刻后才拆分。
+        // 在任一入口更改计划都应作用于整个逻辑渠道。
         const schedule = (id: string, cronExpression: string): void => {
           container.services.webSources.mutate({
             kind: 'schedule',
@@ -359,7 +360,7 @@ describe('Web source management', () => {
           });
         };
         schedule(sourceId, '0 9 * * *');
-        schedule(secondSourceId, '0 9 * * *');
+        schedule(secondSourceId, '0 8 * * *');
         const plans = (): unknown[] => {
           const handle = openSqliteDatabase({ dataRoot: root.path });
           try {
@@ -384,7 +385,12 @@ describe('Web source management', () => {
         expect(
           container.services.webSources
             .list()
-            .filter((s) => s.channelId === channelId && s.schedule?.enabled),
+            .filter(
+              (s) =>
+                s.channelId === channelId &&
+                s.schedule?.enabled &&
+                s.schedule.cronExpression === '0 8 * * *',
+            ),
         ).toHaveLength(2);
         // 共享计划的首个来源退出后，剩余来源立即接管；恢复后重新合并。
         expect(
@@ -396,7 +402,10 @@ describe('Web source management', () => {
         ).toMatchObject({ source: { enabled: true, schedule: { enabled: true } } });
         expect(plans()).toEqual([{ sourceIds: [sourceId, secondSourceId], trigger: 'schedule' }]);
         schedule(secondSourceId, '0 10 * * *');
-        expect(plans()).toHaveLength(2);
+        expect(plans()).toEqual([{ sourceIds: [sourceId, secondSourceId], trigger: 'schedule' }]);
+        expect(
+          container.services.settings.sourceScheduleOverrides()[channelId]?.cronExpression,
+        ).toBe('0 10 * * *');
       } finally {
         container.close();
       }
@@ -449,6 +458,16 @@ describe('Web source management', () => {
           WHEN NEW.key='task.periodic:source.sync:${sourceId}'
           BEGIN SELECT RAISE(ABORT, 'schedule failure'); END;`);
         expect(() => toggle(false)).toThrow('schedule failure');
+        expect(() => {
+          container.services.webSources.saveSettings({
+            companyId,
+            channels: { [channelId]: { enabled: false } },
+            collection: { [sourceId]: { requestIntervalMs: 6250 } },
+          });
+        }).toThrow('schedule failure');
+        expect(
+          new SqliteSettingsStore(database.client).get('sources.collectionOverrides'),
+        ).toBeNull();
         expect(() =>
           container.services.webSources.mutate({ kind: 'enable', sourceId, enabled: false }),
         ).toThrow('schedule failure');
@@ -940,7 +959,7 @@ it('persists individual schedules across reconciliation and restart, then replac
         aiStreamOutputEnabled: current.aiConversations.streamOutput,
       };
       container.services.settings.update(mutation);
-      expect(container.services.settings.sourceScheduleOverrides()[sourceId]?.cronExpression).toBe(
+      expect(container.services.settings.sourceScheduleOverrides()[channelId]?.cronExpression).toBe(
         '15 8 * * 1,3',
       );
       expect(() =>
@@ -952,7 +971,7 @@ it('persists individual schedules across reconciliation and restart, then replac
           enabled: true,
         }),
       ).toThrow();
-      expect(container.services.settings.sourceScheduleOverrides()[sourceId]?.cronExpression).toBe(
+      expect(container.services.settings.sourceScheduleOverrides()[channelId]?.cronExpression).toBe(
         '15 8 * * 1,3',
       );
       container.services.settings.update({ ...mutation, sourceAutomationTime: '10:20' });
@@ -963,6 +982,35 @@ it('persists individual schedules across reconciliation and restart, then replac
       ).toBe('20 10 * * *');
       const primary = '018f0000-0000-7000-8000-000000000251';
       const campus = '018f0000-0000-7000-8000-000000000252';
+      const kuaishou = container.services.webSources
+        .listChannels()
+        .find((item) => item.sources.some((source) => source.id === primary));
+      if (!kuaishou) throw new Error('快手实习渠道缺失');
+      const web = container.services.webSources;
+      const changes = {
+        companyId: kuaishou.companyId,
+        channels: {
+          [kuaishou.id]: {
+            schedule: { cronExpression: '0 8 * * *', timezone: 'Asia/Shanghai', enabled: true },
+          },
+        },
+        collection: {
+          [primary]: { requestIntervalMs: 7250, pageSize: 42 },
+          [campus]: { requestIntervalMs: 0, pageSize: 19 },
+        },
+      };
+      expect(() => {
+        web.saveSettings({ ...changes, collection: { [sourceId]: { requestIntervalMs: 10 } } });
+      }).toThrow('来源不可用');
+      expect(() => {
+        web.saveSettings({ ...changes, collection: { [primary]: { pageSize: 101 } } });
+      }).toThrow('每页职位数');
+      expect(() => {
+        web.saveSettings({ companyId, channels: {}, collection: { [sourceId]: { pageSize: 1 } } });
+      }).toThrow('每页职位数');
+      expect(container.services.settings.sourceScheduleOverrides()).toEqual({});
+      web.saveSettings(changes);
+      expect(web.settingsFor([kuaishou]).collection).toEqual(changes.collection);
       container.services.webSources.mutate({
         kind: 'schedule',
         sourceId: campus,
@@ -972,6 +1020,24 @@ it('persists individual schedules across reconciliation and restart, then replac
       });
       const db = openSqliteDatabase({ dataRoot: root.path });
       try {
+        const sync = new SqliteSyncRepository(db.client);
+        const readSource = (id: string): ReturnType<SqliteSyncRepository['getSource']> =>
+          sync.getSource(parseId(id, 'JobSource'));
+        const snapshot = readSource(primary);
+        expect(snapshot).toMatchObject({ requestIntervalMs: 7250, config: { pageSize: 42 } });
+        expect(readSource(campus)).toMatchObject({
+          requestIntervalMs: 0,
+          config: { pageSize: 19 },
+        });
+        web.saveSettings({
+          companyId: kuaishou.companyId,
+          channels: {},
+          collection: { [primary]: {} },
+        });
+        expect(readSource(primary)?.config).toMatchObject({ pageSize: 100 });
+        expect(readSource(primary)?.requestIntervalMs).toBeUndefined();
+        expect(snapshot?.config).toMatchObject({ pageSize: 42 });
+        expect(readSource(campus)?.requestIntervalMs).toBe(0);
         const read = (id: string): { payload_json: string; cron_expression: string } =>
           db.client
             .prepare(
@@ -979,15 +1045,38 @@ it('persists individual schedules across reconciliation and restart, then replac
             )
             .get(`source.sync:${id}`) as { payload_json: string; cron_expression: string };
         expect(JSON.parse(read(primary).payload_json)).toEqual({
-          sourceId: primary,
+          sourceIds: [primary, campus],
           trigger: 'schedule',
         });
+        expect(read(primary).cron_expression).toBe('0 8 * * *');
         expect(read(campus).cron_expression).toBe('0 8 * * *');
         container.services.webSources.mutate({ kind: 'schedule-reset', sourceId: campus });
+        expect(read(primary).cron_expression).toBe('20 10 * * *');
+        expect(readSource(campus)?.config).toMatchObject({ pageSize: 19 });
         expect(JSON.parse(read(primary).payload_json)).toEqual({
           sourceIds: [primary, campus],
           trigger: 'schedule',
         });
+        // 旧版若为两个入口分别设置了计划，展示与调度都采用主入口，读取时保留原值。
+        const store = new SqliteSettingsStore(db.client);
+        const legacy = {
+          [campus]: { cronExpression: '0 9 * * *', timezone: 'Asia/Shanghai', enabled: true },
+          [primary]: { cronExpression: '0 7 * * *', timezone: 'Asia/Shanghai', enabled: true },
+        };
+        store.set('sources.scheduleOverrides', legacy, utcInstant(Date.now()));
+        container.services.sourceSchedules.reconcile();
+        expect(web.settingsFor([kuaishou]).schedules).toEqual({ [kuaishou.id]: legacy[primary] });
+        expect(read(primary).cron_expression).toBe('0 7 * * *');
+        expect(read(campus).cron_expression).toBe('0 7 * * *');
+        expect(store.get('sources.scheduleOverrides')).toEqual(legacy);
+        web.saveSettings({
+          companyId: kuaishou.companyId,
+          channels: { [kuaishou.id]: { schedule: null } },
+          collection: {},
+        });
+        expect(store.get('sources.scheduleOverrides')).toEqual({});
+        expect(read(primary).cron_expression).toBe('20 10 * * *');
+        expect(read(campus).cron_expression).toBe('20 10 * * *');
       } finally {
         db.close();
       }

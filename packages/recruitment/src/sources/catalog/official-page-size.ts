@@ -37,13 +37,35 @@ const configurableAdapters = new Set(
   ),
 );
 
+/** 只向可变页长协议提供编辑入口，固定容量和按官网导航的适配器沿用原策略。 */
+export function officialPageSizeOptions(key: string): { defaultValue: number; max: number } | null {
+  if (!configurableAdapters.has(key)) return null;
+  const company = key.split('.')[0];
+  if (['ctrip', 'mihoyo', 'didi', 'pinduoduo'].includes(company ?? '')) return null;
+  const defaultValue = company === 'baidu' ? 20 : officialSyncPageSize;
+  if (key === 'tencent.intern' || key === 'tencent.campus') return { defaultValue, max: 1000 };
+  if (company === 'qihoo360' || /^(vivo|oppo)\.(campus|intern)$/.test(key))
+    return { defaultValue, max: 300 };
+  if (company === 'meituan' || key === 'oppo.social') return { defaultValue, max: 200 };
+  return { defaultValue, max: defaultValue };
+}
+
 /** 给新建及存量官网配置注入有效页长；站点限制和其余配置继续保留。 */
 export function withOfficialSyncPageSize(
   adapterKey: string,
   config: Readonly<Record<string, unknown>>,
+  override?: number,
 ): Readonly<Record<string, unknown>>;
-export function withOfficialSyncPageSize(adapterKey: string, config: unknown): unknown;
-export function withOfficialSyncPageSize(adapterKey: string, config: unknown): unknown {
+export function withOfficialSyncPageSize(
+  adapterKey: string,
+  config: unknown,
+  override?: number,
+): unknown;
+export function withOfficialSyncPageSize(
+  adapterKey: string,
+  config: unknown,
+  override?: number,
+): unknown {
   if (
     !configurableAdapters.has(adapterKey) ||
     !config ||
@@ -51,6 +73,11 @@ export function withOfficialSyncPageSize(adapterKey: string, config: unknown): u
     Array.isArray(config)
   )
     return config;
+  if (override !== undefined) {
+    const options = officialPageSizeOptions(adapterKey);
+    if (options && Number.isInteger(override) && override >= 1 && override <= options.max)
+      return { ...config, pageSize: override };
+  }
   // 滴滴社招使用独立协议，仅实习与校招门户受 Moka 上限约束。
   if (adapterKey.startsWith('didi.') && adapterKey !== 'didi.social')
     return { ...config, pageSize: mokaPageSize };

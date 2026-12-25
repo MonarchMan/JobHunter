@@ -8,7 +8,13 @@ import {
 } from '../domain/recruitment-mail/schedule-types.js';
 import { webPaginationSchema } from '@jobhunter/common/web-contracts';
 import { isChannelLink, type ChannelLink } from '../sources/catalog/channel-link.js';
-import { matchingAutomationSettingSchema, sourceSyncSettingSchema } from '../ports/settings.js';
+import {
+  matchingAutomationSettingSchema,
+  sourceSyncSettingSchema,
+  sourceCollectionOverridesSchema,
+  type SourceCollectionOverrides,
+} from '../ports/settings.js';
+import { sourceScheduleSchema, type SourceScheduleOverride } from '../settings/source-schedule.js';
 import { platformProviderKeys } from './platform.js';
 
 const channelLinkSchema = z.custom<ChannelLink>(isChannelLink).transform((link) => ({
@@ -43,6 +49,7 @@ export const webSourceSchema = z
     adapterKey: z.string(),
     coverageRole: z.enum(['required', 'supplemental']),
     recruitmentType: z.enum(['social', 'campus', 'mixed']),
+    minimumRequestIntervalMs: z.number().positive().optional(),
     recruitmentChannels: z
       .array(z.enum(['internship', 'campus', 'social']))
       .min(1)
@@ -102,6 +109,33 @@ export const webSourceChannelSchema = z
 
 /** 应用层使用的类型约束。 */
 export type WebSourceChannel = z.infer<typeof webSourceChannelSchema>;
+
+/** 抽屉只取得本页的可编辑参数，实际启用状态和下次执行仍由调度投影提供。 */
+export interface WebSourceSettings {
+  readonly defaultSchedule: SourceScheduleOverride;
+  readonly defaultIntervalMs: number;
+  readonly schedules: Record<string, SourceScheduleOverride>;
+  readonly collection: SourceCollectionOverrides;
+  readonly pageSizes: Record<string, { defaultValue: number; max: number }>;
+}
+
+/** 只提交本公司有改动的渠道和入口。null 恢复全局计划，空采集配置恢复来源默认。 */
+export const webSourceSettingsMutationSchema = z
+  .object({
+    companyId: z.uuid(),
+    channels: z.record(
+      z.uuid(),
+      z
+        .object({
+          enabled: z.boolean().optional(),
+          schedule: sourceScheduleSchema.nullable().optional(),
+        })
+        .strict(),
+    ),
+    collection: sourceCollectionOverridesSchema,
+  })
+  .strict();
+export type WebSourceSettingsMutation = z.infer<typeof webSourceSettingsMutationSchema>;
 
 /** 来源渠道操作请求 Schema。 */
 export const webSourceChannelMutationSchema = z.discriminatedUnion('kind', [

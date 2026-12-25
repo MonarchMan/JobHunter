@@ -1,7 +1,7 @@
 import type { getWebContainer } from './container.js';
 import { firstSearchParameter, type SearchParameterSource } from './job-query.js';
 import { webPagination, type WebPagination } from '@jobhunter/common/web-contracts';
-import type { WebSourceChannel } from '@jobhunter/recruitment/contracts/web';
+import type { WebSourceChannel, WebSourceSettings } from '@jobhunter/recruitment/contracts/web';
 import { readOfficialSourceParameters } from '../shared/official-source-pagination.js';
 
 /** 只装配本页公司的渠道和全量同步所需的 ID。 */
@@ -14,6 +14,7 @@ export function readOfficialSources(
   syncReady: boolean;
   activeSyncChannel: WebSourceChannel['channel'];
   companies: [string, WebSourceChannel[]][];
+  settings: WebSourceSettings;
   sourcePage: WebPagination;
   pageRows: number;
   keyword: string;
@@ -53,6 +54,7 @@ export function readOfficialSources(
     syncReady,
     activeSyncChannel,
     companies: [...companies],
+    settings: services.webSources.settingsFor([...companies.values()].flat()),
     sourcePage,
     pageRows,
     keyword,
