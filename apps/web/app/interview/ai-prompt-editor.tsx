@@ -45,14 +45,15 @@ export function AiPromptEditor({
   useLeaveConfirmation(dirty, leaveWarning);
 
   useEffect(() => {
-    heading.current?.focus();
     const controller = new AbortController();
     // 同一轮挂载若被撤销（包括开发模式的重复挂载），不发出随即会被取消的 GET。
     async function read(): Promise<void> {
       try {
         await Promise.resolve();
         controller.signal.throwIfAborted();
-        const data = await requestPrompts({ signal: controller.signal, cache: 'no-store' });
+        const pending = requestPrompts({ signal: controller.signal, cache: 'no-store' });
+        heading.current?.focus();
+        const data = await pending;
         if (controller.signal.aborted) return;
         setPrompts(data);
         onChange(data);

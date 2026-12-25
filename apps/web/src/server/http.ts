@@ -30,7 +30,7 @@ export async function errorResponse(
     await Promise.all([
       import('./logging.js'),
       import('@jobhunter/common/persistence/maintenance'),
-      import('@jobhunter/common/task-host-runtime'),
+      import('@jobhunter/common/task-host-client'),
     ]);
   const logger = await getWebLogger();
   let requestFields = {};

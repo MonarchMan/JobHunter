@@ -3,6 +3,55 @@ import type { AiReplyReceipt } from '@jobhunter/user/ai/service';
 type Message = AiReplyReceipt['messages'][number];
 type Session = AiReplyReceipt['session'];
 
+/** 仅供当前生成中的消息订阅，不持久化中间正文。 */
+interface ReplyDraft {
+  snapshot: () => { id: string; text: string } | null;
+  subscribe: (listener: () => void) => () => void;
+  update(id: string, text: string): void;
+  clear(): void;
+}
+
+/** 一个会话最多有一个可见占位。离开时只更新累计正文，切回后直接读取最新一帧。 */
+export function createReplyDraft(): ReplyDraft {
+  let latest: { id: string; text: string } | null = null;
+  let notify: (() => void) | undefined;
+  let frame: number | undefined;
+  let publishedAt = -Infinity;
+  function cancelFrame(): void {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = undefined;
+  }
+  function publish(): void {
+    frame = undefined;
+    publishedAt = performance.now();
+    notify?.();
+  }
+  return {
+    snapshot: () => latest,
+    subscribe(listener: () => void) {
+      notify = listener;
+      return () => {
+        notify = undefined;
+        cancelFrame();
+      };
+    },
+    update(id: string, text: string) {
+      latest = { id, text };
+      if (!notify || frame !== undefined) return;
+      // 正常间隔的首段和续段直接显示。网络积压导致的密集更新只提交最新正文。
+      if (!document.hidden && performance.now() - publishedAt >= 16) publish();
+      else frame = requestAnimationFrame(publish);
+    },
+    clear() {
+      cancelFrame();
+      publishedAt = -Infinity;
+      if (!latest) return;
+      latest = null;
+      notify?.();
+    },
+  };
+}
+
 /** 校验同源 SSE 边界，不能用不完整的消息覆盖当前本地对话。 */
 function fields(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)

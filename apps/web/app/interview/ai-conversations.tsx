@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { Icon } from '../components/ui-icon.js';
 import { AiPromptEditor } from './ai-prompt-editor.js';
-import { ConversationThread, type ConversationDetail } from './conversation-thread.js';
+import { ConversationThread } from './conversation-thread.js';
 import { ProjectDialog } from './project-dialog.js';
 import { SessionMenu, type SessionMenuAnchor } from './session-menu.js';
 import { SessionRow } from './session-row.js';
@@ -18,6 +18,7 @@ import {
   mutate,
   endpoint,
   readLatest,
+  type ConversationDetail,
   type SessionRead,
   type AiSession,
   type AiProject,
@@ -78,14 +79,31 @@ export function AiConversations(props: {
   if (!current) throw new Error('Missing current thread');
   const [open, setOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-  const [editor, setEditor] = useState(false);
+  // 只在打开时选定角色，修改默认值不应触发编辑器重新读取。
+  const [editorRole, setEditorRole] = useState<string | null>(null);
+  const editor = editorRole !== null;
+  /** 正文留在编辑器，选择器的内容有变化时才通知保留的会话。 */
+  const updateRoles = useCallback(({ defaultId, items }: Roles) => {
+    setRoles((previous) => {
+      if (
+        defaultId === previous.defaultId &&
+        items.length === previous.items.length &&
+        items.every(({ id, name }, i) => {
+          const role = previous.items[i];
+          return role?.id === id && role.name === name;
+        })
+      )
+        return previous;
+      return { defaultId, items: items.map(({ id, name }) => ({ id, name })) };
+    });
+  }, []);
   const [projectDialog, setProjectDialog] = useState<{ project: AiProject | null } | null>(null);
   const [menu, setMenu] = useState<SessionMenuAnchor | null>(null);
   const [renameId, setRenameId] = useState<string | null>(null);
   const closeMenu = useCallback(() => {
     setMenu(null);
   }, []);
-  const menuSession = items.find((item) => item.id === menu?.id);
+  const menuSession = menu && items.find((item) => item.id === menu.id);
   const [query, setQuery] = useState('');
   const [archived, setArchived] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -155,7 +173,8 @@ export function AiConversations(props: {
         opening.current = { id: session.id, controller, response };
       }
       // 2.a、草稿不写库，直到发送后才获得稳定的服务端会话标识。
-      const key = crypto.randomUUID();
+      // 与首屏的原始 ID 区分，淘汰后再打开时必须重读，不能复用服务端初值。
+      const key = session ? 'session-' + session.id : crypto.randomUUID();
       setThreads((prev) => {
         const existing = prev.find((t) =>
           session ? t.session?.id === session.id : !t.session && !t.busy && t.project === project,
@@ -323,7 +342,10 @@ export function AiConversations(props: {
             </div>
             {projects.map((project) => {
               const folded = !expanded.includes(project.id);
-              const children = items.filter((x) => x.projectId === project.id);
+              const children =
+                folded && !query && !archived
+                  ? []
+                  : items.filter((x) => x.projectId === project.id);
               if ((query || archived) && !children.length) return null;
               return (
                 <div key={project.id}>
@@ -413,7 +435,7 @@ export function AiConversations(props: {
             className={styles.promptButton}
             disabled={editor}
             onClick={() => {
-              setEditor(true);
+              setEditorRole(current.session?.promptId ?? roles.defaultId);
               setOpen(false);
             }}
           >
@@ -425,16 +447,16 @@ export function AiConversations(props: {
       </ConversationSidebar>
       {editor && (
         <AiPromptEditor
-          initialId={current.session?.promptId ?? roles.defaultId}
-          onChange={setRoles}
+          initialId={editorRole}
+          onChange={updateRoles}
           onReturn={() => {
-            setEditor(false);
+            setEditorRole(null);
           }}
         />
       )}
       {/* 按稳定键放置视图，切回时只切换可见性，避免移动整段历史节点。 */}
       {threads
-        .toSorted((a, b) => a.key.localeCompare(b.key))
+        .toSorted((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
         .map((t) => (
           <ConversationThread
             key={t.key}

@@ -57,6 +57,10 @@ test('窄屏自动收起会话设置，切换角色和离开页面时保护未�
   await expect(page.getByRole('textbox', { name: '模拟面试提示词' })).toBeVisible();
 });
 test('自定义 Markdown 角色可设为默认，首次发送后角色锁定', async ({ page }) => {
+  let reads = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'GET' && request.url().endsWith('/api/ai/prompts')) reads++;
+  });
   await page.goto('/interview');
   const button = (name: string): ReturnType<typeof page.getByRole> =>
     page.getByRole('button', { name, exact: true });
@@ -70,6 +74,7 @@ test('自定义 Markdown 角色可设为默认，首次发送后角色锁定', a
   await button('返回对话').click();
   await button('新建会话').click();
   await expect(page.getByRole('combobox', { name: '提示词' })).toContainText('练习角色');
+  expect(reads).toBe(1);
   await page.getByRole('textbox', { name: '消息', exact: true }).fill('测试新角色');
   await button('发送').click();
   await expect(page.getByText('测试流式回复', { exact: true })).toBeVisible();

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createSafeLogger, createThreadLogChannel, type SafeLogger } from '../../logging/index.js';
 import { parseId } from '../../domain/index.js';
 import { observeTaskEnqueues } from '../contracts/execution-scope.js';
@@ -11,57 +11,26 @@ import {
   type MessagePort,
 } from 'node:worker_threads';
 import { parseScopes, RevisionRegistry, type RevisionScope } from '../../data-revisions.js';
-export { observeCommittedChanges } from '../../persistence/revision-observer.js';
-import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { canonicalTaskDataRoot, readTaskHostOwner } from '../../persistence/task-service-lock.js';
 import { SecretString, type AppConfig } from '../../config/index.js';
 import { AsyncSemaphore } from '../concurrency/async-semaphore.js';
-import { requestTaskService } from './host-bridge-client.js';
+import { requestTaskService, taskHostConfiguration } from './host-client.js';
 import { startTaskHostBridge } from './host-bridge.js';
 import { ThreadTaskExecutor } from '../execution/thread-executor.js';
 import { ThreadNetworkSemaphore, serveTaskThread } from '../execution/thread-worker.js';
 import type { TaskApplication, TaskRuntimeOptions } from './runtime.js';
-export { requestTaskService, HostBridgeConnectionError } from './host-bridge-client.js';
+export {
+  requestTaskService,
+  HostBridgeConnectionError,
+  taskHostConfiguration,
+  observeCommittedChanges,
+} from './host-client.js';
 export {
   acquireTaskServiceLock,
   readTaskHostOwner,
   withTaskServiceOwnership,
 } from '../../persistence/task-service-lock.js';
-
-/** 配置来源标签不影响等价性；密钥参与摘要但绝不通过 IPC 或日志传输明文。 */
-export function taskHostConfiguration(config: AppConfig): string {
-  function values(value: unknown): unknown {
-    if (value instanceof SecretString) return value.reveal();
-    if (Array.isArray(value)) return value.map(values);
-    if (value && typeof value === 'object') {
-      if ('value' in value && 'source' in value) return values(value.value);
-      return Object.fromEntries(
-        Object.entries(value)
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([key, entry]) => [key, values(entry)]),
-      );
-    }
-    return value;
-  }
-  return createHash('sha256')
-    .update(
-      JSON.stringify({
-        runtime: 6,
-        config: values({
-          ...config,
-          bootstrap: {
-            ...config.bootstrap,
-            dataRoot: {
-              ...config.bootstrap.dataRoot,
-              value: canonicalTaskDataRoot(config.bootstrap.dataRoot.value),
-            },
-          },
-        }),
-      }),
-    )
-    .digest('hex');
-}
 
 /** 组合根显式提供业务能力，common 不反向导入业务模块。 */
 interface TaskHostInput {

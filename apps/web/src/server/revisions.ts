@@ -5,7 +5,7 @@ import {
   requestTaskService,
   taskHostConfiguration,
   observeCommittedChanges,
-} from '@jobhunter/common/task-host-runtime';
+} from '@jobhunter/common/task-host-client';
 import type { WebDataRuntime } from './web-data-runtime.js';
 
 /** 页面与命令桥之间只交换固定大小的快照。没有外层宿主的测试容器使用连接内的注册表。 */

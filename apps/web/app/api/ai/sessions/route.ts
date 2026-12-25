@@ -1,5 +1,6 @@
 import { sessionError } from '../../../../src/server/ai-session-error.js';
 import {
+  conversationView,
   currentSessionServices,
   getSessionServices,
 } from '../../../../src/server/ai-session-http.js';
@@ -15,9 +16,17 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const params = new URL(request.url).searchParams;
     const detail = params.get('detail');
-    if (detail !== null && (!detail.trim() || params.size !== 1)) return badRequestResponse();
+    const view = params.get('view');
+    if (view !== null && (view !== 'thread' || !detail)) return badRequestResponse();
+    if (detail !== null && (!detail.trim() || params.size !== (view ? 2 : 1)))
+      return badRequestResponse();
     const { aiSessions } = currentSessionServices() ?? (await getSessionServices());
-    if (detail !== null) return dataResponse(aiSessions.detail(detail, Number.MAX_SAFE_INTEGER));
+    if (detail !== null)
+      return dataResponse(
+        view
+          ? conversationView(aiSessions, detail)
+          : aiSessions.detail(detail, Number.MAX_SAFE_INTEGER),
+      );
     return dataResponse(
       aiSessions.list(params.get('q') ?? '', params.has('archived'), Number(params.get('offset'))),
     );

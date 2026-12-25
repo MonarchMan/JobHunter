@@ -43,6 +43,9 @@ const projectChange = z.union([
 export const aiMessageTextSchema = z.string().trim().min(1).max(20_000);
 /** 请求与崩溃恢复共用超时，读取历史时无需依赖进程内执行表。 */
 export const aiReplyTimeoutMs = 90_000;
+// 首屏和侧栏重读使用同一套校验规则，避免为每次列表请求重新构造校验器。
+const listQuery = z.string().trim().max(200);
+const listOffset = z.number().int().nonnegative();
 
 /** 超时只改变读取结果，数据库中的占位在下次写入时回收。 */
 function visibleMessage(message: AiMessage, now: number): AiMessage {
@@ -73,11 +76,7 @@ export class AiSessionService {
   ) {}
   /** 列表与正文分离，按需检索。 */
   public list(query = '', archived = false, offset = 0): readonly AiSession[] {
-    return this.input.repository.list(
-      z.string().trim().max(200).parse(query),
-      archived,
-      z.number().int().nonnegative().parse(offset),
-    );
+    return this.input.repository.list(listQuery.parse(query), archived, listOffset.parse(offset));
   }
   /** 工作区可包含独立项目和简历项目。 */
   public projects(): AiProject[] {

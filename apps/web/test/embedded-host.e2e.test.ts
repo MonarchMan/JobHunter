@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { loadRuntimeAppConfig } from '@jobhunter/common/config/index';
-import { requestTaskService, taskHostConfiguration } from '@jobhunter/common/task-host-runtime';
+import { requestTaskService, taskHostConfiguration } from '@jobhunter/common/task-host-client';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { randomUUID } from 'node:crypto';

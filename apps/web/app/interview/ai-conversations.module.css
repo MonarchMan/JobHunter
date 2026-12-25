@@ -211,7 +211,9 @@
 }
 
 .messages {
-  flex: 1 1 auto;
+  /* 高度由对话区剩余空间决定，历史正文换行不参与外层尺寸计算。 */
+  flex: 1 1 0;
+  contain: strict;
   min-height: 0;
   margin: 0;
   padding: 1.25rem var(--thread-padding);

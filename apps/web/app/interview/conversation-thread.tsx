@@ -8,29 +8,67 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactElement,
+  type RefObject,
 } from 'react';
 import type { AiReplyReceipt, AiSessionService } from '@jobhunter/user/ai/service';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { Icon } from '../components/ui-icon.js';
-import { readReplyStream } from './reply-stream.js';
-import { mutate, readLatest, type Roles, type SessionRead } from './ai-workspace.js';
+import { createReplyDraft, readReplyStream } from './reply-stream.js';
+import {
+  mutate,
+  readDetail,
+  readLatest,
+  type ConversationDetail as Detail,
+  type Roles,
+  type SessionRead,
+} from './ai-workspace.js';
 import styles from './ai-conversations.module.css';
 
-/** 对话区只消费会话和消息，项目关联由服务端维护。 */
-export interface ConversationDetail {
-  session: ReturnType<AiSessionService['detail']>['session'];
-  messages: readonly Omit<AiReplyReceipt['messages'][number], 'sessionId' | 'createdAt'>[];
-}
-type Detail = ConversationDetail;
 type Message = Detail['messages'][number];
+// 常规对话区高度上限 44rem，十二条单行消息也足够填满视口。
+const firstVisibleRows = 12;
 const placeholders = {
   pending: '正在生成…',
   failed: '生成失败。',
   cancelled: '本次生成已取消。',
   completed: '',
 };
+
+/** 只有生成中的气泡订阅草稿。浏览器完成换行后再跟随高度变化，避免每段正文强制布局。 */
+function PendingReply({
+  id,
+  draft,
+  follow,
+}: {
+  id: string;
+  draft: ReturnType<typeof createReplyDraft>;
+  follow: RefObject<boolean>;
+}): ReactElement {
+  const item = useRef<HTMLLIElement>(null);
+  const current = useSyncExternalStore(draft.subscribe, draft.snapshot, draft.snapshot);
+  useLayoutEffect(() => {
+    const element = item.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      const list = element.parentElement;
+      if (follow.current && list) list.scrollTop = list.scrollHeight;
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [follow]);
+  return (
+    <li ref={item} className={styles.assistantMessage}>
+      <p className={styles.messageText}>
+        {(current?.id === id && current.text) || placeholders.pending}
+      </p>
+    </li>
+  );
+}
 
 /** 复用未改变的历史气泡，复制只取已持久化的正文。 */
 const MessageBubble = memo(function MessageBubble({
@@ -47,7 +85,7 @@ const MessageBubble = memo(function MessageBubble({
   onRetry: (() => void) | undefined;
 }): ReactElement {
   return (
-    <>
+    <li className={message.role === 'user' ? styles.userMessage : styles.assistantMessage}>
       <p className={styles.messageText}>{message.content || placeholders[message.status]}</p>
       {message.content && (
         <button
@@ -85,7 +123,7 @@ const MessageBubble = memo(function MessageBubble({
           <Icon name="refresh" size={14} />
         </button>
       )}
-    </>
+    </li>
   );
 });
 
@@ -107,24 +145,22 @@ const HistoryRows = memo(function HistoryRows({
   onRetry: (() => void) | undefined;
   renderEdit: ((message: Message) => ReactElement) | undefined;
 }): ReactElement[] {
-  return messages.map((message) => (
-    <li
-      key={message.id}
-      className={message.role === 'user' ? styles.userMessage : styles.assistantMessage}
-    >
-      {editing === message.id ? (
-        renderEdit?.(message)
-      ) : (
-        <MessageBubble
-          message={message}
-          disabled={busy || (message.role === 'assistant' && editing !== null)}
-          onEdit={onEdit}
-          onError={onError}
-          onRetry={message === messages.at(-1) ? onRetry : undefined}
-        />
-      )}
-    </li>
-  ));
+  return messages.map((message) =>
+    editing === message.id ? (
+      <li key={message.id} className={styles.userMessage}>
+        {renderEdit?.(message)}
+      </li>
+    ) : (
+      <MessageBubble
+        key={message.id}
+        message={message}
+        disabled={busy || (message.role === 'assistant' && editing !== null)}
+        onEdit={onEdit}
+        onError={onError}
+        onRetry={message === messages.at(-1) ? onRetry : undefined}
+      />
+    ),
+  );
 });
 
 /** 轮询只返回最新一页。回复完成不一定更新会话时间，须逐条核对消息版本及超时状态。 */
@@ -213,7 +249,7 @@ export const ConversationThread = memo(function ConversationThread({
   const [choice, setChoice] = useState('');
   const promptId = choice || roles.defaultId;
   const [detail, setDetail] = useState<Detail | null>(initialDetail);
-  const previousHeight = useRef(0);
+  const distanceFromEnd = useRef(0);
   const scroll = useRef(0);
   const [text, setText] = useState('');
   const [error, setError] = useState('');
@@ -223,7 +259,7 @@ export const ConversationThread = memo(function ConversationThread({
   useEffect(() => () => generation?.abort(), [generation]);
   const [editing, setEditing] = useState<string | null>(null);
   const [edited, setEdited] = useState('');
-  const [draft, setDraft] = useState<{ id: string; text: string } | null>(null);
+  const [draft] = useState(createReplyDraft);
   const fullscreenButton = useRef<HTMLButtonElement>(null);
   const messagesRef = useRef<HTMLOListElement>(null);
   const stickToBottom = useRef(true);
@@ -238,9 +274,6 @@ export const ConversationThread = memo(function ConversationThread({
     reported.current = { busy, retain };
     report(threadKey, busy, retain);
   }, [busy, retain, report, threadKey]);
-  useLayoutEffect(() => {
-    onFullscreen(fullscreen);
-  }, [fullscreen, onFullscreen]);
   // 1、全屏时锁定页面滚动并监听 Escape；退出后把焦点还给全屏按钮。
   useEffect(() => {
     if (!fullscreen) return;
@@ -258,58 +291,69 @@ export const ConversationThread = memo(function ConversationThread({
     };
   }, [fullscreen]);
   useLayoutEffect(() => {
-    if (wasFullscreen.current && !fullscreen)
-      fullscreenButton.current?.focus({ preventScroll: true });
+    if (fullscreen === wasFullscreen.current) return;
+    onFullscreen(fullscreen);
+    if (!fullscreen) fullscreenButton.current?.focus({ preventScroll: true });
     wasFullscreen.current = fullscreen;
-  }, [fullscreen]);
+  }, [fullscreen, onFullscreen]);
   const selection = useRef(selected);
   const latestLoad = useRef(0);
   const loaded = detail?.session.id === selected;
+  // 首屏已带完整列表。首次切换到长会话时，先绘制覆盖视口的最近消息。
+  const [recentOnly, setRecentOnly] = useState(false);
   const last = detail?.messages.at(-1);
   // 每轮只有末条助手消息可以生成。将占位与历史分开，流式正文变化不遍历历史。
   const pending = last?.status === 'pending';
   const messages = detail?.messages;
-  const history = useMemo(
-    () => (pending ? messages?.slice(0, -1) : messages) ?? [],
-    [messages, pending],
-  );
+  const history = useMemo(() => {
+    const rows = (pending ? messages?.slice(0, -1) : messages) ?? [];
+    return recentOnly ? rows.slice(-firstVisibleRows) : rows;
+  }, [messages, pending, recentOnly]);
+  /** 补入历史前记录视口上沿到列表末尾的距离。浏览器若已自动锚定，不能再累加高度差。 */
+  function rememberPosition(): void {
+    const list = messagesRef.current;
+    if (list) distanceFromEnd.current = list.scrollHeight - list.scrollTop;
+  }
+  useEffect(() => {
+    if (!active || !recentOnly) return;
+    const expand = (): void => {
+      // 用户在补齐前已经向上滚动时，沿用历史分页的位置补偿。
+      if (!stickToBottom.current) rememberPosition();
+      setRecentOnly(false);
+    };
+    // 先让浏览器绘制末段，再用下一帧补齐同一页，期间不额外读取数据。
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(expand);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [active, recentOnly]);
   // 1、回复追加时保持在最新消息；用户向上阅读历史时保留当前阅读位置。
   useLayoutEffect(() => {
     const messages = messagesRef.current;
     if (!messages || !active) return;
-    if (previousHeight.current) {
-      messages.scrollTop += messages.scrollHeight - previousHeight.current;
-      previousHeight.current = 0;
+    if (distanceFromEnd.current) {
+      messages.scrollTop = messages.scrollHeight - distanceFromEnd.current;
+      distanceFromEnd.current = 0;
       return;
     }
-    if (!stickToBottom.current) {
-      messages.scrollTop = scroll.current;
-      return;
-    }
-    messages.scrollTop = messages.scrollHeight;
-  }, [
-    active,
-    detail?.session.id,
-    detail?.messages.length,
-    last?.id,
-    last?.updatedAt,
-    draft?.id,
-    draft?.text,
-  ]);
+    // 首次显示须在同一帧完成定位，避免切换时先显示历史顶部。
+    messages.scrollTop = stickToBottom.current ? messages.scrollHeight : scroll.current;
+  }, [active, detail?.session.id, history.length, last?.id, last?.updatedAt]);
   /** 响应只写入当前会话，旧请求和已取消的轮询不能覆盖新消息。 */
   const load = async (
     id: string,
     signal?: AbortSignal,
-    started?: Promise<Response>,
+    started?: Promise<Detail>,
   ): Promise<Detail | undefined> => {
     const request = ++latestLoad.current;
-    const response = await (started ?? fetch(`/api/ai/sessions/${id}`, { signal: signal ?? null }));
-    const body = (await response.json()) as { data: Detail; error?: { message: string } };
-    if (!response.ok) throw new Error(body.error?.message ?? '读取会话失败。');
+    const data = await (started ?? readDetail(`/api/ai/sessions/${id}`, signal));
     if (request !== latestLoad.current || selection.current !== id || signal?.aborted) return;
-    setDetail((previous) => mergeLatest(previous, body.data));
+    if (started && data.messages.length > firstVisibleRows + 1) setRecentOnly(true);
+    setDetail((previous) => mergeLatest(previous, data));
     setError((previous) => (previous === '读取会话失败。' ? '' : previous));
-    return body.data;
+    return data;
   };
   // 切换提交时撤销上个会话的轮询。开发模式重复挂载结束后再接管点击发出的请求。
   useLayoutEffect(() => {
@@ -436,7 +480,7 @@ export const ConversationThread = memo(function ConversationThread({
             }
           },
           (id, text) => {
-            if (!controller.signal.aborted) setDraft({ id, text });
+            if (!controller.signal.aborted) draft.update(id, text);
           },
         );
         const base = applied;
@@ -457,7 +501,7 @@ export const ConversationThread = memo(function ConversationThread({
     } finally {
       // 完成帧已持久化；仅在异常、取消、版本不符或非流式响应时回读。
       setGeneration(null);
-      setDraft(null);
+      draft.clear();
       const updated = complete
         ? undefined
         : await readBack().catch((failure: unknown) => {
@@ -555,7 +599,7 @@ export const ConversationThread = memo(function ConversationThread({
                     messages.scrollHeight - messages.scrollTop - messages.clientHeight < 48;
                 }}
               >
-                {(detail.messages[0]?.sequence ?? 1) > 1 && (
+                {!recentOnly && (detail.messages[0]?.sequence ?? 1) > 1 && (
                   <li>
                     <button
                       className={styles.edit}
@@ -570,7 +614,7 @@ export const ConversationThread = memo(function ConversationThread({
                           );
                           if (!response.ok) throw new Error('读取历史失败');
                           const { data } = (await response.json()) as { data: Detail };
-                          previousHeight.current = messagesRef.current?.scrollHeight ?? 0;
+                          rememberPosition();
                           stickToBottom.current = false;
                           setDetail(
                             (current) =>
@@ -664,13 +708,7 @@ export const ConversationThread = memo(function ConversationThread({
                       : undefined
                   }
                 />
-                {pending && (
-                  <li className={styles.assistantMessage}>
-                    <p className={styles.messageText}>
-                      {(draft?.id === last.id && draft.text) || placeholders.pending}
-                    </p>
-                  </li>
-                )}
+                {pending && <PendingReply id={last.id} draft={draft} follow={stickToBottom} />}
               </ol>
             </>
           )}
@@ -737,7 +775,7 @@ export const ConversationThread = memo(function ConversationThread({
                     type="button"
                     className="button-muted"
                     onClick={() => {
-                      setDraft(null);
+                      draft.clear();
                       generation.abort();
                     }}
                   >

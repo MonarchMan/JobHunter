@@ -204,6 +204,11 @@
       "types": "./dist/tasks/concurrency/source-token-bucket.d.ts",
       "import": "./dist/tasks/concurrency/source-token-bucket.js"
     },
+    "./task-host-client": {
+      "development": "./src/tasks/host/host-client.ts",
+      "types": "./dist/tasks/host/host-client.d.ts",
+      "import": "./dist/tasks/host/host-client.js"
+    },
     "./task-host-runtime": {
       "development": "./src/tasks/host/host-entry.ts",
       "types": "./dist/tasks/host/host-entry.d.ts",

@@ -53,7 +53,18 @@ test('首次选择与原详情接口返回相同的最近一页，拒绝混合�
   const history = await request.get('/api/ai/sessions/' + id);
   expect(latest.ok()).toBe(true);
   expect(await latest.json()).toEqual(await history.json());
-  for (const query of ['detail=', 'detail=a&detail=b', 'detail=a&q=b']) {
+  const thread = await request.get('/api/ai/sessions', { params: { detail: id, view: 'thread' } });
+  const { data: page } = (await thread.json()) as { data: { messages: object[] } };
+  expect(page.messages[0]).toMatchObject({ id: expect.any(String), updatedAt: expect.any(Number) });
+  expect(page.messages[0]).not.toHaveProperty('sessionId');
+  expect(page.messages[0]).not.toHaveProperty('createdAt');
+  for (const query of [
+    'detail=',
+    'detail=a&detail=b',
+    'detail=a&q=b',
+    'view=thread',
+    'detail=a&view=x',
+  ]) {
     expect((await request.get('/api/ai/sessions?' + query)).status()).toBe(400);
   }
 });
@@ -162,7 +173,7 @@ test('键盘首次选择失败时只在前台重读，恢复后不重复发起�
   await page.route('**/api/ai/sessions?q=*', (route) =>
     route.fulfill({ json: { data: [session] } }),
   );
-  await page.route('**/api/ai/sessions?detail=keyboard', async (route) => {
+  await page.route('**/api/ai/sessions?detail=keyboard&view=thread', async (route) => {
     if (++reads === 1) {
       await route.fulfill({ status: 503, json: { error: { message: '暂时不可用' } } });
       return;
@@ -233,6 +244,9 @@ test('切回最近会话复用历史并保留阅读位置，隐藏列表不接�
   // 1、向上阅读并留下草稿。等滚动事件送达，保留原节点用于核对切回时是否重建。
   await select('甲');
   await expect(list.getByText('历史会话甲消息23')).toBeVisible();
+  // 分批绘制完成后同一页须完整，最后一条仍在视口内。
+  await expect(list.getByRole('listitem')).toHaveCount(24);
+  await expect(list.getByText('历史会话甲消息23')).toBeInViewport();
   await input.fill('留在甲的草稿');
   const original = await list.elementHandle();
   await list.evaluate(
