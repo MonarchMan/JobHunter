@@ -90,6 +90,89 @@ test('按需读取会话和提示词，切换时丢弃迟到的正文并保留�
   expect(prompts).toBe(1);
 });
 
+test('切回最近会话复用历史并保留阅读位置，隐藏列表不接受焦点且最多一个', async ({ page }) => {
+  const sessions = ['甲', '乙', '丙'].map((name, index) => ({
+    id: 'history-' + String(index),
+    title: '历史会话' + name,
+    pinnedAt: null,
+  }));
+  const reads: string[] = [];
+  await page.route('**/api/ai/sessions?*', (route) => route.fulfill({ json: { data: sessions } }));
+  await page.route('**/api/ai/sessions/history-*', async (route) => {
+    const session = sessions.find((item) =>
+      route
+        .request()
+        .url()
+        .endsWith('/' + item.id),
+    );
+    if (!session) throw new Error('读取了未选中的会话');
+    reads.push(session.id);
+    const messages = Array.from({ length: 24 }, (_, index) => ({
+      id: session.id + '-' + String(index),
+      sequence: index + 1,
+      role: index % 2 ? 'assistant' : 'user',
+      status: 'completed',
+      content: session.title + '消息' + String(index),
+    }));
+    await route.fulfill({ json: { data: { session, messages } } });
+  });
+  await page.goto('/interview');
+  await expect(page.locator('section[aria-label="AI 对话"] aside')).not.toHaveAttribute(
+    'aria-busy',
+    'true',
+  );
+  await page.getByLabel('搜索对话').fill('历史会话');
+  const select = (name: string): Promise<void> =>
+    page.getByRole('button', { name: '历史会话' + name, exact: true }).click();
+  const list = page.getByRole('list', { name: '对话消息' });
+  const input = page.getByRole('textbox', { name: '消息', exact: true });
+  // 1、向上阅读并留下草稿。等滚动事件送达，保留原节点用于核对切回时是否重建。
+  await select('甲');
+  await expect(list.getByText('历史会话甲消息23')).toBeVisible();
+  await input.fill('留在甲的草稿');
+  const original = await list.elementHandle();
+  await list.evaluate(
+    (element) =>
+      new Promise<void>((resolve) => {
+        element.addEventListener(
+          'scroll',
+          () => {
+            resolve();
+          },
+          { once: true },
+        );
+        element.scrollTop = 120;
+      }),
+  );
+  // 2、隐藏历史不出现在可访问树中，也不能被脚本聚焦。
+  await select('乙');
+  await expect(list.getByText('历史会话乙消息23')).toBeVisible();
+  await expect(list).toHaveCount(1);
+  await expect(input).toHaveValue('');
+  expect(
+    await original.evaluate((element) => {
+      const button = element.querySelector('button');
+      button?.focus();
+      return (
+        element.isConnected &&
+        !!button &&
+        button !== document.activeElement &&
+        !element.getClientRects().length
+      );
+    }),
+  ).toBe(true);
+  // 3、切回后不重新请求详情。再打开第三个会话，页面最多保留两个列表。
+  await select('甲');
+  await expect(input).toHaveValue('留在甲的草稿');
+  expect(await list.evaluate((element, previous) => element === previous, original)).toBe(true);
+  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(120);
+  await select('丙');
+  await expect(list.getByText('历史会话丙消息23')).toBeVisible();
+  await expect(page.locator('ol[aria-label="对话消息"]')).toHaveCount(2);
+  expect(reads).toEqual(['history-0', 'history-1', 'history-2']);
+  await original.dispose();
+});
+
 test('手机继续已有面试时可直接回答，并能用键盘展开会话设置', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/interview');

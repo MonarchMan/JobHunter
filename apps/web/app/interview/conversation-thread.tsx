@@ -55,6 +55,7 @@ const MessageBubble = memo(function MessageBubble({
         {message.content && (
           <button
             type="button"
+            className={styles.copyMessage}
             aria-label="复制"
             title="复制"
             onClick={() =>
@@ -62,22 +63,19 @@ const MessageBubble = memo(function MessageBubble({
                 onError('复制失败。');
               })
             }
-          >
-            <Icon name="copy" size={14} />
-          </button>
+          />
         )}
         {message.role === 'user' && (
           <button
             type="button"
+            className={styles.editMessage}
             aria-label="修改回答"
             title="修改回答"
             disabled={disabled}
             onClick={() => {
               onEdit(message);
             }}
-          >
-            <Icon name="edit" size={14} />
-          </button>
+          />
         )}
         {onRetry && (
           <button
@@ -93,6 +91,47 @@ const MessageBubble = memo(function MessageBubble({
       </div>
     </>
   );
+});
+
+/** 复用整段消息。只有编辑或可重试时才传入依赖当前会话状态的回调。 */
+const HistoryRows = memo(function HistoryRows({
+  messages,
+  draft,
+  busy,
+  editing,
+  onEdit,
+  onError,
+  onRetry,
+  renderEdit,
+}: {
+  messages: Detail['messages'];
+  draft: { id: string; text: string } | null;
+  busy: boolean;
+  editing: string | null;
+  onEdit: (message: Message) => void;
+  onError: (reason: string) => void;
+  onRetry: (() => void) | undefined;
+  renderEdit: ((message: Message) => ReactElement) | undefined;
+}): ReactElement[] {
+  return messages.map((message) => (
+    <li
+      key={message.id}
+      className={message.role === 'user' ? styles.userMessage : styles.assistantMessage}
+    >
+      {editing === message.id ? (
+        renderEdit?.(message)
+      ) : (
+        <MessageBubble
+          message={message}
+          draft={message.status === 'pending' && draft?.id === message.id ? draft.text : undefined}
+          disabled={busy || (message.role === 'assistant' && editing !== null)}
+          onEdit={onEdit}
+          onError={onError}
+          onRetry={message === messages.at(-1) ? onRetry : undefined}
+        />
+      )}
+    </li>
+  ));
 });
 
 /** 只合并与已知会话版本衔接的尾部；保留用户已向上加载的旧消息。 */
@@ -121,10 +160,12 @@ function acceptReceipt(current: Detail | null, receipt: AiReplyReceipt): Detail 
 }
 
 /** 每个对话拥有独立的请求、输入、编辑和滚动位置。隐藏时停止轮询。 */
-export function ConversationThread({
+export const ConversationThread = memo(function ConversationThread({
+  threadKey,
   session,
   initialDetail,
   active,
+  retainHistory,
   roles,
   projects,
   initialProject,
@@ -132,14 +173,16 @@ export function ConversationThread({
   report,
   onFullscreen,
 }: {
+  threadKey: string;
   session: Detail['session'] | null;
   initialDetail: Detail | null;
   active: boolean;
+  retainHistory: boolean;
   roles: Roles;
   projects: ReturnType<AiSessionService['projects']>;
   initialProject: string;
-  created: (session: Detail['session']) => void;
-  report: (busy: boolean, keep: boolean, result?: string) => void;
+  created: (key: string, session: Detail['session']) => void;
+  report: (key: string, busy: boolean, keep: boolean, result?: string) => void;
   onFullscreen: (full: boolean) => void;
 }): ReactElement | null {
   const selected = session?.id ?? '';
@@ -166,17 +209,13 @@ export function ConversationThread({
   const [fullscreen, setFullscreen] = useState(false);
 
   const retain = !!text || !!editing || !!error;
-  const notify = useRef(report);
-  useLayoutEffect(() => {
-    notify.current = report;
-  });
   // 新视图的默认状态已在侧栏中，只有状态变化才需要重新计算保留的会话。
   const reported = useRef({ busy: false, retain: false });
   useLayoutEffect(() => {
     if (reported.current.busy === busy && reported.current.retain === retain) return;
     reported.current = { busy, retain };
-    notify.current(busy, retain);
-  }, [busy, retain]);
+    report(threadKey, busy, retain);
+  }, [busy, retain, report, threadKey]);
   useLayoutEffect(() => {
     onFullscreen(fullscreen);
   }, [fullscreen, onFullscreen]);
@@ -209,7 +248,7 @@ export function ConversationThread({
   // 1、回复追加时保持在最新消息；用户向上阅读历史时保留当前阅读位置。
   useLayoutEffect(() => {
     const messages = messagesRef.current;
-    if (!messages) return;
+    if (!messages || !active) return;
     if (previousHeight.current) {
       messages.scrollTop += messages.scrollHeight - previousHeight.current;
       previousHeight.current = 0;
@@ -239,7 +278,8 @@ export function ConversationThread({
     setError((previous) => (previous === '读取会话失败。' ? '' : previous));
     return body.data;
   };
-  useEffect(() => {
+  // 切换提交时即撤销上个会话的轮询。首读仍在微任务里发出，避免重复挂载触发两次 GET。
+  useLayoutEffect(() => {
     if (!active || !selected || busy) return;
     let request: AbortController | undefined;
     let timer: number | undefined;
@@ -305,7 +345,7 @@ export function ConversationThread({
     const announce = (session: Detail['session']): void => {
       if (!announced) {
         announced = true;
-        created(session);
+        created(threadKey, session);
       }
     };
     const readBack = async (): Promise<Detail | undefined> => {
@@ -385,7 +425,8 @@ export function ConversationThread({
             return undefined;
           });
       const status = complete?.status ?? updated?.messages.at(-1)?.status;
-      notify.current(
+      report(
+        threadKey,
         false,
         false,
         status === 'completed' ? '已完成' : status === 'failed' ? '失败' : '',
@@ -408,9 +449,22 @@ export function ConversationThread({
     setEdited(message.content);
   }, []);
 
-  if (!active) return null;
+  // 仅保留最近一页已读历史的节点。长历史、在途操作和编辑仍只保留状态。
+  if (
+    !active &&
+    (!retainHistory ||
+      !loaded ||
+      detail.messages.length > 50 ||
+      busy ||
+      pending ||
+      editing ||
+      error)
+  )
+    return null;
   return (
     <div
+      hidden={!active}
+      inert={!active}
       className={[styles.conversation, fullscreen ? styles.fullscreen : '']
         .filter(Boolean)
         .join(' ')}
@@ -424,34 +478,38 @@ export function ConversationThread({
         <>
           {session && detail && (
             <>
-              <header className={styles.threadHeading}>
-                <span className={styles.threadIcon}>
-                  <Icon name="interview" size={19} />
-                </span>
-                <h2>{detail.session.title}</h2>
-                <small className={styles.roleName}>
-                  {roles.items.find((role) => role.id === session.promptId)?.name ?? '提示词缺失'}
-                </small>
-                <button
-                  type="button"
-                  ref={fullscreenButton}
-                  className={styles.fullscreenButton}
-                  aria-label={fullscreen ? '退出全屏' : '进入全屏'}
-                  title={fullscreen ? '退出全屏' : '进入全屏'}
-                  aria-pressed={fullscreen}
-                  onClick={() => {
-                    setFullscreen((open) => !open);
-                  }}
-                >
-                  <Icon name="expand" size={18} />
-                </button>
-              </header>
+              {active && (
+                <header className={styles.threadHeading}>
+                  <span className={styles.threadIcon}>
+                    <Icon name="interview" size={19} />
+                  </span>
+                  <h2>{detail.session.title}</h2>
+                  <small className={styles.roleName}>
+                    {roles.items.find((role) => role.id === session.promptId)?.name ?? '提示词缺失'}
+                  </small>
+                  <button
+                    type="button"
+                    ref={fullscreenButton}
+                    className={styles.fullscreenButton}
+                    aria-label={fullscreen ? '退出全屏' : '进入全屏'}
+                    title={fullscreen ? '退出全屏' : '进入全屏'}
+                    aria-pressed={fullscreen}
+                    onClick={() => {
+                      setFullscreen((open) => !open);
+                    }}
+                  >
+                    <Icon name="expand" size={18} />
+                  </button>
+                </header>
+              )}
               <ol
                 ref={messagesRef}
                 aria-label="对话消息"
                 className={styles.messages}
                 onScroll={(event) => {
                   const messages = event.currentTarget;
+                  // 隐藏或切换布局时滚动容器可能被重置，不能覆盖上一次阅读位置。
+                  if (!active || !messages.clientHeight) return;
                   scroll.current = messages.scrollTop;
                   stickToBottom.current =
                     messages.scrollHeight - messages.scrollTop - messages.clientHeight < 48;
@@ -488,169 +546,165 @@ export function ConversationThread({
                     </button>
                   </li>
                 )}
-                {detail.messages.map((message) => (
-                  <li
-                    key={message.id}
-                    className={
-                      message.role === 'user' ? styles.userMessage : styles.assistantMessage
-                    }
-                  >
-                    {editing === message.id ? (
-                      <form
-                        className={styles.messageForm}
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          action(async () => {
-                            const saved = (await mutate(`/api/ai/sessions/${selected}`, 'PATCH', {
-                              messageId: message.id,
-                              content: edited,
-                              expectedUpdatedAt: message.updatedAt,
-                            })) as Message;
-                            setEditing(null);
-                            setDetail(
-                              (current) =>
-                                current && {
-                                  ...current,
-                                  messages: current.messages.map((m) =>
-                                    m.id === message.id ? saved : m,
-                                  ),
-                                },
-                            );
-                            await load(selected);
-                          });
-                        }}
-                      >
-                        <label>
-                          修改回答
-                          <textarea
-                            value={edited}
-                            disabled={busy}
-                            onChange={(event) => {
-                              setEdited(event.target.value);
-                            }}
-                            required
-                            maxLength={20000}
-                            rows={4}
-                          />
-                        </label>
-                        <div className={styles.actions}>
-                          <button className="button-primary" disabled={busy || !edited.trim()}>
-                            保存回答
-                          </button>
-                          <button
-                            type="button"
-                            className="button-secondary"
-                            disabled={busy}
-                            onClick={() => {
-                              setEditing(null);
+                <HistoryRows
+                  messages={detail.messages}
+                  draft={draft}
+                  busy={busy}
+                  editing={editing}
+                  onEdit={editMessage}
+                  onError={setError}
+                  onRetry={
+                    last?.role === 'assistant' &&
+                    (last.status === 'failed' || last.status === 'cancelled')
+                      ? () => {
+                          action(() => sendReply(last));
+                        }
+                      : undefined
+                  }
+                  renderEdit={
+                    editing
+                      ? (message) => (
+                          <form
+                            className={styles.messageForm}
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              action(async () => {
+                                const saved = (await mutate(
+                                  `/api/ai/sessions/${selected}`,
+                                  'PATCH',
+                                  {
+                                    messageId: message.id,
+                                    content: edited,
+                                    expectedUpdatedAt: message.updatedAt,
+                                  },
+                                )) as Message;
+                                setEditing(null);
+                                setDetail(
+                                  (current) =>
+                                    current && {
+                                      ...current,
+                                      messages: current.messages.map((m) =>
+                                        m.id === message.id ? saved : m,
+                                      ),
+                                    },
+                                );
+                                await load(selected);
+                              });
                             }}
                           >
-                            取消修改
-                          </button>
-                        </div>
-                      </form>
-                    ) : (
-                      <MessageBubble
-                        message={message}
-                        draft={
-                          message.status === 'pending' && draft?.id === message.id
-                            ? draft.text
-                            : undefined
-                        }
-                        disabled={busy || (message.role === 'assistant' && editing !== null)}
-                        onEdit={editMessage}
-                        onError={setError}
-                        onRetry={
-                          message.role === 'assistant' &&
-                          message.id === last?.id &&
-                          (message.status === 'failed' || message.status === 'cancelled')
-                            ? () => {
-                                action(() => sendReply(message));
-                              }
-                            : undefined
-                        }
-                      />
-                    )}
-                  </li>
-                ))}
+                            <label>
+                              修改回答
+                              <textarea
+                                value={edited}
+                                disabled={busy}
+                                onChange={(event) => {
+                                  setEdited(event.target.value);
+                                }}
+                                required
+                                maxLength={20000}
+                                rows={4}
+                              />
+                            </label>
+                            <div className={styles.actions}>
+                              <button className="button-primary" disabled={busy || !edited.trim()}>
+                                保存回答
+                              </button>
+                              <button
+                                type="button"
+                                className="button-secondary"
+                                disabled={busy}
+                                onClick={() => {
+                                  setEditing(null);
+                                }}
+                              >
+                                取消修改
+                              </button>
+                            </div>
+                          </form>
+                        )
+                      : undefined
+                  }
+                />
               </ol>
             </>
           )}
-          <form
-            className={styles.composer}
-            data-new={!session}
-            onSubmit={(event) => {
-              event.preventDefault();
-              action(async () => {
-                await sendReply();
-              });
-            }}
-          >
-            {!session && (
-              <div className={styles.choices}>
-                <SelectField
-                  compact
-                  name="prompt"
-                  label="提示词"
-                  value={promptId}
-                  disabled={busy}
-                  options={roles.items.map((item) => ({ value: item.id, label: item.name }))}
-                  onValueChange={setChoice}
-                />
-                <SelectField
-                  compact
-                  name="project"
-                  label="关联项目（可选）"
-                  value={project}
-                  disabled={busy}
-                  options={[
-                    { value: '', label: '不关联项目' },
-                    ...projects.map((item) => ({ value: item.id, label: item.name })),
-                  ]}
-                  onValueChange={setProject}
-                />
-              </div>
-            )}
-            <div className={styles.composerField}>
-              <textarea
-                aria-label="消息"
-                placeholder="输入消息"
-                value={text}
-                disabled={busy}
-                onChange={(event) => {
-                  setText(event.target.value);
-                }}
-                maxLength={20000}
-                required
-                rows={2}
-                onKeyDown={(event) => {
-                  if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing)
-                    return;
-                  event.preventDefault();
-                  if (busy || pending || !text.trim()) return;
-                  action(async () => {
-                    await sendReply();
-                  });
-                }}
-              />
-              {generation ? (
-                <button
-                  type="button"
-                  className="button-muted"
-                  onClick={() => {
-                    setDraft(null);
-                    generation.abort();
-                  }}
-                >
-                  停止生成
-                </button>
-              ) : (
-                <button className="button-primary" disabled={busy || !text.trim() || pending}>
-                  发送
-                </button>
+          {active && (
+            <form
+              className={styles.composer}
+              data-new={!session}
+              onSubmit={(event) => {
+                event.preventDefault();
+                action(async () => {
+                  await sendReply();
+                });
+              }}
+            >
+              {!session && (
+                <div className={styles.choices}>
+                  <SelectField
+                    compact
+                    name="prompt"
+                    label="提示词"
+                    value={promptId}
+                    disabled={busy}
+                    options={roles.items.map((item) => ({ value: item.id, label: item.name }))}
+                    onValueChange={setChoice}
+                  />
+                  <SelectField
+                    compact
+                    name="project"
+                    label="关联项目（可选）"
+                    value={project}
+                    disabled={busy}
+                    options={[
+                      { value: '', label: '不关联项目' },
+                      ...projects.map((item) => ({ value: item.id, label: item.name })),
+                    ]}
+                    onValueChange={setProject}
+                  />
+                </div>
               )}
-            </div>
-          </form>
+              <div className={styles.composerField}>
+                <textarea
+                  aria-label="消息"
+                  placeholder="输入消息"
+                  value={text}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setText(event.target.value);
+                  }}
+                  maxLength={20000}
+                  required
+                  rows={2}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing)
+                      return;
+                    event.preventDefault();
+                    if (busy || pending || !text.trim()) return;
+                    action(async () => {
+                      await sendReply();
+                    });
+                  }}
+                />
+                {generation ? (
+                  <button
+                    type="button"
+                    className="button-muted"
+                    onClick={() => {
+                      setDraft(null);
+                      generation.abort();
+                    }}
+                  >
+                    停止生成
+                  </button>
+                ) : (
+                  <button className="button-primary" disabled={busy || !text.trim() || pending}>
+                    发送
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
         </>
       ) : !error ? (
         <div className={styles.emptyThread} role="status">
@@ -662,4 +716,4 @@ export function ConversationThread({
       ) : null}
     </div>
   );
-}
+});

@@ -4,7 +4,7 @@ import {
   useEffect,
   useRef,
   useCallback,
-  useSyncExternalStore,
+  useLayoutEffect,
   type ReactElement,
   type ReactNode,
 } from 'react';
@@ -24,11 +24,6 @@ import {
 } from './ai-workspace.js';
 import styles from './ai-conversations.module.css';
 
-// 接管只切换一次快照，无需监听后续事件。
-const subscribeToSidebarReadiness = (): (() => void) => () => undefined;
-const sidebarReadyInBrowser = (): boolean => true;
-const sidebarReadyOnServer = (): boolean => false;
-
 /** 保留服务端侧栏布局，等事件绑定后再开放点击和键盘操作。 */
 function ConversationSidebar({
   fullscreen,
@@ -37,11 +32,11 @@ function ConversationSidebar({
   fullscreen: boolean;
   children: ReactNode;
 }): ReactElement {
-  const ready = useSyncExternalStore(
-    subscribeToSidebarReadiness,
-    sidebarReadyInBrowser,
-    sidebarReadyOnServer,
-  );
+  const [ready, setReady] = useState(false);
+  // 侧栏子节点已完成挂载，在本次绘制前开放交互。只更新外壳，复用所有行。
+  useLayoutEffect(() => {
+    setReady(true);
+  }, []);
   return (
     <aside className={styles.settings} inert={!ready || fullscreen} aria-busy={!ready || undefined}>
       {children}
@@ -51,8 +46,11 @@ function ConversationSidebar({
 
 /** 最近打开的会话排在前面。只保留少量闲置视图，未发送输入和在途请求优先。 */
 function activate(previous: Thread[], next: Thread): Thread[] {
+  const leaving = previous[0];
+  // 只保留离开时已经打开的列表，不能在草稿发送成功或后台生成结束时再挂载。
+  const previousKey = next.session && leaving?.session && !leaving.busy ? leaving.key : undefined;
   return [
-    { ...next, result: '' },
+    { ...next, previousKey, result: '' },
     ...previous
       .filter((t) => t.key !== next.key)
       .filter((t, index) => index < 3 || !!t.busy || !!t.keep),
@@ -92,10 +90,10 @@ export function AiConversations(props: {
   const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
   const searched = useRef(false);
-  const reload = (): void => {
+  const reload = useCallback((): void => {
     setOffset(0);
     setRefresh((n) => n + 1);
-  };
+  }, []);
   // 1、首次沿用服务端索引。后续仅查询当前筛选，不下载历史正文。
   useEffect(() => {
     if (!searched.current && !query && !archived && !offset && !refresh) return;
@@ -132,7 +130,7 @@ export function AiConversations(props: {
     };
   }, [query, archived, offset, refresh]);
   // 2、草稿不写库，直到发送后才获得稳定的服务端会话标识。
-  const choose = (session: AiSession | null, project = ''): void => {
+  const choose = useCallback((session: AiSession | null, project = ''): void => {
     const key = crypto.randomUUID();
     setThreads((prev) => {
       const existing = prev.find((t) =>
@@ -141,35 +139,46 @@ export function AiConversations(props: {
       return activate(prev, existing ? { ...existing, session } : { key, session, project });
     });
     setOpen(false);
-  };
-  const changed = (updated: AiSession): void => {
-    setThreads((prev) =>
-      prev.map((t) => (t.session?.id === updated.id ? { ...t, session: updated } : t)),
-    );
-    reload();
-  };
-  /** 移动成功后展开目标项目，让会话的去向可见。 */
-  const patch = async (
-    item: AiSession,
-    change: {
-      title?: string;
-      pinned?: boolean;
-      archived?: boolean;
-      projectId?: string | null;
+  }, []);
+  const changed = useCallback(
+    (updated: AiSession): void => {
+      setThreads((prev) =>
+        prev.map((t) => (t.session?.id === updated.id ? { ...t, session: updated } : t)),
+      );
+      reload();
     },
-  ): Promise<boolean> => {
-    try {
-      const updated = (await mutate(endpoint, 'PATCH', { id: item.id, ...change })) as AiSession;
-      const destination = change.projectId;
-      if (destination)
-        setExpanded((prev) => (prev.includes(destination) ? prev : [...prev, destination]));
-      changed(updated);
-      return true;
-    } catch {
-      setError('更新对话失败。');
-      return false;
-    }
-  };
+    [reload],
+  );
+  /** 移动成功后展开目标项目，让会话的去向可见。 */
+  const patch = useCallback(
+    async (
+      item: AiSession,
+      change: {
+        title?: string;
+        pinned?: boolean;
+        archived?: boolean;
+        projectId?: string | null;
+      },
+    ): Promise<boolean> => {
+      try {
+        const updated = (await mutate(endpoint, 'PATCH', { id: item.id, ...change })) as AiSession;
+        const destination = change.projectId;
+        if (destination)
+          setExpanded((prev) => (prev.includes(destination) ? prev : [...prev, destination]));
+        changed(updated);
+        return true;
+      } catch {
+        setError('更新对话失败。');
+        return false;
+      }
+    },
+    [changed],
+  );
+  // 行内传回自己的会话，切换或打开菜单时不重新创建所有行的回调。
+  const rename = useCallback((item: AiSession, title: string) => patch(item, { title }), [patch]);
+  const cancelRename = useCallback((sessionId: string) => {
+    setRenameId((id) => (id === sessionId ? null : id));
+  }, []);
   /** 确认后永久删除指定会话；其他已打开会话和草稿仍保留。 */
   const remove = async (item: AiSession): Promise<void> => {
     if (!window.confirm('永久删除此对话和所有消息？')) return;
@@ -184,6 +193,34 @@ export function AiConversations(props: {
       setError('删除对话失败。');
     }
   };
+  // 子视图用稳定键上报，菜单、筛选和侧栏变化无需重绘所有历史。
+  const onCreated = useCallback((key: string, session: AiSession) => {
+    setThreads((prev) => prev.map((x) => (x.key === key ? { ...x, session } : x)));
+    setArchived(false);
+    setQuery('');
+    setOffset(0);
+    setItems((prev) => [session, ...prev]);
+    const projectId = session.projectId;
+    if (projectId) setExpanded((prev) => (prev.includes(projectId) ? prev : [...prev, projectId]));
+  }, []);
+  const report = useCallback(
+    (key: string, busy: boolean, keep: boolean, result?: string) => {
+      setThreads((prev) =>
+        prev.map((x) =>
+          x.key === key
+            ? {
+                ...x,
+                busy,
+                keep,
+                ...(result !== undefined && x !== prev[0] ? { result } : {}),
+              }
+            : x,
+        ),
+      );
+      if (result !== undefined) reload();
+    },
+    [reload],
+  );
   const row = (item: AiSession): ReactElement => (
     <SessionRow
       key={item.id}
@@ -191,14 +228,10 @@ export function AiConversations(props: {
       thread={threads.find((t) => t.session?.id === item.id)}
       active={current.session?.id === item.id}
       renaming={renameId === item.id}
-      onChoose={() => {
-        choose(item);
-      }}
+      onChoose={choose}
       onMenu={setMenu}
-      onRename={(title) => patch(item, { title })}
-      onCancelRename={() => {
-        setRenameId((id) => (id === item.id ? null : id));
-      }}
+      onRename={rename}
+      onCancelRename={cancelRename}
     />
   );
   const add = (project?: AiProject): ReactElement => (
@@ -373,41 +406,20 @@ export function AiConversations(props: {
           }}
         />
       )}
-      {threads.map((t) => (
+      {threads.map((t, index) => (
         <ConversationThread
           key={t.key}
           session={t.session}
           initialDetail={props.initialDetail?.session.id === t.key ? props.initialDetail : null}
           active={t === current && !editor}
+          retainHistory={editor ? index === 0 : index === 1 && current.previousKey === t.key}
           projects={projects}
           roles={roles}
           initialProject={t.project}
           onFullscreen={setFullscreen}
-          created={(session) => {
-            setThreads((prev) => prev.map((x) => (x.key === t.key ? { ...x, session } : x)));
-            setArchived(false);
-            setQuery('');
-            setOffset(0);
-            setItems((prev) => [session, ...prev]);
-            const projectId = session.projectId;
-            if (projectId)
-              setExpanded((prev) => (prev.includes(projectId) ? prev : [...prev, projectId]));
-          }}
-          report={(busy, keep, result) => {
-            setThreads((prev) =>
-              prev.map((x) =>
-                x.key === t.key
-                  ? {
-                      ...x,
-                      busy,
-                      keep,
-                      ...(result !== undefined && x !== prev[0] ? { result } : {}),
-                    }
-                  : x,
-              ),
-            );
-            if (result !== undefined) reload();
-          }}
+          threadKey={t.key}
+          created={onCreated}
+          report={report}
         />
       ))}
       {menu && menuSession && !editor && !fullscreen && (

@@ -1,13 +1,13 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { Icon } from '../components/ui-icon.js';
 import type { AiSession, Thread } from './ai-workspace.js';
 import type { SessionMenuAnchor } from './session-menu.js';
 import styles from './ai-conversations.module.css';
 
 /** 会话行左键打开对话，右键、菜单键和触屏长按只打开操作菜单。 */
-export function SessionRow({
+export const SessionRow = memo(function SessionRow({
   session,
   thread,
   active,
@@ -21,10 +21,10 @@ export function SessionRow({
   thread: Thread | undefined;
   active: boolean;
   renaming: boolean;
-  onChoose: () => void;
+  onChoose: (session: AiSession) => void;
   onMenu: (anchor: SessionMenuAnchor) => void;
-  onRename: (title: string) => Promise<boolean>;
-  onCancelRename: () => void;
+  onRename: (session: AiSession, title: string) => Promise<boolean>;
+  onCancelRename: (id: string) => void;
 }): ReactElement {
   const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -77,19 +77,19 @@ export function SessionRow({
             const title = name.trim();
             if (saving || !title) return;
             if (title === session.title) {
-              onCancelRename();
+              onCancelRename(session.id);
               return;
             }
             setSaving(true);
-            void onRename(title).then((saved) => {
+            void onRename(session, title).then((saved) => {
               setSaving(false);
-              if (saved) onCancelRename();
+              if (saved) onCancelRename(session.id);
             });
           }}
           onKeyDown={(event) => {
             if (event.key === 'Escape' && !event.nativeEvent.isComposing && !saving) {
               event.preventDefault();
-              onCancelRename();
+              onCancelRename(session.id);
             }
           }}
         >
@@ -119,7 +119,9 @@ export function SessionRow({
             aria-label="取消重命名"
             title="取消重命名"
             disabled={saving}
-            onClick={onCancelRename}
+            onClick={() => {
+              onCancelRename(session.id);
+            }}
           >
             <Icon name="close" size={16} />
           </button>
@@ -134,7 +136,7 @@ export function SessionRow({
           aria-keyshortcuts="Shift+F10"
           title={session.title}
           onClick={(event) => {
-            if (event.detail === 0 || !gesture.current?.opened) onChoose();
+            if (event.detail === 0 || !gesture.current?.opened) onChoose(session);
           }}
           onKeyDown={(event) => {
             if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
@@ -177,4 +179,4 @@ export function SessionRow({
       )}
     </div>
   );
-}
+});

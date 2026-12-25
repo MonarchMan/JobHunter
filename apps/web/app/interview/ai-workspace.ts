@@ -9,6 +9,8 @@ export interface Roles {
 /** 草稿首次发送后保留组件键，在途请求不会因会话 ID 变化而中断。 */
 export interface Thread {
   key: string;
+  /** 仅在切换时记录来源，草稿首次写入不恢复已卸载的列表。 */
+  previousKey?: string | undefined;
   session: AiSession | null;
   project: string;
   busy?: boolean;
