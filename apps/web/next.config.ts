@@ -21,9 +21,9 @@ const config: NextConfig = {
   },
 };
 
-/** 开发服务端复用校验库，生产服务按需加载路由，避免全量预载与首个请求争用主线程。 */
+/** 开发服务端由 Node 加载共享的第三方库，仍让 Next 跟踪工作区源码的热更新。 */
 export default function webConfig(phase: string): NextConfig {
   return phase === PHASE_DEVELOPMENT_SERVER
-    ? { ...config, serverExternalPackages: ['zod'] }
+    ? { ...config, serverExternalPackages: ['zod', 'cron-parser', 'smol-toml'] }
     : { ...config, experimental: { preloadEntriesOnStart: false } };
 }

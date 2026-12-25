@@ -3,7 +3,7 @@ import { RevisionRegistry } from '@jobhunter/common/data-revisions';
 import { GET } from '../app/api/data-revisions/route.js';
 
 const { revisions } = vi.hoisted(() => ({ revisions: vi.fn<RevisionRegistry['wait']>() }));
-vi.mock('../src/server/web-queries.js', () => ({
+vi.mock('../src/server/shared-web-runtime.js', () => ({
   getSharedWebRuntime: () => Promise.resolve({ revisions }),
 }));
 

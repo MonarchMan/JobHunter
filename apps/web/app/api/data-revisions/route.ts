@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { getSharedWebRuntime } from '../../../src/server/web-queries.js';
+import { getSharedWebRuntime } from '../../../src/server/shared-web-runtime.js';
 
 export const dynamic = 'force-dynamic';
 

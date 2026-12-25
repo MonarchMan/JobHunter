@@ -1,5 +1,13 @@
 'use client';
-import { useState, useEffect, useRef, useCallback, type ReactElement } from 'react';
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { Icon } from '../components/ui-icon.js';
 import { AiPromptEditor } from './ai-prompt-editor.js';
 import { ConversationThread, type ConversationDetail } from './conversation-thread.js';
@@ -15,6 +23,31 @@ import {
   type Roles,
 } from './ai-workspace.js';
 import styles from './ai-conversations.module.css';
+
+// 接管只切换一次快照，无需监听后续事件。
+const subscribeToSidebarReadiness = (): (() => void) => () => undefined;
+const sidebarReadyInBrowser = (): boolean => true;
+const sidebarReadyOnServer = (): boolean => false;
+
+/** 保留服务端侧栏布局，等事件绑定后再开放点击和键盘操作。 */
+function ConversationSidebar({
+  fullscreen,
+  children,
+}: {
+  fullscreen: boolean;
+  children: ReactNode;
+}): ReactElement {
+  const ready = useSyncExternalStore(
+    subscribeToSidebarReadiness,
+    sidebarReadyInBrowser,
+    sidebarReadyOnServer,
+  );
+  return (
+    <aside className={styles.settings} inert={!ready || fullscreen} aria-busy={!ready || undefined}>
+      {children}
+    </aside>
+  );
+}
 
 /** 最近打开的会话排在前面。只保留少量闲置视图，未发送输入和在途请求优先。 */
 function activate(previous: Thread[], next: Thread): Thread[] {
@@ -182,7 +215,7 @@ export function AiConversations(props: {
   );
   return (
     <section className={styles.workspace} aria-label="AI 对话">
-      <aside className={styles.settings} inert={fullscreen}>
+      <ConversationSidebar fullscreen={fullscreen}>
         <button
           type="button"
           className={styles.settingsToggle}
@@ -330,7 +363,7 @@ export function AiConversations(props: {
             <Icon name="chevronRight" size={16} />
           </button>
         </div>
-      </aside>
+      </ConversationSidebar>
       {editor && (
         <AiPromptEditor
           initialId={current.session?.promptId ?? roles.defaultId}

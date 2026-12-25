@@ -3,16 +3,28 @@ import { afterEach, expect, it, vi } from 'vitest';
 const probes = vi.hoisted(() => ({
   read: { webJobs: { list: vi.fn() } },
   loadBase: vi.fn(),
+  loadQueries: vi.fn((base: unknown) => base),
+  loadQueryModule: vi.fn(),
   loadFullModule: vi.fn(),
   complete: vi.fn(),
   aiWorkspace: vi.fn(),
+  loadReplies: vi.fn(),
+  createReplies: vi.fn(),
 }));
 // 这里只隔离查询与写入装配，连接通知由真实数据库集成测试覆盖。
 vi.mock('../src/server/revisions.js', () => ({ connectRevisions: vi.fn() }));
-vi.mock('../src/server/query-runtime.js', () => ({ loadQueryRuntime: probes.loadBase }));
+vi.mock('../src/server/web-data-runtime.js', () => ({ loadWebDataRuntime: probes.loadBase }));
+vi.mock('../src/server/query-runtime.js', () => {
+  probes.loadQueryModule();
+  return { loadQueryRuntime: probes.loadQueries };
+});
 vi.mock('../src/server/ai-workspace-runtime.js', () => ({
   createAiWorkspaceRuntime: probes.aiWorkspace,
 }));
+vi.mock('../src/server/ai-reply-runtime.js', () => {
+  probes.loadReplies();
+  return { createAiReplyRuntime: probes.createReplies };
+});
 vi.mock('../src/server/write-runtime.js', () => {
   probes.loadFullModule();
   return { completeWebContainer: probes.complete };
@@ -25,7 +37,8 @@ afterEach(() => {
 });
 
 it('同库宿主的并发查询不求值写模块，首次完整装配只扩展一次原查询实例', async () => {
-  const { getSharedWebRuntime, getWebQueries } = await import('../src/server/web-queries.js');
+  const { getCompleteWebRuntime, getWebQueries } = await import('../src/server/web-queries.js');
+  const { getSharedWebRuntime } = await import('../src/server/shared-web-runtime.js');
   const base = { options: { sourcesInitializedByHost: true }, services: probes.read };
   probes.loadBase.mockResolvedValue(base);
   const [queries, runtime] = await Promise.all([getWebQueries(), getSharedWebRuntime()]);
@@ -36,19 +49,20 @@ it('同库宿主的并发查询不求值写模块，首次完整装配只扩展�
   probes.complete.mockReturnValue(full);
   const { getWebContainer, getWebMutationContainer } = await import('../src/server/container.js');
   const containers = await Promise.all([
-    runtime.complete(),
+    getCompleteWebRuntime(runtime),
     getWebContainer(),
     getWebMutationContainer(),
   ]);
   for (const container of containers) expect(container).toBe(full);
+  expect(probes.loadQueries).toHaveBeenCalledExactlyOnceWith(base);
   expect(probes.loadFullModule).toHaveBeenCalledOnce();
   expect(probes.complete).toHaveBeenCalledExactlyOnceWith(base);
   expect(full.ensureTaskHost).toHaveBeenCalledOnce();
 });
 
-it('独立 AI 首屏和接口在同一连接上共享会话服务，不初始化来源写容器', async () => {
+it('AI 首屏和接口不加载招聘查询模块，切到职位后复用原连接', async () => {
   const { getSessionServices } = await import('../src/server/ai-session-http.js');
-  const base = { options: {}, services: probes.read };
+  const base = { options: { sourcesInitializedByHost: true }, services: probes.read };
   const workspace = { aiSessions: {}, aiPrompts: {} };
   probes.loadBase.mockResolvedValue(base);
   probes.aiWorkspace.mockReturnValue(workspace);
@@ -56,7 +70,56 @@ it('独立 AI 首屏和接口在同一连接上共享会话服务，不初始化
   expect(page).toBe(workspace);
   expect(api).toBe(workspace);
   expect(probes.aiWorkspace).toHaveBeenCalledExactlyOnceWith(base);
+  expect(probes.loadQueryModule).not.toHaveBeenCalled();
+  const { getWebQueries } = await import('../src/server/web-queries.js');
+  expect(await getWebQueries()).toBe(probes.read);
+  expect(probes.loadBase).toHaveBeenCalledOnce();
+  expect(probes.loadQueries).toHaveBeenCalledExactlyOnceWith(base);
   expect(probes.loadFullModule).not.toHaveBeenCalled();
+});
+
+it('会话读取不加载回复执行器，并发写入口只创建一个取消表', async () => {
+  const { getSessionServices } = await import('../src/server/ai-session-http.js');
+  const { getReplyServices } = await import('../src/server/ai-reply-http.js');
+  const base = {};
+  const workspace = { aiSessions: {}, aiPrompts: {}, replySlot: {} };
+  probes.loadBase.mockResolvedValue(base);
+  probes.aiWorkspace.mockReturnValue(workspace);
+  probes.createReplies.mockReturnValue({});
+  expect(await getSessionServices()).toBe(workspace);
+  expect(probes.loadReplies).not.toHaveBeenCalled();
+  const [send, cancel] = await Promise.all([getReplyServices(), getReplyServices()]);
+  expect(send.aiReplies).toBe(cancel.aiReplies);
+  expect(probes.createReplies).toHaveBeenCalledExactlyOnceWith(
+    base,
+    workspace.aiSessions,
+    workspace.aiPrompts,
+  );
+  expect(probes.loadQueryModule).not.toHaveBeenCalled();
+});
+
+it('来源校验失败不销毁已发布的对话连接，重试成功后写容器只接收查询扩展', async () => {
+  vi.useFakeTimers();
+  const { getSessionServices } = await import('../src/server/ai-session-http.js');
+  const { getWebContainer } = await import('../src/server/container.js');
+  const base = { database: { close: vi.fn() }, options: { sourcesInitializedByHost: true } };
+  const queries = { ...base, services: probes.read };
+  probes.loadBase.mockResolvedValue(base);
+  probes.aiWorkspace.mockReturnValue({});
+  probes.loadQueries
+    .mockImplementationOnce(() => {
+      throw new Error('来源身份不符');
+    })
+    .mockReturnValue(queries);
+  const workspace = await getSessionServices();
+  await expect(getWebContainer()).rejects.toThrow('来源身份不符');
+  expect(probes.complete).not.toHaveBeenCalled();
+  expect(base.database.close).not.toHaveBeenCalled();
+  expect(await getSessionServices()).toBe(workspace);
+  vi.advanceTimersByTime(1000);
+  await getWebContainer();
+  expect(probes.complete).toHaveBeenCalledExactlyOnceWith(queries);
+  expect(probes.loadBase).toHaveBeenCalledOnce();
 });
 
 it('平台浏览记录在任务宿主不可用时仍可通过本地写入口保存', async () => {

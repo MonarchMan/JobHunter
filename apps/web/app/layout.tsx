@@ -9,8 +9,6 @@ import { SiteNav } from './components/layout/site-nav.js';
 import './styles.css';
 import styles from './app-shell.module.css';
 import { ToastProvider } from './components/toast-provider.js';
-import { PluginMediaProvider } from './components/plugin-media.js';
-import { getWebPluginMedia } from '../src/server/plugin-media.js';
 import { TextTooltipHost } from './components/lists/truncated-text.js';
 
 // 导航与 favicon 使用同一小图，避免切页更新站点图标时解码展示用原图。
@@ -33,12 +31,11 @@ export const metadata: Metadata = {
   icons: { icon: { url: shellBrandIcon, sizes: '96x96', type: 'image/png' } },
 };
 
-/** 根布局只传递公司名称和逻辑地址，图片由需要展示的组件按需解析。 */
-export default async function RootLayout({
+/** 根布局保持同步，只有展示公司图片的路由才加载行业目录。 */
+export default function RootLayout({
   children,
   jobList,
-}: Readonly<{ children: ReactNode; jobList: ReactNode }>): Promise<ReactElement> {
-  const media = await getWebPluginMedia();
+}: Readonly<{ children: ReactNode; jobList: ReactNode }>): ReactElement {
   return (
     <html lang="zh-CN" suppressHydrationWarning>
       <head>
@@ -66,12 +63,10 @@ export default async function RootLayout({
         </header>
         <ToastProvider>
           <TextTooltipHost />
-          <PluginMediaProvider companyLogos={media.companyLogos}>
-            <PageQueries>
-              {children}
-              <PersistentJobs>{jobList}</PersistentJobs>
-            </PageQueries>
-          </PluginMediaProvider>
+          <PageQueries>
+            {children}
+            <PersistentJobs>{jobList}</PersistentJobs>
+          </PageQueries>
         </ToastProvider>
       </body>
     </html>

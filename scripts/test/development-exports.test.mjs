@@ -123,7 +123,7 @@ describe('workspace development exports', () => {
     const root = readJson('package.json');
     const web = readJson('apps/web/package.json');
     expect(web.scripts.predev).toBeUndefined();
-    expect(web.scripts.dev).toBe('node --conditions=development --import tsx src/server/main.ts');
+    expect(web.scripts.dev).toBe('node --conditions=development src/server/main.ts');
     expect(web.scripts['dev:typecheck']).toBe('pnpm --workspace-root typecheck:watch');
     expect(root.scripts['typecheck:watch']).toContain('tsc -b --watch');
   });

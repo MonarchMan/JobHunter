@@ -1,6 +1,7 @@
 import { AiReplyConflictError, createAiSessionSchema } from '@jobhunter/user/ai/service';
 import type { AiSessionService } from '@jobhunter/user/ai/service';
 import { aiReplyFailure } from '../../../../../src/server/ai-reply-error.js';
+import { getReplyServices } from '../../../../../src/server/ai-reply-http.js';
 import { z } from 'zod';
 import { sessionError } from '../../../../../src/server/ai-session-error.js';
 import { getSessionServices } from '../../../../../src/server/ai-session-http.js';
@@ -10,6 +11,7 @@ import { dataResponse, forbiddenResponse } from '../../../../../src/server/http.
 interface Context {
   params: Promise<{ id: string }>;
 }
+
 /** 会话读取不触发模型调用。 */
 export async function GET(_request: Request, context: Context): Promise<Response> {
   try {
@@ -69,8 +71,7 @@ export async function POST(request: Request, context: Context): Promise<Response
           .strict(),
       ])
       .parse(await request.json());
-    const services = await getSessionServices();
-    const aiReplies = await services.replies();
+    const { services, aiReplies } = await getReplyServices();
     const sessionId = (await context.params).id;
     // 1、客户端声明 SSE 能力，当前偏好由服务端在每次发送时读取。
     const stream = body.stream && services.settings.get().aiConversations.streamOutput;
@@ -183,8 +184,7 @@ export async function PATCH(request: Request, context: Context): Promise<Respons
       .object({ messageId: z.string(), content: z.string(), expectedUpdatedAt: z.number().int() })
       .strict()
       .parse(await request.json());
-    const services = await getSessionServices();
-    const aiReplies = await services.replies();
+    const { services, aiReplies } = await getReplyServices();
     const message = services.aiSessions.edit(
       (await context.params).id,
       body.messageId,
@@ -201,8 +201,7 @@ export async function PATCH(request: Request, context: Context): Promise<Respons
 export async function DELETE(request: Request, context: Context): Promise<Response> {
   if (!verifyMutationRequest(request)) return forbiddenResponse();
   try {
-    const services = await getSessionServices();
-    const aiReplies = await services.replies();
+    const { services, aiReplies } = await getReplyServices();
     const sessionId = (await context.params).id;
     services.aiSessions.delete(sessionId);
     aiReplies.cancelSession(sessionId);

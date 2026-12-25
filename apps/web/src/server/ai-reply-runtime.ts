@@ -3,11 +3,11 @@ import type { AiSessionService } from '@jobhunter/user/ai/service';
 import type { AiPromptService } from '@jobhunter/user/ai/prompts/index';
 import { SqliteModelRequestRepository } from '@jobhunter/common/persistence/model-request-repository';
 import { createAiModelResolver } from './ai-model-runtime.js';
-import type { WebQueryRuntime } from './query-runtime.js';
+import type { WebDataRuntime } from './web-data-runtime.js';
 
 /** 按需装配此进程唯一的回复执行器，发送、编辑和删除共用同一取消表。 */
 export function createAiReplyRuntime(
-  { config, options, database }: WebQueryRuntime,
+  { config, options, database }: WebDataRuntime,
   service: AiSessionService,
   prompts: AiPromptService,
 ): AiReplyExecutor {

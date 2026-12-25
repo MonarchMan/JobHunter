@@ -47,17 +47,21 @@ export function AiPromptEditor({
   useEffect(() => {
     heading.current?.focus();
     const controller = new AbortController();
-    void requestPrompts({ signal: controller.signal, cache: 'no-store' })
-      .then((data) => {
-        if (!controller.signal.aborted) {
-          setPrompts(data);
-          onChange(data);
-          if (!data.items.some((item) => item.id === initialId)) setId(data.items[0]?.id ?? '');
-        }
-      })
-      .catch(() => {
+    // 同一轮挂载若被撤销（包括开发模式的重复挂载），不发出随即会被取消的 GET。
+    async function read(): Promise<void> {
+      try {
+        await Promise.resolve();
+        controller.signal.throwIfAborted();
+        const data = await requestPrompts({ signal: controller.signal, cache: 'no-store' });
+        if (controller.signal.aborted) return;
+        setPrompts(data);
+        onChange(data);
+        if (!data.items.some((item) => item.id === initialId)) setId(data.items[0]?.id ?? '');
+      } catch {
         if (!controller.signal.aborted) setError('读取提示词失败，请重新打开。');
-      });
+      }
+    }
+    void read();
     return () => {
       controller.abort();
     };

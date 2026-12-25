@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --conditions=development --import tsx src/server/main.ts",
+    "dev": "node --conditions=development src/server/main.ts",
     "dev:typecheck": "pnpm --workspace-root typecheck:watch",
     "build": "tsc -b --pretty false && node ../../scripts/build-web-host.mjs && next build",
     "test:browser": "playwright test",

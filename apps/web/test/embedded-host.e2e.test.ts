@@ -55,29 +55,25 @@ it.each(shutdownModes)(
       availableAt: utcInstant(1),
       createdAt: utcInstant(1),
     });
-    const child = spawn(
-      process.execPath,
-      ['--conditions=development', '--import', 'tsx', 'src/server/main.ts'],
-      {
-        cwd: webDirectory,
-        // IPC 通道用于跨平台请求优雅关闭：Windows 的 child.kill 直接终止进程，子进程收不到信号。
-        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-        // 强杀测试单独创建进程组，避免信号发送给测试进程。
-        detached: mode === 'group-kill',
-        env: {
-          ...process.env,
-          DATA_ROOT: root.path,
+    const child = spawn(process.execPath, ['--conditions=development', 'src/server/main.ts'], {
+      cwd: webDirectory,
+      // IPC 通道用于跨平台请求优雅关闭：Windows 的 child.kill 直接终止进程，子进程收不到信号。
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      // 强杀测试单独创建进程组，避免信号发送给测试进程。
+      detached: mode === 'group-kill',
+      env: {
+        ...process.env,
+        DATA_ROOT: root.path,
 
-          API_KEY: '',
-          MODEL: '',
-          BASE_URL: 'https://api.openai.com/v1',
-          PORT: String(port),
-          HOST: '127.0.0.1',
-          NODE_ENV: 'development',
-          NEXT_DIST_DIR: buildDirectoryName,
-        },
+        API_KEY: '',
+        MODEL: '',
+        BASE_URL: 'https://api.openai.com/v1',
+        PORT: String(port),
+        HOST: '127.0.0.1',
+        NODE_ENV: 'development',
+        NEXT_DIST_DIR: buildDirectoryName,
       },
-    );
+    });
     const serviceConfig = await loadRuntimeAppConfig({
       workspaceRoot: path.resolve(import.meta.dirname, '../../..'),
       environment: {

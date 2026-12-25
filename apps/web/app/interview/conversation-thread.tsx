@@ -1,6 +1,14 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import type { AiReplyReceipt, AiSessionService } from '@jobhunter/user/ai/service';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
@@ -16,6 +24,76 @@ export type ConversationDetail = Pick<
 >;
 type Detail = ConversationDetail;
 type Message = Detail['messages'][number];
+
+/** 复用未改变的历史气泡。流式草稿只传给对应占位，复制仍取已持久化的正文。 */
+const MessageBubble = memo(function MessageBubble({
+  message,
+  draft,
+  disabled,
+  onEdit,
+  onError,
+  onRetry,
+}: {
+  message: Message;
+  draft: string | undefined;
+  disabled: boolean;
+  onEdit: (message: Message) => void;
+  onError: (reason: string) => void;
+  onRetry: (() => void) | undefined;
+}): ReactElement {
+  const content = draft ?? message.content;
+  const placeholder = {
+    pending: '正在生成…',
+    failed: '生成失败。',
+    cancelled: '本次生成已取消。',
+    completed: '',
+  }[message.status];
+  return (
+    <>
+      <p className={styles.messageText}>{content || placeholder}</p>
+      <div className={styles.messageActions}>
+        {message.content && (
+          <button
+            type="button"
+            aria-label="复制"
+            title="复制"
+            onClick={() =>
+              void navigator.clipboard.writeText(message.content).catch(() => {
+                onError('复制失败。');
+              })
+            }
+          >
+            <Icon name="copy" size={14} />
+          </button>
+        )}
+        {message.role === 'user' && (
+          <button
+            type="button"
+            aria-label="修改回答"
+            title="修改回答"
+            disabled={disabled}
+            onClick={() => {
+              onEdit(message);
+            }}
+          >
+            <Icon name="edit" size={14} />
+          </button>
+        )}
+        {onRetry && (
+          <button
+            type="button"
+            aria-label="重新生成"
+            title="重新生成"
+            disabled={disabled}
+            onClick={onRetry}
+          >
+            <Icon name="refresh" size={14} />
+          </button>
+        )}
+      </div>
+    </>
+  );
+});
 
 /** 只合并与已知会话版本衔接的尾部；保留用户已向上加载的旧消息。 */
 function acceptReceipt(current: Detail | null, receipt: AiReplyReceipt): Detail | null {
@@ -92,7 +170,11 @@ export function ConversationThread({
   useLayoutEffect(() => {
     notify.current = report;
   });
+  // 新视图的默认状态已在侧栏中，只有状态变化才需要重新计算保留的会话。
+  const reported = useRef({ busy: false, retain: false });
   useLayoutEffect(() => {
+    if (reported.current.busy === busy && reported.current.retain === retain) return;
+    reported.current = { busy, retain };
     notify.current(busy, retain);
   }, [busy, retain]);
   useLayoutEffect(() => {
@@ -171,6 +253,9 @@ export function ConversationThread({
       const controller = new AbortController();
       request = controller;
       try {
+        // 同轮挂载可能立即撤销或切换会话。让清理先执行，避免重复请求同一份历史。
+        await Promise.resolve();
+        if (controller.signal.aborted) return;
         await load(selected, controller.signal);
       } catch {
         if (!controller.signal.aborted) setError('读取会话失败。');
@@ -318,17 +403,10 @@ export function ConversationThread({
         accepted();
     }
   };
-  const messageText = (message: Message): string => {
-    const content =
-      message.status === 'pending' && draft?.id === message.id ? draft.text : message.content;
-    if (content.length > 0) return content;
-    return {
-      pending: '正在生成…',
-      failed: '生成失败。',
-      cancelled: '本次生成已取消。',
-      completed: '',
-    }[message.status];
-  };
+  const editMessage = useCallback((message: Message) => {
+    setEditing(message.id);
+    setEdited(message.content);
+  }, []);
 
   if (!active) return null;
   return (
@@ -472,54 +550,26 @@ export function ConversationThread({
                         </div>
                       </form>
                     ) : (
-                      <>
-                        <p className={styles.messageText}>{messageText(message)}</p>
-                        <div className={styles.messageActions}>
-                          {message.content && (
-                            <button
-                              type="button"
-                              aria-label="复制"
-                              title="复制"
-                              onClick={() =>
-                                void navigator.clipboard.writeText(message.content).catch(() => {
-                                  setError('复制失败。');
-                                })
+                      <MessageBubble
+                        message={message}
+                        draft={
+                          message.status === 'pending' && draft?.id === message.id
+                            ? draft.text
+                            : undefined
+                        }
+                        disabled={busy || (message.role === 'assistant' && editing !== null)}
+                        onEdit={editMessage}
+                        onError={setError}
+                        onRetry={
+                          message.role === 'assistant' &&
+                          message.id === last?.id &&
+                          (message.status === 'failed' || message.status === 'cancelled')
+                            ? () => {
+                                action(() => sendReply(message));
                               }
-                            >
-                              <Icon name="copy" size={14} />
-                            </button>
-                          )}
-                          {message.role === 'user' && (
-                            <button
-                              type="button"
-                              aria-label="修改回答"
-                              title="修改回答"
-                              disabled={busy}
-                              onClick={() => {
-                                setEditing(message.id);
-                                setEdited(message.content);
-                              }}
-                            >
-                              <Icon name="edit" size={14} />
-                            </button>
-                          )}
-                          {message.role === 'assistant' &&
-                            message.id === last?.id &&
-                            (message.status === 'failed' || message.status === 'cancelled') && (
-                              <button
-                                type="button"
-                                aria-label="重新生成"
-                                title="重新生成"
-                                disabled={busy || editing !== null}
-                                onClick={() => {
-                                  action(() => sendReply(message));
-                                }}
-                              >
-                                <Icon name="refresh" size={14} />
-                              </button>
-                            )}
-                        </div>
-                      </>
+                            : undefined
+                        }
+                      />
                     )}
                   </li>
                 ))}

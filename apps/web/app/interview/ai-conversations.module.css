@@ -375,6 +375,11 @@
   max-height: clamp(28rem, calc(100dvh - 12rem), 44rem);
   overflow: auto;
 }
+
+.settings[aria-busy='true'] {
+  opacity: 0.65;
+}
+
 .row {
   display: flex;
   align-items: center;

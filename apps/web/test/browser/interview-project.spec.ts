@@ -1,6 +1,95 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
+test('等待脚本时保留侧栏布局，接管交互后的首次点击能打开会话', async ({ page }) => {
+  const release = Promise.withResolvers<undefined>();
+  let held = false;
+  await page.route('**/_next/static/chunks/*.js', async (route) => {
+    held = true;
+    await release.promise;
+    await route.continue();
+  });
+  const workspace = page.getByRole('region', { name: 'AI 对话' });
+  const sidebar = workspace.locator('aside');
+  const session = workspace.getByRole('button', { name: '项目面试', exact: true });
+  try {
+    await page.goto('/interview', { waitUntil: 'commit' });
+    await expect.poll(() => held).toBe(true);
+    await expect(sidebar.getByText('项目面试', { exact: true })).toBeVisible();
+    await expect(sidebar).toHaveAttribute('aria-busy', 'true');
+    const focused = await session.evaluate((button) => {
+      button.focus();
+      return button === document.activeElement;
+    });
+    expect(focused).toBe(false);
+  } finally {
+    release.resolve(undefined);
+  }
+  await session.click();
+  await expect(
+    workspace.getByText('为什么把模型调用放在事务提交之后，失败时如何保持任务可重试？'),
+  ).toBeVisible();
+});
+
+test('按需读取会话和提示词，切换时丢弃迟到的正文并保留草稿', async ({ page }) => {
+  const release = Promise.withResolvers<undefined>();
+  let details = 0;
+  let prompts = 0;
+  await page.route('**/api/ai/sessions?*', (route) =>
+    route.fulfill({ json: { data: [{ id: 'other', title: '另一段历史', pinnedAt: null }] } }),
+  );
+  await page.route('**/api/ai/sessions/*', async (route) => {
+    const attempt = ++details;
+    if (attempt === 1) await release.promise;
+    await route.fulfill({
+      json: {
+        data: {
+          session: { id: 'other', title: '另一段历史' },
+          messages: [
+            {
+              id: 'answer',
+              role: 'assistant',
+              status: 'completed',
+              content: '正文 ' + String(attempt),
+            },
+          ],
+        },
+      },
+    });
+  });
+  await page.route('**/api/ai/prompts', async (route) => {
+    prompts++;
+    await route.continue();
+  });
+  await page.goto('/interview');
+  const button = (name: string): ReturnType<typeof page.getByRole> =>
+    page.getByRole('button', { name, exact: true });
+  const input = page.getByRole('textbox', { name: '消息', exact: true });
+  await button('新建会话').click();
+  await input.fill('本地草稿');
+  await page.getByLabel('搜索对话').fill('历史');
+  const other = button('另一段历史');
+  await expect(other).toBeVisible();
+  expect(details).toBe(0);
+  try {
+    await other.click();
+    await expect.poll(() => details).toBe(1);
+    await button('新建会话').click();
+    await expect(input).toHaveValue('本地草稿');
+    await other.click();
+    await expect(page.getByText('正文 2', { exact: true })).toBeVisible();
+  } finally {
+    release.resolve(undefined);
+  }
+  expect(prompts).toBe(0);
+  await button('提示词管理').click();
+  await expect(page.locator('section[aria-label="提示词管理"] textarea')).toBeVisible();
+  await button('返回对话').click();
+  await expect(page.getByText('正文 2', { exact: true })).toBeVisible();
+  expect(details).toBe(2);
+  expect(prompts).toBe(1);
+});
+
 test('手机继续已有面试时可直接回答，并能用键盘展开会话设置', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/interview');
@@ -11,12 +100,20 @@ test('手机继续已有面试时可直接回答，并能用键盘展开会话�
   await expect(message).toBeInViewport();
   await expect(page.getByLabel('搜索对话')).toBeHidden();
   // 2、展开与收起均通过同一个原生按钮完成，键盘焦点留在触发处。
+  await expect(page.locator('section[aria-label="AI 对话"] aside')).not.toHaveAttribute(
+    'aria-busy',
+    'true',
+  );
   await settings.focus();
+  await expect(settings).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByLabel('搜索对话')).toBeVisible();
   // 3、触屏长按只打开菜单，松手不会选中会话或收起侧栏。
   const session = page.getByRole('button', { name: '项目面试', exact: true });
-  await session.scrollIntoViewIfNeeded();
+  // 前序用例可能已增加多行会话。触屏坐标必须落在固定顶栏和底部导航之间。
+  await session.evaluate((button) => {
+    button.scrollIntoView({ block: 'center', behavior: 'instant' });
+  });
   const box = await session.boundingBox();
   if (!box) throw new Error('会话行未显示。');
   const touch = await page.context().newCDPSession(page);

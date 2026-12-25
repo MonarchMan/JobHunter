@@ -9,13 +9,13 @@
 - pnpm workspace 与 `pnpm-lock.yaml`。
 - TypeScript、typescript-eslint、ESLint、Prettier、Vitest。
 - dependency-cruiser 检查包和层级依赖。
-- `tsx` 用于开发入口；正式构建使用 `tsc -b`，应用若需打包再由对应规格增加。
+- CLI 等开发入口可通过 `tsx` 执行源码。Web 宿主采用现有的 esbuild 打包流程，正式构建保留 `tsc -b`。
 
 ## Workspace 源码开发
 
 内部 workspace 包在 `package.json#exports` 中提供标准 `development` 条件，指向对应的 `src/*.ts` 公开入口；既有 `types` 和 `import` 条件继续指向 `dist/`，因此编辑器、正式构建与生产运行的产物契约保持不变。
 
-Web 开发启动器只在 development 模式为 Next 与 Worker 子进程追加 `--conditions=development`，并保留调用方已有的 `NODE_OPTIONS`。这样 `tsx` Worker 和 Next 开发编译器都直接消费 workspace 源码，不要求启动前存在 `dist/`。production 模式不追加该条件，继续执行已构建 JavaScript。
+Web 开发启动器为 Next 追加 `--conditions=development`，保留调用方已有的 `NODE_OPTIONS`。启动时 esbuild 以 development 条件从 workspace 源码一次生成临时宿主、任务线程和维护入口，不依赖已有 `dist/`。任务线程直接执行同次构建的 JavaScript。Next 仍跟踪工作区源码，生产模式仍使用正式构建产物。
 
 Worker 自建的本地子进程也必须遵守同一模式：源码 Worker 通过仓库 `tsx` 执行相邻 `.ts` 入口，构建后的 Worker 执行相邻 `.js` 入口，不能从源码目录反向硬编码依赖 `dist/`。
 

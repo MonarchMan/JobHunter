@@ -6,13 +6,13 @@ import {
   taskHostConfiguration,
   observeCommittedChanges,
 } from '@jobhunter/common/task-host-runtime';
-import type { WebQueryRuntime } from './query-runtime.js';
+import type { WebDataRuntime } from './web-data-runtime.js';
 
 /** 页面与命令桥之间只交换固定大小的快照。没有外层宿主的测试容器使用连接内的注册表。 */
 export function connectRevisions({
   database,
   config,
-}: Pick<WebQueryRuntime, 'database' | 'config'>) {
+}: Pick<WebDataRuntime, 'database' | 'config'>) {
   const local = process.env.TASK_HOST_TOKEN ? null : new RevisionRegistry();
   const bridge = local ? null : hostOptions(config);
   let generation = 0;

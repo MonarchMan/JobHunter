@@ -1,4 +1,5 @@
-import { getSharedWebRuntime } from './web-queries.js';
+import { getCompleteWebRuntime } from './web-queries.js';
+import { getSharedWebRuntime } from './shared-web-runtime.js';
 import type { WebApplicationContainer } from './write-runtime.js';
 
 export {
@@ -10,7 +11,7 @@ export {
 
 /** 完整业务入口复用查询实例的连接，并发请求共用一次扩展装配。 */
 export async function getWebContainer(): Promise<WebApplicationContainer> {
-  return (await getSharedWebRuntime()).complete();
+  return getCompleteWebRuntime(await getSharedWebRuntime());
 }
 
 /** 写入口在发布工作前确认任务宿主可用，读页面不撤销显式停止。 */
