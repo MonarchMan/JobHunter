@@ -56,6 +56,10 @@ try {
         // 1、Windows 上子进程默认新建控制台窗口；Next 由 Web 宿主管理，窗口必须隐藏。
         windowsHide: true,
         env: {
+          // 开发重启时由 Node 校验并复用 Next 的编译结果。显式缓存配置优先，宿主与任务线程仍从源码构建。
+          ...(config.development
+            ? { NODE_COMPILE_CACHE: path.join(webDirectory, '.next/cache/node') }
+            : {}),
           ...resolveWebChildEnvironment(process.env, config.development),
           JOBHUNTER_WORKSPACE_ROOT: workspaceRoot,
           JOBHUNTER_INITIALIZED_SOURCE_ROOT: runtimeConfig.bootstrap.dataRoot.value,

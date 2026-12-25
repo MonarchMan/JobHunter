@@ -44,6 +44,13 @@ export const aiMessageTextSchema = z.string().trim().min(1).max(20_000);
 /** 请求与崩溃恢复共用超时，读取历史时无需依赖进程内执行表。 */
 export const aiReplyTimeoutMs = 90_000;
 
+/** 超时只改变读取结果，数据库中的占位在下次写入时回收。 */
+function visibleMessage(message: AiMessage, now: number): AiMessage {
+  return message.status === 'pending' && now - message.updatedAt >= aiReplyTimeoutMs
+    ? { ...message, status: 'failed' }
+    : message;
+}
+
 /** 并发发送或重试必须先刷新会话。 */
 export class AiReplyConflictError extends Error {}
 
@@ -137,15 +144,17 @@ export class AiSessionService {
     const now = this.input.clock.now();
     return {
       session,
-      // 只读查询不改库，下次发送或重试在写事务内回收已过期的占位。
       messages: this.input.repository
         .messages(id, before)
-        .map((message) =>
-          message.status === 'pending' && now - message.updatedAt >= aiReplyTimeoutMs
-            ? { ...message, status: 'failed' as const }
-            : message,
-        ),
+        .map((message) => visibleMessage(message, now)),
     };
+  }
+  /** 每次发送在同一事务内追加用户消息和唯一的助手占位，只有末条可能仍在生成。 */
+  private latestMessage(id: string): AiMessage | undefined {
+    const { repository, clock } = this.input;
+    if (!repository.get(id)) throw new TypeError('AI session not found.');
+    const [last] = repository.messages(id, Number.MAX_SAFE_INTEGER, 1);
+    return last && visibleMessage(last, clock.now());
   }
   /** 首发只写一次。即使客户端断线重发，同一标识也无法重复创建或追加消息。 */
   public start(
@@ -207,15 +216,13 @@ export class AiSessionService {
   public send(sessionId: string, text: string): AiMessage {
     const content = aiMessageTextSchema.parse(text);
     return this.input.repository.transaction(() => {
-      const detail = this.detail(sessionId);
-      if (detail.messages.some((message) => message.status === 'pending'))
-        throw new AiReplyConflictError();
+      const previous = this.latestMessage(sessionId);
+      if (previous?.status === 'pending') throw new AiReplyConflictError();
       const now = this.input.clock.now();
       // 新一轮对话取代尚未成功的旧回复，避免迟到内容混入新的输入。
-      const previous = detail.messages.at(-1);
       if (previous?.status === 'failed')
         this.input.repository.transition(previous, 'cancelled', '', now);
-      const sequence = (detail.messages.at(-1)?.sequence ?? 0) + 1;
+      const sequence = (previous?.sequence ?? 0) + 1;
       this.input.repository.insert({
         id: this.input.ids.generate(),
         sessionId,
@@ -243,7 +250,7 @@ export class AiSessionService {
   /** 重用末条未成功的助手消息，避免重复追加用户回答；同一版本只能重试一次。 */
   public retry(sessionId: string, messageId: string, expectedUpdatedAt: number): AiMessage {
     return this.input.repository.transaction(() => {
-      const message = this.detail(sessionId).messages.at(-1);
+      const message = this.latestMessage(sessionId);
       if (
         message?.role !== 'assistant' ||
         message.id !== messageId ||
@@ -265,10 +272,8 @@ export class AiSessionService {
     expectedUpdatedAt: number,
   ): AiMessage {
     return this.input.repository.transaction(() => {
-      const message = this.detail(sessionId).messages.find(
-        (message) => message.id === messageId && message.role === 'user',
-      );
-      if (!message) throw new TypeError('User message not found.');
+      const message = this.input.repository.message(sessionId, messageId);
+      if (message?.role !== 'user') throw new TypeError('User message not found.');
       const updatedAt = Math.max(message.updatedAt + 1, this.input.clock.now());
       const normalized = aiMessageTextSchema.parse(content);
       if (!this.input.repository.edit(messageId, normalized, expectedUpdatedAt, updatedAt))
@@ -334,7 +339,7 @@ export class AiSessionService {
   /** 在短事务内复核并返回已提交消息，防止迟到结果覆盖修改后的输入。 */
   public complete(reply: AiMessage, hash: string, content: string): AiMessage | null {
     return this.input.repository.transaction(() => {
-      const target = this.detail(reply.sessionId).messages.at(-1);
+      const target = this.latestMessage(reply.sessionId);
       if (
         target?.id !== reply.id ||
         target.updatedAt !== reply.updatedAt ||

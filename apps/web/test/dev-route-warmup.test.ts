@@ -51,21 +51,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** 只推进启动让行计时，后续请求仍由真实 Promise 串行驱动。 */
-function startWarmup(): Promise<void> {
-  const warming = warmDevelopmentRoutes();
-  vi.advanceTimersByTime(2_000);
-  return warming;
-}
-
-it('优先编译对话页，稍后准备详情，两者完成后再准备其他入口', async () => {
+it('等待对话页编译完成后立即准备详情，再准备其他入口', async () => {
   const compiled = Promise.withResolvers<undefined>();
   warmupFixture(() => new Response('ok'), undefined, compiled.promise);
   const warming = warmDevelopmentRoutes();
-  await vi.advanceTimersByTimeAsync(1_499);
+  await vi.advanceTimersByTimeAsync(5_000);
   expect(fetch).toHaveBeenCalledTimes(1);
-  await vi.advanceTimersByTimeAsync(1);
-  expect(fetch).toHaveBeenCalledTimes(2);
   compiled.resolve(undefined);
   await warming;
 
@@ -114,7 +105,7 @@ it('对话活跃时推迟无关预热，OPTIONS 不延长等待，结束后解�
   expect(responses.hasSubscribers).toBe(subscribed);
 });
 
-it('对话页编译失败时等待详情收尾，解除监听并停止其他预热', async () => {
+it('对话页编译失败时解除监听并停止后续预热', async () => {
   const compiled = Promise.withResolvers<undefined>();
   warmupFixture(() => new Response('ok'), undefined, compiled.promise);
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -122,9 +113,8 @@ it('对话页编译失败时等待详情收尾，解除监听并停止其他预�
   const subscribed = responses.hasSubscribers;
   const warming = warmDevelopmentRoutes();
   compiled.reject(new Error('页面编译失败'));
-  await vi.advanceTimersByTimeAsync(1_500);
   await warming;
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledOnce();
   expect(warn).toHaveBeenCalledOnce();
   expect(responses.hasSubscribers).toBe(subscribed);
 });
@@ -136,17 +126,17 @@ it('对话持续活跃时每个非关键入口最多让行三十秒', async () =
   request.method = 'GET';
   request.url = '/api/ai/sessions/active';
   const warming = warmDevelopmentRoutes();
-  // 详情在 1.5 秒时完成。每两秒模拟一次对话刷新，保持活跃至第 30 秒。
-  for (let i = 0; i < 15; i++) {
+  // 每两秒模拟一次对话刷新，保持活跃至第 30 秒。
+  for (let i = 0; i < 14; i++) {
     responses.publish({ request });
     await vi.advanceTimersByTimeAsync(2_000);
   }
   responses.publish({ request });
-  await vi.advanceTimersByTimeAsync(1_499);
+  await vi.advanceTimersByTimeAsync(1_999);
   expect(fetch).toHaveBeenCalledTimes(3);
   await vi.advanceTimersByTimeAsync(1);
   expect(fetch).toHaveBeenCalledTimes(4);
-  await vi.advanceTimersByTimeAsync(1_500);
+  await vi.advanceTimersByTimeAsync(1_000);
   await warming;
 });
 
@@ -155,7 +145,7 @@ it('等待唯一只读页面的正文结束，而非收到流式响应头就宣�
   const writer = stream.writable.getWriter();
   const reads = warmupFixture(() => new Response(stream.readable));
   const done = vi.fn();
-  const warming = startWarmup().then(done);
+  const warming = warmDevelopmentRoutes().then(done);
   await writer.write(new Uint8Array([1]));
   expect(done).not.toHaveBeenCalled();
   await writer.close();
@@ -166,14 +156,14 @@ it('等待唯一只读页面的正文结束，而非收到流式响应头就宣�
 it('没有宿主数据初始化标记时只编译，不触发独立容器的初始化', async () => {
   const reads = warmupFixture(() => new Response());
   vi.stubEnv('JOBHUNTER_INITIALIZED_SOURCE_ROOT', undefined);
-  await startWarmup();
+  await warmDevelopmentRoutes();
   expect(reads).toEqual([]);
 });
 
 it('职位预热失败只报告一次，后续访问仍可按需执行', async () => {
   const reads = warmupFixture(() => new Response(null, { status: 503 }));
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  await startWarmup();
+  await warmDevelopmentRoutes();
   expect(reads).toEqual(['/jobs']);
   expect(warn).toHaveBeenCalledOnce();
 });
@@ -183,7 +173,7 @@ it.each(['/api/ai/sessions/_warmup', '/api/ai/prompts', '/api/tasks/_warmup'])(
   async (unavailable) => {
     const reads = warmupFixture(() => new Response('ok'), unavailable);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await startWarmup();
+    await warmDevelopmentRoutes();
     expect(warn).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledWith(
       expect.stringContaining('/plugin-media/_warmup'),

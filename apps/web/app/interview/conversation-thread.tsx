@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactElement,
@@ -24,33 +25,30 @@ export interface ConversationDetail {
 }
 type Detail = ConversationDetail;
 type Message = Detail['messages'][number];
+const placeholders = {
+  pending: '正在生成…',
+  failed: '生成失败。',
+  cancelled: '本次生成已取消。',
+  completed: '',
+};
 
-/** 复用未改变的历史气泡。流式草稿只传给对应占位，复制仍取已持久化的正文。 */
+/** 复用未改变的历史气泡，复制只取已持久化的正文。 */
 const MessageBubble = memo(function MessageBubble({
   message,
-  draft,
   disabled,
   onEdit,
   onError,
   onRetry,
 }: {
   message: Message;
-  draft: string | undefined;
   disabled: boolean;
   onEdit: (message: Message) => void;
   onError: (reason: string) => void;
   onRetry: (() => void) | undefined;
 }): ReactElement {
-  const content = draft ?? message.content;
-  const placeholder = {
-    pending: '正在生成…',
-    failed: '生成失败。',
-    cancelled: '本次生成已取消。',
-    completed: '',
-  }[message.status];
   return (
     <>
-      <p className={styles.messageText}>{content || placeholder}</p>
+      <p className={styles.messageText}>{message.content || placeholders[message.status]}</p>
       {message.content && (
         <button
           type="button"
@@ -94,7 +92,6 @@ const MessageBubble = memo(function MessageBubble({
 /** 复用整段消息。只有编辑或可重试时才传入依赖当前会话状态的回调。 */
 const HistoryRows = memo(function HistoryRows({
   messages,
-  draft,
   busy,
   editing,
   onEdit,
@@ -103,7 +100,6 @@ const HistoryRows = memo(function HistoryRows({
   renderEdit,
 }: {
   messages: Detail['messages'];
-  draft: { id: string; text: string } | null;
   busy: boolean;
   editing: string | null;
   onEdit: (message: Message) => void;
@@ -121,7 +117,6 @@ const HistoryRows = memo(function HistoryRows({
       ) : (
         <MessageBubble
           message={message}
-          draft={message.status === 'pending' && draft?.id === message.id ? draft.text : undefined}
           disabled={busy || (message.role === 'assistant' && editing !== null)}
           onEdit={onEdit}
           onError={onError}
@@ -131,6 +126,33 @@ const HistoryRows = memo(function HistoryRows({
     </li>
   ));
 });
+
+/** 轮询只返回最新一页。回复完成不一定更新会话时间，须逐条核对消息版本及超时状态。 */
+function mergeLatest(previous: Detail | null, latest: Detail): Detail {
+  if (previous?.session.id !== latest.session.id) return latest;
+  const first = latest.messages[0]?.sequence;
+  const offset = previous.messages.length - latest.messages.length;
+  if (
+    previous.session.updatedAt === latest.session.updatedAt &&
+    offset >= 0 &&
+    (offset === 0 || (first ?? 0) > 1) &&
+    latest.messages.every((message, index) => {
+      const old = previous.messages[offset + index];
+      return (
+        old?.id === message.id &&
+        old.updatedAt === message.updatedAt &&
+        old.status === message.status &&
+        old.content === message.content
+      );
+    })
+  )
+    return previous;
+  if (!first || first <= 1) return latest;
+  return {
+    ...latest,
+    messages: [...previous.messages.filter((m) => m.sequence < first), ...latest.messages],
+  };
+}
 
 /** 只合并与已知会话版本衔接的尾部；保留用户已向上加载的旧消息。 */
 function acceptReceipt(current: Detail | null, receipt: AiReplyReceipt): Detail | null {
@@ -244,7 +266,13 @@ export const ConversationThread = memo(function ConversationThread({
   const latestLoad = useRef(0);
   const loaded = detail?.session.id === selected;
   const last = detail?.messages.at(-1);
-  const pending = detail?.messages.some((message) => message.status === 'pending') ?? false;
+  // 每轮只有末条助手消息可以生成。将占位与历史分开，流式正文变化不遍历历史。
+  const pending = last?.status === 'pending';
+  const messages = detail?.messages;
+  const history = useMemo(
+    () => (pending ? messages?.slice(0, -1) : messages) ?? [],
+    [messages, pending],
+  );
   // 1、回复追加时保持在最新消息；用户向上阅读历史时保留当前阅读位置。
   useLayoutEffect(() => {
     const messages = messagesRef.current;
@@ -259,7 +287,15 @@ export const ConversationThread = memo(function ConversationThread({
       return;
     }
     messages.scrollTop = messages.scrollHeight;
-  }, [active, detail?.session.id, detail?.messages.length, last?.id, draft?.id, draft?.text]);
+  }, [
+    active,
+    detail?.session.id,
+    detail?.messages.length,
+    last?.id,
+    last?.updatedAt,
+    draft?.id,
+    draft?.text,
+  ]);
   /** 响应只写入当前会话，旧请求和已取消的轮询不能覆盖新消息。 */
   const load = async (
     id: string,
@@ -271,14 +307,7 @@ export const ConversationThread = memo(function ConversationThread({
     const body = (await response.json()) as { data: Detail; error?: { message: string } };
     if (!response.ok) throw new Error(body.error?.message ?? '读取会话失败。');
     if (request !== latestLoad.current || selection.current !== id || signal?.aborted) return;
-    setDetail((previous) => {
-      const first = body.data.messages[0]?.sequence;
-      if (!previous || !first || first <= 1) return body.data;
-      return {
-        ...body.data,
-        messages: [...previous.messages.filter((m) => m.sequence < first), ...body.data.messages],
-      };
-    });
+    setDetail((previous) => mergeLatest(previous, body.data));
     setError((previous) => (previous === '读取会话失败。' ? '' : previous));
     return body.data;
   };
@@ -558,8 +587,7 @@ export const ConversationThread = memo(function ConversationThread({
                   </li>
                 )}
                 <HistoryRows
-                  messages={detail.messages}
-                  draft={draft}
+                  messages={history}
                   busy={busy}
                   editing={editing}
                   onEdit={editMessage}
@@ -636,6 +664,13 @@ export const ConversationThread = memo(function ConversationThread({
                       : undefined
                   }
                 />
+                {pending && (
+                  <li className={styles.assistantMessage}>
+                    <p className={styles.messageText}>
+                      {(draft?.id === last.id && draft.text) || placeholders.pending}
+                    </p>
+                  </li>
+                )}
               </ol>
             </>
           )}

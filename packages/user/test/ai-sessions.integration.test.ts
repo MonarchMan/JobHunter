@@ -101,6 +101,10 @@ it('keeps conversations after project deletion, rejects stale replies and overwr
     expect(JSON.stringify(before.value)).not.toContain('/missing');
     const user = service.detail(session.id).messages[0];
     if (!user) throw new Error('Expected user message');
+    expect(() => service.edit(firstId, user.id, '跨会话修改', user.updatedAt)).toThrow(TypeError);
+    expect(() => service.edit(session.id, reply.id, '修改助手', reply.updatedAt)).toThrow(
+      TypeError,
+    );
     service.edit(session.id, user.id, '修改后的回答', user.updatedAt);
     expect(service.complete(reply, before.hash, '迟到回复')).toBeNull();
     expect(JSON.stringify(service.detail(session.id))).not.toContain('原回答');
@@ -240,8 +244,9 @@ it('恢复过期占位，同一回答只重试一次，迟到的结果和异常�
   const db = openSqliteDatabase({ dataRoot: root.path });
   try {
     let now = Date.now();
+    const repository = new SqliteAiSessionRepository(db.client);
     const service = new AiSessionService({
-      repository: new SqliteAiSessionRepository(db.client),
+      repository,
       profiles: new SqliteCandidateProfileRepository(db.client, {
         deleteMatchesForVersions: () => undefined,
         matchResultIds: () => [],
@@ -257,12 +262,16 @@ it('恢复过期占位，同一回答只重试一次，迟到的结果和异常�
     });
     const send = (text: string): AiMessage => service.send(session.id, text);
     const last = (): AiMessage | undefined => service.detail(session.id).messages.at(-1);
+    const reads = vi.spyOn(repository, 'messages');
     const old = send('原始回答');
+    expect(reads).toHaveBeenCalledExactlyOnceWith(session.id, Number.MAX_SAFE_INTEGER, 1);
     const snapshot = service.context(session.id, old.id);
     expect(() => send('重复')).toThrow(AiReplyConflictError);
     now += aiReplyTimeoutMs;
     expect(last()?.status).toBe('failed');
+    reads.mockClear();
     const retry = service.retry(session.id, old.id, old.updatedAt);
+    expect(reads).toHaveBeenCalledExactlyOnceWith(session.id, Number.MAX_SAFE_INTEGER, 1);
     expect(() => service.retry(session.id, old.id, old.updatedAt)).toThrow(AiReplyConflictError);
     expect(service.complete(old, snapshot.hash, '迟到')).toBeNull();
     service.fail(old);

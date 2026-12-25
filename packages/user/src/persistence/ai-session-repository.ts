@@ -93,6 +93,13 @@ export class SqliteAiSessionRepository implements AiSessionRepository {
       .prepare(`SELECT ${messageColumns} FROM ai_messages WHERE session_id=? ORDER BY sequence`)
       .all(sessionId) as AiMessage[];
   }
+  /** 按主键定位后核对归属，不读取同一会话的其他正文。 */
+  public message(sessionId: string, id: string): AiMessage | null {
+    const row = this.db
+      .prepare(`SELECT ${messageColumns} FROM ai_messages WHERE id=? AND session_id=?`)
+      .get(id, sessionId);
+    return (row as AiMessage | undefined) ?? null;
+  }
   /** 追加消息并推进会话更新时间，调用方必须持有事务。 */
   public insert(message: AiMessage): void {
     this.db

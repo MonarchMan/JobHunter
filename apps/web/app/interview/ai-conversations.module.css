@@ -212,9 +212,6 @@
 
 .messages {
   flex: 1 1 auto;
-  display: grid;
-  align-content: start;
-  gap: 1rem;
   min-height: 0;
   margin: 0;
   padding: 1.25rem var(--thread-padding);
@@ -234,14 +231,18 @@
   max-width: min(90%, 58ch);
 }
 
-/* 正文独占一行，原生操作按钮靠右排列。切回时无需为每条历史重新计算网格列宽。 */
+/* 单列消息走普通文档流，末条草稿换行无需重新计算整段历史的网格轨道。 */
+.messages li + li {
+  margin-block-start: 1rem;
+}
+
 .userMessage,
 .assistantMessage {
   text-align: end;
 }
 
 .userMessage {
-  justify-self: end;
+  margin-inline-start: auto;
 }
 
 .messageText {

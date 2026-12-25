@@ -43,6 +43,8 @@ export interface AiSessionRepository {
   deleteProject(id: string): void;
   /** 省略 before 读取完整历史；指定上界时最多返回 limit 条。 */
   messages(sessionId: string, before?: number, limit?: number): readonly AiMessage[];
+  /** 只返回指定会话中的消息，禁止通过消息标识跨会话编辑。 */
+  message(sessionId: string, id: string): AiMessage | null;
   insert(message: AiMessage): void;
   edit(id: string, content: string, expectedUpdatedAt: number, now: number): boolean;
   /** 仅推进指定版本的助手消息，旧请求收尾不影响后续重试。 */
