@@ -11,7 +11,7 @@ async function storedScoring(response: { json(): Promise<unknown> }): Promise<bo
 }
 
 for (const width of [1600, 1280, 390]) {
-  test(`automatic scoring checkbox persists its checked value at ${String(width)}px`, async ({
+  test(`automatic scoring switch persists its checked value at ${String(width)}px`, async ({
     page,
   }) => {
     // 1. 在隔离夹具中验证 UI、提交值与重载值，不触发真实来源同步。
@@ -28,7 +28,7 @@ for (const width of [1600, 1280, 390]) {
     expect(frequencyBox.height).toBe(32);
     expect(timeBox.height).toBe(32);
     if (width >= 1100) expect(timeBox.y).toBeCloseTo(frequencyBox.y, 0);
-    const sync = page.getByRole('checkbox', { name: '定时同步职位', exact: true });
+    const sync = page.getByRole('switch', { name: '定时同步职位', exact: true });
     const wasSyncEnabled = await sync.isChecked();
     await sync.check();
     const frequency = page.getByRole('combobox', { name: '同步频率', exact: true });
@@ -65,11 +65,14 @@ for (const width of [1600, 1280, 390]) {
     } else {
       expect(directory.width).toBeCloseTo(workflow.width, 0);
     }
-    const scoring = page.getByRole('checkbox', { name: /^同步后自动评分/ });
-    const advice = page.getByRole('checkbox', { name: /^自动生成求职建议/ });
-    const rules = page.getByRole('checkbox', { name: '规则评分', exact: true });
-    const model = page.getByRole('checkbox', { name: '模型评分', exact: true });
-    await expect(page.getByRole('checkbox', { name: '自动执行职位理解' })).toHaveCount(0);
+    const scoring = page.getByRole('switch', { name: /^同步后自动评分/ });
+    const advice = page.getByRole('switch', { name: /^自动生成求职建议/ });
+    const rules = page.getByRole('switch', { name: '规则评分', exact: true });
+    const model = page.getByRole('switch', { name: '模型评分', exact: true });
+    await expect(page.getByRole('switch', { name: '自动执行职位理解' })).toHaveCount(0);
+    await expect(page.getByRole('switch', { name: '记住筛选条件' })).toHaveAccessibleDescription(
+      '下次打开职位页时恢复上次筛选。',
+    );
     const save = page.getByRole('button', { name: '保存设置', exact: true });
     for (const enabled of [false, true]) {
       const before = await page.request.get('/api/settings');
@@ -207,6 +210,11 @@ test('底部保存采集设置，测试模型仍可单独执行', async ({ page 
   await page.goto('/settings');
   const settings = page.getByRole('region', { name: '运行设置' });
   const collection = settings.getByRole('group', { name: '平台采集', exact: true });
+  const official = settings
+    .getByRole('group', { name: '公司官网采集' })
+    .getByLabel('最小请求间隔（秒）');
+  const platformInterval = await collection.getByLabel('默认请求间隔（秒）').inputValue();
+  await official.fill('30.125');
   const notifications = page.getByRole('region', { name: '通知', exact: true });
   await expect(settings.getByRole('combobox', { name: '平台连接浏览器' })).toBeVisible();
   await expect(settings.getByLabel('同时运行的网络任务上限')).toBeVisible();
@@ -220,6 +228,8 @@ test('底部保存采集设置，测试模型仍可单独执行', async ({ page 
   await expect(notifications).toContainText('已保存');
   await page.reload();
   await expect(batches).toHaveValue(next);
+  await expect(official).toHaveValue('30.125');
+  await expect(collection.getByLabel('默认请求间隔（秒）')).toHaveValue(platformInterval);
   await expect(settings.getByLabel('API 密钥')).toHaveValue('');
   await settings.getByRole('button', { name: '连接测试' }).click();
   await expect(notifications).toContainText('连接成功');

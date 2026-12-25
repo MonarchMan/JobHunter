@@ -38,9 +38,11 @@ export function TruncatedText({
   );
 }
 
-/** 文本和原生链接直接标记在焦点元素上，鼠标与键盘共用查找路径。 */
+/** 文字和带补充说明的控件均以焦点元素为锚点。 */
 function trigger(target: EventTarget | null): HTMLElement | null {
-  return target instanceof Element ? target.closest<HTMLElement>('[data-truncated-text]') : null;
+  return target instanceof Element
+    ? target.closest<HTMLElement>('[data-truncated-text], [data-tooltip]')
+    : null;
 }
 
 /** 各表共用一个提示，监听器和定时器数量不随行数增长。 */
@@ -58,7 +60,7 @@ export function TextTooltipHost(): ReactElement | null {
       setPanel(active ? { anchor: active, dismiss: detach } : null);
     }
     function detach(): void {
-      if (active?.isConnected) return;
+      if (active?.isConnected && trigger(active) === active) return;
       focused = null;
       if (!hovered?.isConnected) hovered = null;
       active = null;
@@ -99,6 +101,15 @@ export function TextTooltipHost(): ReactElement | null {
       focused = null;
     }
     function pointerDown(event: PointerEvent): void {
+      // 触屏没有悬停，仅为明确支持点按的控件展示说明。再次点按或触碰其他区域收起。
+      if (event.pointerType === 'touch') {
+        const next = trigger(event.target);
+        if (next?.hasAttribute('data-tooltip-on-tap')) {
+          show(active === next ? null : next);
+          return;
+        }
+        if (active?.hasAttribute('data-tooltip-on-tap')) show(null);
+      }
       // 用户从单元格开始选字时，清除等待中的提示。提示内的文字可以继续选择。
       if (
         event.target instanceof Element &&
@@ -150,23 +161,28 @@ function TextTooltip({
   useLayoutEffect(() => {
     const element = popup.current;
     if (!element) return;
-    /** 顶层提示绕开表格 overflow；以原值中心定位，靠近视口边缘时收窄换行。 */
+    /** 表格提示保持居中，靠右的控件允许提示沿右边缘向左展开。 */
     const position = (): void => {
-      if (!anchor.isConnected) {
+      // 操作完成后按钮仍在原位，但禁用原因和提示容器可能已经被移除。
+      if (!anchor.isConnected || trigger(anchor) !== anchor) {
         dismiss();
         return;
       }
       const bounds = anchor.getBoundingClientRect();
       const center = bounds.left + bounds.width / 2;
+      const alignEnd = anchor.dataset.tooltipAlign === 'end';
       const available = Math.min(center, window.innerWidth - center) - 12;
       if (available <= 0 || bounds.bottom < 0 || bounds.top > window.innerHeight) {
         if (element.matches(':popover-open')) element.hidePopover();
         return;
       }
-      element.style.maxWidth = `${String(Math.min(384, available * 2))}px`;
+      element.style.maxWidth = `${String(Math.min(384, alignEnd ? window.innerWidth - 24 : available * 2))}px`;
       if (!element.matches(':popover-open')) element.showPopover();
       const size = element.getBoundingClientRect();
-      element.style.left = `${String(center - size.width / 2)}px`;
+      const left = alignEnd
+        ? Math.max(12, Math.min(bounds.right, window.innerWidth - 12) - size.width)
+        : center - size.width / 2;
+      element.style.left = `${String(left)}px`;
       const below = bounds.bottom + 7;
       element.style.top = `${String(below + size.height <= window.innerHeight - 12 ? below : Math.max(12, bounds.top - size.height - 7))}px`;
     };

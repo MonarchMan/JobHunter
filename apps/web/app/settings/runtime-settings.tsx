@@ -14,6 +14,7 @@ import { mutationHeaders } from '../../src/client/csrf.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { useToast } from '../components/toast-provider.js';
 import { useSettingsForm } from './settings-save.js';
+import { PreferenceToggle } from './preference-toggle.js';
 import styles from './settings-details.module.css';
 import layout from './settings.module.css';
 import workflowStyles from './workflow-settings.module.css';
@@ -591,24 +592,19 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
           )}
         </Group>
         <Group title="平台职位保留">
-          <label className={[workflowStyles.toggleRow, styles.preferenceToggle].join(' ')}>
-            <span className={workflowStyles.rowCopy}>
-              <strong>自动清理</strong>
-            </span>
-            <input
-              type="checkbox"
-              role="switch"
-              checked={enabled}
-              disabled={busy || form.inert}
-              onChange={(event) => {
-                setEnabled(event.target.checked);
-                setDays(
-                  retention.enabled ? String(retention.policy.retentionDays) : defaultRetentionDays,
-                );
-                setPreview(null);
-              }}
-            />
-          </label>
+          <PreferenceToggle
+            className={styles.preferenceToggle}
+            title="自动清理"
+            checked={enabled}
+            disabledReason={form.inert ? '正在保存设置' : busy ? '正在执行维护任务' : undefined}
+            onChange={(checked) => {
+              setEnabled(checked);
+              setDays(
+                retention.enabled ? String(retention.policy.retentionDays) : defaultRetentionDays,
+              );
+              setPreview(null);
+            }}
+          />
           <form
             ref={form.ref}
             inert={busy || form.inert}

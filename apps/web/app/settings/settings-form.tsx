@@ -9,6 +9,7 @@ import { SelectField } from '../components/forms/select-field.js';
 import { TimePicker } from '../components/forms/time-picker.js';
 import { useToast } from '../components/toast-provider.js';
 import { Icon } from '../components/ui-icon.js';
+import { PreferenceToggle } from './preference-toggle.js';
 import { useSettingsForm } from './settings-save.js';
 import styles from './workflow-settings.module.css';
 
@@ -31,38 +32,6 @@ function PreferenceGroup({
       <h3 id={titleId}>{title}</h3>
       <div className={styles.controls}>{children}</div>
     </div>
-  );
-}
-
-/** 整行可点，保留复选框的键盘操作，并单独读出可选的影响说明。 */
-function PreferenceToggle({
-  title,
-  description,
-  checked,
-  onChange,
-}: Readonly<{
-  title: string;
-  description?: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}>): ReactElement {
-  const descriptionId = useId();
-  return (
-    <label className={styles.toggleRow}>
-      <span className={styles.rowCopy}>
-        <strong>{title}</strong>
-        {description && <small id={descriptionId}>{description}</small>}
-      </span>
-      <input
-        type="checkbox"
-        aria-label={title}
-        aria-describedby={description ? descriptionId : undefined}
-        checked={checked}
-        onChange={(event) => {
-          onChange(event.target.checked);
-        }}
-      />
-    </label>
   );
 }
 

@@ -98,8 +98,7 @@
   color: var(--ink);
 }
 
-.channelOption:has(input:focus-visible),
-.toggleRow input:focus-visible {
+.channelOption:has(input:focus-visible) {
   outline: 2px solid var(--action);
   outline-offset: 2px;
 }
@@ -150,40 +149,6 @@
   line-height: 1.5;
 }
 
-.toggleRow input[type='checkbox'] {
-  appearance: none;
-  display: grid;
-  align-items: center;
-  flex: none;
-  width: 2.35rem;
-  height: 1.375rem;
-  min-height: 0;
-  margin: 0;
-  padding: 2px;
-  border: 1px solid transparent;
-  border-radius: 2rem;
-  background: var(--muted-ink);
-  box-shadow: none;
-  cursor: pointer;
-}
-
-.toggleRow input::before {
-  content: '';
-  width: 0.875rem;
-  height: 0.875rem;
-  border-radius: 50%;
-  background: var(--surface);
-  transition: transform var(--motion-standard) var(--ease-out);
-}
-
-.toggleRow input:checked {
-  background: var(--action);
-}
-
-.toggleRow input:checked::before {
-  transform: translateX(1rem);
-}
-
 .schedule {
   display: flex;
   flex-wrap: wrap;
@@ -225,14 +190,5 @@
 @media (forced-colors: active) {
   .channelOption:has(input:checked) {
     outline: 1px solid Highlight;
-  }
-
-  .toggleRow input[type='checkbox'] {
-    appearance: auto;
-    width: 1.4rem;
-  }
-
-  .toggleRow input::before {
-    content: none;
   }
 }

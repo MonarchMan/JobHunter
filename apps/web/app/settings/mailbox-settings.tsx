@@ -16,7 +16,7 @@ import { useToast } from '../components/toast-provider.js';
 import { useSettingsForm } from './settings-save.js';
 import styles from './settings-details.module.css';
 import layout from './settings.module.css';
-import workflowStyles from './workflow-settings.module.css';
+import { PreferenceToggle } from './preference-toggle.js';
 
 interface MailboxSettingsProperties {
   readonly initial: MailboxSettingsSnapshot;
@@ -319,24 +319,18 @@ export function MailboxSettings({
   return (
     <div className={styles.mailboxSettings} inert={addForm.inert}>
       <form {...aiForm}>
-        <label className={workflowStyles.toggleRow}>
-          <span className={workflowStyles.rowCopy}>
-            邮件分析
-            <small>开启后，候选邮件正文将发送给模型进行分析。</small>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={modelMode === 'configured'}
-            onChange={(event) => {
-              if (event.target.checked && !modelAvailable) {
-                showToast('请先保存有效的模型配置。', 'error');
-                return;
-              }
-              setModelMode(event.target.checked ? 'configured' : 'off');
-            }}
-          />
-        </label>
+        <PreferenceToggle
+          title="邮件分析"
+          description="开启后，候选邮件正文将发送给模型进行分析。"
+          checked={modelMode === 'configured'}
+          onChange={(checked) => {
+            if (checked && !modelAvailable) {
+              showToast('请先保存有效的模型配置。', 'error');
+              return;
+            }
+            setModelMode(checked ? 'configured' : 'off');
+          }}
+        />
       </form>
       <div className={layout.sectionHeading}>
         <h2 id="mailbox-title" className={layout.panelTitle}>

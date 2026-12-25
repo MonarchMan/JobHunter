@@ -7,6 +7,7 @@ import type { ExtensionItem } from '@jobhunter/recruitment/extensions';
 import type { extensionStatesSchema } from '@jobhunter/recruitment/contracts/extensions';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { Icon } from '../components/ui-icon.js';
+import { SwitchField } from '../components/forms/switch-field.js';
 import { PluginMediaImage } from '../components/plugin-media.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
 import styles from './extensions.module.css';
@@ -236,17 +237,12 @@ export function ExtensionBrowser({
                     正在停用
                   </small>
                 )}
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label={`启用${item.name}`}
-                  aria-checked={item.enabled}
-                  aria-disabled={pending}
-                  className={styles.toggle}
-                  onClick={() => void toggle(item)}
-                >
-                  <span />
-                </button>
+                <SwitchField
+                  label={`启用${item.name}`}
+                  checked={item.enabled}
+                  busy={pending}
+                  onChange={() => void toggle(item)}
+                />
               </li>
             ))}
           </ul>

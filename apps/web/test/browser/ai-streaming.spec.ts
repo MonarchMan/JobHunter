@@ -139,7 +139,7 @@ test('流式输出设置可持久关闭，已打开的面试页改用完整 JSON
   await page.goto('/interview');
   const settings = await page.context().newPage();
   await settings.goto('/settings#settings-workflow');
-  const toggle = settings.getByRole('checkbox', { name: '流式输出', exact: true });
+  const toggle = settings.getByRole('switch', { name: '流式输出', exact: true });
   await expect(toggle).toBeChecked();
   await toggle.uncheck();
   const saved = settings.waitForResponse(

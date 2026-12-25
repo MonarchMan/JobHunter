@@ -1,0 +1,72 @@
+.control {
+  position: relative;
+  display: grid;
+  align-items: center;
+  flex: none;
+  width: 2.5rem;
+  min-height: 0;
+  height: 1.4rem;
+  padding: 0.18rem;
+  border: 0;
+  border-radius: 2rem;
+  background: var(--muted-ink);
+}
+
+.control::before {
+  content: '';
+  width: 1.04rem;
+  height: 1.04rem;
+  border-radius: 50%;
+  background: var(--surface);
+}
+
+/* 扩展列表等没有整行标签的场景也保留 44px 的点按区域。 */
+.control::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 2.75rem;
+  height: 2.75rem;
+  transform: translate(-50%, -50%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .control::before {
+    transition: transform var(--motion-standard) var(--ease-out);
+  }
+}
+
+.control[aria-checked='true'] {
+  background: var(--action);
+}
+
+.control[aria-checked='true']::before {
+  transform: translateX(1.1rem);
+}
+
+.control:is(:disabled, [aria-disabled='true']) {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.control[data-tooltip] {
+  cursor: pointer;
+}
+
+.control > [data-tooltip-container] {
+  position: absolute;
+}
+
+@media (forced-colors: active) {
+  .control {
+    outline: 1px solid ButtonText;
+  }
+
+  .control:focus-visible {
+    outline: 2px solid Highlight;
+  }
+
+  .control::before {
+    background: ButtonText;
+  }
+}
