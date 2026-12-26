@@ -13,6 +13,7 @@ import {
   type PlatformCandidate,
   type PlatformJobDetail,
   type PlatformResumeOptions,
+  type PlatformRowObserver,
 } from '@jobhunter/recruitment/platform-contracts';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
@@ -412,8 +413,11 @@ export class BossHttpSession {
     return { binding: JSON.stringify([wt2[0], authToken(context.token)]), securityToken };
   }
 
-  /** 用户每次调用只读一页，检查身份增量，绝不后台遍历。 */
-  public async readNext(signal: AbortSignal): Promise<PlatformBatch> {
+  /** 每次读取一页，检查身份增量并按去重前的官网序号报告各行。 */
+  public async readNext(
+    signal: AbortSignal,
+    observe?: PlatformRowObserver,
+  ): Promise<PlatformBatch> {
     return this.#exclusive(async () => {
       // 1、工作集上限要求重新开始浏览，不能让私有上下文无界增长。
       if (this.atCapacity()) throw new PlatformError('session_unavailable');
@@ -449,23 +453,27 @@ export class BossHttpSession {
       const repeatedPage = rows.length > 0 && rows.every((row) => this.#seen.has(row.encryptJobId));
       const candidates: PlatformCandidate[] = [];
       let skippedMissingCompanyId = 0;
-      for (const row of rows) {
-        // 2.a、已知匿名公司缺少稳定身份，排除并计数，不以展示名称推测公司。
+      for (const [index, row] of rows.entries()) {
+        // 2.a、仅用已校验的职位编号构造公开链接，匿名卡片也能定位，访问参数不出会话。
+        const job = {
+          externalJobId: row.encryptJobId,
+          title: row.jobName,
+          company: row.brandName,
+          sourceUrl: `${origin}/job_detail/${row.encryptJobId}.html`,
+        };
         if (row.encryptBrandId === '') {
           skippedMissingCompanyId += 1;
           this.#seen.add(row.encryptJobId);
+          observe?.(job, index + 1, 'missing_company');
           continue;
         }
         const candidate: PlatformCandidate = {
-          externalJobId: row.encryptJobId,
+          ...job,
           externalCompanyId: row.encryptBrandId,
-          title: row.jobName,
-          company: row.brandName,
           city: row.cityName,
           salary: row.salaryDesc,
           experience: row.jobExperience,
           education: row.jobDegree,
-          sourceUrl: `${origin}/job_detail/${row.encryptJobId}.html`,
         };
         // 2.b、先校验跨页身份，再去重和更新访问上下文，避免冲突被重复页掩盖。
         const previous = this.#details.get(row.encryptJobId)?.candidate;
@@ -482,7 +490,11 @@ export class BossHttpSession {
           securityId: row.securityId,
           lid: String(row.lid ?? result.data.lid),
         });
-        if (!previous) candidates.push(candidate);
+        if (previous) observe?.(job, index + 1, 'duplicate');
+        else {
+          candidates.push(candidate);
+          observe?.(candidate, index + 1);
+        }
         this.#seen.add(row.encryptJobId);
       }
       if (repeatedPage) throw new PlatformError('parse_changed');

@@ -94,6 +94,19 @@ export interface PlatformCandidate {
   readonly sourceUrl: string;
 }
 
+/** 列表排除项也保留公开标识。链接未通过平台校验时不能传入原始地址。 */
+export type PlatformListJob = Pick<PlatformCandidate, 'externalJobId' | 'title' | 'company'> & {
+  readonly sourceUrl?: string | undefined;
+};
+
+/** 原始行号和词序从 1 开始。保留项传回同一个候选对象，便于后续跳过时关联原位置。 */
+export type PlatformRowObserver = (
+  job: PlatformListJob,
+  position: number,
+  reason?: 'missing_company' | 'duplicate',
+  keywordNumber?: number,
+) => void;
+
 /** 只供当前候选复用判断，内部编号不随批次结果公开，发布时间不可当更新时间。 */
 export interface PlatformDetailEvidence {
   readonly internalId?: string;
@@ -137,7 +150,7 @@ export interface PlatformSession {
   resume?(signal: AbortSignal, options?: PlatformResumeOptions): Promise<void>;
   /** 仅通知底层连接关闭；订阅时已关闭须立即通知，返回函数用于释放监听。 */
   onDisconnected?(listener: () => void): () => void;
-  readNext(signal: AbortSignal): Promise<PlatformBatch>;
+  readNext(signal: AbortSignal, observe?: PlatformRowObserver): Promise<PlatformBatch>;
   /** 仅读取本批内存中的身份和时效证据，不发起网络操作。 */
   detailEvidence?(externalJobId: string): PlatformDetailEvidence;
   readDetail(externalJobId: string, signal: AbortSignal): Promise<PlatformJobDetail>;

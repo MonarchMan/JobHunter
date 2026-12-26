@@ -1,7 +1,7 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, expect, it, vi, type Mock } from 'vitest';
 import { AsyncSemaphore } from '@jobhunter/common/tasks';
-import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
+import { PlatformError, type PlatformRowObserver } from '@jobhunter/recruitment/platform-contracts';
 import { observePlatformMetrics } from '../../src/platform/application/platform-metrics.js';
 import { observePlatformRequests } from '../../src/platform/application/platform-requests.js';
 import {
@@ -221,17 +221,34 @@ it('跨页职位重叠时区分原始条数、有效候选和缺少公司身份'
   await session.readNext(signal);
   session.offer(template(2));
   const samples: number[] = [];
-  const result = observePlatformMetrics(
+  const observe = vi.fn<PlatformRowObserver>();
+  const result = await observePlatformMetrics(
     (sample) => {
       if (sample.key === 'parseMs') samples.push(sample.elapsed);
     },
-    () => session.readNext(signal),
+    () => session.readNext(signal, observe),
   );
-  await expect(result).resolves.toMatchObject({
+  expect(result).toMatchObject({
     receivedCount: 3,
     skippedMissingCompanyId: 1,
     candidates: [{ externalJobId: '120' }],
   });
+  const labels = { title: '开发工程师', company: '测试公司' };
+  expect(observe.mock.calls).toEqual([
+    [
+      { ...labels, externalJobId: '100', sourceUrl: 'https://jobs.51job.com/shanghai/100.html' },
+      1,
+      'duplicate',
+    ],
+    [result.candidates[0], 2],
+    [
+      { ...labels, externalJobId: '121', sourceUrl: 'https://jobs.51job.com/shanghai/121.html' },
+      3,
+      'missing_company',
+    ],
+  ]);
+  expect(observe.mock.calls[1]?.[0]).toBe(result.candidates[0]);
+  expect(fetcher).toHaveBeenCalledTimes(2);
   expect(samples.length).toBeGreaterThan(0);
   expect(samples.every((ms) => ms >= 0)).toBe(true);
 });
@@ -414,6 +431,40 @@ it('counts known missing company identities without fabricating IDs', async () =
     hasMore: false,
     skippedMissingCompanyId: 1,
   });
+});
+
+it('前程无忧缺公司身份时只给出已核验的链接，未知目标不阻断同批候选', async () => {
+  const items = [
+    { ...row('100'), coId: '', jobHref: 'https://other.example/a/100.html?token=private' },
+    { ...row('101'), coId: '', jobHref: 'https://jobs.51job.com/a/999.html' },
+    {
+      ...row('102'),
+      coId: '',
+      jobHref: campusUrl,
+      companyHref: campusUrl,
+      jobScheme: 'qiancheng://home/show_job_info?jobid=102&property=private',
+    },
+    { ...row('103'), coId: '', jobHref: 'https://user:private@jobs.51job.com/a/103.html' },
+    row('104'),
+  ];
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response(items, items.length));
+  const session = new Job51HttpSession({ fetch: fetcher });
+  session.offer(template());
+  const observe = vi.fn<PlatformRowObserver>();
+  const batch = await session.readNext(new AbortController().signal, observe);
+  expect(batch).toMatchObject({
+    skippedMissingCompanyId: 4,
+    candidates: [{ externalJobId: '104' }],
+  });
+  expect(observe.mock.calls.map(([job, index, reason]) => [job.sourceUrl, index, reason])).toEqual([
+    [undefined, 1, 'missing_company'],
+    [undefined, 2, 'missing_company'],
+    [campusUrl, 3, 'missing_company'],
+    [undefined, 4, 'missing_company'],
+    ['https://jobs.51job.com/shanghai/104.html', 5, undefined],
+  ]);
+  expect(JSON.stringify(observe.mock.calls)).not.toMatch(/private|qiancheng|不应持久化|工作职责/);
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
 assertExamples(

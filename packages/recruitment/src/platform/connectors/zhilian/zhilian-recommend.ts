@@ -15,6 +15,7 @@ import {
   type PlatformBatch,
   type PlatformCandidate,
   type PlatformJobDetail,
+  type PlatformRowObserver,
 } from '@jobhunter/recruitment/platform-contracts';
 import { z } from 'zod';
 import { assertZhilianResponse, ZhilianCampusSelectionSession } from './zhilian.js';
@@ -167,7 +168,7 @@ export class ZhilianCampusHttpSession implements PlatformSession {
   }
 
   /** 一次一页；不自动翻页，不把重复页或矛盾空页当作末页。 */
-  public readNext(signal: AbortSignal): Promise<PlatformBatch> {
+  public readNext(signal: AbortSignal, observe?: PlatformRowObserver): Promise<PlatformBatch> {
     return this.#run(signal, async (activeSignal) => {
       if (!this.#hasMore) return { candidates: [], hasMore: false };
       if (!this.#body || !this.#url || this.#page >= platformSessionPageLimit)
@@ -190,25 +191,29 @@ export class ZhilianCampusHttpSession implements PlatformSession {
       // 2、公司编号缺失的已知条目排除计数；展示名称优先校园子公司，但编号必须一致。
       const candidates: PlatformCandidate[] = [];
       let skippedMissingCompanyId = 0;
-      for (const row of rows) {
+      for (const [index, row] of rows.entries()) {
         this.#seen.add(row.number);
+        const campus = row.campusJobDetail;
+        const job = {
+          externalJobId: row.number,
+          title: row.name,
+          company: campus && campus.companyName.length > 0 ? campus.companyName : row.companyName,
+          sourceUrl: `https://xiaoyuan.zhaopin.com/job/${row.number}`,
+        };
         if (!row.companyNumber) {
           skippedMissingCompanyId++;
+          observe?.(job, index + 1, 'missing_company');
           continue;
         }
-        const campus = row.campusJobDetail;
         if (campus?.companyNumber && campus.companyNumber !== row.companyNumber)
           throw new PlatformError('parse_changed', null, 'list_identity_conflict');
         const candidate: PlatformCandidate = {
-          externalJobId: row.number,
+          ...job,
           externalCompanyId: row.companyNumber,
-          title: row.name,
-          company: campus && campus.companyName.length > 0 ? campus.companyName : row.companyName,
           city: row.workCity,
           salary: row.salary60,
           experience: row.workingExp,
           education: row.education,
-          sourceUrl: `https://xiaoyuan.zhaopin.com/job/${row.number}`,
         };
         // 2.a、跨页重复仅在身份一致时计入去重，不能让新上下文覆盖旧职位。
         const previous = this.#candidates.get(row.number);
@@ -219,7 +224,11 @@ export class ZhilianCampusHttpSession implements PlatformSession {
             previous.company !== candidate.company)
         )
           throw new PlatformError('parse_changed', null, 'list_identity_conflict');
-        if (!previous) candidates.push(candidate);
+        if (previous) observe?.(job, index + 1, 'duplicate');
+        else {
+          candidates.push(candidate);
+          observe?.(candidate, index + 1);
+        }
         this.#candidates.set(row.number, candidate);
       }
       this.#page++;

@@ -3,6 +3,8 @@ import {
   type PlatformBatch,
   type PlatformDetailEvidence,
   type PlatformJobDetail,
+  type PlatformListJob,
+  type PlatformRowObserver,
   type PlatformSession,
   type PlatformSessionProvider,
 } from '@jobhunter/recruitment/platform-contracts';
@@ -38,10 +40,20 @@ class PlatformProfileSearchSession implements PlatformSession {
   }
 
   /** 显式读取每个未结束词的一批；跨词重复只保留第一条稳定身份。 */
-  public async readNext(signal: AbortSignal): Promise<PlatformBatch> {
+  public async readNext(
+    signal: AbortSignal,
+    observe?: PlatformRowObserver,
+  ): Promise<PlatformBatch> {
     // 1、上一批详情在应用层处理完毕后，才允许覆盖职位到词级会话的映射。
     this.#current.clear();
-    const byId = new Map<string, PlatformBatch['candidates'][number]>();
+    const byId = new Map<
+      string,
+      {
+        candidate: PlatformBatch['candidates'][number];
+        position: number;
+        keywordNumber: number;
+      }
+    >();
     const batches: NonNullable<PlatformBatch['searchBatches']>[number][] = [];
     let skipped = 0;
     let capacityReached = false;
@@ -55,7 +67,17 @@ class PlatformProfileSearchSession implements PlatformSession {
       // 2、各词游标独立推进；失败不跳过后续词或伪装整批完成。
       // 后一个词可能在本地检查时失败，不能误记上一个词已经成功的响应。
       clearPlatformResponse();
-      const batch = await session.readNext(signal);
+      // 2.a、列表内排除项直接上报。跨词合并结束后再交付胜出的候选及其原位置。
+      const keywordNumber = index + 1;
+      const positions = new WeakMap<PlatformListJob, number>();
+      const batch = await session.readNext(
+        signal,
+        observe &&
+          ((job, position, reason) => {
+            if (reason) observe(job, position, reason, keywordNumber);
+            else positions.set(job, position);
+          }),
+      );
       // 任一关键词无法继续时整轮停止，不能只推进其他词使下一批丢失部分搜索范围。
       capacityReached ||= batch.capacityReached === true;
       this.#ended[index] = !batch.hasMore;
@@ -64,12 +86,14 @@ class PlatformProfileSearchSession implements PlatformSession {
       received +=
         batch.receivedCount ?? batch.candidates.length + (batch.skippedMissingCompanyId ?? 0);
       const withinBatch = new Set<string>();
-      for (const candidate of batch.candidates) {
-        // 2.a、单词批次自身重复仍是协议异常，只有跨词重叠才允许合并。
+      for (const [row, candidate] of batch.candidates.entries()) {
+        // 2.b、单词批次自身重复仍是协议异常，只有跨词重叠才允许合并。
+        const position = positions.get(candidate) ?? row + 1;
         if (withinBatch.has(candidate.externalJobId)) throw new PlatformError('parse_changed');
         withinBatch.add(candidate.externalJobId);
-        const previous = byId.get(candidate.externalJobId);
-        if (previous) {
+        const prior = byId.get(candidate.externalJobId);
+        if (prior) {
+          const previous = prior.candidate;
           // 两个公开链接相同也可能指向不同内部职位，必须在释放任一详情之前取证。
           const previousSession = this.#current.get(candidate.externalJobId);
           const previousId = previousSession?.detailEvidence?.(candidate.externalJobId).internalId;
@@ -81,19 +105,24 @@ class PlatformProfileSearchSession implements PlatformSession {
             (previousId !== undefined && receivedId !== undefined && previousId !== receivedId)
           )
             throw new PlatformError('parse_changed', null, 'duplicate_identity');
-          // 2.b、优先使用公司身份完整的候选，释放另一词级会话的重复详情。
+          // 2.c、优先使用公司身份完整的候选，按被替换条目的词序和位置记录一次。
           if (previous.externalCompanyId || !candidate.externalCompanyId) {
+            observe?.(candidate, position, 'duplicate', keywordNumber);
             session.discardDetail?.(candidate.externalJobId);
             continue;
           }
+          observe?.(previous, prior.position, 'duplicate', prior.keywordNumber);
           previousSession?.discardDetail?.(candidate.externalJobId);
         }
-        byId.set(candidate.externalJobId, candidate);
+        byId.set(candidate.externalJobId, { candidate, position, keywordNumber });
         this.#current.set(candidate.externalJobId, session);
       }
     }
     return {
-      candidates: [...byId.values()],
+      candidates: Array.from(byId.values(), ({ candidate, position, keywordNumber }) => {
+        observe?.(candidate, position, undefined, keywordNumber);
+        return candidate;
+      }),
       ...(received > byId.size + skipped ? { receivedCount: received } : {}),
       hasMore: this.#ended.some((ended) => !ended),
       ...(capacityReached ? { capacityReached: true } : {}),

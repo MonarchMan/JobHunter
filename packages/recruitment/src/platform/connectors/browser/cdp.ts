@@ -276,8 +276,8 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
               disconnectListeners.delete(listener);
             };
           },
-          readNext: (requestSignal) =>
-            observeVerification(ownedTarget, () => session.readNext(requestSignal)),
+          readNext: (requestSignal, observe) =>
+            observeVerification(ownedTarget, () => session.readNext(requestSignal, observe)),
           detailEvidence: (id) => session.detailEvidence?.(id) ?? {},
           readDetail: (id, requestSignal) =>
             observeVerification(detailTarget ?? ownedTarget, () =>

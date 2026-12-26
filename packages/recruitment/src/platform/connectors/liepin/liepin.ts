@@ -15,6 +15,7 @@ import {
   PlatformJobPaused,
   type PlatformSession,
   type PlatformBatch,
+  type PlatformRowObserver,
   type PlatformCandidate,
   type PlatformJobDetail,
   type PlatformErrorEvidence,
@@ -357,8 +358,7 @@ function parseList(
         receivedInternalId: row.job.jobId,
       });
     ids.set(externalJobId, row.job.jobId);
-    // 搜索候选可到详情核验公司身份，推荐流仍在列表阶段排除无 ID 的条目。
-    if (!row.comp.compId && pageIndex === undefined) continue;
+    // 2、保持主列表与补充列表的合并顺序，待跨页身份核验完成后再按原始位置报告排除项。
     candidates.push({
       externalJobId,
       externalCompanyId: row.comp.compId === 0 ? '' : (row.comp.compId ?? ''),
@@ -546,7 +546,10 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
   }
 
   /** 查询固定；搜索只推进普通页码并承接服务端上下文，推荐只修改续批类型。 */
-  public async readNext(signal: AbortSignal): Promise<PlatformBatch> {
+  public async readNext(
+    signal: AbortSignal,
+    observe?: PlatformRowObserver,
+  ): Promise<PlatformBatch> {
     return this.#operation(signal, async (combined) => {
       if (!this.#hasMore || !this.#template) throw new PlatformError('session_unavailable');
       // 1、不能重复首页冒充下一页，排序和求职条件始终保持首次模板值。
@@ -656,9 +659,22 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
         throw new LiepinParseError('duplicate_list', { ...evidence, seenCount });
       if (this.#seen.size + parsed.ids.size - seenCount > identityLimit)
         throw new PlatformError('session_unavailable');
-      const candidates = parsed.batch.candidates.filter((candidate) =>
-        newIds.has(candidate.externalJobId),
-      );
+      // 2.a、搜索候选可在详情补齐公司身份；推荐流缺少公司编号则在列表排除。
+      const candidates: PlatformCandidate[] = [];
+      for (const [index, candidate] of parsed.batch.candidates.entries()) {
+        const { externalJobId, title, company, sourceUrl } = candidate;
+        const duplicate = !newIds.has(externalJobId);
+        if (duplicate || (!this.#search && !candidate.externalCompanyId)) {
+          observe?.(
+            { externalJobId, title, company, sourceUrl },
+            index + 1,
+            duplicate ? 'duplicate' : 'missing_company',
+          );
+          continue;
+        }
+        candidates.push(candidate);
+        observe?.(candidate, index + 1);
+      }
       for (const [key, internalId] of newIds)
         this.#seen.set(key, { internalId, externalCompanyId: companies.get(key) ?? '' });
       this.#ids = newIds;

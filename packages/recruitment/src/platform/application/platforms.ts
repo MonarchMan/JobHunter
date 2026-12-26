@@ -12,6 +12,7 @@ import {
   type PlatformCandidate,
   type PlatformDetailEvidence,
   type PlatformJobDetail,
+  type PlatformListJob,
   type PlatformBatch,
   type PlatformSession,
   type PlatformSessionProvider,
@@ -25,6 +26,7 @@ import type {
 } from '../../contracts/profile-search.js';
 import { platformFilterReason } from './platform-list-filter.js';
 import { PlatformTelemetry } from './platform-telemetry.js';
+import type { PlatformRowPosition } from './platform-job-log.js';
 import { measurePlatformStorage, recordPlatformTiming } from './platform-metrics.js';
 import { observePlatformRequests, observePlatformWindows } from './platform-requests.js';
 import {
@@ -165,6 +167,8 @@ export class PlatformBrowsingService {
   #endedKeywords = new Set<string>();
   #searchKeywords: readonly string[] = [];
   #filters: PlatformListFilters | undefined;
+  /** 手动恢复仍沿用原候选对象。弱引用在候选释放后不保留职位数据。 */
+  readonly #positions = new WeakMap<PlatformListJob, PlatformRowPosition>();
   #unsubscribe: (() => void) | undefined;
   #pending: {
     taskId: string;
@@ -247,6 +251,7 @@ export class PlatformBrowsingService {
       command,
       this.batchesPerRun,
       progress,
+      this.#positions,
     );
     // 1、只计入本动作实际发起的请求，等待和重用不产生事件。失败前也应保留当次计数。
     return observePlatformRequests(
@@ -571,8 +576,12 @@ export class PlatformBrowsingService {
           }
           case 'next':
             beginPlatformOperation('list', progress.batchNumber);
-            result = await this.#session.readNext(signal);
+            result = await this.#session.readNext(signal, telemetry.observeRow);
             clearPlatformResponse();
+            // 单条选中职位等不含排除项的会话可以直接使用原返回顺序。
+            for (const [index, candidate] of result.candidates.entries()) {
+              if (!this.#positions.has(candidate)) telemetry.observeRow(candidate, index + 1);
+            }
             excluded = result.skippedMissingCompanyId ?? 0;
             received = result.receivedCount ?? result.candidates.length + excluded;
             // 2.b、重读时按身份跳过已入库项。重排到旧页的新职位仍需处理。
@@ -596,6 +605,7 @@ export class PlatformBrowsingService {
                     company: known.company || candidate.externalCompanyId,
                     internalId: known.internalId ?? internalId,
                   });
+                  telemetry.listSkipped(candidate, 'duplicate');
                   this.#session?.discardDetail?.(id);
                   return false;
                 }),
@@ -615,7 +625,13 @@ export class PlatformBrowsingService {
         signal.throwIfAborted();
         if (this.#connectionFailed() || this.repository.generation() !== generation)
           throw new PlatformError('session_unavailable');
-        telemetry.rows(received ?? result.candidates.length, result.candidates.length + excluded);
+        await telemetry.rows(
+          received ?? result.candidates.length,
+          result.candidates.length + excluded,
+        );
+        signal.throwIfAborted();
+        if (this.#connectionFailed() || this.repository.generation() !== generation)
+          throw new PlatformError('session_unavailable');
         progress.total = processedBeforeBatch + result.candidates.length;
         progress.skipped += result.skippedMissingCompanyId ?? 0;
         if (result.skippedMissingCompanyId) progress.lastSkipReason = 'missing_company';
@@ -642,6 +658,7 @@ export class PlatformBrowsingService {
             progress.lastSkipReason = reason;
             if (this.#pending) this.#pending.processed = progress.processed - processedBeforeBatch;
             this.#session.discardDetail?.(candidate.externalJobId);
+            await telemetry.skipped(candidate, 'filter', reason);
             continue;
           }
           // 2.a.ii、复用与真实保存都计入本轮观察，命中后释放页面候选才能继续翻页。
@@ -684,13 +701,13 @@ export class PlatformBrowsingService {
               ) {
                 // 2.a.ii、仅隔离插件明确标记且会话可继续的异常，访问限制和身份冲突仍终止本轮。
                 if (error instanceof PlatformJobParseError) await logFailedPlatformResponse(error);
-                telemetry.skipped(error.reason ?? 'unknown');
                 clearPlatformResponse();
                 signal.throwIfAborted();
                 if (this.#connectionFailed() || this.repository.generation() !== generation)
                   throw new PlatformError('session_unavailable');
                 progress.processed += 1;
                 if (error instanceof PlatformJobParseError) {
+                  await telemetry.skipped(candidate, 'detail', error.reason);
                   progress.lastSkipReason = error.reason;
                   progress.skippedParse = {
                     count: (progress.skippedParse?.count ?? 0) + 1,
@@ -698,9 +715,15 @@ export class PlatformBrowsingService {
                     reason: error.reason,
                   };
                 } else if (error instanceof PlatformJobPaused) {
+                  await telemetry.skipped(candidate, 'detail', 'job_paused');
                   progress.skippedPaused = (progress.skippedPaused ?? 0) + 1;
                   progress.lastSkipReason = 'job_paused';
                 } else {
+                  await telemetry.skipped(
+                    candidate,
+                    'detail',
+                    'detail_company_identity_unavailable',
+                  );
                   progress.skipped += 1;
                   progress.lastSkipReason = 'missing_company';
                 }
@@ -806,8 +829,12 @@ export class PlatformBrowsingService {
           delete progress.detailStartedAt;
           if (this.#pending) this.#pending.processed = progress.processed - processedBeforeBatch;
         }
+        // 2.c、末项被跳过时日志通道也可能让出执行权，取消或失效后不能推进游标。
+        signal.throwIfAborted();
+        if (this.#connectionFailed() || this.repository.generation() !== generation)
+          throw new PlatformError('session_unavailable');
         this.#pending = null;
-        // 2.c、仅整批完成后推进各词游标。已到末页的词在后续批次没有新页。
+        // 2.c.i、仅整批完成后推进各词游标。已到末页的词在后续批次没有新页。
         result.searchBatches?.forEach((part, index) => {
           if (this.#endedKeywords.has(part.keyword)) return;
           this.#keywordBatches[index] = (this.#keywordBatches[index] ?? 0) + 1;

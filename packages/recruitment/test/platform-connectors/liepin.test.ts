@@ -1,5 +1,6 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import { expect, it, vi, type Mock } from 'vitest';
+import type { PlatformRowObserver } from '@jobhunter/recruitment/platform-contracts';
 import {
   LiepinRecommendationHttpSession,
   liepinCookieHeader,
@@ -113,7 +114,11 @@ assertExamples([
     readHeaders: () => Promise.resolve({}),
     fetch: fetcher,
   });
-  const batch = await session.readNext(signal);
+  const observe = vi.fn<PlatformRowObserver>();
+  const batch = await session.readNext(signal, observe);
+  // 缺编号的搜索卡片仍可到详情补齐，不能提前记为跳过。
+  expect(observe.mock.calls).toEqual([[batch.candidates[0], 1]]);
+  expect(observe.mock.calls[0]?.[0]).toBe(batch.candidates[0]);
   expect(session.detailEvidence('job:1980000001')).toEqual({ internalId: '80000001' });
   expect(batch.candidates[0]).not.toHaveProperty('internalId');
   expect(batch).toMatchObject({
@@ -233,18 +238,35 @@ assertExamples([
     fetch: fetcher,
   });
   await session.readNext(signal);
+  const observe = vi.fn<PlatformRowObserver>();
   if (reason) {
-    await expect(session.readNext(signal)).rejects.toMatchObject({
+    await expect(session.readNext(signal, observe)).rejects.toMatchObject({
       category: 'parse_changed',
       reason,
       evidence: { httpStatus: 200, pageIndex: 1, rowCount: rows.length },
     });
+    expect(observe).not.toHaveBeenCalled();
   } else {
-    await expect(session.readNext(signal)).resolves.toMatchObject({
+    const batch = await session.readNext(signal, observe);
+    expect(batch).toMatchObject({
       hasMore: false,
       receivedCount: 2,
       candidates: [{ externalJobId: 'job:1980000002' }],
     });
+    expect(observe.mock.calls).toEqual([
+      [
+        {
+          externalJobId: 'job:1980000001',
+          title: '开发工程师',
+          company: '测试企业',
+          sourceUrl: 'https://www.liepin.com/job/1980000001.shtml',
+        },
+        1,
+        'duplicate',
+      ],
+      [batch.candidates[0], 2],
+    ]);
+    expect(observe.mock.calls[1]?.[0]).toBe(batch.candidates[0]);
   }
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
@@ -788,6 +810,38 @@ assertExamples([
     reason: stage,
     message: `Platform request failed: parse_changed [liepin:${stage}]`,
   });
+});
+
+it('推荐流缺公司身份按主列表与补充列表的合并位置报告，保留公开链接', async () => {
+  const missing = {
+    job: { ...row.job, jobId: 80000002, link: 'https://www.liepin.com/a/500.shtml' },
+    comp: { compName: '某科技公司' },
+  };
+  const { session, fetcher } = fixture({
+    flag: 1,
+    data: { data: [row], addData: [missing], hasNextPage: false },
+  });
+  const observe = vi.fn<PlatformRowObserver>();
+  const batch = await session.readNext(signal, observe);
+  expect(batch).toMatchObject({
+    candidates: [{ externalJobId: 'job:1980000001' }],
+    skippedMissingCompanyId: 1,
+  });
+  expect(observe.mock.calls).toEqual([
+    [batch.candidates[0], 1],
+    [
+      {
+        externalJobId: 'a:500',
+        title: '开发工程师',
+        company: '某科技公司',
+        sourceUrl: 'https://www.liepin.com/a/500.shtml',
+      },
+      2,
+      'missing_company',
+    ],
+  ]);
+  expect(JSON.stringify(batch)).not.toContain('某科技公司');
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
 it('已知缺公司身份计数排除，未知类型仍报错', async () => {

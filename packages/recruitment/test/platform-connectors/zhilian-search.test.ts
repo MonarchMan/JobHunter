@@ -302,16 +302,46 @@ it('counts missing company IDs, deduplicates overlap and rejects fully repeated 
     batch([fixture.row, b], 0),
     batch([a, b], 0),
   ]);
-  expect(await session.readNext(signal)).toMatchObject({
+  const observe = vi.fn();
+  const first = await session.readNext(signal, observe);
+  expect(first).toMatchObject({
     skippedMissingCompanyId: 1,
     candidates: [{ externalJobId: 'TEST_JOB' }],
   });
-  expect(await session.readNext(signal)).toMatchObject({
+  const second = await session.readNext(signal, observe);
+  expect(second).toMatchObject({
     receivedCount: 2,
     skippedMissingCompanyId: 0,
     candidates: [{ externalJobId: 'B' }],
   });
-  await expect(session.readNext(signal)).rejects.toThrow('parse_changed');
+  await expect(session.readNext(signal, observe)).rejects.toThrow('parse_changed');
+  // 主站公开链接不含详情接口里的认证和简历参数；整页异常不追加普通跳过记录。
+  expect(observe.mock.calls).toEqual([
+    [
+      {
+        externalJobId: 'A',
+        title: '示例工程师',
+        company: '示例公司',
+        sourceUrl: 'https://www.zhaopin.com/jobdetail/A.htm',
+      },
+      1,
+      'missing_company',
+    ],
+    [first.candidates[0], 2],
+    [
+      {
+        externalJobId: 'TEST_JOB',
+        title: '示例工程师',
+        company: '示例公司',
+        sourceUrl: 'https://www.zhaopin.com/jobdetail/TEST_JOB.htm',
+      },
+      1,
+      'duplicate',
+    ],
+    [second.candidates[0], 2],
+  ]);
+  expect(observe.mock.calls[1]?.[0]).toBe(first.candidates[0]);
+  expect(observe.mock.calls[3]?.[0]).toBe(second.candidates[0]);
 });
 assertExamples(
   ['job', 'title', 'company', 'name', 'html', 'empty', 'malformed-html'] as const,

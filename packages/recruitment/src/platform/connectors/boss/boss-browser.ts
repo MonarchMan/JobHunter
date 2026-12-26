@@ -5,6 +5,7 @@ import {
   platformHttpError,
   type PlatformBatch,
   type PlatformJobDetail,
+  type PlatformRowObserver,
   type PlatformSession,
 } from '@jobhunter/recruitment/platform-contracts';
 import { z } from 'zod';
@@ -306,7 +307,10 @@ export class BossBrowserSession implements PlatformSession {
   }
 
   /** 首次必须消费连接后观察到的第一页；后续页不得跳页或更换查询。 */
-  public async readNext(signal: AbortSignal): Promise<PlatformBatch> {
+  public async readNext(
+    signal: AbortSignal,
+    observe?: PlatformRowObserver,
+  ): Promise<PlatformBatch> {
     return this.#exclusive(signal, async (operationSignal) => {
       operationSignal.throwIfAborted();
       if (this.#remaining.size > 0 || this.#client?.atCapacity())
@@ -327,7 +331,7 @@ export class BossBrowserSession implements PlatformSession {
         });
       }
       // 2、原解析器检查重复、公司身份及分页矛盾；记录可点击的当前批次。
-      const batch = await this.#client.readNext(operationSignal);
+      const batch = await this.#client.readNext(operationSignal, observe);
       this.#hasMore = batch.hasMore;
       this.#remaining.clear();
       for (const row of batch.candidates) this.#remaining.add(row.externalJobId);

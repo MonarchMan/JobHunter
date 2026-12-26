@@ -544,6 +544,7 @@ it('请求统计按任务重置，包含失败发送和实际间隔，复用不�
 
 it('资料预筛先于详情和复用，全页排除仍释放候选并继续，下一页保留未知数据', async () => {
   const f = batchFixture();
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const discard = vi.fn();
   const reuse = vi.fn(() => false);
   f.session.discardDetail = discard;
@@ -582,6 +583,14 @@ it('资料预筛先于详情和复用，全页排除仍释放候选并继续，�
     { action: 'acquire', generation: 0, profileSearch: true },
     'task',
     f.controller.signal,
+    logger,
+  );
+  const skipped = logger.info.mock.calls.filter(([event]) => event === 'platform.job.skipped');
+  expect(skipped).toMatchObject(
+    ['blocked_company', 'excluded_title', 'recruitment_category', 'salary'].map((reason, index) => [
+      'platform.job.skipped',
+      { stage: 'filter', reason, batchNumber: 1, position: index + 1 },
+    ]),
   );
   expect(result.progress).toMatchObject({
     processed: 5,
@@ -789,7 +798,8 @@ it('每批仅上报本批增量，聚合并行任务时不串入搜索词或其�
       f.controller.signal,
       logger,
     );
-    expect(logger.info.mock.calls).toMatchObject([
+    const summaries = logger.info.mock.calls.filter(([event]) => event !== 'platform.job.skipped');
+    expect(summaries).toMatchObject([
       ['platform.sync.started', { taskId: id, mode: 'browser', batchLimit: 2 }],
       [
         'platform.batch.completed',
@@ -809,11 +819,208 @@ it('每批仅上报本批增量，聚合并行任务时不串入搜索词或其�
       ],
     ]);
     expect(logger.warn.mock.calls).toMatchObject([
-      ['platform.detail.skipped', { taskId: id, requestNumber: 2, batchNumber: 1 }],
+      [
+        'platform.job.skipped',
+        {
+          taskId: id,
+          requestNumber: 2,
+          batchNumber: 1,
+          position: 1,
+          stage: 'detail',
+          reason: 'detail_description_format',
+          job: { externalJobId: '1', detailUrl: 'https://www.zhipin.com/job_detail/1.html' },
+        },
+      ],
     ]);
-    expect(JSON.stringify(logger.info.mock.calls)).not.toMatch(/秘密|private|zhipin/);
+    expect(
+      logger.info.mock.calls.filter(([event]) => event === 'platform.job.skipped'),
+    ).toMatchObject([
+      [
+        'platform.job.skipped',
+        {
+          taskId: id,
+          batchNumber: 2,
+          position: 1,
+          reason: 'duplicate',
+          job: { externalJobId: '2' },
+        },
+      ],
+    ]);
+    expect(JSON.stringify(summaries)).not.toMatch(/秘密|private|zhipin/);
+    expect(JSON.stringify(logger.info.mock.calls)).not.toMatch(/秘密|private|完整职位正文/);
   };
   await Promise.all([run('first', 7), run('second', 59)]);
+});
+
+it('多词替换缺公司编号的候选后，重复项和详情跳过分别指向原词及原始行号', async () => {
+  const f = batchFixture();
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const job = (id: string): PlatformJobDetail => ({
+    ...f.detail(id),
+    externalJobId: 'job:' + id,
+    sourceUrl: `https://www.liepin.com/job/${id}.shtml`,
+  });
+  const service = new BossPlatformService(
+    {
+      connect: ({ search }) => {
+        const first = search?.keyword === '甲词';
+        return Promise.resolve({
+          ...f.session,
+          readNext: (_, observe) => {
+            const candidates = first
+              ? [job('1'), { ...job('2'), externalCompanyId: '' }]
+              : [job('1'), job('3'), job('2')];
+            for (const [index, item] of candidates.entries()) observe?.(item, index + 1);
+            return Promise.resolve({ candidates, hasMore: false });
+          },
+        });
+      },
+    },
+    f.repository,
+    Date.now,
+    { plan: () => ({ profileVersionId: 'profile', keywords: ['甲词', '乙词'] }) },
+    1,
+    0,
+    undefined,
+    'liepin',
+  );
+  f.session.readDetail.mockImplementation((id) => {
+    if (id === 'job:2') return Promise.reject(new PlatformJobPaused());
+    if (id === 'job:3') return Promise.reject(new PlatformCompanyIdentityUnavailable());
+    return Promise.resolve(job('1'));
+  });
+  const result = await service.execute(
+    { action: 'acquire', generation: 0, profileSearch: true },
+    'multi',
+    f.controller.signal,
+    logger,
+  );
+  expect(result.progress).toMatchObject({ saved: 1, skipped: 1, skippedPaused: 1 });
+  expect(f.session.readDetail).toHaveBeenCalledTimes(3);
+  const skipped = [...logger.info.mock.calls, ...logger.warn.mock.calls].filter(
+    ([event]) => event === 'platform.job.skipped',
+  );
+  expect(skipped.map(([, fields]): unknown => fields)).toMatchObject([
+    { reason: 'duplicate', keywordNumber: 2, position: 1, job: { externalJobId: 'job:1' } },
+    { reason: 'duplicate', keywordNumber: 1, position: 2, job: { externalJobId: 'job:2' } },
+    {
+      reason: 'job_paused',
+      keywordNumber: 2,
+      position: 3,
+      job: { externalJobId: 'job:2', detailUrl: 'https://www.liepin.com/job/2.shtml' },
+    },
+    {
+      reason: 'detail_company_identity_unavailable',
+      keywordNumber: 2,
+      position: 2,
+      job: { externalJobId: 'job:3', detailUrl: 'https://www.liepin.com/job/3.shtml' },
+    },
+  ]);
+  expect(JSON.stringify(skipped)).not.toMatch(/甲词|乙词|完整职位正文/);
+  expect(JSON.stringify(result)).not.toMatch(/keywordNumber|position|detailUrl/);
+});
+
+it('整页身份冲突不误报先前的跳过项，日志写入失败不影响后续正常条目', async () => {
+  for (const failed of [true, false]) {
+    const f = batchFixture();
+    const logger = {
+      info: vi.fn((event: string) => {
+        if (event === 'platform.job.skipped') throw new Error('log unavailable');
+      }),
+      warn: vi.fn(),
+      error: vi.fn(),
+    };
+    const service = new BossPlatformService(
+      { connect: () => Promise.resolve(f.session) },
+      f.repository,
+    );
+    f.session.readNext.mockImplementation((_, observe) => {
+      observe?.(f.detail('anonymous'), 1, 'missing_company');
+      if (failed) return Promise.reject(new PlatformError('parse_changed'));
+      const candidate = f.detail('2');
+      observe?.(candidate, 2);
+      return Promise.resolve({
+        candidates: [candidate],
+        skippedMissingCompanyId: 1,
+        hasMore: false,
+      });
+    });
+    const result = service.execute(
+      { action: 'acquire', generation: 0 },
+      'task',
+      f.controller.signal,
+      logger,
+    );
+    if (failed) await expect(result).rejects.toMatchObject({ category: 'parse_changed' });
+    else await expect(result).resolves.toMatchObject({ savedCount: 1, skippedMissingCompanyId: 1 });
+    const skipped = logger.info.mock.calls.filter(([event]) => event === 'platform.job.skipped');
+    expect(skipped).toHaveLength(failed ? 0 : 1);
+    expect(f.save).toHaveBeenCalledTimes(failed ? 0 : 1);
+  }
+});
+
+it('末项跳过日志期间取消不推进批次或宣告成功', async () => {
+  const f = batchFixture();
+  f.session.readNext.mockResolvedValue({ candidates: [f.detail('1')], hasMore: false });
+  f.session.readDetail.mockRejectedValue(new PlatformJobPaused());
+  const logger = {
+    info: vi.fn(),
+    warn: vi.fn((event: string) => {
+      if (event === 'platform.job.skipped') f.controller.abort();
+    }),
+    error: vi.fn(),
+  };
+  const service = new BossPlatformService(
+    { connect: () => Promise.resolve(f.session) },
+    f.repository,
+  );
+  await expect(
+    service.execute({ action: 'acquire', generation: 0 }, 'task', f.controller.signal, logger),
+  ).rejects.toThrow();
+  expect(logger.info.mock.calls.map(([event]) => String(event))).not.toContain(
+    'platform.batch.completed',
+  );
+});
+
+it('恢复任务沿用原始序号，不重复记录此前已处理的匿名卡片', async () => {
+  const f = batchFixture();
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const service = new BossPlatformService(
+    { connect: () => Promise.resolve(f.session) },
+    f.repository,
+  );
+  const signal = f.controller.signal;
+  f.session.readNext.mockImplementation((_, observe) => {
+    const candidates = [f.detail('1'), f.detail('3')] as const;
+    observe?.(candidates[0], 1);
+    observe?.(f.detail('2'), 2, 'missing_company');
+    observe?.(candidates[1], 3);
+    return Promise.resolve({ candidates, skippedMissingCompanyId: 1, hasMore: false });
+  });
+  f.session.readDetail
+    .mockResolvedValueOnce(f.detail('1'))
+    .mockRejectedValueOnce(recoverableDetail())
+    .mockRejectedValueOnce(new PlatformJobParseError('detail_description_format'));
+  await service.execute({ action: 'connect' }, 'connect', signal);
+  await expect(
+    service.execute({ action: 'next', generation: 1 }, 'first', signal, logger),
+  ).rejects.toThrow();
+  f.session.resume.mockResolvedValue(undefined);
+  await service.execute(
+    { action: 'resume', generation: 1, sourceTaskId: 'first', browserRecovered: true },
+    'retry',
+    signal,
+    logger,
+  );
+  expect(f.session.readNext).toHaveBeenCalledTimes(1);
+  expect(
+    [...logger.info.mock.calls, ...logger.warn.mock.calls].filter(
+      ([event]) => event === 'platform.job.skipped',
+    ),
+  ).toMatchObject([
+    ['platform.job.skipped', { taskId: 'first', position: 2, job: { externalJobId: '2' } }],
+    ['platform.job.skipped', { taskId: 'retry', position: 3, job: { externalJobId: '3' } }],
+  ]);
 });
 
 it('日志经过真实线程通道、宿主和查询脱敏后，批次耗时及终态仍完整', async () => {
@@ -831,13 +1038,29 @@ it('日志经过真实线程通道、宿主和查询脱敏后，批次耗时及�
     { connect: () => Promise.resolve(f.session) },
     f.repository,
   );
-  f.session.readNext.mockImplementation(() => {
+  f.session.readNext.mockImplementation((_, observe) => {
     recordPlatformRequest('list');
     recordPlatformTiming('queueMs', 7);
     recordPlatformTiming('networkMs', 52);
     recordPlatformTiming('parseMs', 4);
     recordPlatformCacheMiss('expired');
-    return Promise.resolve({ candidates: [f.detail('1')], hasMore: true });
+    // 1、连续排除超过线程在途上限的条目，核对逐条字段和宿主接收情况。
+    for (let id = 1; id <= 200; id++) {
+      const row = f.detail(String(id));
+      const job = {
+        ...row,
+        title: '工程师 13800138000',
+        company: '某匿名公司',
+        sourceUrl: row.sourceUrl + '?securityId=hidden#secret',
+        securityId: 'private-value',
+      };
+      observe?.(job, id, 'missing_company');
+    }
+    return Promise.resolve({
+      candidates: [f.detail('201')],
+      skippedMissingCompanyId: 200,
+      hasMore: true,
+    });
   });
   try {
     await service.execute(
@@ -851,6 +1074,27 @@ it('日志经过真实线程通道、宿主和查询脱敏后，批次耗时及�
     channel.close();
     await sink.close();
   }
+  const skipped = records.filter((row) => row.event === 'platform.job.skipped');
+  expect(skipped).toHaveLength(200);
+  expect(skipped.map((row) => row.position)).toEqual(Array.from({ length: 200 }, (_, i) => i + 1));
+  expect(redactLogValue(skipped[199])).toMatchObject({
+    provider: 'boss',
+    taskId: 'task',
+    reason: 'missing_company',
+    stage: 'list',
+    batchNumber: 1,
+    page: 1,
+    position: 200,
+    job: {
+      externalJobId: '200',
+      title: '工程师 [REDACTED_PHONE]',
+      company: '某匿名公司',
+      detailUrl: 'https://www.zhipin.com/job_detail/200.html',
+    },
+  });
+  expect(JSON.stringify(skipped)).not.toMatch(
+    /truncated|secret|13800138000|securityId|hidden|private-value|完整职位正文/,
+  );
   for (const event of ['platform.batch.completed', 'platform.sync.finished']) {
     const written = redactLogValue(records.find((row) => row.event === event));
     expect(written).not.toHaveProperty('truncated');

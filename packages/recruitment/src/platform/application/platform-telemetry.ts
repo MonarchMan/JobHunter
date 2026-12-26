@@ -1,6 +1,13 @@
 import type { TaskLogger } from '@jobhunter/common/tasks';
+import { setImmediate as yieldToHost } from 'node:timers/promises';
 import { platformDefinitions, type PlatformProviderKey } from '../contracts/catalog.js';
+import type { PlatformListJob, PlatformRowObserver } from '../contracts/index.js';
 import type { PlatformCommand } from '../contracts/commands.js';
+import {
+  skippedJobFields,
+  type PlatformRowPosition,
+  type PlatformSkipReason,
+} from './platform-job-log.js';
 import { platformFailure, type PlatformProgress } from './platform-progress.js';
 import { observePlatformMetrics, type PlatformMetric } from './platform-metrics.js';
 
@@ -54,6 +61,8 @@ export class PlatformTelemetry {
   #page = 0;
   #replay = false;
   readonly #fields;
+  readonly #listSkips: Record<string, unknown>[] = [];
+  #written = 0;
 
   public constructor(
     private readonly logger: TaskLogger | undefined,
@@ -62,6 +71,7 @@ export class PlatformTelemetry {
     command: PlatformCommand,
     batchLimit: number,
     private readonly progress: PlatformProgress,
+    private readonly positions: WeakMap<PlatformListJob, PlatformRowPosition>,
   ) {
     const requested = command.action === 'connect' ? command.acquisitionMode : undefined;
     const mode =
@@ -77,17 +87,64 @@ export class PlatformTelemetry {
     this.#replay = replay;
   }
 
-  /** 记录官网实际条数和两层去重结果，不使用官网总数推算。 */
-  public rows(received: number, remaining: number): void {
+  /** 先记住候选的原始行号。全页校验或后续词失败时不提交部分列表的排除日志。 */
+  public readonly observeRow: PlatformRowObserver = (job, position, reason, keywordNumber = 1) => {
+    this.positions.set(job, {
+      position,
+      keywordNumber,
+      page: this.#page,
+      batchNumber: this.progress.batchNumber ?? this.#page,
+    });
+    if (reason) this.listSkipped(job, reason);
+  };
+
+  /** 列表去重和缺公司身份统一排队，仅保存可记录的公开字段。 */
+  public listSkipped(job: PlatformListJob, reason: 'missing_company' | 'duplicate'): void {
+    if (this.logger) this.#listSkips.push(this.#skipFields(job, 'list', reason));
+  }
+
+  /** 记录官网实际条数和两层去重结果，整批身份核实后才发送列表日志。 */
+  public async rows(received: number, remaining: number): Promise<void> {
     this.#batch.received = received;
     this.#batch.duplicates = Math.max(0, received - remaining);
     this.#total.received += received;
     this.#total.duplicates += this.#batch.duplicates;
+    for (const fields of this.#listSkips) await this.#writeSkipped('info', fields);
+    this.#listSkips.length = 0;
   }
 
-  /** 单条详情隔离时保留失败位置，不输出职位正文或搜索词。 */
-  public skipped(reason: string): void {
-    this.#write('warn', 'platform.detail.skipped', { ...this.#position(), reason });
+  /** 预筛与详情隔离发生时即记录，后续任务中断也能复核已跳过的职位。 */
+  public async skipped(
+    job: PlatformListJob,
+    stage: 'filter' | 'detail',
+    reason: PlatformSkipReason,
+  ): Promise<void> {
+    if (!this.logger) return;
+    await this.#writeSkipped(
+      stage === 'detail' ? 'warn' : 'info',
+      this.#skipFields(job, stage, reason),
+    );
+  }
+
+  /** 批次、词序和原始行号独立于合并、去重、断点恢复后的处理顺序。 */
+  #skipFields(
+    job: PlatformListJob,
+    stage: 'list' | 'filter' | 'detail',
+    reason: PlatformSkipReason,
+  ): Record<string, unknown> {
+    return {
+      ...this.#position(),
+      ...this.positions.get(job),
+      stage,
+      reason,
+      job: skippedJobFields(this.#fields.provider, job),
+    };
+  }
+
+  /** 全页排除时主动分段让出事件循环，给共享线程的日志通道留出确认额度。 */
+  async #writeSkipped(level: 'info' | 'warn', fields: Record<string, unknown>): Promise<void> {
+    this.#write(level, 'platform.job.skipped', fields);
+    if (++this.#written % 8 === 0) await yieldToHost();
   }
 
   /** 仅整批处理完成时递增基准，失败保留最后一个未完成批次的增量。 */

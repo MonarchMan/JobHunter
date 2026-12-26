@@ -15,6 +15,7 @@ import {
   platformSessionPageLimit,
   type PlatformSession,
   type PlatformBatch,
+  type PlatformRowObserver,
   type PlatformJobDetail,
 } from '@jobhunter/recruitment/platform-contracts';
 
@@ -89,10 +90,10 @@ class Job51ParseError extends PlatformError {
   }
 }
 
-/** 普通职位核对详情路径；共用校招专题入口时，从同条 App 链接独立核对职位身份。 */
-function job51SourceUrl(item: z.infer<typeof row>): string {
+/** 普通职位核对详情路径，校招专题另核对同条 App 链接。无法核验时不暴露原始链接。 */
+function job51SourceUrl(item: z.infer<typeof row>): string | undefined {
   const url = URL.parse(item.jobHref);
-  if (!url || url.username || url.password) throw new Job51ParseError('detail_url');
+  if (!url || url.username || url.password) return undefined;
   if (url.origin === 'https://jobs.51job.com' && url.pathname.endsWith(`/${item.jobId}.html`)) {
     url.search = '';
     url.hash = '';
@@ -118,7 +119,7 @@ function job51SourceUrl(item: z.infer<typeof row>): string {
     )
       return url.href;
   }
-  throw new Job51ParseError('detail_url');
+  return undefined;
 }
 
 /** 列表端点可能以 HTTP 200 返回官网验证页，只有明确的 WAF 标记才报告访问受限。 */
@@ -311,7 +312,10 @@ export class Job51HttpSession implements PlatformSession {
   }
 
   /** 用户显式读取；自建页可正常翻页一次，最多等待 90 秒官网列表。 */
-  public async readNext(caller: AbortSignal): Promise<PlatformBatch> {
+  public async readNext(
+    caller: AbortSignal,
+    observe?: PlatformRowObserver,
+  ): Promise<PlatformBatch> {
     if (this.#failure) throw this.#failure;
     if (this.#busy || this.#abort.signal.aborted || caller.aborted)
       throw new PlatformError('session_unavailable');
@@ -361,45 +365,44 @@ export class Job51HttpSession implements PlatformSession {
       // 3、稳定身份与正文校验后仅投影职位字段，不留招聘者与定位等无关资料。
       const candidates: PlatformBatch['candidates'][number][] = [];
       let skippedMissingCompanyId = 0;
-      for (const item of items) {
+      for (const [index, item] of items.entries()) {
         this.#seen.add(item.jobId);
-        if (!item.coId) {
-          skippedMissingCompanyId++;
-          continue;
-        }
-        const detail: PlatformJobDetail = {
+        const sourceUrl = job51SourceUrl(item);
+        const job = {
           externalJobId: item.jobId,
-          externalCompanyId: item.coId,
           title: item.jobName,
           company: item.companyName,
+        };
+        // 3.a、缺少公司身份时只报告核验通过的链接；不因诊断所需的链接无效而终止整批。
+        if (!item.coId) {
+          skippedMissingCompanyId++;
+          observe?.({ ...job, sourceUrl }, index + 1, 'missing_company');
+          continue;
+        }
+        if (!sourceUrl) throw new Job51ParseError('detail_url');
+        const candidate = {
+          ...job,
+          sourceUrl,
+          externalCompanyId: item.coId,
           city: item.jobAreaString,
           salary: item.provideSalaryString,
           experience: item.workYearString,
           education: item.degreeString,
-          sourceUrl: job51SourceUrl(item),
-          description: item.jobDescribe,
         };
         const old = this.#details.get(item.jobId);
         if (
           old &&
-          (old.externalCompanyId !== detail.externalCompanyId ||
-            old.title !== detail.title ||
-            old.company !== detail.company)
+          (old.externalCompanyId !== candidate.externalCompanyId ||
+            old.title !== candidate.title ||
+            old.company !== candidate.company)
         )
           throw new Job51ParseError('detail_identity');
-        this.#details.set(item.jobId, detail);
-        if (!old) {
-          candidates.push({
-            externalJobId: detail.externalJobId,
-            externalCompanyId: detail.externalCompanyId,
-            title: detail.title,
-            company: detail.company,
-            city: detail.city,
-            salary: detail.salary,
-            experience: detail.experience,
-            education: detail.education,
-            sourceUrl: detail.sourceUrl,
-          });
+        this.#details.set(item.jobId, { ...candidate, description: item.jobDescribe });
+        // 3.b、先核对身份再报告跨页重复，保留候选原序号供后续筛选和详情诊断。
+        if (old) observe?.({ ...job, sourceUrl }, index + 1, 'duplicate');
+        else {
+          candidates.push(candidate);
+          observe?.(candidate, index + 1);
         }
       }
       signal.throwIfAborted();

@@ -759,11 +759,39 @@ describe('BOSS HTTP 会话', () => {
     ]);
     const signal = new AbortController().signal;
     await client.readNext(signal);
-    expect(await client.readNext(signal)).toMatchObject({
+    const observe = vi.fn();
+    const batch = await client.readNext(signal, observe);
+    expect(batch).toMatchObject({
       receivedCount: 3,
       skippedMissingCompanyId: 1,
       candidates: [{ externalJobId: 'b' }],
     });
+    // 只携带公开职位信息，跨页编号和位置不能因匿名排除、去重而改变。
+    expect(observe.mock.calls).toEqual([
+      [
+        {
+          externalJobId: 'a',
+          title: '测试职位',
+          company: '测试公司',
+          sourceUrl: 'https://www.zhipin.com/job_detail/a.html',
+        },
+        1,
+        'duplicate',
+      ],
+      [batch.candidates[0], 2],
+      [
+        {
+          externalJobId: 'c',
+          title: '测试职位',
+          company: '测试公司',
+          sourceUrl: 'https://www.zhipin.com/job_detail/c.html',
+        },
+        3,
+        'missing_company',
+      ],
+    ]);
+    expect(observe.mock.calls[1]?.[0]).toBe(batch.candidates[0]);
+    expect(JSON.stringify(batch)).not.toContain('job_detail/c.html');
   });
 
   it('公司 ID 未知类型仍阻断整批', async () => {

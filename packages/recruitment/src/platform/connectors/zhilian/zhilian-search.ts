@@ -15,6 +15,7 @@ import {
   type PlatformBatch,
   type PlatformCandidate,
   type PlatformJobDetail,
+  type PlatformRowObserver,
 } from '@jobhunter/recruitment/platform-contracts';
 import { z } from 'zod';
 import { assertZhilianResponse, campusDescription } from './zhilian.js';
@@ -266,7 +267,7 @@ export class ZhilianSearchHttpSession implements PlatformSession {
   }
 
   /** 显式读取一页，结束信号与本地 20 页安全上限分开处理。 */
-  public readNext(signal: AbortSignal): Promise<PlatformBatch> {
+  public readNext(signal: AbortSignal, observe?: PlatformRowObserver): Promise<PlatformBatch> {
     return this.#run(signal, async (active) => {
       // 1、真实末页不再请求；本地上限不伪造成上游结束。
       if (!this.#hasMore) return { candidates: [], hasMore: false };
@@ -292,22 +293,27 @@ export class ZhilianSearchHttpSession implements PlatformSession {
       // 2、缺少公司编号的已知条目计数排除；未知结构拒绝，跨页部分重叠去重。
       const candidates: PlatformCandidate[] = [];
       let skippedMissingCompanyId = 0;
-      for (const row of rows) {
+      for (const [index, row] of rows.entries()) {
         this.#seen.add(row.number);
+        // 2.a、主站详情请求携带认证参数，诊断链接只使用已校验的公开职位编号。
+        const job = {
+          externalJobId: row.number,
+          title: row.name,
+          company: row.companyName,
+          sourceUrl: `https://www.zhaopin.com/jobdetail/${row.number}.htm`,
+        };
         if (!row.companyNumber) {
           skippedMissingCompanyId++;
+          observe?.(job, index + 1, 'missing_company');
           continue;
         }
         const candidate: PlatformCandidate = {
-          externalJobId: row.number,
+          ...job,
           externalCompanyId: row.companyNumber,
-          title: row.name,
-          company: row.companyName,
           city: row.workCity,
           salary: row.salary60,
           experience: row.workingExp,
           education: row.education,
-          sourceUrl: `https://www.zhaopin.com/jobdetail/${row.number}.htm`,
         };
         const previous = this.#candidates.get(row.number);
         if (
@@ -317,7 +323,11 @@ export class ZhilianSearchHttpSession implements PlatformSession {
             previous.company !== candidate.company)
         )
           throw new PlatformError('parse_changed', null, 'list_identity_conflict');
-        if (!previous) candidates.push(candidate);
+        if (previous) observe?.(job, index + 1, 'duplicate');
+        else {
+          candidates.push(candidate);
+          observe?.(candidate, index + 1);
+        }
         this.#candidates.set(row.number, candidate);
       }
       this.#page++;

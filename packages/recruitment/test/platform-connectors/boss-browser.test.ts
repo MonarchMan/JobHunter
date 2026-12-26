@@ -207,11 +207,23 @@ it('全匿名页也按原始页尾翻页，达到会话上限后不再触发滚�
   const next = vi.fn((last: string) => emitPage(Number(last) + 1));
   const f = fixture(detail, undefined, undefined, next, false);
   await emitPage(1);
+  const observe = vi.fn();
   for (let page = 1; page <= 20; page++) {
-    const result = await f.session.readNext(signal());
+    const result = await f.session.readNext(signal(), observe);
     expect(result).toMatchObject({ candidates: [], hasMore: true, skippedMissingCompanyId: 1 });
     expect(result.capacityReached).toBe(page === 20 ? true : undefined);
   }
+  expect(observe).toHaveBeenCalledTimes(20);
+  expect(observe).toHaveBeenLastCalledWith(
+    {
+      externalJobId: '20',
+      title: '测试职位',
+      company: '测试公司',
+      sourceUrl: 'https://www.zhipin.com/job_detail/20.html',
+    },
+    1,
+    'missing_company',
+  );
   await expect(f.session.readNext(signal())).rejects.toMatchObject({
     category: 'session_unavailable',
   });
