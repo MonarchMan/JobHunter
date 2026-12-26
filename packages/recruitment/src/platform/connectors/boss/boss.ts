@@ -4,6 +4,7 @@ import {
   platformResponseText,
 } from '../../application/response-diagnostics.js';
 import { recordPlatformRequest } from '../../application/platform-requests.js';
+import { measurePlatformParse, recordPlatformTiming } from '../../application/platform-metrics.js';
 import {
   PlatformError,
   platformHttpError,
@@ -95,6 +96,16 @@ const searchQuery = new Set([
   'stage',
   'scene',
 ]);
+
+/** 记录统一节流器之外的分页间歇、退避和显式恢复等待，取消时只计实际等待时间。 */
+async function waitForPacing(milliseconds: number, signal: AbortSignal): Promise<void> {
+  const start = performance.now();
+  try {
+    await wait(milliseconds, undefined, { signal });
+  } finally {
+    recordPlatformTiming('pacingMs', performance.now() - start);
+  }
+}
 
 /** 浏览器当前的最小认证上下文；不包含签名生成器或任意请求头。 */
 interface BossRequestContext {
@@ -349,11 +360,9 @@ export class BossHttpSession {
             continue;
           }
           // 2.b、点击后至多再观察三十秒；不重发尚未解冻的 HTTP 详情。
-          const { setTimeout } = await import('node:timers/promises');
-          await setTimeout(
+          await waitForPacing(
             Math.min(5_000, Math.max(0, (renewalDeadline ?? paused.expiresAt) - this.#now())),
-            undefined,
-            { signal },
+            signal,
           );
           continue;
         }
@@ -413,13 +422,14 @@ export class BossHttpSession {
       if (this.#nextListPageAt > 0) {
         const remainingMs = this.#nextListPageAt - this.#now();
         if (remainingMs > 0)
-          await wait(remainingMs, undefined, {
-            signal: AbortSignal.any([
+          await waitForPacing(
+            remainingMs,
+            AbortSignal.any([
               signal,
               this.#abort.signal,
               ...(this.#lifecycle ? [this.#lifecycle.signal] : []),
             ]),
-          });
+          );
       }
       this.#resumeCount = 0;
       this.#networkRetries = 0;
@@ -428,7 +438,8 @@ export class BossHttpSession {
       url.searchParams.set('page', String(this.#page + 1));
       url.searchParams.set('pageSize', '15');
       url.searchParams.set('_', String(this.#now()));
-      const result = listSchema.safeParse(await this.#request(url, signal));
+      const raw = await this.#request(url, signal);
+      const result = measurePlatformParse(() => listSchema.safeParse(raw));
       if (!result.success) throw new PlatformError('parse_changed');
       // 2、重复批次和矛盾空结果不可伪装成正常末页。
       const rows = result.data.jobList;
@@ -484,6 +495,9 @@ export class BossHttpSession {
         candidates,
         hasMore: this.#hasMore,
         skippedMissingCompanyId,
+        ...(rows.length !== candidates.length + skippedMissingCompanyId
+          ? { receivedCount: rows.length }
+          : {}),
         ...(this.atCapacity() ? { capacityReached: true } : {}),
       };
     });
@@ -500,7 +514,8 @@ export class BossHttpSession {
       url.searchParams.set('lid', context.lid);
       url.searchParams.set('_', String(this.#now()));
       // 2、详情必须有非空正文，且与本批卡片指向同一稳定职位。
-      const result = detailSchema.safeParse(await this.#request(url, signal, externalJobId));
+      const raw = await this.#request(url, signal, externalJobId);
+      const result = measurePlatformParse(() => detailSchema.safeParse(raw));
       if (!result.success) throw new PlatformError('parse_changed', null, 'detail_posting_schema');
       const { jobInfo, brandComInfo } = result.data;
       const { candidate } = context;
@@ -580,8 +595,7 @@ export class BossHttpSession {
           this.#abort.signal,
           AbortSignal.timeout(Math.max(1, this.#batchExpiresAt - this.#now())),
         ]);
-        const { setTimeout } = await import('node:timers/promises');
-        await setTimeout(delay, undefined, { signal });
+        await waitForPacing(delay, signal);
         if (this.#now() >= this.#batchExpiresAt) throw terminal;
       }
     }
@@ -714,7 +728,7 @@ export class BossHttpSession {
     let raw: unknown;
     const responseText = platformResponseText(response, chunks);
     try {
-      raw = JSON.parse(responseText) as unknown;
+      raw = measurePlatformParse(() => JSON.parse(responseText) as unknown);
     } catch {
       throw new PlatformError('parse_changed');
     }

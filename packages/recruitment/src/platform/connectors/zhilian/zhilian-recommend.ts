@@ -4,10 +4,12 @@ import {
   platformResponseText,
 } from '../../application/response-diagnostics.js';
 import { recordPlatformRequest } from '../../application/platform-requests.js';
+import { measurePlatformParse } from '../../application/platform-metrics.js';
 import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import {
   PlatformError,
   platformHttpError,
+  platformSessionPageLimit,
   PlatformJobParseError,
   type PlatformSession,
   type PlatformBatch,
@@ -167,16 +169,16 @@ export class ZhilianCampusHttpSession implements PlatformSession {
   /** 一次一页；不自动翻页，不把重复页或矛盾空页当作末页。 */
   public readNext(signal: AbortSignal): Promise<PlatformBatch> {
     return this.#run(signal, async (activeSignal) => {
-      if (!this.#body || !this.#url || this.#page >= 20)
-        throw new PlatformError('session_unavailable');
       if (!this.#hasMore) return { candidates: [], hasMore: false };
+      if (!this.#body || !this.#url || this.#page >= platformSessionPageLimit)
+        throw new PlatformError('session_unavailable');
       // 1、保持已观察筛选与重复 URL 参数，仅推进页码。
       const body = { ...this.#body, pageIndex: this.#page + 1 };
       const raw = await this.#pacer.run(activeSignal, () => this.#list(body, activeSignal));
       const outer = envelope.safeParse(raw);
       if (!outer.success) throw new PlatformError('parse_changed', null, 'list_envelope');
       assertZhilianResponse(outer.data.data, outer.data.statusCode);
-      const parsed = batchSchema.safeParse(outer.data.data);
+      const parsed = measurePlatformParse(() => batchSchema.safeParse(outer.data.data));
       if (!parsed.success) throw new PlatformError('parse_changed', null, 'list_schema');
       const rows = parsed.data.list;
       if (
@@ -208,12 +210,31 @@ export class ZhilianCampusHttpSession implements PlatformSession {
           education: row.education,
           sourceUrl: `https://xiaoyuan.zhaopin.com/job/${row.number}`,
         };
-        if (!this.#candidates.has(row.number)) candidates.push(candidate);
+        // 2.a、跨页重复仅在身份一致时计入去重，不能让新上下文覆盖旧职位。
+        const previous = this.#candidates.get(row.number);
+        if (
+          previous &&
+          (previous.externalCompanyId !== candidate.externalCompanyId ||
+            previous.title !== candidate.title ||
+            previous.company !== candidate.company)
+        )
+          throw new PlatformError('parse_changed', null, 'list_identity_conflict');
+        if (!previous) candidates.push(candidate);
         this.#candidates.set(row.number, candidate);
       }
       this.#page++;
       this.#hasMore = parsed.data.isEndPage === 0;
-      return { candidates, hasMore: this.#hasMore, skippedMissingCompanyId };
+      return {
+        candidates,
+        hasMore: this.#hasMore,
+        skippedMissingCompanyId,
+        ...(rows.length !== candidates.length + skippedMissingCompanyId
+          ? { receivedCount: rows.length }
+          : {}),
+        ...(this.#hasMore && this.#page >= platformSessionPageLimit
+          ? { capacityReached: true }
+          : {}),
+      };
     });
   }
 
@@ -317,7 +338,9 @@ export class ZhilianCampusHttpSession implements PlatformSession {
       reader.releaseLock();
     }
     try {
-      return JSON.parse(platformResponseText(response, chunks)) as unknown;
+      return measurePlatformParse(
+        () => JSON.parse(platformResponseText(response, chunks)) as unknown,
+      );
     } catch {
       throw new PlatformError('parse_changed', null, 'json');
     }

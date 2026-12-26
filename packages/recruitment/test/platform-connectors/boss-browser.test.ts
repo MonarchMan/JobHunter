@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi, type Mock } from 'vitest';
 import { AsyncSemaphore } from '@jobhunter/common/tasks';
 import { observePlatformRequests } from '../../src/platform/application/platform-requests.js';
 import { PlatformRequestPacer } from '../../src/platform/connectors/browser/request-pacing.js';
-import type { PlatformJobDetail } from '@jobhunter/recruitment/platform-contracts';
+import { PlatformError, type PlatformJobDetail } from '@jobhunter/recruitment/platform-contracts';
 import { BossBrowserSession } from '../../src/platform/connectors/boss/boss-browser.js';
 import type { BossPageState } from '../../src/platform/connectors/boss/boss-page-state.js';
 
@@ -281,6 +281,50 @@ assertExamples([true, false], resetExampleFixture)(
   },
 );
 
+it('本地未找到职位链接或翻页控件时不虚增请求次数', async () => {
+  const sent = vi.fn();
+  const item = fixture();
+  await item.emit(listUrl, list);
+  await item.session.readNext(signal());
+  item.clickJob.mockRejectedValueOnce(
+    new PlatformError('session_unavailable', null, 'job_link_unavailable'),
+  );
+  await expect(
+    observePlatformRequests(sent, () => item.session.readDetail('a', signal())),
+  ).rejects.toMatchObject({ reason: 'job_link_unavailable' });
+  const loadNext = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new PlatformError('session_unavailable', null, 'next_page_control_unavailable'),
+    );
+  const page = fixture(detail, undefined, undefined, loadNext, false);
+  await page.emit(listUrl, { ...list, zpData: { ...list.zpData, hasMore: true } });
+  await page.session.readNext(signal());
+  page.session.discardDetail('a');
+  await expect(
+    observePlatformRequests(sent, () => page.session.readNext(signal())),
+  ).rejects.toMatchObject({ reason: 'next_page_control_unavailable' });
+  expect(sent).not.toHaveBeenCalled();
+  expect(loadNext).toHaveBeenCalledOnce();
+  item.session.disconnect();
+  page.session.disconnect();
+});
+
+it('翻页已触发但新列表被限流时计一次主动请求', async () => {
+  const sent = vi.fn();
+  const page = fixture(detail, undefined, undefined, () =>
+    page.emit(listUrl.replace('page=1', 'page=2'), list, 429),
+  );
+  await page.emit(listUrl, { ...list, zpData: { ...list.zpData, hasMore: true } });
+  await page.session.readNext(signal());
+  page.session.discardDetail('a');
+  await expect(
+    observePlatformRequests(sent, () => page.session.readNext(signal())),
+  ).rejects.toMatchObject({ category: 'rate_limited' });
+  expect(sent.mock.calls).toEqual([['list']]);
+  page.session.disconnect();
+});
+
 it('官网已经返回首条正文时直接复用，不点击且不计为主动请求', async () => {
   const f = fixture();
   const sent = vi.fn();
@@ -456,7 +500,11 @@ assertExamples([37, 7], resetExampleFixture)(
     await f.emit(listUrl, list);
     await f.session.readNext(signal());
     now += 6000;
-    await expect(f.session.readDetail('a', signal())).rejects.toMatchObject({ businessCode: code });
+    const sent = vi.fn();
+    await expect(
+      observePlatformRequests(sent, () => f.session.readDetail('a', signal())),
+    ).rejects.toMatchObject({ businessCode: code });
+    expect(sent.mock.calls).toEqual([['detail']]);
     await expect(f.session.readDetail('a', signal())).rejects.toMatchObject({ businessCode: code });
     expect(f.clickJob).toHaveBeenCalledTimes(1);
   },

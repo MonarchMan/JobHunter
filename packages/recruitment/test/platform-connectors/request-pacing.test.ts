@@ -3,6 +3,10 @@ import { AsyncSemaphore } from '@jobhunter/common/tasks';
 import { expect, it, vi } from 'vitest';
 import { PlatformRequestPacer } from '../../src/platform/connectors/browser/request-pacing.js';
 import {
+  observePlatformMetrics,
+  type PlatformMetric,
+} from '../../src/platform/application/platform-metrics.js';
+import {
   observePlatformRequests,
   recordPlatformRequest,
 } from '../../src/platform/application/platform-requests.js';
@@ -32,6 +36,73 @@ it('默认零间隔无需推进时钟即可连续执行', async () => {
   const pacer = new PlatformRequestPacer(0, () => 0);
   await send(pacer);
   await send(pacer);
+});
+
+it('零间隔协议会话委托平台节流器时，排队和失败请求耗时各统计一次', async () => {
+  let now = 10;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const samples: PlatformMetric[] = [];
+  const shared = new PlatformRequestPacer(0, Date.now, {
+    run(_signal, operation) {
+      now += 7;
+      return operation();
+    },
+  });
+  const protocol = new PlatformRequestPacer(0, Date.now, shared);
+  const failure = new Error('request failed');
+  try {
+    const work = observePlatformMetrics(
+      (sample) => samples.push(sample),
+      () =>
+        protocol.run(new AbortController().signal, () => {
+          now += 19;
+          return Promise.reject(failure);
+        }),
+    );
+    await expect(work).rejects.toBe(failure);
+    expect(samples).toEqual([
+      { key: 'queueMs', elapsed: 7 },
+      { key: 'networkMs', elapsed: 19 },
+    ]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('在间隔和网络排队中取消仅统计各自等待，不累计请求耗时', async () => {
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const samples: PlatformMetric[] = [];
+  const network = new AsyncSemaphore(1);
+  const pacer = new PlatformRequestPacer(60_000, () => 0, network);
+  try {
+    await send(pacer);
+    await observePlatformMetrics(
+      (sample) => samples.push(sample),
+      async () => {
+        const first = new AbortController();
+        const waiting = send(pacer, first.signal);
+        now += 23;
+        first.abort();
+        await expect(waiting).rejects.toBeDefined();
+        // 1、制造全局许可耗尽，使用未消耗间隔的另一平台请求排队。
+        await network.run(new AbortController().signal, async () => {
+          const second = new AbortController();
+          const queued = send(new PlatformRequestPacer(0, Date.now, network), second.signal);
+          expect(network.queuedCount).toBe(1);
+          now += 31;
+          second.abort();
+          await expect(queued).rejects.toBeDefined();
+        });
+      },
+    );
+    expect(samples).toEqual([
+      { key: 'pacingMs', elapsed: 23 },
+      { key: 'queueMs', elapsed: 31 },
+    ]);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it('唯一网络名额可在平台间交错使用，等待间隔和取消均不占用名额', async () => {

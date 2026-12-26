@@ -139,6 +139,37 @@ assertExamples([
   );
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+it('校园推荐统计去重前条数，跨页身份冲突不算普通重复', async () => {
+  const next = { ...row, number: 'SECOND' };
+  const conflict = { ...row, companyNumber: 'OTHER' };
+  const { session } = setup([
+    { statusCode: 200, data: { list: [row], isEndPage: 0 } },
+    { statusCode: 200, data: { list: [row, next], isEndPage: 0 } },
+    { statusCode: 200, data: { list: [conflict, { ...row, number: 'THIRD' }], isEndPage: 1 } },
+  ]);
+  const signal = new AbortController().signal;
+  await session.readNext(signal);
+  expect(await session.readNext(signal)).toMatchObject({
+    candidates: [{ externalJobId: 'SECOND' }],
+    receivedCount: 2,
+  });
+  await expect(session.readNext(signal)).rejects.toMatchObject({
+    reason: 'list_identity_conflict',
+  });
+});
+it('校园推荐达到工作集上限时保留官网分页证据且不再请求', async () => {
+  const { session, fetcher } = setup(
+    Array.from({ length: 20 }, (_, index) => ({
+      statusCode: 200,
+      data: { list: [{ ...row, number: String(index) }], isEndPage: 0 },
+    })),
+  );
+  const signal = new AbortController().signal;
+  for (let index = 0; index < 19; index++) await session.readNext(signal);
+  expect(await session.readNext(signal)).toMatchObject({ hasMore: true, capacityReached: true });
+  await expect(session.readNext(signal)).rejects.toThrow('session_unavailable');
+  expect(fetcher).toHaveBeenCalledTimes(20);
+});
 it('counts anonymous companies and rejects a repeated anonymous page', async () => {
   const page = { statusCode: 200, data: { list: [{ ...row, companyNumber: '' }], isEndPage: 0 } };
   const { session } = setup([page, page]);

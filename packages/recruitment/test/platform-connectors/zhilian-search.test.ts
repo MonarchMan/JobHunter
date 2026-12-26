@@ -306,9 +306,11 @@ it('counts missing company IDs, deduplicates overlap and rejects fully repeated 
     skippedMissingCompanyId: 1,
     candidates: [{ externalJobId: 'TEST_JOB' }],
   });
-  expect((await session.readNext(signal)).candidates).toEqual([
-    expect.objectContaining({ externalJobId: 'B' }),
-  ]);
+  expect(await session.readNext(signal)).toMatchObject({
+    receivedCount: 2,
+    skippedMissingCompanyId: 0,
+    candidates: [{ externalJobId: 'B' }],
+  });
   await expect(session.readNext(signal)).rejects.toThrow('parse_changed');
 });
 assertExamples(

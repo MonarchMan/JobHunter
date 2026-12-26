@@ -241,6 +241,7 @@ assertExamples([
   } else {
     await expect(session.readNext(signal)).resolves.toMatchObject({
       hasMore: false,
+      receivedCount: 2,
       candidates: [{ externalJobId: 'job:1980000002' }],
     });
   }

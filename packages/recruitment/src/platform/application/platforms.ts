@@ -17,13 +17,15 @@ import {
   type PlatformSessionProvider,
   type PlatformProviderKey,
 } from '@jobhunter/recruitment/platform-contracts';
-import type { TaskHandler } from '@jobhunter/common/tasks';
+import type { TaskHandler, TaskLogger } from '@jobhunter/common/tasks';
 import { TaskExecutionError } from '@jobhunter/common/tasks';
 import type {
   PlatformListFilters,
   PlatformProfileSearchPlanProvider,
 } from '../../contracts/profile-search.js';
 import { platformFilterReason } from './platform-list-filter.js';
+import { PlatformTelemetry } from './platform-telemetry.js';
+import { measurePlatformStorage, recordPlatformTiming } from './platform-metrics.js';
 import { observePlatformRequests, observePlatformWindows } from './platform-requests.js';
 import {
   checkpointMatches,
@@ -227,6 +229,7 @@ export class PlatformBrowsingService {
     command: PlatformCommand,
     taskId: string,
     signal: AbortSignal,
+    logger?: TaskLogger,
   ): Promise<PlatformResult> {
     const progress: PlatformProgress = {
       stage: 'list',
@@ -237,6 +240,14 @@ export class PlatformBrowsingService {
       failure: null,
     };
     let lastSentAt: number | undefined;
+    const telemetry = new PlatformTelemetry(
+      logger,
+      taskId,
+      this.providerKey,
+      command,
+      this.batchesPerRun,
+      progress,
+    );
     // 1、只计入本动作实际发起的请求，等待和重用不产生事件。失败前也应保留当次计数。
     return observePlatformRequests(
       (kind) => {
@@ -253,10 +264,14 @@ export class PlatformBrowsingService {
           progress.requests.lastIntervalMs = now - lastSentAt;
         else delete progress.requests.lastIntervalMs;
         lastSentAt = now;
-        if (this.#generation !== null)
-          this.repository.recordProgress(taskId, this.#generation, progress, now);
+        const generation = this.#generation;
+        if (generation !== null)
+          measurePlatformStorage(() => {
+            this.repository.recordProgress(taskId, generation, progress, now);
+          });
       },
-      () => this.#execute(command, taskId, signal, progress),
+      () =>
+        telemetry.run(signal, () => this.#execute(command, taskId, signal, progress, telemetry)),
     );
   }
 
@@ -266,6 +281,7 @@ export class PlatformBrowsingService {
     taskId: string,
     signal: AbortSignal,
     progress: PlatformProgress,
+    telemetry: PlatformTelemetry,
   ): Promise<PlatformResult> {
     if (this.#busy) throw new PlatformError('session_unavailable');
     const permit = this.activation();
@@ -356,8 +372,11 @@ export class PlatformBrowsingService {
       progress.stage = command.action;
     /** 每次快照只写当前任务；正式职位保存与已入库计数由仓储共同提交。 */
     const report = (): void => {
-      if (this.#generation !== null)
-        this.repository.recordProgress(taskId, this.#generation, progress, this.now());
+      const generation = this.#generation;
+      if (generation !== null)
+        measurePlatformStorage(() => {
+          this.repository.recordProgress(taskId, generation, progress, this.now());
+        });
     };
     try {
       signal.throwIfAborted();
@@ -463,7 +482,9 @@ export class PlatformBrowsingService {
         signal.throwIfAborted();
         if (this.#connectionFailed() || this.repository.generation() !== generation)
           throw new PlatformError('session_unavailable');
-        const jobId = this.repository.save(detail, generation, taskId, this.now());
+        const jobId = measurePlatformStorage(() =>
+          this.repository.save(detail, generation, taskId, this.now()),
+        );
         progress.stage = 'complete';
         progress.total = 1;
         progress.saved = 1;
@@ -495,6 +516,7 @@ export class PlatformBrowsingService {
       for (let page = 1; ; page++) {
         const batchNumber = page - offset;
         const advancing = !!continuation && page <= offset;
+        telemetry.begin(page, page <= replayThrough);
         const processedBeforeBatch = progress.processed;
         progress.stage = 'list';
         if (acquire) {
@@ -518,6 +540,8 @@ export class PlatformBrowsingService {
         )
           throw new PlatformError('session_unavailable', null, 'query_changed');
         let result: PlatformBatch;
+        let received: number | undefined;
+        let excluded = 0;
         switch (command.action) {
           case 'resume': {
             const pending = this.#pending;
@@ -549,6 +573,8 @@ export class PlatformBrowsingService {
             beginPlatformOperation('list', progress.batchNumber);
             result = await this.#session.readNext(signal);
             clearPlatformResponse();
+            excluded = result.skippedMissingCompanyId ?? 0;
+            received = result.receivedCount ?? result.candidates.length + excluded;
             // 2.b、重读时按身份跳过已入库项。重排到旧页的新职位仍需处理。
             if (saved.size || continuation) {
               result = {
@@ -589,6 +615,7 @@ export class PlatformBrowsingService {
         signal.throwIfAborted();
         if (this.#connectionFailed() || this.repository.generation() !== generation)
           throw new PlatformError('session_unavailable');
+        telemetry.rows(received ?? result.candidates.length, result.candidates.length + excluded);
         progress.total = processedBeforeBatch + result.candidates.length;
         progress.skipped += result.skippedMissingCompanyId ?? 0;
         if (result.skippedMissingCompanyId) progress.lastSkipReason = 'missing_company';
@@ -621,7 +648,9 @@ export class PlatformBrowsingService {
           const evidence = this.#session.detailEvidence?.(candidate.externalJobId) ?? {};
           if (
             !evidence.inline &&
-            this.repository.reuseDetail?.(candidate, evidence, generation, taskId, this.now())
+            measurePlatformStorage(() =>
+              this.repository.reuseDetail?.(candidate, evidence, generation, taskId, this.now()),
+            )
           ) {
             saved.set(candidate.externalJobId, {
               company: candidate.externalCompanyId,
@@ -654,6 +683,7 @@ export class PlatformBrowsingService {
               ) {
                 // 2.a.ii、仅隔离插件明确标记且会话可继续的异常，访问限制和身份冲突仍终止本轮。
                 if (error instanceof PlatformJobParseError) await logFailedPlatformResponse(error);
+                telemetry.skipped(error.reason ?? 'unknown');
                 clearPlatformResponse();
                 signal.throwIfAborted();
                 if (this.#connectionFailed() || this.repository.generation() !== generation)
@@ -763,7 +793,9 @@ export class PlatformBrowsingService {
           progress.stage = 'save';
           report();
           // 2.b、完整事实才入库；仓储短事务复核租约，不包裹任何网络请求。
-          this.repository.save(detail, generation, taskId, this.now(), candidate, evidence);
+          measurePlatformStorage(() =>
+            this.repository.save(detail, generation, taskId, this.now(), candidate, evidence),
+          );
           saved.set(detail.externalJobId, {
             company: detail.externalCompanyId,
             internalId: evidence.internalId,
@@ -794,6 +826,7 @@ export class PlatformBrowsingService {
           result.hasMore &&
           (result.capacityReached === true ||
             (this.providerKey !== 'liepin' && page >= platformSessionPageLimit));
+        telemetry.completed(result.hasMore, capacityReached);
         if (
           acquire &&
           result.hasMore &&
@@ -802,7 +835,14 @@ export class PlatformBrowsingService {
           this.activation().epoch === permit.epoch
         ) {
           report();
-          if (this.batchIntervalMs > 0) await delay(this.batchIntervalMs, undefined, { signal });
+          if (this.batchIntervalMs > 0) {
+            const start = performance.now();
+            try {
+              await delay(this.batchIntervalMs, undefined, { signal });
+            } finally {
+              recordPlatformTiming('pacingMs', performance.now() - start);
+            }
+          }
           if (this.activation().epoch === permit.epoch) continue;
         }
         progress.stage = 'complete';
@@ -974,7 +1014,7 @@ export function createPlatformTaskHandler(
               if (outcome === 'failed') context.logger.warn('platform.window.cleanup', fields);
               else context.logger.info('platform.window.cleanup', fields);
             },
-            () => service.execute(payload, taskId, context.signal),
+            () => service.execute(payload, taskId, context.signal, context.logger),
           );
         return await (logResponse
           ? withPlatformResponseDiagnostics(execute, async (response) => {

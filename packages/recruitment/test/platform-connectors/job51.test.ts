@@ -1,6 +1,9 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, expect, it, vi, type Mock } from 'vitest';
 import { AsyncSemaphore } from '@jobhunter/common/tasks';
+import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
+import { observePlatformMetrics } from '../../src/platform/application/platform-metrics.js';
+import { observePlatformRequests } from '../../src/platform/application/platform-requests.js';
 import {
   Job51HttpSession,
   type Job51RequestTemplate,
@@ -180,6 +183,57 @@ it('自建页仅在缺少下一批模板时触发一次官网正常分页，职�
   expect((await session.readNext(new AbortController().signal)).hasMore).toBe(false);
   expect(loadNextPage).toHaveBeenCalledTimes(1);
   expect(fetcher.mock.calls.map((call) => call[0])).toEqual([template().url, template(2).url]);
+});
+
+it.each([true, false])('前程无忧翻页点击成功=%s，只按已触发的请求计数', async (clicked) => {
+  const sent = vi.fn();
+  const signal = new AbortController().signal;
+  const fetcher = pagedFetcher(40);
+  const session = new Job51HttpSession({
+    fetch: fetcher,
+    loadNextPage: () => {
+      if (!clicked)
+        return Promise.reject(new PlatformError('session_unavailable', null, 'template_required'));
+      session.fail(new PlatformError('network_error'));
+      return Promise.resolve();
+    },
+  });
+  session.offer(template());
+  await session.readNext(signal);
+  await expect(observePlatformRequests(sent, () => session.readNext(signal))).rejects.toMatchObject(
+    {
+      category: clicked ? 'network_error' : 'session_unavailable',
+    },
+  );
+  expect(sent.mock.calls).toEqual(clicked ? [['navigation']] : []);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('跨页职位重叠时区分原始条数、有效候选和缺少公司身份', async () => {
+  const firstPage = Array.from({ length: 20 }, (_, i) => row(String(100 + i)));
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(response(firstPage, 23))
+    .mockResolvedValueOnce(response([row('100'), row('120'), { ...row('121'), coId: '' }], 23));
+  const session = new Job51HttpSession({ fetch: fetcher, expectedKeyword: 'Java' });
+  const signal = new AbortController().signal;
+  session.offer(template());
+  await session.readNext(signal);
+  session.offer(template(2));
+  const samples: number[] = [];
+  const result = observePlatformMetrics(
+    (sample) => {
+      if (sample.key === 'parseMs') samples.push(sample.elapsed);
+    },
+    () => session.readNext(signal),
+  );
+  await expect(result).resolves.toMatchObject({
+    receivedCount: 3,
+    skippedMissingCompanyId: 1,
+    candidates: [{ externalJobId: '120' }],
+  });
+  expect(samples.length).toBeGreaterThan(0);
+  expect(samples.every((ms) => ms >= 0)).toBe(true);
 });
 
 it('前程无忧主动翻页等到新模板才归还名额，后续 HTTP 读取独立申请', async () => {

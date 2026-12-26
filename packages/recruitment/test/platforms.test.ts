@@ -8,6 +8,10 @@ import {
 } from '../src/platform/application/platform-requests.js';
 import { platformScopeHash } from '../src/platform/application/platform-checkpoint.js';
 import {
+  recordPlatformCacheMiss,
+  recordPlatformTiming,
+} from '../src/platform/application/platform-metrics.js';
+import {
   platformCommandSchema,
   platformProviderKeys,
 } from '@jobhunter/recruitment/contracts/platform';
@@ -743,6 +747,103 @@ it('隔离单条正文异常后继续翻页，单独记录失败响应及最近�
   expect(write.mock.calls).toEqual([
     [{ status: 200, body: 'fixture-2', stage: 'detail', batchNumber: 1, requestNumber: 2 }],
     [{ status: 200, body: 'fixture-4', stage: 'detail', batchNumber: 2, requestNumber: 4 }],
+  ]);
+});
+
+it('每批仅上报本批增量，聚合并行任务时不串入搜索词或其他平台的耗时', async () => {
+  const run = async (id: string, queueMs: number): Promise<void> => {
+    const f = batchFixture();
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    let page = 0;
+    f.session.readNext.mockImplementation(async () => {
+      recordPlatformRequest('list');
+      await Promise.resolve();
+      recordPlatformTiming('queueMs', queueMs);
+      page++;
+      const ids = page === 1 ? ['1', '2'] : ['2', '3'];
+      return { candidates: ids.map(f.detail), hasMore: page === 1, receivedCount: 3 };
+    });
+    f.session.readDetail.mockImplementation((job) => {
+      recordPlatformRequest('detail');
+      recordPlatformCacheMiss('expired');
+      if (job === '1')
+        return Promise.reject(new PlatformJobParseError('detail_description_format'));
+      return Promise.resolve(f.detail(job));
+    });
+    const service = new BossPlatformService(
+      { connect: () => Promise.resolve(f.session) },
+      f.repository,
+      Date.now,
+      { plan: () => ({ profileVersionId: 'private-profile', keywords: ['秘密搜索词'] }) },
+      2,
+    );
+    await service.execute(
+      { action: 'acquire', generation: 0, profileSearch: true },
+      id,
+      f.controller.signal,
+      logger,
+    );
+    expect(logger.info.mock.calls).toMatchObject([
+      ['platform.sync.started', { taskId: id, mode: 'browser', batchLimit: 2 }],
+      [
+        'platform.batch.completed',
+        { received: 3, duplicates: 1, processed: 2, saved: 1, queueMs, parseSkipped: 1 },
+      ],
+      [
+        'platform.batch.completed',
+        { received: 3, duplicates: 2, processed: 1, saved: 1, queueMs, parseSkipped: 0 },
+      ],
+      [
+        'platform.sync.finished',
+        {
+          outcome: 'succeeded',
+          requestNumber: 5,
+          saved: 2,
+          queueMs: queueMs * 2,
+          cacheMisses: { expired: 3 },
+        },
+      ],
+    ]);
+    expect(logger.warn.mock.calls).toMatchObject([
+      ['platform.detail.skipped', { taskId: id, requestNumber: 2, batchNumber: 1 }],
+    ]);
+    expect(JSON.stringify(logger.info.mock.calls)).not.toMatch(/秘密|private|zhipin/);
+  };
+  await Promise.all([run('first', 7), run('second', 59)]);
+});
+
+const interruptions = ['verification', 'rate', 'cancel'] as const;
+assertExamples(interruptions)('中断原因与终态仅各记录一次 %s', async (mode) => {
+  const f = batchFixture();
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  f.session.readNext.mockImplementation(() => {
+    recordPlatformRequest('list');
+    if (mode === 'cancel') f.controller.abort();
+    return Promise.reject(
+      mode === 'rate'
+        ? new PlatformError('rate_limited', null, 'rate_limited', { httpStatus: 429 })
+        : new PlatformError('access_blocked', 37, 'verification_required'),
+    );
+  });
+  const service = new BossPlatformService(
+    { connect: () => Promise.resolve(f.session) },
+    f.repository,
+  );
+  await expect(
+    service.execute({ action: 'acquire', generation: 0 }, 'task', f.controller.signal, logger),
+  ).rejects.toBeInstanceOf(PlatformError);
+  const expected = {
+    verification: ['platform.verification.required', 'platform.request.failed'],
+    rate: ['platform.rate_limited', 'platform.request.failed'],
+    cancel: ['platform.sync.interrupted'],
+  };
+  expect(logger.warn.mock.calls.map(([event]) => String(event))).toEqual(expected[mode]);
+  expect(logger.info.mock.calls).toMatchObject([
+    ['platform.sync.started', {}],
+    [
+      'platform.sync.finished',
+      { outcome: mode === 'cancel' ? 'cancelled' : 'failed', requestNumber: 1 },
+    ],
   ]);
 });
 
@@ -1501,9 +1602,14 @@ assertExamples(['list', 'detail'] as const)(
         disconnected?.();
         return Promise.resolve(fixture.detail(id));
       });
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     await expect(
-      service.execute({ action: 'next', generation: 1 }, 'next', fixture.controller.signal),
+      service.execute({ action: 'next', generation: 1 }, 'next', fixture.controller.signal, logger),
     ).rejects.toMatchObject({ category: 'session_unavailable', reason: 'browser_disconnected' });
+    expect(logger.warn).toHaveBeenCalledWith(
+      'platform.connection.lost',
+      expect.objectContaining({ stage, taskId: 'next', page: 1 }),
+    );
     expect(fixture.save).not.toHaveBeenCalled();
     expect(fixture.repository.setStatus).toHaveBeenLastCalledWith(
       1,

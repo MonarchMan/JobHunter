@@ -3,6 +3,7 @@ import { PlatformError, platformHttpError } from '@jobhunter/recruitment/platfor
 import { z } from 'zod';
 import { associateBrowserFailure } from '../../application/response-diagnostics.js';
 import { recordPlatformRequest } from '../../application/platform-requests.js';
+import { recordPlatformTiming } from '../../application/platform-metrics.js';
 import type { PlatformRequestPacer } from '../browser/request-pacing.js';
 import { liepinTitleError, liepinVerificationError } from './liepin-verification.js';
 
@@ -118,7 +119,12 @@ export class LiepinBrowserNavigation {
       if (!list || list.page > 0) {
         const [minimum, maximum] = list ? [20_000, 35_000] : [10_000, 18_000];
         const waitMs = minimum + Math.floor(Math.random() * (maximum - minimum + 1));
-        await delay(waitMs, undefined, { signal: navigationSignal });
+        const started = performance.now();
+        try {
+          await delay(waitMs, undefined, { signal: navigationSignal });
+        } finally {
+          recordPlatformTiming('pacingMs', performance.now() - started);
+        }
       }
       // 2、随机等待及配置间隔均不占宿主网络许可，获准后才操作页面。
       const response = await this.input.pacer.run(navigationSignal, () =>
@@ -185,7 +191,7 @@ export class LiepinBrowserNavigation {
         operation.addEventListener('abort', onAbort, { once: true });
       });
       // 2.d、布局探测仅检查现有页面，只有这一次翻页或导航会请求新内容。
-      recordPlatformRequest(list ? 'list' : 'detail');
+      if (!control) recordPlatformRequest(list ? 'list' : 'detail');
       const navigate =
         control && list
           ? this.#paginationControl(list, control, operation)
@@ -264,6 +270,8 @@ export class LiepinBrowserNavigation {
       (action !== 'detect' && control !== action)
     )
       throw new PlatformError('session_unavailable', null, 'liepin_pagination_control');
+    // 探测和操作之间页面可能变化。仅在官网确认已点击或滚动后计数，后续失败仍算本次请求。
+    if (action !== 'detect') recordPlatformRequest('list');
     // 3、隐藏窗口可能只更新 scrollTop 而不派发滚动和相交事件。滚动后推进一帧，
     // 连续翻页时还要先让官网观察到上次追加后哨兵已离开视口。无需激活窗口或保留图像。
     if (value === 'hidden-scroll' && (action === 'scroll' || list.page > 1)) {

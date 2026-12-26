@@ -4,6 +4,7 @@ import {
   platformResponseText,
 } from '../../application/response-diagnostics.js';
 import { recordPlatformRequest } from '../../application/platform-requests.js';
+import { measurePlatformParse } from '../../application/platform-metrics.js';
 import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import {
   PlatformError,
@@ -277,7 +278,7 @@ export class ZhilianSearchHttpSession implements PlatformSession {
         { ...this.#body, pageIndex: this.#page + 1 },
         active,
       );
-      const parsed = batchSchema.safeParse(data);
+      const parsed = measurePlatformParse(() => batchSchema.safeParse(data));
       if (!parsed.success) throw new PlatformError('parse_changed', null, 'list_schema');
       const batch = parsed.data;
       const rows = batch.list;
@@ -325,6 +326,9 @@ export class ZhilianSearchHttpSession implements PlatformSession {
         candidates,
         hasMore: this.#hasMore,
         skippedMissingCompanyId,
+        ...(rows.length !== candidates.length + skippedMissingCompanyId
+          ? { receivedCount: rows.length }
+          : {}),
         ...(this.#hasMore && this.#page >= platformSessionPageLimit
           ? { capacityReached: true }
           : {}),
@@ -340,9 +344,8 @@ export class ZhilianSearchHttpSession implements PlatformSession {
       if (!candidate || !this.#detailUrl) throw new PlatformError('session_unavailable');
       const url = new URL(this.#detailUrl);
       url.searchParams.set('number', externalJobId);
-      const parsed = detailSchema.safeParse(
-        await this.#request(url, this.#detailHeaders, undefined, active),
-      );
+      const raw = await this.#request(url, this.#detailHeaders, undefined, active);
+      const parsed = measurePlatformParse(() => detailSchema.safeParse(raw));
       if (!parsed.success) throw new PlatformError('parse_changed', null, 'detail_schema_invalid');
       const { detailedPosition: job, detailedCompany: company } = parsed.data;
       if (
@@ -353,7 +356,7 @@ export class ZhilianSearchHttpSession implements PlatformSession {
       )
         throw new PlatformError('parse_changed', null, 'detail_identity_mismatch');
       // 2、身份核对后才允许按单条正文格式异常处理。
-      const description = campusDescription(job.jobDesc, true);
+      const description = measurePlatformParse(() => campusDescription(job.jobDesc, true));
       return {
         ...candidate,
         city: job.positionWorkCity,
@@ -476,7 +479,9 @@ export class ZhilianSearchHttpSession implements PlatformSession {
     // 2、封装码和详情／列表数据分别校验，业务失败不当空列表。
     let raw: unknown;
     try {
-      raw = JSON.parse(platformResponseText(response, chunks)) as unknown;
+      raw = measurePlatformParse(
+        () => JSON.parse(platformResponseText(response, chunks)) as unknown,
+      );
     } catch {
       throw new PlatformError('parse_changed', null, 'json');
     }

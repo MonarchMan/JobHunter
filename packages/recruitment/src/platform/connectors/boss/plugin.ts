@@ -115,8 +115,7 @@ export class BossCdpSessionProvider extends CdpSessionProvider {
         clickJob: async (jobId, operationSignal) => {
           if (!/^[\w~-]{1,512}$/.test(jobId)) throw new PlatformError('session_unavailable');
           // 3.a.i、只触发本批职位链接的普通点击，不执行官网私有方法或安全脚本。
-          const result = z.object({ result: z.object({ value: z.literal(true) }) });
-          result.parse(
+          const result = z.object({ result: z.object({ value: z.literal(true) }) }).safeParse(
             await call(
               'Runtime.evaluate',
               {
@@ -127,6 +126,8 @@ export class BossCdpSessionProvider extends CdpSessionProvider {
               operationSignal,
             ),
           );
+          if (!result.success)
+            throw new PlatformError('session_unavailable', null, 'job_link_unavailable');
         },
       });
       observation.session = browser;
@@ -223,7 +224,6 @@ export class BossCdpSessionProvider extends CdpSessionProvider {
                 });
                 await this.pacer.run(operationSignal, async () => {
                   lifecycle.assertCurrent(contextEpoch);
-                  recordPlatformRequest('detail');
                   const result = z.object({ result: z.object({ value: z.boolean() }) }).parse(
                     await call(
                       'Runtime.evaluate',
@@ -237,6 +237,7 @@ export class BossCdpSessionProvider extends CdpSessionProvider {
                   );
                   if (!result.result.value)
                     throw new PlatformError('session_unavailable', null, 'job_link_unavailable');
+                  recordPlatformRequest('detail');
                 });
                 // 允许官网自行经过一次检查页并返回，绝不点击验证控件。
                 await lifecycle.waitReady(operationSignal, { timeoutMs: 20_000 });

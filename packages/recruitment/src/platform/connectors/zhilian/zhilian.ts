@@ -4,6 +4,7 @@ import {
   platformResponseText,
 } from '../../application/response-diagnostics.js';
 import { recordPlatformRequest } from '../../application/platform-requests.js';
+import { measurePlatformParse } from '../../application/platform-metrics.js';
 import {
   PlatformError,
   platformHttpError,
@@ -293,12 +294,14 @@ export class ZhilianCampusSelectionSession implements PlatformSession {
       }
       let raw: unknown;
       try {
-        raw = JSON.parse(platformResponseText(response, chunks)) as unknown;
+        raw = measurePlatformParse(
+          () => JSON.parse(platformResponseText(response, chunks)) as unknown,
+        );
       } catch {
         throw new PlatformError('parse_changed', null, 'json');
       }
       // 3、只保留已校验事实，成功后立即释放认证字段；详情动作不再发请求。
-      this.#detail = parseZhilianCampusDetail(this.#selection, raw);
+      this.#detail = measurePlatformParse(() => parseZhilianCampusDetail(this.#selection, raw));
       signal.throwIfAborted();
       this.#auth = null;
       this.#consumed = true;

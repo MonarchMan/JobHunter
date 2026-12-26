@@ -1,5 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { observePlatformRequests } from '../../src/platform/application/platform-requests.js';
+import { observePlatformMetrics } from '../../src/platform/application/platform-metrics.js';
 import { LiepinBrowserNavigation } from '../../src/platform/connectors/liepin/liepin-browser.js';
 import { PlatformRequestPacer } from '../../src/platform/connectors/browser/request-pacing.js';
 
@@ -15,6 +17,45 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+it.each([true, false])('猎聘布局探测后点击成功=%s，按实际动作计数', async (clicked) => {
+  const call = vi
+    .fn()
+    .mockResolvedValueOnce({ result: { value: 'button' } })
+    .mockResolvedValueOnce({ result: { value: clicked ? 'button' : false } });
+  const sent = vi.fn();
+  const list = { endpoint: 'https://api-c.liepin.com/search', keyword: '测试', page: 1 };
+  const browser = new LiepinBrowserNavigation({
+    sessionId: 'list',
+    call,
+    pacer: new PlatformRequestPacer(),
+  });
+  const result = observePlatformRequests(sent, () =>
+    browser.read('https://www.liepin.com/zhaopin/', new AbortController().signal, list),
+  );
+  const failed = expect(result).rejects.toMatchObject({
+    reason: clicked ? 'browser_request_failed' : 'liepin_pagination_control',
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  if (clicked) {
+    const postData = JSON.stringify({
+      data: { mainSearchPcConditionForm: { key: list.keyword, currentPage: list.page } },
+    });
+    browser.accept({
+      sessionId: 'list',
+      method: 'Network.requestWillBeSent',
+      params: { requestId: 'next', request: { url: list.endpoint, method: 'POST', postData } },
+    });
+    browser.accept({
+      sessionId: 'list',
+      method: 'Network.loadingFailed',
+      params: { requestId: 'next' },
+    });
+  }
+  await failed;
+  expect(call).toHaveBeenCalledTimes(2);
+  expect(sent.mock.calls).toEqual(clicked ? [['list']] : []);
 });
 
 it('猎聘详情的随机等待不占全局许可，发起导航后持有至正文读取完成', async () => {
@@ -38,11 +79,15 @@ it('猎聘详情的随机等待不占全局许可，发起导航后持有至正�
       return Promise.resolve({ body: 'fixture', base64Encoded: false });
     },
   });
-  const result = browser.read(detail, new AbortController().signal);
-  await vi.advanceTimersByTimeAsync(0);
+  const metrics = vi.fn();
+  const result = observePlatformMetrics(metrics, () =>
+    browser.read(detail, new AbortController().signal),
+  );
+  await vi.advanceTimersByTimeAsync(10_000);
   expect(steps).toEqual([]);
   waiting.resolve(undefined);
   await vi.advanceTimersByTimeAsync(0);
+  expect(metrics).toHaveBeenCalledWith({ key: 'pacingMs', elapsed: 10_000 });
   expect(steps).toEqual(['acquire', 'Page.navigate']);
   for (const [method, extra] of [
     ['Network.requestWillBeSent', { type: 'Document', request: { url: detail, method: 'GET' } }],

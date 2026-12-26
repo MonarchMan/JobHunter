@@ -117,6 +117,8 @@ export interface PlatformBatch {
   readonly hasMore: boolean;
   /** 官网还有下一页，但当前会话没有继续读取的容量。 */
   readonly capacityReached?: boolean;
+  /** 去重与排除前的网站实际返回条数，省略时由本页候选和缺身份数量还原。 */
+  readonly receivedCount?: number;
   /** 资料搜索的词级批次摘要，不包含认证或私有游标。 */
   readonly searchBatches?: readonly {
     readonly keyword: string;

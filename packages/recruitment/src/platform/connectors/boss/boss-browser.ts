@@ -361,8 +361,9 @@ export class BossBrowserSession implements PlatformSession {
       this.#lifecycle.assertCurrent(epoch);
       const active = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
       if (!this.#hasObservedList()) {
-        recordPlatformRequest('list');
+        // 滚动控件不存在不算请求；动作完成后即计数，响应超时或校验失败也保留。
         await load(lastJobId, active);
+        recordPlatformRequest('list');
       }
       return ready(active);
     };
@@ -449,8 +450,9 @@ export class BossBrowserSession implements PlatformSession {
     };
     signal.addEventListener('abort', cancel, { once: true });
     try {
-      recordPlatformRequest('detail');
       await this.input.clickJob(jobId, signal);
+      // 只有页面确认触发了点击才计入请求，不依赖后续详情是否成功。
+      recordPlatformRequest('detail');
       signal.throwIfAborted();
       return await response;
     } finally {

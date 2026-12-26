@@ -44,6 +44,7 @@ class PlatformProfileSearchSession implements PlatformSession {
     const batches: NonNullable<PlatformBatch['searchBatches']>[number][] = [];
     let skipped = 0;
     let capacityReached = false;
+    let received = 0;
     for (const [index, { keyword, session }] of this.#sessions.entries()) {
       signal.throwIfAborted();
       if (this.#ended[index]) {
@@ -57,6 +58,8 @@ class PlatformProfileSearchSession implements PlatformSession {
       this.#ended[index] = !batch.hasMore;
       batches.push({ keyword, count: batch.candidates.length, hasMore: batch.hasMore });
       skipped += batch.skippedMissingCompanyId ?? 0;
+      received +=
+        batch.receivedCount ?? batch.candidates.length + (batch.skippedMissingCompanyId ?? 0);
       const withinBatch = new Set<string>();
       for (const candidate of batch.candidates) {
         // 2.a、单词批次自身重复仍是协议异常，只有跨词重叠才允许合并。
@@ -88,6 +91,7 @@ class PlatformProfileSearchSession implements PlatformSession {
     }
     return {
       candidates: [...byId.values()],
+      ...(received > byId.size + skipped ? { receivedCount: received } : {}),
       hasMore: this.#ended.some((ended) => !ended),
       ...(capacityReached ? { capacityReached: true } : {}),
       searchBatches: batches,

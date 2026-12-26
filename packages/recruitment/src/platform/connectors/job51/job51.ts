@@ -4,6 +4,7 @@ import {
   platformResponseText,
 } from '../../application/response-diagnostics.js';
 import { recordPlatformRequest } from '../../application/platform-requests.js';
+import { measurePlatformParse } from '../../application/platform-metrics.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import { z } from 'zod';
@@ -273,7 +274,7 @@ export class Job51HttpSession implements PlatformSession {
       );
       let raw: unknown;
       try {
-        raw = JSON.parse(responseText);
+        raw = measurePlatformParse((): unknown => JSON.parse(responseText));
       } catch {
         throw new Job51ParseError('json');
       }
@@ -282,7 +283,7 @@ export class Job51HttpSession implements PlatformSession {
         .safeParse(raw);
       if (!envelope.success) throw new Job51ParseError('envelope');
       if (envelope.data.status !== '1') throw new PlatformError('upstream_error');
-      const parsed = body.safeParse(envelope.data.resultbody);
+      const parsed = measurePlatformParse(() => body.safeParse(envelope.data.resultbody));
       if (!parsed.success) throw new Job51ParseError('job_schema');
       const { items, totalCount } = parsed.data.job;
       if (
@@ -345,6 +346,9 @@ export class Job51HttpSession implements PlatformSession {
         candidates,
         hasMore: !this.#ended,
         skippedMissingCompanyId,
+        ...(items.length !== candidates.length + skippedMissingCompanyId
+          ? { receivedCount: items.length }
+          : {}),
         ...(!this.#ended && this.#count >= platformSessionPageLimit
           ? { capacityReached: true }
           : {}),
@@ -393,9 +397,9 @@ export class Job51HttpSession implements PlatformSession {
       if (ready) return ready;
       const active = AbortSignal.any([signal, AbortSignal.timeout(90_000)]);
       if (this.#templates.size) return wait(active);
-      // 页面翻页仅用于取得下一页模板，实际列表由随后的独立 HTTP 请求读取。
-      recordPlatformRequest('navigation');
+      // 控件不可用时没有触发请求；确认点击后即计入，随后的响应失败不会撤销计数。
       await load(this.#page, active);
+      recordPlatformRequest('navigation');
       return wait(active);
     });
   }

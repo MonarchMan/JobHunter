@@ -3,6 +3,10 @@ import { expect, it, onTestFinished } from 'vitest';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { SqlitePlatformRepository } from '@jobhunter/recruitment/persistence/platform-repository';
+import {
+  observePlatformMetrics,
+  type PlatformMetric,
+} from '../src/platform/application/platform-metrics.js';
 import type {
   PlatformCandidate,
   PlatformDetailEvidence,
@@ -106,6 +110,33 @@ it('跨任务复用仅增加观察、保存与复用进度，发布时间不延�
   expect(next.verifyObservedBatch(refreshId, 0)).toBe(true);
   next.save(detail, generation, refreshId, expiresAt, candidate, evidence);
   expect(cache()).toEqual({ ...expectedCache, fetched_at: expiresAt });
+});
+
+it('复用未命中仅记录固定原因，成功命中不产生额外诊断', async () => {
+  const { client, repository, generation, task } = await fixture();
+  const samples: PlatformMetric[] = [];
+  const reuse = (at: number, info: PlatformDetailEvidence = evidence): boolean =>
+    repository.reuseDetail(candidate, info, generation, task(), at);
+  await observePlatformMetrics(
+    (sample) => samples.push(sample),
+    () => {
+      expect(reuse(now, {})).toBe(false);
+      expect(reuse(now)).toBe(false);
+      repository.save(detail, generation, task(), now, candidate, evidence);
+      expect(reuse(now)).toBe(true);
+      expect(reuse(now + 6 * hour)).toBe(false);
+      repository.save(detail, generation, task(), now, candidate, evidence);
+      client.exec("UPDATE jobs SET description='  '");
+      expect(reuse(now)).toBe(false);
+      return Promise.resolve();
+    },
+  );
+  expect(samples).toEqual([
+    { key: 'cacheMiss', reason: 'identity' },
+    { key: 'cacheMiss', reason: 'unmatched' },
+    { key: 'cacheMiss', reason: 'expired' },
+    { key: 'cacheMiss', reason: 'incomplete' },
+  ]);
 });
 
 it('可靠修改时间未变可复用至 36 小时，修改时间变化、过期、时钟回退均失效', async () => {

@@ -7,6 +7,7 @@ import {
   type PlatformCheckpoint,
 } from '../platform/application/platform-checkpoint.js';
 import type { PlatformRepository } from '../platform/application/platforms.js';
+import { recordPlatformCacheMiss } from '../platform/application/platform-metrics.js';
 import { platformCommandSchema } from '../platform/contracts/commands.js';
 import {
   platformDefinitions,
@@ -301,6 +302,11 @@ export class SqlitePlatformRepository implements PlatformRepository {
           !isJobDetailFresh(cached.fetched_at, now, evidence.updatedAt !== undefined)
         ) {
           this.#deleteEvidence(candidate.externalJobId);
+          // 现有索引查询已验证映射、摘要和正式修订，未匹配时不额外查库猜测细因。
+          if (!hash) recordPlatformCacheMiss('identity');
+          else if (!cached) recordPlatformCacheMiss('unmatched');
+          else if (!cached.description.trim()) recordPlatformCacheMiss('incomplete');
+          else recordPlatformCacheMiss('expired');
           return false;
         }
         // 2、沿用原修订，只记一次本轮观察和复用进度。

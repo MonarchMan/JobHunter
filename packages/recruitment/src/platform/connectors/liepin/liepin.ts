@@ -4,6 +4,7 @@ import {
   platformResponseText,
 } from '../../application/response-diagnostics.js';
 import { recordPlatformRequest } from '../../application/platform-requests.js';
+import { measurePlatformParse } from '../../application/platform-metrics.js';
 import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
@@ -333,7 +334,7 @@ function parseList(
   raw: unknown,
   pageIndex?: number,
 ): { batch: PlatformBatch; ids: Map<string, string> } {
-  const parsed = listSchema.safeParse(raw);
+  const parsed = measurePlatformParse(() => listSchema.safeParse(raw));
   if (!parsed.success) throw new LiepinParseError(listSchemaStage(parsed.error.issues));
   const candidates: PlatformCandidate[] = [];
   const ids = new Map<string, string>();
@@ -554,7 +555,7 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
       const body = await this.#request(this.#template.url, JSON.stringify(payload), combined);
       let raw: unknown;
       try {
-        raw = JSON.parse(body);
+        raw = measurePlatformParse((): unknown => JSON.parse(body));
       } catch {
         throw new LiepinParseError('body');
       }
@@ -574,7 +575,7 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
       let pageIndex: number | undefined;
       let nextPageSize = recommendationListLimit * 2;
       if (this.#search) {
-        const result = searchListSchema.safeParse(raw);
+        const result = measurePlatformParse(() => searchListSchema.safeParse(raw));
         if (!result.success) throw new LiepinParseError('list_schema');
         const request = searchRequestSchema.parse(payload);
         const { pagination, passThroughData, data } = result.data.data;
@@ -669,6 +670,7 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
         ...(capacityReached ? { capacityReached: true } : {}),
         candidates,
         skippedMissingCompanyId: newIds.size - candidates.length,
+        ...(parsed.ids.size !== newIds.size ? { receivedCount: parsed.ids.size } : {}),
       };
     });
   }
@@ -686,11 +688,8 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
       const candidate = this.#candidates.get(externalJobId);
       const internalId = this.#ids.get(externalJobId);
       if (!candidate || !internalId) throw new PlatformError('session_unavailable');
-      const detail = parseDetail(
-        await this.#request(candidate.sourceUrl, null, combined),
-        candidate,
-        internalId,
-      );
+      const body = await this.#request(candidate.sourceUrl, null, combined);
+      const detail = measurePlatformParse(() => parseDetail(body, candidate, internalId));
       // 列表缺失时，详情核实的公司 ID 同样约束后续重复职位。
       this.#seen.set(externalJobId, { internalId, externalCompanyId: detail.externalCompanyId });
       return detail;

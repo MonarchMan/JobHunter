@@ -2,6 +2,7 @@ import { assertExamples } from '../../../../scripts/test/examples.js';
 import { describe, expect, it, vi } from 'vitest';
 import * as timers from 'node:timers/promises';
 import { observePlatformRequests } from '../../src/platform/application/platform-requests.js';
+import { observePlatformMetrics } from '../../src/platform/application/platform-metrics.js';
 import {
   BossHttpSession,
   cookieHeaderForUrl,
@@ -325,6 +326,8 @@ describe('BOSS HTTP 会话', () => {
 
   assertExamples([502, 503])('HTTP %s 遵守 Retry-After，成功后返回同一完整详情', async (status) => {
     let now = 1_800_000_000_000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const sample = vi.fn();
     const wait = vi.spyOn(timers, 'setTimeout').mockImplementation((delay) => {
       now += Number(delay);
       return Promise.resolve(undefined);
@@ -343,12 +346,17 @@ describe('BOSS HTTP 会话', () => {
     try {
       const signal = new AbortController().signal;
       await client.readNext(signal);
-      await expect(client.readDetail('a', signal)).resolves.toMatchObject({ externalJobId: 'a' });
+      await expect(
+        observePlatformMetrics(sample, () => client.readDetail('a', signal)),
+      ).resolves.toMatchObject({ externalJobId: 'a' });
+      expect(sample).toHaveBeenCalledWith({ key: 'pacingMs', elapsed: 12000 });
+      expect(sample).toHaveBeenCalledWith({ key: 'parseMs', elapsed: 0 });
       expect(wait).toHaveBeenCalledWith(12000, undefined, expect.anything());
       expect(fetcher).toHaveBeenCalledTimes(3);
     } finally {
       client.disconnect();
       wait.mockRestore();
+      clock.mockRestore();
     }
   });
   assertExamples([
@@ -735,6 +743,27 @@ describe('BOSS HTTP 会话', () => {
       category: 'session_unavailable',
     });
     expect(requests).toHaveLength(2);
+  });
+
+  it('跨页去重保留官网原始条数，匿名条目仍单独计数', async () => {
+    const { client } = session([
+      page(['a']),
+      {
+        code: 0,
+        zpData: {
+          hasMore: false,
+          lid: 'root',
+          jobList: [row('a'), row('b'), { ...row('c'), encryptBrandId: '' }],
+        },
+      },
+    ]);
+    const signal = new AbortController().signal;
+    await client.readNext(signal);
+    expect(await client.readNext(signal)).toMatchObject({
+      receivedCount: 3,
+      skippedMissingCompanyId: 1,
+      candidates: [{ externalJobId: 'b' }],
+    });
   });
 
   it('公司 ID 未知类型仍阻断整批', async () => {
