@@ -136,6 +136,37 @@ for (const width of [1280, 768, 390]) {
   });
 }
 
+test('键盘打开职位评分后可依次访问两种方式，退出时接回原行的焦点顺序', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/jobs?category=internship');
+  const rows = page.getByRole('table', { name: '可投递职位列表' }).locator('tbody tr');
+  const trigger = rows.first().getByRole('button', { name: '评分', exact: true });
+  const panel = page.getByRole('dialog', { name: '选择评分方式' });
+  const rules = panel.getByRole('button', { name: /^规则评分/ });
+  const llm = panel.getByRole('button', { name: /^LLM 深度评分/ });
+
+  await trigger.press('Enter');
+  await expect(rules).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(llm).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await expect(panel).toBeHidden();
+
+  await page.keyboard.press('Space');
+  await expect(rules).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(trigger).toBeFocused();
+  await expect(panel).toBeHidden();
+
+  await page.keyboard.press('Enter');
+  await expect(rules).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(panel).toBeHidden();
+  await expect(rows.nth(1).getByRole('checkbox')).toBeFocused();
+});
+
 test('job filters and detail round trip retain the same document and browser history', async ({
   page,
 }) => {

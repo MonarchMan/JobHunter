@@ -1,7 +1,3 @@
-:global(html):has(.drawer:modal) {
-  overflow: hidden;
-}
-
 .drawer {
   --inset: 1.5rem;
   position: fixed;

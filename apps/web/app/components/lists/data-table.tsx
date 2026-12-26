@@ -64,6 +64,7 @@ export function DataTable({
   pagination,
   tableClassName,
   scrollClassName,
+  tabIndex,
   loading,
   loadingClassName,
   onBodyClick,
@@ -76,6 +77,8 @@ export function DataTable({
   pagination?: ComponentProps<typeof Pagination> | ReactElement | undefined;
   tableClassName?: string | undefined;
   scrollClassName?: string | undefined;
+  /** 横向滚动的列表可显式加入键盘焦点顺序，即使当前无数据也能查看全部表头。 */
+  tabIndex?: 0;
   loading?: boolean;
   loadingClassName?: string;
   onBodyClick?: ComponentProps<'tbody'>['onClick'];
@@ -85,6 +88,9 @@ export function DataTable({
       <div
         {...attributes}
         data-table-scroll
+        tabIndex={tabIndex}
+        role={tabIndex === 0 ? 'region' : undefined}
+        aria-label={tabIndex === 0 ? label : undefined}
         className={[styles.scroll, scrollClassName].filter(Boolean).join(' ')}
       >
         <table role="table" aria-label={label} className={tableClassName}>

@@ -138,6 +138,8 @@ function ScorePanel({
     );
     panel.style.left = `${String(left)}px`;
     panel.style.top = `${String(top)}px`;
+    // 浮层挂在 body 末尾，打开时主动进入选项，避免 Tab 先走完表格和分页。
+    panel.querySelector('button')?.focus({ preventScroll: true });
   }, [trigger]);
 
   useEffect(() => {
@@ -179,6 +181,16 @@ function ScorePanel({
       className={styles.popover}
       role="dialog"
       aria-label="选择评分方式"
+      onKeyDown={(event) => {
+        if (event.key !== 'Tab') return;
+        const panel = event.currentTarget;
+        const boundary = event.shiftKey ? panel.firstElementChild : panel.lastElementChild;
+        if (event.target !== boundary) return;
+        // 反向退出停在触发按钮，正向退出按触发按钮所在位置继续原生 Tab 顺序。
+        if (event.shiftKey) event.preventDefault();
+        trigger.focus({ preventScroll: true });
+        setTrigger(null);
+      }}
     >
       <button type="button" onClick={() => void score('rules')}>
         <Icon name="rules" size={20} />

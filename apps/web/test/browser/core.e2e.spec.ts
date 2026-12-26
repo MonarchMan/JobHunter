@@ -265,7 +265,7 @@ test.describe('校招实习管理台核心流程', () => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/jobs?category=internship');
     const filterPanel = page.locator('details').filter({ hasText: '筛选职位' });
-    const selectLabels = ['招聘类别', '职位类别', '状态', '排序', '个人资料版本'];
+    const selectLabels = ['招聘类别', '职位类别', '状态', '排序', '个人资料版本', '公司'];
     // 排序方向仅在窄屏显示，不把隐藏控件计入桌面交互和几何断言。
     await expect(filterPanel.locator('[data-authored-select-trigger]:visible')).toHaveCount(
       selectLabels.length,
@@ -278,13 +278,12 @@ test.describe('校招实习管理台核心流程', () => {
         includeHidden: true,
       });
       await currentTrigger.click();
-      const currentListbox = page.getByRole('listbox');
-      const currentContent = page.locator('[data-authored-select-content]');
+      const currentListbox = page.getByRole('listbox', { name: label, exact: true });
       await expect(currentListbox).toBeVisible();
 
       // 展开可能恢复焦点并滚动页面，在同一视口状态比较弹层与触发框位置。
       const triggerBox = await currentTrigger.boundingBox();
-      const listboxBox = await currentContent.boundingBox();
+      const listboxBox = await currentListbox.boundingBox();
       expect(triggerBox).not.toBeNull();
       expect(listboxBox).not.toBeNull();
       if (triggerBox && listboxBox) {
@@ -347,7 +346,7 @@ test.describe('校招实习管理台核心流程', () => {
     await subfamilyTrigger.click();
     const listbox = page.getByRole('listbox');
     await expect(listbox).toBeVisible();
-    const narrowBox = await page.locator('[data-authored-select-content]').boundingBox();
+    const narrowBox = await listbox.boundingBox();
     expect(narrowBox).not.toBeNull();
     if (narrowBox) {
       expect(narrowBox.x).toBeGreaterThanOrEqual(0);

@@ -184,6 +184,20 @@ test('窄屏任务和 Agent 表格可独立横向滚动，保留全部列、排�
   await expect(duration).toHaveAttribute('aria-sort', 'descending');
 });
 
+test('窄屏任务和 Agent 表格可用键盘横向滚动，即使没有记录也能浏览表头', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 900 });
+  await page.goto('/tasks');
+  await page.getByRole('button', { name: '暂停自动刷新' }).click();
+  for (const name of ['后台任务列表', 'Agent 运行列表']) {
+    const scroll = page.getByRole('region', { name, exact: true });
+    await expect(scroll).toHaveAttribute('tabindex', '0');
+    await scroll.focus();
+    await expect(scroll).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => scroll.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+  }
+});
+
 for (const width of [1440, 1000, 768, 390, 320]) {
   test(`task sections stack heading, records and centered pagination at ${String(width)}px`, async ({
     page,

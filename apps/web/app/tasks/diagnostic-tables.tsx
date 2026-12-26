@@ -116,6 +116,7 @@ export function DiagnosticTables({
       <TaskFilterForm revision={revision} fieldsKey={fieldsKey} fields={fields}>
         <DataTable
           data-task-table
+          tabIndex={0}
           label="后台任务列表"
           columns={[
             '任务',
@@ -199,6 +200,7 @@ export function DiagnosticTables({
           </div>
           <DataTable
             data-agent-table
+            tabIndex={0}
             loading={false}
             label="Agent 运行列表"
             columns={['Agent', '状态', 'Token', '估算成本', '时间']}

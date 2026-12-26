@@ -13,7 +13,9 @@ test('job filters fit two rows on desktop and wrap without overflow on mobile', 
     ),
   );
   expect(new Set(selectBoxes.map((box) => Math.round(box?.y ?? -1))).size).toBe(1);
-  const companyBox = await form.locator('input[name="company"]').boundingBox();
+  // 多选框的同名 input 只负责提交，布局按用户看到的触发按钮计算。
+  const companyBox = await form.getByRole('combobox', { name: '公司', exact: true }).boundingBox();
+  expect(companyBox).not.toBeNull();
   expect(Math.abs((companyBox?.y ?? 0) - (selectBoxes[0]?.y ?? 0))).toBeLessThanOrEqual(1);
   const inputBoxes = await Promise.all(
     ['q', 'location', 'minScore'].map((name) =>

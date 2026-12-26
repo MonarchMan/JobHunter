@@ -9,13 +9,18 @@ test('task filters place labels beside controls and keep dropdown options on one
     const trigger = page.getByRole('combobox', { name, exact: true });
     await expect(trigger.locator('..')).toHaveCSS('display', 'flex');
     await trigger.click();
-    const options = page.getByRole('option');
+    // 已收起的多选弹层仍在 DOM 中，单选弹层则在首次展开时按需加载。
+    const listbox = page.getByRole('listbox', { name, exact: true });
+    await expect(listbox).toBeVisible();
+    const options = listbox.getByRole('option');
+    await expect(options.first()).toBeVisible();
     for (const option of await options.all()) {
       await expect(option).toHaveCSS('white-space', 'nowrap');
     }
-    const popup = await page.locator('[data-authored-select-content]').boundingBox();
+    const popup = await listbox.boundingBox();
     expect(popup).not.toBeNull();
     expect((popup?.x ?? 0) + (popup?.width ?? 0)).toBeLessThanOrEqual(390);
     await page.keyboard.press('Escape');
+    await expect(listbox).toBeHidden();
   }
 });

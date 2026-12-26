@@ -5,9 +5,14 @@ test('职位类别合并通用和行业方向，共享方向只出现一次', as
   const trigger = page.getByRole('combobox', { name: '职位类别', exact: true });
   await expect(trigger).toBeVisible();
   await trigger.click();
-  for (const name of ['算法', '芯片验证', '电芯工艺', '可靠性测试']) {
+  for (const name of ['算法', '芯片验证', '冲压工艺', '可靠性测试']) {
     await expect(page.getByRole('option', { name, exact: true })).toHaveCount(1);
   }
+  // 新能源插件默认关闭，官网职位只提供已启用行业，招聘平台仍支持完整分类。
+  await expect(page.getByRole('option', { name: '电芯工艺', exact: true })).toHaveCount(0);
+  await page.goto('/jobs?source=platform&status=active');
+  await trigger.click();
+  await expect(page.getByRole('option', { name: '电芯工艺', exact: true })).toHaveCount(1);
   await page.getByRole('option', { name: '电芯工艺', exact: true }).click();
   await expect(page.locator('[data-job-filters] input[name="subfamily"]')).toHaveValue('电芯工艺');
 });
@@ -115,7 +120,8 @@ for (const width of [390, 1280]) {
       for (const trigger of await triggers.all()) {
         if (!(await trigger.isVisible()) || !(await trigger.isEnabled())) continue;
         await trigger.click();
-        const popup = page.locator('[data-authored-select-content]');
+        // 收起的多选浮层保留在 DOM 中，按可访问角色只检查实际展开的列表。
+        const popup = page.getByRole('listbox');
         await expect(popup).toBeVisible();
         const box = await popup.boundingBox();
         const triggerBox = await trigger.boundingBox();
@@ -142,7 +148,7 @@ for (const width of [390, 1280]) {
           expect(lines).toBeLessThanOrEqual(1);
         }
         await page.keyboard.press('Escape');
-        await expect(popup).toHaveCount(0);
+        await expect(popup).toBeHidden();
       }
     }
   });

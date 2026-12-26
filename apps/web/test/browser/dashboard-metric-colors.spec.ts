@@ -46,6 +46,16 @@ test('dashboard hero keeps brand, action, and decision colors distinct', async (
     await expect(resultPhrase).toHaveCSS('font-style', 'normal');
     await expect(primaryAction).toHaveCSS('background-color', 'rgb(17, 24, 39)');
     await expect(primaryAction).toHaveCSS('color', 'rgb(255, 255, 255)');
+    const arrowOnRight = await primaryAction.evaluate((link) => {
+      const icon = link.querySelector('[aria-hidden="true"]');
+      if (!link.firstChild || !icon) return false;
+      const label = document.createRange();
+      label.selectNodeContents(link.firstChild);
+      const text = label.getBoundingClientRect();
+      const arrow = icon.getBoundingClientRect();
+      return arrow.left > text.right && arrow.top < text.bottom && arrow.bottom > text.top;
+    });
+    expect(arrowOnRight).toBe(true);
     await hero.screenshot({ path: testInfo.outputPath(`hero-${String(width)}.png`) });
   }
 });

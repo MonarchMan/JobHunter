@@ -81,6 +81,8 @@ test('未定价请求定位模型报价并恢复原 Agent 详情', async ({ page
   await expect(dialog.getByRole('link', { name: '未定价', exact: true })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('range')).toBe('all');
   expect(new URL(page.url()).searchParams.get('agentPageSize')).toBe('10');
+  // 返回时可能复用已有详情，等待后台刷新的拦截完成再销毁请求上下文。
+  await page.unrouteAll({ behavior: 'wait' });
 });
 
 test('官网来源卡片跳转公司职位，返回后恢复公司搜索', async ({ page }) => {

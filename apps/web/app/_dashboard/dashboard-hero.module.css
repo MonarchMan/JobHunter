@@ -49,6 +49,9 @@
 }
 
 .primaryAction {
+  grid-auto-flow: column;
+  justify-content: center;
+  column-gap: 0.5rem;
   min-height: 3.1rem;
   padding: 0 1.25rem;
   border-radius: 8px;

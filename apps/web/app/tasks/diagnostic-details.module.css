@@ -20,11 +20,6 @@
   transform: none;
 }
 
-/* 原生模态弹窗打开时锁定页面，关闭或卸载后自动解除。 */
-:global(html):has(.dialog:modal) {
-  overflow: hidden;
-}
-
 .dialog {
   width: min(48rem, 100%);
   max-height: min(42rem, 100%);

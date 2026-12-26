@@ -3,6 +3,11 @@
   box-sizing: border-box;
 }
 
+/* 仅锁定模态窗口背后的页面，最后一个窗口关闭时自动恢复滚动。 */
+html:has(dialog:modal) {
+  overflow: hidden;
+}
+
 a {
   color: inherit;
 }
