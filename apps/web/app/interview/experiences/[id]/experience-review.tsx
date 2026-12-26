@@ -7,6 +7,7 @@ import type { ReactElement, SyntheticEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { mutationHeaders } from '../../../../src/client/csrf.js';
 import { DatePicker } from '../../../components/forms/date-picker.js';
+import { useLeaveConfirmation } from '../../../components/use-leave-confirmation.js';
 import { useToast } from '../../../components/toast-provider.js';
 import styles from './experience-review.module.css';
 
@@ -65,8 +66,36 @@ function draftsFrom(detail: ExperienceDocumentDetail): readonly InterviewExperie
   }));
 }
 
-function text(value: string): string | null {
-  return value.trim() || null;
+/** 保留用户正在输入的分隔符，未经编辑的导入标签保持原样。 */
+type ReviewDraft = InterviewExperienceDraft & { readonly tagInput?: string };
+
+/** 只在提交时清理空白，避免受控表单吞掉词间空格、换行与标签分隔符。 */
+function normalizeDraft({ tagInput, ...draft }: ReviewDraft): InterviewExperienceDraft {
+  const text = (value: string | null): string | null => {
+    const trimmed = value?.trim() ?? '';
+    return trimmed.length === 0 ? null : trimmed;
+  };
+  return {
+    ...draft,
+    company: text(draft.company),
+    role: text(draft.role),
+    stage: text(draft.stage),
+    outcome: text(draft.outcome),
+    difficulty: text(draft.difficulty),
+    notes: text(draft.notes),
+    tags:
+      tagInput === undefined
+        ? draft.tags
+        : tagInput
+            .split(/[,，、]/)
+            .map((item) => item.trim())
+            .filter(Boolean),
+    questions: draft.questions.map((question) => ({
+      ...question,
+      answer: text(question.answer),
+      reflection: text(question.reflection),
+    })),
+  };
 }
 
 function validateDrafts(drafts: readonly InterviewExperienceDraft[]): void {
@@ -86,7 +115,7 @@ export function ExperienceReview({
   const dialog = useRef<HTMLDialogElement>(null);
   const cancelDelete = useRef<HTMLButtonElement>(null);
   const feedbackRef = useRef<HTMLParagraphElement>(null);
-  const [drafts, setDrafts] = useState(() => draftsFrom(detail));
+  const [drafts, setDrafts] = useState<readonly ReviewDraft[]>(() => draftsFrom(detail));
   const [revision, setRevision] = useState(detail.document.revision);
   const [status, setStatus] = useState(detail.document.status);
   const [warnings, setWarnings] = useState(detail.document.warnings);
@@ -96,20 +125,14 @@ export function ExperienceReview({
   const [impact, setImpact] = useState<DeletionImpact | null>(null);
   const [confirmation, setConfirmation] = useState('');
 
+  useLeaveConfirmation(dirty, '面经草稿尚未保存，确定放弃修改并离开吗？');
   useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent): void => {
-      event.preventDefault();
-    };
-    window.addEventListener('beforeunload', warn);
-    return () => {
-      window.removeEventListener('beforeunload', warn);
-    };
-  }, [dirty]);
+    if (error) feedbackRef.current?.focus();
+  }, [error]);
 
   const updateExperience = (
     experienceIndex: number,
-    update: (draft: InterviewExperienceDraft) => InterviewExperienceDraft,
+    update: (draft: ReviewDraft) => ReviewDraft,
   ): void => {
     setDrafts(drafts.map((draft, index) => (index === experienceIndex ? update(draft) : draft)));
     setDirty(true);
@@ -117,11 +140,12 @@ export function ExperienceReview({
   };
 
   const persist = async (announce: boolean): Promise<ExperienceDocumentDetail> => {
-    validateDrafts(drafts);
+    const experiences = drafts.map(normalizeDraft);
+    validateDrafts(experiences);
     const response = await fetch(`/api/interview/experiences/${detail.document.id}/draft`, {
       method: 'PUT',
       headers: await mutationHeaders(),
-      body: JSON.stringify({ expectedRevision: revision, experiences: drafts }),
+      body: JSON.stringify({ expectedRevision: revision, experiences }),
     });
     const body = (await response.json()) as ApiEnvelope<ExperienceDocumentDetail>;
     if (!response.ok || !body.data) {
@@ -143,9 +167,6 @@ export function ExperienceReview({
       await persist(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '无法保存面经草稿。');
-      queueMicrotask(() => {
-        feedbackRef.current?.focus();
-      });
     } finally {
       setBusy(null);
     }
@@ -172,9 +193,6 @@ export function ExperienceReview({
       router.refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '无法接受面经草稿。');
-      queueMicrotask(() => {
-        feedbackRef.current?.focus();
-      });
     } finally {
       setBusy(null);
     }
@@ -256,7 +274,7 @@ export function ExperienceReview({
         }}
       >
         {drafts.map((draft, experienceIndex) => (
-          <section className={styles.experience} key={experienceIndex}>
+          <section className={styles.experience} key={experienceIndex} inert={busy !== null}>
             <div className={styles.experienceHeading}>
               <span>{String(experienceIndex + 1).padStart(2, '0')}</span>
               <div>
@@ -273,7 +291,7 @@ export function ExperienceReview({
                     onChange={(event) => {
                       updateExperience(experienceIndex, (current) => ({
                         ...current,
-                        [key]: text(event.target.value),
+                        [key]: event.target.value,
                       }));
                     }}
                   />
@@ -285,22 +303,19 @@ export function ExperienceReview({
                 onChange={(next) => {
                   updateExperience(experienceIndex, (current) => ({
                     ...current,
-                    occurredOn: text(next),
+                    occurredOn: next || null,
                   }));
                 }}
               />
               <label className={styles.fullField}>
                 标签
                 <input
-                  value={draft.tags.join('、')}
+                  value={draft.tagInput ?? draft.tags.join('、')}
                   maxLength={3_000}
                   onChange={(event) => {
                     updateExperience(experienceIndex, (current) => ({
                       ...current,
-                      tags: event.target.value
-                        .split(/[,，、]/)
-                        .map((item) => item.trim())
-                        .filter(Boolean),
+                      tagInput: event.target.value,
                     }));
                   }}
                 />
@@ -386,7 +401,7 @@ export function ExperienceReview({
                           ...current,
                           questions: current.questions.map((item, index) =>
                             index === questionIndex
-                              ? { ...item, answer: text(event.target.value), answerEvidence: null }
+                              ? { ...item, answer: event.target.value, answerEvidence: null }
                               : item,
                           ),
                         }));
@@ -405,7 +420,7 @@ export function ExperienceReview({
                           ...current,
                           questions: current.questions.map((item, index) =>
                             index === questionIndex
-                              ? { ...item, reflection: text(event.target.value) }
+                              ? { ...item, reflection: event.target.value }
                               : item,
                           ),
                         }));
@@ -425,7 +440,7 @@ export function ExperienceReview({
                 onChange={(event) => {
                   updateExperience(experienceIndex, (current) => ({
                     ...current,
-                    notes: text(event.target.value),
+                    notes: event.target.value,
                   }));
                 }}
               />
@@ -548,7 +563,11 @@ function DeletionArea({
   setError: (value: string | null) => void;
   router: ReturnType<typeof useRouter>;
 }>): ReactElement {
+  const [previewing, setPreviewing] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const handlePreview = async (): Promise<void> => {
+    if (previewing || busy) return;
+    setPreviewing(true);
     setError(null);
     try {
       const response = await fetch(`/api/interview/experiences/${documentId}/deletion`);
@@ -556,20 +575,24 @@ function DeletionArea({
       if (!response.ok || !body.data) {
         throw new Error(body.error?.message ?? '无法读取删除影响。');
       }
+      if (!dialog.current?.isConnected) return;
       setImpact(body.data);
       setConfirmation('');
-      dialog.current?.showModal();
+      dialog.current.showModal();
       queueMicrotask(() => {
         cancelDelete.current?.focus();
       });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '无法读取删除影响。');
+    } finally {
+      setPreviewing(false);
     }
   };
 
   const handleDelete = async (): Promise<void> => {
     if (!impact) return;
     setBusy('delete');
+    setDeleteError(null);
     setError(null);
     try {
       const response = await fetch(`/api/interview/experiences/${documentId}/deletion`, {
@@ -588,7 +611,7 @@ function DeletionArea({
       router.push('/interview/experiences');
       router.refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '无法删除个人面经。');
+      setDeleteError(caught instanceof Error ? caught.message : '无法删除个人面经。');
       setBusy(null);
     }
   };
@@ -602,17 +625,23 @@ function DeletionArea({
       <button
         type="button"
         className="button-danger"
+        disabled={busy !== null}
+        aria-disabled={previewing}
         onClick={() => {
           void handlePreview();
         }}
       >
-        查看删除影响
+        {previewing ? '正在读取…' : '查看删除影响'}
       </button>
       <dialog
         ref={dialog}
         className={styles.dialog}
         aria-labelledby="delete-experience-dialog-title"
+        onCancel={(event) => {
+          if (busy === 'delete') event.preventDefault();
+        }}
         onClose={() => {
+          setDeleteError(null);
           setImpact(null);
           setConfirmation('');
         }}
@@ -641,6 +670,11 @@ function DeletionArea({
             />
           </label>
           <small id="delete-experience-help">如果数据在确认前发生变化，系统会要求重新预览。</small>
+          {deleteError && (
+            <p className="form-feedback error" role="alert">
+              {deleteError}
+            </p>
+          )}
           <div>
             <button
               ref={cancelDelete}

@@ -1,4 +1,5 @@
 import { ExperienceResearchNotFoundError } from '@jobhunter/user/interview';
+import { webExecuteExperienceResearchSchema } from '@jobhunter/user/contracts/research-web';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation.js';
 import type { ReactElement } from 'react';
@@ -21,10 +22,16 @@ export default async function ResearchDetailPage({
     const task = detail.request.currentTaskId
       ? container.services.tasks.get(detail.request.currentTaskId)
       : null;
+    // 刷新时只回传任务中通过白名单校验的执行方式，避免暴露其余载荷。
+    const executor = webExecuteExperienceResearchSchema
+      .pick({ executorKey: true })
+      .strip()
+      .safeParse(task?.payload);
     const taskView: ResearchTaskView | null = task
       ? {
           id: task.id,
           status: task.status,
+          executorKey: executor.success ? executor.data.executorKey : null,
           errorCategory: task.errorCategory,
         }
       : null;

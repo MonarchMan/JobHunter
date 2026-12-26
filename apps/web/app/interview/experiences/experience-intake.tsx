@@ -7,6 +7,7 @@ import type { DragEvent, ReactElement, SyntheticEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { mutationHeaders } from '../../../src/client/csrf.js';
 import { DatePicker } from '../../components/forms/date-picker.js';
+import { useLeaveConfirmation } from '../../components/use-leave-confirmation.js';
 import { Icon } from '../../components/ui-icon.js';
 import styles from './experience-intake.module.css';
 
@@ -113,8 +114,13 @@ export function ExperienceIntake({
   const [templatePreviewOpen, setTemplatePreviewOpen] = useState(false);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [onlineBusy, setOnlineBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  useLeaveConfirmation(dirty, '在线填写的面经尚未保存，确定放弃填写并离开吗？');
   // 每次只在产生错误的表单旁显示反馈，键盘焦点可直接返回该表单。
   const [error, setError] = useState<{ form: 'upload' | 'online'; message: string } | null>(null);
+  useEffect(() => {
+    if (error) firstError.current?.focus();
+  }, [error]);
   const [nextQuestionKey, setNextQuestionKey] = useState(2);
   const [questions, setQuestions] = useState<readonly OnlineQuestion[]>([
     { key: 1, question: '', answer: '', reflection: '' },
@@ -142,6 +148,7 @@ export function ExperienceIntake({
 
   const goToDraft = (body: ApiEnvelope<{ documentId: string }>): void => {
     if (!body.data) throw new Error(body.error?.message ?? '没有生成可校对的面经草稿。');
+    setDirty(false);
     router.push(`/interview/experiences/${body.data.documentId}`);
   };
 
@@ -151,11 +158,9 @@ export function ExperienceIntake({
     event.preventDefault();
     if (!file) {
       setError({ form: 'upload', message: '请先选择一份面经文件。' });
-      queueMicrotask(() => {
-        firstError.current?.focus();
-      });
       return;
     }
+    if (dirty && !window.confirm('导入文件会离开当前页面，确定放弃在线填写的内容吗？')) return;
     setUploadBusy(true);
     setError(null);
     try {
@@ -173,9 +178,6 @@ export function ExperienceIntake({
         message: caught instanceof Error ? caught.message : '无法导入面经文件。',
       });
       setUploadBusy(false);
-      queueMicrotask(() => {
-        firstError.current?.focus();
-      });
     }
   };
 
@@ -191,9 +193,6 @@ export function ExperienceIntake({
     }));
     if (prepared.some((question) => !question.question)) {
       setError({ form: 'online', message: '每一项都需要填写问题；暂时不需要的空问题可以删除。' });
-      queueMicrotask(() => {
-        firstError.current?.focus();
-      });
       return;
     }
     setOnlineBusy(true);
@@ -224,9 +223,6 @@ export function ExperienceIntake({
         message: caught instanceof Error ? caught.message : '无法保存在线面经。',
       });
       setOnlineBusy(false);
-      queueMicrotask(() => {
-        firstError.current?.focus();
-      });
     }
   };
 
@@ -300,6 +296,7 @@ export function ExperienceIntake({
         <div className={styles.importPanel}>
           <form
             className={styles.uploadForm}
+            inert={onlineBusy || uploadBusy}
             aria-labelledby="upload-experience-title"
             noValidate
             onSubmit={(event) => {
@@ -384,6 +381,10 @@ export function ExperienceIntake({
 
       <form
         className={styles.onlineForm}
+        inert={onlineBusy || uploadBusy}
+        onInput={() => {
+          setDirty(true);
+        }}
         aria-labelledby="online-entry-title"
         noValidate
         onSubmit={(event) => {

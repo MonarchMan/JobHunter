@@ -1,5 +1,5 @@
 'use client';
-import { useState, useRef, useEffect, type ReactElement } from 'react';
+import { useState, useRef, useLayoutEffect, type ReactElement } from 'react';
 
 import { mutate, endpoint, type AiProject } from './ai-workspace.js';
 import { Icon } from '../components/ui-icon.js';
@@ -20,8 +20,11 @@ export function ProjectDialog({
   const [roots, setRoots] = useState(project?.roots ?? []);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    dialog.current?.showModal();
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    // 卸载前退出原生模态，让浏览器把键盘焦点还给打开它的按钮。
+    return () => element?.close();
   }, []);
 
   /** 取消选择保留当前草稿，重复添加同一目录只显示一次。 */
@@ -93,6 +96,7 @@ export function ProjectDialog({
             <Icon name="folder" size={19} />
             <input
               aria-label="项目名称"
+              disabled={busy}
               placeholder="项目名称"
               required
               maxLength={160}

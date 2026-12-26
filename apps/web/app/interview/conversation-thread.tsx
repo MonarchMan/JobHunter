@@ -448,6 +448,7 @@ export const ConversationThread = memo(function ConversationThread({
     };
     let applied: { detail: Detail; pending: Message } | undefined;
     let complete: Message | undefined;
+    let rejectedBeforeCreate = false;
     try {
       const response = await fetch(`/api/ai/sessions/${sessionId}`, {
         method: 'POST',
@@ -457,6 +458,8 @@ export const ConversationThread = memo(function ConversationThread({
       });
       if (!response.ok) {
         const body = (await response.json()) as { error?: { message: string; messageId?: string } };
+        // 首次发送在校验阶段被拒绝时没有会话可读，立即把错误和输入权交还用户。
+        rejectedBeforeCreate = !!create && response.status === 400 && !body.error?.messageId;
         if (body.error?.messageId) accepted();
         throw new Error(body.error?.message ?? '发送失败。');
       }
@@ -502,12 +505,13 @@ export const ConversationThread = memo(function ConversationThread({
       // 完成帧已持久化；仅在异常、取消、版本不符或非流式响应时回读。
       setGeneration(null);
       draft.clear();
-      const updated = complete
-        ? undefined
-        : await readBack().catch((failure: unknown) => {
-            if (announced) throw failure;
-            return undefined;
-          });
+      const updated =
+        complete || rejectedBeforeCreate
+          ? undefined
+          : await readBack().catch((failure: unknown) => {
+              if (announced) throw failure;
+              return undefined;
+            });
       const status = complete?.status ?? updated?.messages.at(-1)?.status;
       report(
         threadKey,

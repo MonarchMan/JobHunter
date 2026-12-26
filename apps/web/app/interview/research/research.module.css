@@ -1,5 +1,7 @@
 .root {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 2.5rem;
 }
 
@@ -277,6 +279,7 @@
 .handoff,
 .bundleImport {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   padding: 1.25rem;
 }
@@ -333,7 +336,7 @@
 
 .executionChoice {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(14rem, 0.72fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
   gap: 1rem;
   align-items: end;
 }
@@ -411,13 +414,18 @@
 
 @media (max-width: 980px) {
   .handoffGrid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 700px) {
+  .briefSnapshot,
   .briefSnapshot dl {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .summaryStates {
+    justify-content: flex-start;
   }
 
   .sectionHeading,
@@ -437,11 +445,7 @@
     grid-template-columns: 3px minmax(0, 1fr);
   }
 
-  .executionChoice {
-    grid-template-columns: 1fr;
-  }
-
-  .executionBar button {
+  .executionBar > button {
     grid-column: 2;
   }
 }

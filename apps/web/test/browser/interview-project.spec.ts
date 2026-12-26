@@ -419,8 +419,10 @@ test('历史会话持续可读，新会话支持两种类别和回答覆盖编�
     (route) => route.fulfill({ status: 400, json: { error: { message: '创建失败' } } }),
     { times: 1 },
   );
+  const readCount = reads.length;
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect(page.getByText('创建失败', { exact: true })).toBeVisible();
+  expect(reads).toHaveLength(readCount);
   await expect(input).toHaveValue('首发内容');
   await page.getByRole('button', { name: '原始回答', exact: true }).click();
   await expect(input).toHaveValue('旧会话草稿');
@@ -432,6 +434,10 @@ test('从项目发起对话，并通过会话右键菜单管理、移动和导�
   const menu = page.getByRole('menu', { name: '会话操作' });
   const item = (name: string): ReturnType<typeof menu.getByRole> =>
     menu.getByRole('menuitem', { name, exact: true });
+  await button('新建项目').click();
+  await expect(page.getByLabel('项目名称')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(button('新建项目')).toBeFocused();
   await button('新建项目').click();
   await page.getByLabel('项目名称').fill('临时练习');
   const selections = [['/tmp/a', '/tmp/b', '/tmp/a'], [], ['/tmp/c']];

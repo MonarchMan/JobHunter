@@ -15,6 +15,35 @@ interface CreateResearchResponse {
 }
 
 test.describe('外部 Agent 网友面经研究', () => {
+  test('刷新后保留已发布的执行方式，窄屏可直接查看对应任务', async ({ page }) => {
+    await page.goto('/interview/research');
+    const role = `研究执行方式-${String(Date.now())}`;
+    await page.getByLabel('目标岗位').first().fill(role);
+    await page.getByRole('button', { name: '创建研究' }).click();
+    await expect(page.getByRole('heading', { name: role, level: 1 })).toBeVisible();
+    const executor = page.getByRole('combobox', { name: '研究执行方式' });
+    await executor.click();
+    await page.getByRole('option', { name: 'Codex CLI' }).click();
+    await page.getByRole('button', { name: '发布研究任务' }).click();
+    const task = page.getByRole('link', { name: '查看任务诊断' });
+    await expect(task).toBeVisible();
+    await page.reload();
+    await expect(executor).toHaveText('Codex CLI');
+    await expect(executor).toBeDisabled();
+    for (const width of [1280, 768, 320]) {
+      await page.setViewportSize({ width, height: 820 });
+      await expect(page.locator('html')).toHaveJSProperty('scrollWidth', width);
+    }
+    const previous = new URL(page.url()).pathname;
+    await task.click();
+    await expect(page.getByRole('dialog', { name: '任务详情' })).toBeVisible();
+    const query = new URL(page.url()).searchParams;
+    expect(query.get('range')).toBe('all');
+    expect(query.get('task')).toBeTruthy();
+    expect(query.get('task')).toBe(query.get('q'));
+    expect(query.get('returnTo')).toBe(previous);
+  });
+
   test('creates a brief, imports and reviews a bundle, then filters accepted records', async ({
     page,
   }) => {

@@ -2,7 +2,8 @@
 
 import type { ExperienceResearchDetail } from '@jobhunter/user/interview';
 import { useRouter } from 'next/navigation.js';
-import { NavigationLink } from '../../../components/layout/navigation-pending.js';
+import { ContextLink } from '../../../components/layout/context-navigation.js';
+import { taskDetailHref } from '../../../../src/shared/context-navigation.js';
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { mutationHeaders } from '../../../../src/client/csrf.js';
@@ -13,6 +14,7 @@ import styles from '../research.module.css';
 
 export interface ResearchTaskView {
   readonly id: string;
+  readonly executorKey: ResearchExecutorKey | null;
   readonly status: 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   readonly errorCategory: string | null;
 }
@@ -50,10 +52,6 @@ const taskStateLabels = {
 
 type ResearchExecutorKey = 'configured-model' | 'codex-local' | 'claude-local';
 
-function defaultExecutor(): ResearchExecutorKey {
-  return 'configured-model';
-}
-
 function taskFailure(task: ResearchTaskView | null): string | null {
   if (task?.status === 'cancelled') return '研究任务已取消。可以重新发布，或检查本地结果文件。';
   if (task?.status !== 'failed') return null;
@@ -78,7 +76,7 @@ export function ResearchWorkbench({
   const feedbackRef = useRef<HTMLParagraphElement>(null);
   const [current, setCurrent] = useState(detail);
   const [currentTask, setCurrentTask] = useState(task);
-  const [executorKey, setExecutorKey] = useState<ResearchExecutorKey>(() => defaultExecutor());
+  const [selection, setSelection] = useState<ResearchExecutorKey>('configured-model');
   const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState(false);
@@ -86,10 +84,11 @@ export function ResearchWorkbench({
   useEffect(() => {
     setCurrent(detail);
     setCurrentTask(task);
-    setExecutorKey(defaultExecutor());
   }, [detail, task]);
 
   const taskPending = currentTask?.status === 'pending' || currentTask?.status === 'running';
+  // 任务运行时展示实际执行器，刷新不重置用户为下次发布选择的选项。
+  const executorKey = taskPending ? (currentTask.executorKey ?? selection) : selection;
 
   useEffect(() => {
     if (!taskPending) return;
@@ -149,6 +148,7 @@ export function ResearchWorkbench({
       }
       setCurrentTask({
         id: result.data.taskId,
+        executorKey,
         status: result.data.status,
         errorCategory: null,
       });
@@ -401,7 +401,7 @@ export function ResearchWorkbench({
                       value === 'codex-local' ||
                       value === 'claude-local'
                     ) {
-                      setExecutorKey(value);
+                      setSelection(value);
                     }
                   }}
                 />
@@ -412,7 +412,11 @@ export function ResearchWorkbench({
               disabled={busy !== null || taskPending || !canExecute}
               onClick={() => void execute()}
             >
-              {busy === 'execute' ? '发布中…' : taskPending ? '任务执行中…' : '发布研究任务'}
+              {busy === 'execute'
+                ? '发布中…'
+                : taskPending
+                  ? taskStateLabels[currentTask.status]
+                  : '发布研究任务'}
             </button>
           </div>
           {currentTask ? (
@@ -421,9 +425,7 @@ export function ResearchWorkbench({
                 {taskStateLabels[currentTask.status]}
               </span>
               <code>{currentTask.id}</code>
-              <NavigationLink href="/tasks?type=interview.experience-research.execute">
-                查看任务诊断
-              </NavigationLink>
+              <ContextLink href={taskDetailHref(currentTask.id)}>查看任务诊断</ContextLink>
               {taskPending ? (
                 <button
                   type="button"

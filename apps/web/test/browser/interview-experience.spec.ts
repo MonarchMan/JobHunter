@@ -1,6 +1,54 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('个人面经导入', () => {
+  test('校对保留逐字输入、阻止误离开并在删除弹窗内反馈失败', async ({ page }) => {
+    await page.goto('/interview/experiences');
+    const online = page.getByRole('form', { name: '在线填写' });
+    await online.getByRole('button', { name: '生成校对草稿' }).click();
+    await expect(online.getByRole('alert')).toBeFocused();
+    await online.getByLabel('问题', { exact: true }).fill('如何设计限流？');
+    await online.getByRole('button', { name: '生成校对草稿' }).click();
+
+    const review = page.getByRole('form', { name: '校对后再入库' });
+    const role = review.getByRole('textbox', { name: '岗位', exact: true });
+    const tags = review.getByRole('textbox', { name: '标签', exact: true });
+    const notes = review.getByRole('textbox', { name: '过程与备注', exact: true });
+    await role.pressSequentially('AI Engineer');
+    await tags.pressSequentially('API, SQL、Cache');
+    await notes.pressSequentially('line 1');
+    await notes.press('Enter');
+    await notes.pressSequentially('line 2');
+    const confirmations: string[] = [];
+    page.once('dialog', async (dialog) => {
+      confirmations.push(dialog.message());
+      await dialog.dismiss();
+    });
+    await page.getByRole('link', { name: '返回历史面经' }).click();
+    expect(confirmations).toHaveLength(1);
+    await expect(tags).toHaveValue('API, SQL、Cache');
+    await review.getByRole('button', { name: '保存草稿' }).click();
+    await expect(tags).toHaveValue('API、SQL、Cache');
+    await page.reload();
+    await expect(role).toHaveValue('AI Engineer');
+    await expect(notes).toHaveValue('line 1\nline 2');
+    await expect(tags).toHaveValue('API、SQL、Cache');
+
+    const preview = page.getByRole('button', { name: '查看删除影响' });
+    await preview.click();
+    const dialog = page.getByRole('dialog', { name: /删除/ });
+    await expect(dialog).toBeVisible();
+    await expect(page.locator('html')).toHaveCSS('overflow', 'hidden');
+    await page.route('**/api/interview/experiences/*/deletion', (route) =>
+      route.fulfill({ status: 409, json: { error: { message: '请重新预览' } } }),
+    );
+    await dialog.getByRole('textbox').fill('DELETE');
+    await dialog.getByRole('button', { name: '永久删除' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('请重新预览');
+    await page.keyboard.press('Escape');
+    await expect(preview).toBeFocused();
+    await expect(page.locator('html')).not.toHaveCSS('overflow', 'hidden');
+  });
+
   test('shows the standard template and accepts an online entry as history', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 950 });
     await page.goto('/interview/experiences');
