@@ -50,6 +50,8 @@ export interface TaskHandlerContext {
 export interface TaskHandler<TPayload, TOutput> {
   /** 共享调度队列；省略时按 taskType 独立排队，不改变任务身份与执行契约。 */
   readonly queueKey?: string;
+  /** 业务共享队列可声明统一的默认额度，显式队列配置优先。 */
+  readonly defaultQueueConcurrency?: number;
   /** 有状态处理器声明固定执行域；同域会话始终归属同一线程。 */
   readonly executionAffinity?: string;
   /** 结果确认内存会话已释放时允许线程缩容。 */

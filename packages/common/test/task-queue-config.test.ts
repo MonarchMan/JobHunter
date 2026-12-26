@@ -9,7 +9,7 @@ import {
 const bootstrap = resolveBootstrapConfig({ environment: {}, cwd: process.cwd() });
 
 describe('逻辑队列并发配置', () => {
-  it('默认不覆盖类型额度，共享队列由调度器默认串行', () => {
+  it('默认配置不覆盖处理器声明的共享队列额度，保留来源类型额度', () => {
     const config = resolveAppConfig({ bootstrap, environment: {} });
     expect(config.worker.taskQueueConcurrency).toEqual({ value: {}, source: 'default' });
     expect(config.worker.taskTypeConcurrency.value).toMatchObject({

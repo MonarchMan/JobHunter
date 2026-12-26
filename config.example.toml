@@ -12,7 +12,7 @@ maxConcurrentNetworkTasks = 4
 [worker.queues]
 "match.scoring" = 1
 "file.io" = 1
-"platform.acquisition" = 1
+"platform.acquisition" = 4
 
 [worker.threadPool]
 minThreads = 1

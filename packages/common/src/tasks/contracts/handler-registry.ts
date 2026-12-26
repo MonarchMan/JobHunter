@@ -27,6 +27,7 @@ function validateHandler(handler: RegisteredTaskHandler): void {
 /** 任务处理器注册表，集中负责 payload/output 校验和并发键计算。 */
 export class HandlerRegistry {
   readonly #handlers = new Map<string, RegisteredTaskHandler>();
+  readonly #queueDefaults = new Map<string, number>();
   readonly #retryGuards = new Map<string, (payload: unknown) => string | null>();
 
   /** 准入判断只读本地状态，写事务内返回可公开的拒绝原因或允许重试。 */
@@ -40,6 +41,16 @@ export class HandlerRegistry {
     if (this.#handlers.has(handler.taskType)) {
       throw new TypeError(`Task handler is already registered: ${handler.taskType}`);
     }
+    // 2、同组默认额度必须一致，避免注册顺序改变并发行为。
+    const { queueKey, defaultQueueConcurrency: limit } = handler;
+    if (limit !== undefined) {
+      if (!queueKey || !Number.isSafeInteger(limit) || limit < 1 || limit > 32)
+        throw new TypeError('Invalid default task queue concurrency.');
+      const current = this.#queueDefaults.get(queueKey);
+      if (current !== undefined && current !== limit)
+        throw new TypeError(`Conflicting default concurrency for queue: ${queueKey}`);
+      this.#queueDefaults.set(queueKey, limit);
+    }
     this.#handlers.set(handler.taskType, erased);
     if (retryGuard)
       this.#retryGuards.set(handler.taskType, (payload) => {
@@ -52,6 +63,11 @@ export class HandlerRegistry {
         }
         return retryGuard(parsed);
       });
+  }
+
+  /** 无专门声明的共享队列仍串行执行。 */
+  public defaultQueueConcurrency(key: string): number {
+    return this.#queueDefaults.get(key) ?? 1;
   }
 
   /** 在检查点转换后核对剩余工作，未登记限制的任务照常重试。 */

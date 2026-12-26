@@ -175,13 +175,13 @@ export class WorkerEngine implements TaskCancellationNotifier {
     return [...new Set(this.#registry.taskTypes().map((type) => this.#queueKey(type)))];
   }
 
-  /** 独立队列继承既有类型额度，共享队列默认只提供一个执行名额。 */
+  /** 独立队列继承类型额度，显式配置优先于处理器声明的共享额度。 */
   #queueLimit(key: string): number {
     return (
       this.#options.taskQueueConcurrency[key] ??
       (this.#registry.has(key) && this.#queueKey(key) === key
         ? (this.#options.taskTypeConcurrency[key] ?? 1)
-        : 1)
+        : this.#registry.defaultQueueConcurrency(key))
     );
   }
 

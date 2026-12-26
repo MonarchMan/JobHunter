@@ -70,10 +70,12 @@ function register(
   taskType: string,
   execute: (context: TaskHandlerContext) => Promise<void>,
   queueKey?: string,
+  defaultQueueConcurrency?: number,
 ): void {
   registry.register({
     taskType,
     ...(queueKey ? { queueKey } : {}),
+    ...(defaultQueueConcurrency !== undefined ? { defaultQueueConcurrency } : {}),
     executionAffinity: `session:${taskType}`,
     payloadSchema: z.object({}).strict(),
     outputSchema: voidTaskOutputSchema,
@@ -169,6 +171,54 @@ for (const pooled of [false, true]) {
 }
 
 describe('共享队列额度与释放', () => {
+  it('拒绝无效或冲突的组默认额度，不受注册顺序影响', () => {
+    const registry = new HandlerRegistry();
+    const execute = (): Promise<void> => Promise.resolve();
+    for (const n of [0, 1.5, 33]) {
+      expect(() => {
+        register(registry, 'a', execute, 'shared', n);
+      }).toThrow(/default/i);
+    }
+    expect(() => {
+      register(registry, 'a', execute, undefined, 2);
+    }).toThrow(/default/i);
+    register(registry, 'a', execute, 'shared', 4);
+    expect(() => {
+      register(registry, 'b', execute, 'shared', 1);
+    }).toThrow(/conflicting/i);
+    expect(registry.defaultQueueConcurrency('shared')).toBe(4);
+    expect(registry.has('b')).toBe(false);
+  });
+
+  it.each([undefined, 1, 2])('跨类型并行且同类型互斥，配置 %s 优先', async (limit) => {
+    const registry = new HandlerRegistry();
+    const hold = Promise.withResolvers<undefined>();
+    const types = ['a', 'b', 'c', 'd'];
+    for (const type of types) register(registry, type, () => hold.promise, 'shared', 4);
+    const f = await fixture(registry, limit ? { taskQueueConcurrency: { shared: limit } } : {});
+    const running: Promise<boolean>[] = [];
+    try {
+      // 组仍有空位时也只能有一个 a。先单独验证类型额度，再验证共享上限。
+      enqueue(f.tasks, 'a');
+      running.push(f.engine.runOnce('a'));
+      enqueue(f.tasks, 'a');
+      await expect(f.engine.runOnce('a')).resolves.toBe(false);
+      for (const type of types.slice(1)) {
+        enqueue(f.tasks, type);
+        running.push(f.engine.runOnce(type));
+      }
+      const maximum = limit ?? 4;
+      expect(f.queue.count({ statuses: ['running'] })).toBe(maximum);
+      hold.resolve(undefined);
+      expect((await Promise.all(running)).filter(Boolean)).toHaveLength(maximum);
+      expect(await f.engine.runOnce('a')).toBe(true);
+    } finally {
+      hold.resolve(undefined);
+      await Promise.allSettled(running);
+      await f.close();
+    }
+  });
+
   it('队列总额度和成员类型额度同时生效，取消后名额可复用', async () => {
     const registry = new HandlerRegistry();
     const release = Promise.withResolvers<undefined>();
