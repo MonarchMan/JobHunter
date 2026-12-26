@@ -695,6 +695,30 @@ describe('BOSS HTTP 会话', () => {
     expect((await client.readNext(signal)).candidates).toHaveLength(1);
   });
 
+  assertExamples([
+    { encryptBrandId: 'different' },
+    { brandName: '其他公司' },
+    { jobName: '其他职位' },
+  ])('拒绝跨页重复职位被新身份覆盖 %o', async (changed) => {
+    const { client, requests } = session([
+      page(['a']),
+      {
+        code: 0,
+        zpData: { hasMore: true, lid: 'root', jobList: [{ ...row('a'), ...changed }, row('b')] },
+      },
+    ]);
+    const signal = new AbortController().signal;
+    await client.readNext(signal);
+    await expect(client.readNext(signal)).rejects.toMatchObject({
+      category: 'parse_changed',
+      reason: 'list_identity_conflict',
+    });
+    await expect(client.readDetail('a', signal)).rejects.toMatchObject({
+      category: 'session_unavailable',
+    });
+    expect(requests).toHaveLength(2);
+  });
+
   it('公司 ID 未知类型仍阻断整批', async () => {
     const { client } = session([
       {

@@ -119,7 +119,13 @@ export class WebPlatformService {
           !latest.parentTaskId &&
           !latest.idempotencyKey.startsWith('schedule:') &&
           this.enabled() &&
-          checkpointMatches(checkpoint, plan, this.batchLimit ?? checkpoint.batchLimit, Date.now())
+          checkpointMatches(
+            checkpoint,
+            plan,
+            this.batchLimit ?? checkpoint.batchLimit,
+            Date.now(),
+            this.providerKey,
+          )
         ) {
           const source = platformCommandSchema(this.providerKey).safeParse(latest.payload);
           const failure = current.success ? current.data.progress?.failure : null;

@@ -6,6 +6,7 @@ import {
 import { recordPlatformRequest } from '../../application/platform-requests.js';
 import {
   PlatformError,
+  platformSessionPageLimit,
   type PlatformBatch,
   type PlatformCandidate,
   type PlatformJobDetail,
@@ -52,10 +53,13 @@ const detailSchema = z.object({
     jobName: text,
     postDescription: z.string().trim().min(1).max(200_000),
   }),
-  // 同标题的历史响应可省略公司块；只在采用详情补充标题时要求完整公司证据。
+  // 同标题时允许省略公司块，已提供的身份仍须核验。
   brandComInfo: z.unknown().optional(),
 });
-const detailBrandSchema = z.object({ encryptBrandId: identifier, brandName: text });
+const detailBrandSchema = z.object({
+  encryptBrandId: identifier.optional(),
+  brandName: text.optional(),
+});
 
 /** 详情可以在完整卡片标题后追加一组括号说明，括号内必须有实际文字。 */
 function hasBossTitleQualifier(listTitle: string, detailTitle: string): boolean {
@@ -188,6 +192,7 @@ export class BossHttpSession {
   readonly #lifecycle: BossPageLifecycle | undefined;
   readonly #details = new Map<string, DetailContext>();
   readonly #seen = new Set<string>();
+  #lastJobId: string | undefined;
   #page = 0;
   #nextListPageAt = 0;
   #hasMore = true;
@@ -260,6 +265,16 @@ export class BossHttpSession {
     this.#lifecycle = input.lifecycle;
   }
 
+  /** 仅用于网页滚动定位，原始页尾可能是匿名或跨页重复职位。 */
+  public get lastJobId(): string | undefined {
+    return this.#lastJobId;
+  }
+
+  /** 网页滚动前和 HTTP 发出前均校验工作集上限。 */
+  public atCapacity(): boolean {
+    return this.#page >= platformSessionPageLimit && this.#hasMore;
+  }
+
   /** 断开会话中止在途请求并释放凭据，已返回业务事实不受影响。 */
   public disconnect(): void {
     this.#abort.abort();
@@ -268,6 +283,7 @@ export class BossHttpSession {
     this.#readContext = undefined;
     this.#details.clear();
     this.#seen.clear();
+    this.#lastJobId = undefined;
     this.#paused = undefined;
     clearTimeout(this.#pauseTimer);
   }
@@ -390,7 +406,7 @@ export class BossHttpSession {
   public async readNext(signal: AbortSignal): Promise<PlatformBatch> {
     return this.#exclusive(async () => {
       // 1、工作集上限要求重新开始浏览，不能让私有上下文无界增长。
-      if (this.#page >= 20) throw new PlatformError('session_unavailable');
+      if (this.atCapacity()) throw new PlatformError('session_unavailable');
       if (!this.#hasMore) return { candidates: [], hasMore: false };
       // 只有下一次翻页才等待剩余时间，第五页的结果可以立即返回。
       if (this.#nextListPageAt > 0) {
@@ -416,12 +432,9 @@ export class BossHttpSession {
       // 2、重复批次和矛盾空结果不可伪装成正常末页。
       const rows = result.data.jobList;
       const ids = new Set(rows.map((row) => row.encryptJobId));
-      if (
-        ids.size !== rows.length ||
-        (result.data.hasMore && rows.length === 0) ||
-        (rows.length > 0 && rows.every((row) => this.#seen.has(row.encryptJobId)))
-      )
+      if (ids.size !== rows.length || (result.data.hasMore && rows.length === 0))
         throw new PlatformError('parse_changed');
+      const repeatedPage = rows.length > 0 && rows.every((row) => this.#seen.has(row.encryptJobId));
       const candidates: PlatformCandidate[] = [];
       let skippedMissingCompanyId = 0;
       for (const row of rows) {
@@ -442,20 +455,36 @@ export class BossHttpSession {
           education: row.jobDegree,
           sourceUrl: `${origin}/job_detail/${row.encryptJobId}.html`,
         };
+        // 2.b、先校验跨页身份，再去重和更新访问上下文，避免冲突被重复页掩盖。
+        const previous = this.#details.get(row.encryptJobId)?.candidate;
+        if (
+          previous &&
+          (previous.externalCompanyId !== candidate.externalCompanyId ||
+            previous.company !== candidate.company ||
+            previous.title !== candidate.title)
+        )
+          throw new PlatformError('parse_changed', null, 'list_identity_conflict');
         // 3、条目级 lid 优先，访问参数仅留当前会话；不使用浏览器旧详情模板。
         this.#details.set(row.encryptJobId, {
           candidate,
           securityId: row.securityId,
           lid: String(row.lid ?? result.data.lid),
         });
-        if (!this.#seen.has(row.encryptJobId)) candidates.push(candidate);
+        if (!previous) candidates.push(candidate);
         this.#seen.add(row.encryptJobId);
       }
+      if (repeatedPage) throw new PlatformError('parse_changed');
+      this.#lastJobId = rows.at(-1)?.encryptJobId;
       this.#page += 1;
       this.#hasMore = result.data.hasMore;
       this.#nextListPageAt =
         !this.#browserResponse && this.#hasMore && this.#page % 5 === 0 ? this.#now() + 60_000 : 0;
-      return { candidates, hasMore: this.#hasMore, skippedMissingCompanyId };
+      return {
+        candidates,
+        hasMore: this.#hasMore,
+        skippedMissingCompanyId,
+        ...(this.atCapacity() ? { capacityReached: true } : {}),
+      };
     });
   }
 
@@ -476,18 +505,19 @@ export class BossHttpSession {
       const { candidate } = context;
       if (jobInfo.encryptId !== externalJobId)
         throw new PlatformError('parse_changed', null, 'detail_job_id');
-      if (jobInfo.jobName !== candidate.title) {
-        // 2.a、仅为卡片省略的括号说明接受不同标题，并用详情的两项公司字段交叉核验。
-        if (!hasBossTitleQualifier(candidate.title, jobInfo.jobName))
-          throw new PlatformError('parse_changed', null, 'detail_title');
-        const brand = detailBrandSchema.safeParse(brandComInfo);
-        if (
-          !brand.success ||
-          brand.data.encryptBrandId !== candidate.externalCompanyId ||
-          brand.data.brandName !== candidate.company
-        )
-          throw new PlatformError('parse_changed', null, 'detail_company');
-      }
+      // 2.a、仅为卡片省略的括号说明接受不同标题，此时两项公司证据缺一不可。
+      const qualified = jobInfo.jobName !== candidate.title;
+      if (qualified && !hasBossTitleQualifier(candidate.title, jobInfo.jobName))
+        throw new PlatformError('parse_changed', null, 'detail_title');
+      const brand = detailBrandSchema.safeParse(brandComInfo ?? {});
+      if (
+        !brand.success ||
+        ((qualified || brand.data.encryptBrandId !== undefined) &&
+          brand.data.encryptBrandId !== candidate.externalCompanyId) ||
+        ((qualified || brand.data.brandName !== undefined) &&
+          brand.data.brandName !== candidate.company)
+      )
+        throw new PlatformError('parse_changed', null, 'detail_company');
       // 3、正式职位采用已核对的官网完整标题和详情正文。
       return { ...candidate, title: jobInfo.jobName, description: jobInfo.postDescription };
     });

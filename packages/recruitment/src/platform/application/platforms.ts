@@ -8,6 +8,7 @@ import {
   PlatformJobPaused,
   PlatformTargetSelectionRequired,
   platformProviderKeys,
+  platformSessionPageLimit,
   type PlatformCandidate,
   type PlatformDetailEvidence,
   type PlatformJobDetail,
@@ -62,6 +63,7 @@ export const platformResultSchema = z
       .max(30)
       .optional(),
     hasMore: z.boolean().optional(),
+    capacityReached: z.boolean().optional(),
     skippedMissingCompanyId: z.number().int().nonnegative().optional(),
     jobId: z.string().optional(),
     savedCount: z.number().int().nonnegative().optional(),
@@ -139,6 +141,12 @@ export interface PlatformRepository {
   ): string;
 }
 
+/** 只在内存记录已确认的身份，不保留列表正文、URL 或浏览器上下文。 */
+interface SavedIdentity {
+  company: string;
+  internalId: string | undefined;
+}
+
 /** 单平台浏览服务；每实例独占会话，私有上下文从不进入持久任务。 */
 export class PlatformBrowsingService {
   #session: PlatformSession | null = null;
@@ -148,7 +156,7 @@ export class PlatformBrowsingService {
   #failed = false;
   #profileScope: string | null = null;
   /** 已结束的正常轮次仅保留可复核的位置，不能持有上一轮页面及认证上下文。 */
-  #continuation: PlatformCheckpoint | null = null;
+  #continuation: { position: PlatformCheckpoint; saved: Map<string, SavedIdentity> } | null = null;
   #keywordBatches: number[] = [];
   #endedKeywords = new Set<string>();
   #searchKeywords: readonly string[] = [];
@@ -172,6 +180,7 @@ export class PlatformBrowsingService {
       enabled: true,
       epoch: 0,
     }),
+    private readonly providerKey: PlatformProviderKey = 'boss',
   ) {}
 
   /** 将页面租约从当前服务摘除，先撤销监听，避免关窗事件覆盖任务终态。 */
@@ -270,7 +279,7 @@ export class PlatformBrowsingService {
         command.generation !== this.repository.generation() ||
         !checkpoint ||
         !resumePlan ||
-        !checkpointMatches(checkpoint, resumePlan, this.batchesPerRun, this.now())
+        !checkpointMatches(checkpoint, resumePlan, this.batchesPerRun, this.now(), this.providerKey)
       )
         throw new PlatformError('session_unavailable', null, 'resume_expired');
       progress.checkpoint = checkpoint;
@@ -357,8 +366,18 @@ export class PlatformBrowsingService {
         const plan = command.profileSearch ? (resumePlan ?? this.profiles?.plan()) : null;
         if (command.profileSearch && !plan)
           throw new PlatformError('session_unavailable', null, 'profile_required');
-        if (previous && plan && checkpointMatches(previous, plan, this.batchesPerRun, this.now())) {
-          continuation = { ...previous, startedAt: this.now() };
+        if (
+          previous &&
+          plan &&
+          checkpointMatches(
+            previous.position,
+            plan,
+            this.batchesPerRun,
+            this.now(),
+            this.providerKey,
+          )
+        ) {
+          continuation = { ...previous.position, startedAt: this.now() };
           progress.checkpoint = continuation;
           progress.replayedBatches = 0;
           report();
@@ -445,7 +464,7 @@ export class PlatformBrowsingService {
           ...(progress.requests ? { progress } : {}),
         };
       }
-      const savedCompanies = new Map<string, string>();
+      const saved = new Map<string, SavedIdentity>();
       const keywordTotals = new Map<string, NonNullable<PlatformResult['searchBatches']>[number]>();
       // 2.a、记录本轮在现有会话中的起点。恢复时新会话需要按自然顺序复核此前的列表。
       if (acquire && this.#profileScope && !progress.checkpoint) {
@@ -501,6 +520,7 @@ export class PlatformBrowsingService {
             result = {
               candidates: pending.batch.candidates.slice(pending.processed),
               hasMore: pending.batch.hasMore,
+              ...(pending.batch.capacityReached ? { capacityReached: true } : {}),
             };
             // 2.a.i、只保留剩余候选并绑定本次任务；原期限不因恢复延长。
             this.#pending = {
@@ -515,22 +535,28 @@ export class PlatformBrowsingService {
           case 'next':
             clearPlatformResponse();
             result = await this.#session.readNext(signal);
-            // 正常续批只重建此前已完成的列表位置。中断恢复仍逐条核对，防止漏掉移入的职位。
-            if (advancing) {
-              for (const candidate of result.candidates)
-                this.#session.discardDetail?.(candidate.externalJobId);
-              result = { ...result, candidates: [], skippedMissingCompanyId: 0 };
-            }
-            // 本轮先前已入库的职位无需重复请求详情，计数与任务观察记录保持一致。
-            if (savedCompanies.size) {
+            // 2.b、重读时按身份跳过已入库项。重排到旧页的新职位仍需处理。
+            if (saved.size || continuation) {
               result = {
                 ...result,
+                ...(advancing ? { skippedMissingCompanyId: 0 } : {}),
                 candidates: result.candidates.filter((candidate) => {
-                  const savedCompany = savedCompanies.get(candidate.externalJobId);
-                  if (savedCompany === undefined) return true;
-                  if (candidate.externalCompanyId && candidate.externalCompanyId !== savedCompany)
+                  const id = candidate.externalJobId;
+                  const known = saved.get(id) ?? (continuation && previous?.saved.get(id));
+                  if (!known) return true;
+                  const internalId = this.#session?.detailEvidence?.(id).internalId;
+                  if (
+                    (candidate.externalCompanyId &&
+                      known.company &&
+                      candidate.externalCompanyId !== known.company) ||
+                    (internalId && known.internalId && internalId !== known.internalId)
+                  )
                     throw new PlatformError('parse_changed', null, 'duplicate_identity');
-                  this.#session?.discardDetail?.(candidate.externalJobId);
+                  saved.set(id, {
+                    company: known.company || candidate.externalCompanyId,
+                    internalId: known.internalId ?? internalId,
+                  });
+                  this.#session?.discardDetail?.(id);
                   return false;
                 }),
               };
@@ -583,7 +609,10 @@ export class PlatformBrowsingService {
             !evidence.inline &&
             this.repository.reuseDetail?.(candidate, evidence, generation, taskId, this.now())
           ) {
-            savedCompanies.set(candidate.externalJobId, candidate.externalCompanyId);
+            saved.set(candidate.externalJobId, {
+              company: candidate.externalCompanyId,
+              internalId: evidence.internalId,
+            });
             progress.processed += 1;
             progress.saved += 1;
             progress.reused = (progress.reused ?? 0) + 1;
@@ -717,7 +746,10 @@ export class PlatformBrowsingService {
           report();
           // 2.b、完整事实才入库；仓储短事务复核租约，不包裹任何网络请求。
           this.repository.save(detail, generation, taskId, this.now(), candidate, evidence);
-          savedCompanies.set(detail.externalJobId, detail.externalCompanyId);
+          saved.set(detail.externalJobId, {
+            company: detail.externalCompanyId,
+            internalId: evidence.internalId,
+          });
           progress.processed += 1;
           progress.saved += 1;
           delete progress.currentExternalJobId;
@@ -739,10 +771,15 @@ export class PlatformBrowsingService {
             keywordBatches: [...this.#keywordBatches],
           };
         }
-        // 2.d、批间等待结束后复核许可；停用仍交回刚完成的批次统计。
+        // 2.d、当前会话容量独立于官网末页，不能生成无法到达的续采位置。
+        const capacityReached =
+          result.hasMore &&
+          (result.capacityReached === true ||
+            (this.providerKey !== 'liepin' && page >= platformSessionPageLimit));
         if (
           acquire &&
           result.hasMore &&
+          !capacityReached &&
           batchNumber < this.batchesPerRun &&
           this.activation().epoch === permit.epoch
         ) {
@@ -751,11 +788,14 @@ export class PlatformBrowsingService {
           if (this.activation().epoch === permit.epoch) continue;
         }
         progress.stage = 'complete';
-        if (result.hasMore && progress.checkpoint) {
+        if (result.hasMore && !capacityReached && progress.checkpoint) {
           this.#continuation = {
-            ...progress.checkpoint,
-            batchOffset: Math.max(...progress.checkpoint.keywordBatches),
-            completedBatches: 0,
+            position: {
+              ...progress.checkpoint,
+              batchOffset: Math.max(...progress.checkpoint.keywordBatches),
+              completedBatches: 0,
+            },
+            saved,
           };
         }
         delete progress.checkpoint;
@@ -765,6 +805,7 @@ export class PlatformBrowsingService {
           generation,
           status: 'available',
           hasMore: result.hasMore,
+          ...(capacityReached ? { capacityReached: true } : {}),
           savedCount: progress.saved,
           progress,
           ...(this.#searchKeywords.length > 0 ? { searchKeywords: [...this.#searchKeywords] } : {}),

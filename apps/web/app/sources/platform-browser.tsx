@@ -488,6 +488,7 @@ export function PlatformBrowser({
             {!active && state.batch?.hasMore === false && (
               <p>{roundComplete ? '本轮已到末页' : '已到末页'}</p>
             )}
+            {!active && state.batch?.capacityReached && <p>已达会话上限，下次从首页获取</p>}
           </div>
           {progress && <RequestStats progress={progress} />}
           {progress?.failure && (

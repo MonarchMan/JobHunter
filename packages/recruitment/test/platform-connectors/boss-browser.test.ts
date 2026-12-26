@@ -194,6 +194,34 @@ it('关键词错配不能消费另一个搜索结果', async () => {
   expect(f.clickJob).not.toHaveBeenCalled();
 });
 
+it('全匿名页也按原始页尾翻页，达到会话上限后不再触发滚动', async () => {
+  const emitPage = (page: number): Promise<void> =>
+    f.emit(listUrl.replace('page=1', `page=${String(page)}`), {
+      code: 0,
+      zpData: {
+        hasMore: true,
+        lid: 'test',
+        jobList: [{ ...row, encryptJobId: String(page), encryptBrandId: '' }],
+      },
+    });
+  const next = vi.fn((last: string) => emitPage(Number(last) + 1));
+  const f = fixture(detail, undefined, undefined, next, false);
+  await emitPage(1);
+  for (let page = 1; page <= 20; page++) {
+    const result = await f.session.readNext(signal());
+    expect(result).toMatchObject({ candidates: [], hasMore: true, skippedMissingCompanyId: 1 });
+    expect(result.capacityReached).toBe(page === 20 ? true : undefined);
+  }
+  await expect(f.session.readNext(signal())).rejects.toMatchObject({
+    category: 'session_unavailable',
+  });
+  expect(next.mock.calls.map(([last]) => last)).toEqual(
+    Array.from({ length: 19 }, (_, i) => String(i + 1)),
+  );
+  expect(f.clickJob).not.toHaveBeenCalled();
+  f.session.disconnect();
+});
+
 it('跨词去重释放当前候选后允许下一批，不额外点击重复详情', async () => {
   const next = vi.fn(async () => {
     await f.emit(listUrl.replace('page=1', 'page=2'), {
@@ -547,6 +575,8 @@ assertExamples(['测试职位（研发方向）', '测试职位 (研发方向)']
 );
 
 assertExamples([
+  ['测试职位', { ...detailBrand, encryptBrandId: 'other' }, 'detail_company'],
+  ['测试职位', { ...detailBrand, brandName: '另一家公司' }, 'detail_company'],
   ['测试职位（研发方向）', undefined, 'detail_company'],
   ['测试职位（研发方向）', { ...detailBrand, encryptBrandId: 'other' }, 'detail_company'],
   ['测试职位（研发方向）', { ...detailBrand, brandName: '另一家公司' }, 'detail_company'],

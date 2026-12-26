@@ -43,6 +43,7 @@ class PlatformProfileSearchSession implements PlatformSession {
     const byId = new Map<string, PlatformBatch['candidates'][number]>();
     const batches: NonNullable<PlatformBatch['searchBatches']>[number][] = [];
     let skipped = 0;
+    let capacityReached = false;
     for (const [index, { keyword, session }] of this.#sessions.entries()) {
       signal.throwIfAborted();
       if (this.#ended[index]) {
@@ -51,6 +52,8 @@ class PlatformProfileSearchSession implements PlatformSession {
       }
       // 2、各词游标独立推进；失败不跳过后续词或伪装整批完成。
       const batch = await session.readNext(signal);
+      // 任一关键词无法继续时整轮停止，不能只推进其他词使下一批丢失部分搜索范围。
+      capacityReached ||= batch.capacityReached === true;
       this.#ended[index] = !batch.hasMore;
       batches.push({ keyword, count: batch.candidates.length, hasMore: batch.hasMore });
       skipped += batch.skippedMissingCompanyId ?? 0;
@@ -61,10 +64,15 @@ class PlatformProfileSearchSession implements PlatformSession {
         withinBatch.add(candidate.externalJobId);
         const previous = byId.get(candidate.externalJobId);
         if (previous) {
+          // 两个公开链接相同也可能指向不同内部职位，必须在释放任一详情之前取证。
+          const previousSession = this.#current.get(candidate.externalJobId);
+          const previousId = previousSession?.detailEvidence?.(candidate.externalJobId).internalId;
+          const receivedId = session.detailEvidence?.(candidate.externalJobId).internalId;
           if (
-            previous.externalCompanyId &&
-            candidate.externalCompanyId &&
-            previous.externalCompanyId !== candidate.externalCompanyId
+            (previous.externalCompanyId &&
+              candidate.externalCompanyId &&
+              previous.externalCompanyId !== candidate.externalCompanyId) ||
+            (previousId !== undefined && receivedId !== undefined && previousId !== receivedId)
           )
             throw new PlatformError('parse_changed', null, 'duplicate_identity');
           // 2.b、优先使用公司身份完整的候选，释放另一词级会话的重复详情。
@@ -72,7 +80,7 @@ class PlatformProfileSearchSession implements PlatformSession {
             session.discardDetail?.(candidate.externalJobId);
             continue;
           }
-          this.#current.get(candidate.externalJobId)?.discardDetail?.(candidate.externalJobId);
+          previousSession?.discardDetail?.(candidate.externalJobId);
         }
         byId.set(candidate.externalJobId, candidate);
         this.#current.set(candidate.externalJobId, session);
@@ -81,6 +89,7 @@ class PlatformProfileSearchSession implements PlatformSession {
     return {
       candidates: [...byId.values()],
       hasMore: this.#ended.some((ended) => !ended),
+      ...(capacityReached ? { capacityReached: true } : {}),
       searchBatches: batches,
       skippedMissingCompanyId: skipped,
     };

@@ -1,6 +1,7 @@
 import { contentHash } from '@jobhunter/common/domain';
 import { z } from 'zod';
 import type { PlatformProfileSearchPlan } from '../../contracts/profile-search.js';
+import { platformSessionPageLimit, type PlatformProviderKey } from '../contracts/index.js';
 
 /** 断点只含可重新核对的本地位置，不保存搜索词、认证信息和官网游标。 */
 export const platformCheckpointSchema = z
@@ -37,8 +38,11 @@ export function checkpointMatches(
   plan: PlatformProfileSearchPlan,
   batchLimit: number,
   now: number,
+  providerKey: PlatformProviderKey = 'boss',
 ): boolean {
   return (
+    (providerKey === 'liepin' ||
+      checkpoint.batchOffset + checkpoint.completedBatches < platformSessionPageLimit) &&
     checkpoint.startedAt <= now &&
     now - checkpoint.startedAt < 6 * 60 * 60_000 &&
     checkpoint.batchLimit === batchLimit &&

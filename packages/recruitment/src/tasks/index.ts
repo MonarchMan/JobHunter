@@ -169,6 +169,7 @@ export function createRecruitmentTasks(
       input.platformBatchesPerRun,
       batchPacing === 'service' ? requestIntervalMs : 0,
       () => preferences.platform(key),
+      key,
     );
     registry.register(createPlatformTaskHandler(key, service, logResponse), guards.platform(key));
     return service;

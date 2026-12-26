@@ -329,6 +329,72 @@ function batchFixture(
   return { repository, session, save, controller, events, detail, connect, next, resume, acquire };
 }
 
+assertExamples([10, 15] as const)('每轮 %i 批续采重排不漏项且容量耗尽重置', async (limit) => {
+  const f = batchFixture();
+  const pages: number[] = [];
+  const service = new BossPlatformService(
+    {
+      connect: () => {
+        const round = pages.push(0) - 1;
+        let page = 0;
+        return Promise.resolve({
+          ...f.session,
+          readNext: () => {
+            pages[round] = ++page;
+            const ids = round === 1 && page === 1 ? ['new', '1'] : [String(page)];
+            return Promise.resolve({ candidates: ids.map(f.detail), hasMore: true });
+          },
+        });
+      },
+    },
+    f.repository,
+    Date.now,
+    { plan: () => ({ profileVersionId: 'profile', keywords: ['开发'] }) },
+    limit,
+  );
+  const run = (generation: number): Promise<PlatformResult> =>
+    service.execute(
+      { action: 'acquire', profileSearch: true, generation },
+      'task',
+      f.controller.signal,
+    );
+  expect((await run(0)).savedCount).toBe(limit);
+  expect(await run(1)).toMatchObject({
+    capacityReached: true,
+    hasMore: true,
+    savedCount: 20 - limit + 1,
+    progress: { replayedBatches: limit },
+  });
+  expect(f.events).toContain('save:new');
+  expect((await run(2)).savedCount).toBe(limit);
+  expect(pages).toEqual([limit, 20, limit]);
+});
+
+it('跨批次相同公开编号但内部编号不同，去重前停止且不再发详情', async () => {
+  const f = batchFixture();
+  const service = new BossPlatformService(
+    {
+      connect: () =>
+        Promise.resolve({
+          ...f.session,
+          detailEvidence: () => ({ internalId: String(f.session.readNext.mock.calls.length) }),
+        }),
+    },
+    f.repository,
+    Date.now,
+    { plan: () => ({ profileVersionId: 'profile', keywords: ['开发'] }) },
+    2,
+  );
+  await expect(
+    service.execute(
+      { action: 'acquire', profileSearch: true, generation: 0 },
+      'task',
+      f.controller.signal,
+    ),
+  ).rejects.toMatchObject({ reason: 'duplicate_identity' });
+  expect(f.session.readDetail).toHaveBeenCalledTimes(3);
+});
+
 it('恢复前拒绝过期、改词、条件或代次变化的断点，重读时尊重提前结束的末页', async () => {
   const f = batchFixture();
   const plan = { profileVersionId: 'profile', keywords: ['开发', '测试'] };
@@ -362,6 +428,11 @@ it('恢复前拒绝过期、改词、条件或代次变化的断点，重读时�
     service.execute(command, 'new-task', f.controller.signal);
   await expect(resume()).rejects.toMatchObject({ reason: 'resume_expired' });
   now -= 1;
+  checkpoint.batchOffset = 19;
+  checkpoint.keywordBatches = [20, 1];
+  await expect(resume()).rejects.toMatchObject({ reason: 'resume_expired' });
+  checkpoint.batchOffset = 2;
+  checkpoint.keywordBatches = [3, 1];
   plan.keywords.reverse();
   await expect(resume()).rejects.toMatchObject({ reason: 'resume_expired' });
   plan.keywords.reverse();

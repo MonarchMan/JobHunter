@@ -98,10 +98,15 @@ export interface PlatformJobDetail extends PlatformCandidate {
   readonly publishedAt?: number;
 }
 
+/** BOSS、智联和前程无忧的单会话页数预算。猎聘按职位数量单独计算。 */
+export const platformSessionPageLimit = 20;
+
 /** 一批推荐不是来源完整快照，不提供 complete 覆盖标志。 */
 export interface PlatformBatch {
   readonly candidates: readonly PlatformCandidate[];
   readonly hasMore: boolean;
+  /** 官网还有下一页，但当前会话没有继续读取的容量。 */
+  readonly capacityReached?: boolean;
   /** 资料搜索的词级批次摘要，不包含认证或私有游标。 */
   readonly searchBatches?: readonly {
     readonly keyword: string;

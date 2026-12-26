@@ -22,6 +22,9 @@ import { liepinTitleError, liepinVerificationError } from './liepin-verification
 
 const endpoint = 'https://api-c.liepin.com/api/com.liepin.csearch.home-recommend-job-new';
 const searchEndpoint = 'https://api-c.liepin.com/api/com.liepin.searchfront4c.pc-search-job';
+/** 会话只保存有限的去重证据；推荐流没有固定页长，按主列表和补充列表的上界预留。 */
+const identityLimit = 2000;
+const recommendationListLimit = 100;
 const id = z
   .union([z.number().int().positive().max(Number.MAX_SAFE_INTEGER), z.string().regex(/^[1-9]\d*$/)])
   .transform(String);
@@ -44,8 +47,8 @@ const rowSchema = z.object({
 const listSchema = z.object({
   flag: z.literal(1),
   data: z.object({
-    data: z.array(rowSchema).max(100),
-    addData: z.array(rowSchema).max(100),
+    data: z.array(rowSchema).max(recommendationListLimit),
+    addData: z.array(rowSchema).max(recommendationListLimit),
     hasNextPage: z.boolean(),
   }),
 });
@@ -486,7 +489,7 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
   #consumed = false;
   readonly #search: boolean;
   #hasMore = true;
-  readonly #seen = new Map<string, string>();
+  readonly #seen = new Map<string, { internalId: string; externalCompanyId: string }>();
   readonly #abort = new AbortController();
   #candidates = new Map<string, PlatformCandidate>();
   #ids = new Map<string, string>();
@@ -532,8 +535,7 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
   /** 查询固定；搜索只推进普通页码并承接服务端上下文，推荐只修改续批类型。 */
   public async readNext(signal: AbortSignal): Promise<PlatformBatch> {
     return this.#operation(signal, async (combined) => {
-      if (!this.#hasMore || !this.#template || this.#seen.size >= 2000)
-        throw new PlatformError('session_unavailable');
+      if (!this.#hasMore || !this.#template) throw new PlatformError('session_unavailable');
       // 1、不能重复首页冒充下一页，排序和求职条件始终保持首次模板值。
       const payload = this.#search
         ? searchRequestSchema.parse(JSON.parse(this.#template.body))
@@ -562,6 +564,7 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
       let nextTemplate: string | undefined;
       let parsed: ReturnType<typeof parseList>;
       let pageIndex: number | undefined;
+      let nextPageSize = recommendationListLimit * 2;
       if (this.#search) {
         const result = searchListSchema.safeParse(raw);
         if (!result.success) throw new LiepinParseError('list_schema');
@@ -569,6 +572,7 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
         const { pagination, passThroughData, data } = result.data.data;
         const conditions = request.data.mainSearchPcConditionForm;
         pageIndex = conditions.currentPage;
+        nextPageSize = conditions.pageSize;
         if (
           pagination.currentPage !== conditions.currentPage ||
           pagination.pageSize !== conditions.pageSize ||
@@ -596,6 +600,12 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
       } else parsed = parseList(raw);
       // 2、关键词续页可包含已见职位；只在身份一致且仍有新职位时推进。
       const newIds = new Map<string, string>();
+      const companies = new Map(
+        parsed.batch.candidates.map((candidate) => [
+          candidate.externalJobId,
+          candidate.externalCompanyId,
+        ]),
+      );
       const evidence = {
         httpStatus: 200,
         ...(pageIndex === undefined ? {} : { pageIndex }),
@@ -611,30 +621,44 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
             ...evidence,
             rowIndex,
             externalJobId: key,
-            previousInternalId: previous,
+            previousInternalId: previous.internalId,
             receivedInternalId: internalId,
           };
-          if (previous !== internalId)
+          const externalCompanyId = companies.get(key);
+          if (
+            previous.internalId !== internalId ||
+            (previous.externalCompanyId &&
+              externalCompanyId &&
+              previous.externalCompanyId !== externalCompanyId)
+          )
             throw new LiepinParseError('list_identity_conflict', identityEvidence);
           if (!this.#search) throw new LiepinParseError('duplicate_list', identityEvidence);
+          // 此前列表和详情都没有可用公司 ID，本页首次带回公司身份时允许再次核对详情。
+          if (!previous.externalCompanyId && externalCompanyId) newIds.set(key, internalId);
         }
       }
       if (parsed.ids.size > 0 && newIds.size === 0)
         throw new LiepinParseError('duplicate_list', { ...evidence, seenCount });
-      if (this.#seen.size + newIds.size > 2000) throw new PlatformError('session_unavailable');
+      if (this.#seen.size + parsed.ids.size - seenCount > identityLimit)
+        throw new PlatformError('session_unavailable');
       const candidates = parsed.batch.candidates.filter((candidate) =>
         newIds.has(candidate.externalJobId),
       );
-      for (const [key, internalId] of newIds) this.#seen.set(key, internalId);
+      for (const [key, internalId] of newIds)
+        this.#seen.set(key, { internalId, externalCompanyId: companies.get(key) ?? '' });
       this.#ids = newIds;
       this.#candidates = new Map(
         candidates.map((candidate) => [candidate.externalJobId, candidate]),
       );
       this.#consumed = true;
       if (nextTemplate) this.#template = { ...this.#template, body: nextTemplate };
-      this.#hasMore = parsed.batch.hasMore;
+      // 3、剩余容量不足一整页就收尾，官网还有下一页的事实仍随批次返回。
+      const capacityReached =
+        parsed.batch.hasMore && this.#seen.size + nextPageSize > identityLimit;
+      this.#hasMore = parsed.batch.hasMore && !capacityReached;
       return {
         ...parsed.batch,
+        ...(capacityReached ? { capacityReached: true } : {}),
         candidates,
         skippedMissingCompanyId: newIds.size - candidates.length,
       };
@@ -654,11 +678,14 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
       const candidate = this.#candidates.get(externalJobId);
       const internalId = this.#ids.get(externalJobId);
       if (!candidate || !internalId) throw new PlatformError('session_unavailable');
-      return parseDetail(
+      const detail = parseDetail(
         await this.#request(candidate.sourceUrl, null, combined),
         candidate,
         internalId,
       );
+      // 列表缺失时，详情核实的公司 ID 同样约束后续重复职位。
+      this.#seen.set(externalJobId, { internalId, externalCompanyId: detail.externalCompanyId });
+      return detail;
     });
   }
 

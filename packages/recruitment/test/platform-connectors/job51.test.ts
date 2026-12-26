@@ -1,5 +1,5 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi, type Mock } from 'vitest';
 import { AsyncSemaphore } from '@jobhunter/common/tasks';
 import {
   Job51HttpSession,
@@ -230,6 +230,61 @@ it('已预取下一页时不重复操作官网分页', async () => {
   expect(loadNextPage).not.toHaveBeenCalled();
 });
 
+/** 每个请求按真实页码返回独立的整页职位，便于检验有序消费。 */
+function pagedFetcher(total: number): Mock<typeof fetch> {
+  return vi.fn<typeof fetch>((url) => {
+    if (typeof url !== 'string') throw new TypeError('Expected observed URL');
+    const page = Number(new URL(url).searchParams.get('pageNum'));
+    const items = Array.from({ length: 20 }, (_, i) => row(String(page * 20 + i)));
+    return Promise.resolve(response(items, total));
+  });
+}
+
+it('自建页首屏与后续预取乱序时仍逐页读取，不跳过中间职位', async () => {
+  const fetcher = pagedFetcher(60);
+  const loadNextPage = vi.fn(() => Promise.resolve());
+  const session = new Job51HttpSession({ fetch: fetcher, expectedKeyword: 'Java', loadNextPage });
+  const signal = new AbortController().signal;
+  for (const page of [2, 1, 3, 2]) session.offer(template(page));
+  for (const page of [1, 2, 3]) {
+    const batch = await session.readNext(signal);
+    expect(batch.hasMore).toBe(page < 3);
+    expect(batch.candidates).toHaveLength(20);
+  }
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([1, 2, 3].map((n) => template(n).url));
+  expect(loadNextPage).not.toHaveBeenCalled();
+});
+
+it('自建页收到第三页时仍等待第二页，避免假末页和重复点击', async () => {
+  const fetcher = pagedFetcher(60);
+  const loadNextPage = vi.fn(() => Promise.resolve());
+  const session = new Job51HttpSession({ fetch: fetcher, loadNextPage });
+  const signal = new AbortController().signal;
+  session.offer(template());
+  await session.readNext(signal);
+  session.offer(template(3));
+  const pending = session.readNext(signal);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  session.offer(template(2));
+  await expect(pending).resolves.toMatchObject({ hasMore: true });
+  expect(fetcher.mock.calls[1]?.[0]).toEqual(template(2).url);
+  expect(loadNextPage).not.toHaveBeenCalled();
+});
+
+it('第二十页仍有后续数据时单独返回会话容量限制', async () => {
+  const fetcher = pagedFetcher(421);
+  const session = new Job51HttpSession({ fetch: fetcher, expectedKeyword: 'Java' });
+  const signal = new AbortController().signal;
+  for (let page = 1; page <= 20; page++) {
+    session.offer(template(page));
+    const batch = await session.readNext(signal);
+    expect(batch.hasMore).toBe(true);
+    expect(batch.capacityReached).toBe(page === 20 ? true : undefined);
+  }
+  await expect(session.readNext(signal)).rejects.toMatchObject({ category: 'session_unavailable' });
+  expect(fetcher).toHaveBeenCalledTimes(20);
+});
+
 assertExamples(
   [
     [
@@ -413,6 +468,26 @@ it('observes only the selected successful search request and clears on detachmen
 });
 
 const verificationHtml = '<html><head><meta name="aliyun_waf_aa" content="fixture"></head></html>';
+
+it('CDP 附加头先到时按标签页及请求编号配对，不混用其他请求头', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response());
+  const session = new Job51HttpSession({ fetch: fetcher });
+  const observer = new Job51RequestObserver('selected', session);
+  const emit = (method: string, params: Record<string, unknown>, sessionId = 'selected'): void => {
+    observer.accept({ method, params, sessionId });
+  };
+  emit('Network.requestWillBeSentExtraInfo', { requestId: 'ok', headers: { cookie: 'right' } });
+  emit('Network.requestWillBeSentExtraInfo', { requestId: 'other', headers: { cookie: 'wrong' } });
+  emit(
+    'Network.requestWillBeSentExtraInfo',
+    { requestId: 'ok', headers: { cookie: 'wrong' } },
+    'other',
+  );
+  emit('Network.requestWillBeSent', { requestId: 'ok', request: { ...template(), method: 'GET' } });
+  emit('Network.responseReceived', { requestId: 'ok', response: { status: 200 } });
+  await session.readNext(AbortSignal.timeout(1_000));
+  expect(fetcher.mock.calls[0]?.[1]?.headers).toMatchObject({ cookie: 'right' });
+});
 
 it('stops HTTP pagination when the list returns a WAF page with status 200', async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(verificationHtml));

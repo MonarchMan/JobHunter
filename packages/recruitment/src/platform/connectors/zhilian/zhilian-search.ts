@@ -7,6 +7,7 @@ import { recordPlatformRequest } from '../../application/platform-requests.js';
 import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import {
   PlatformError,
+  platformSessionPageLimit,
   PlatformJobParseError,
   type PlatformSession,
   type PlatformBatch,
@@ -272,7 +273,7 @@ export class ZhilianSearchHttpSession implements PlatformSession {
     return this.#run(signal, async (active) => {
       // 1、真实末页不再请求；本地上限不伪造成上游结束。
       if (!this.#hasMore) return { candidates: [], hasMore: false };
-      if (!this.#body || !this.#listUrl || this.#page >= 20)
+      if (!this.#body || !this.#listUrl || this.#page >= platformSessionPageLimit)
         throw new PlatformError('session_unavailable');
       const data = await this.#request(
         this.#listUrl,
@@ -325,7 +326,14 @@ export class ZhilianSearchHttpSession implements PlatformSession {
       }
       this.#page++;
       this.#hasMore = batch.isEndPage === 0;
-      return { candidates, hasMore: this.#hasMore, skippedMissingCompanyId };
+      return {
+        candidates,
+        hasMore: this.#hasMore,
+        skippedMissingCompanyId,
+        ...(this.#hasMore && this.#page >= platformSessionPageLimit
+          ? { capacityReached: true }
+          : {}),
+      };
     });
   }
 

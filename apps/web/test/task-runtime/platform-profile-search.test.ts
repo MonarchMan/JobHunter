@@ -181,6 +181,56 @@ it('每词独立读取一批，跨词重复职位只请求一次详情', async (
   expect(second.disconnect).toHaveBeenCalledOnce();
 });
 
+it('关键词合并前拒绝同公开职位及公司却指向不同内部编号的候选', async () => {
+  const discardDetail = vi.fn();
+  const session = await connectPlatformProfileSearch(
+    {
+      connect: ({ search }) =>
+        Promise.resolve({
+          readNext: () => Promise.resolve({ candidates: [candidate('same')], hasMore: true }),
+          detailEvidence: () => ({ internalId: search?.keyword === '算法' ? '123' : '456' }),
+          readDetail: vi.fn(),
+          disconnect: vi.fn(),
+          discardDetail,
+        }),
+    },
+    { profileVersionId: 'version', keywords: ['算法', '后端'] },
+    {},
+    new AbortController().signal,
+  );
+  await expect(session.readNext(new AbortController().signal)).rejects.toMatchObject({
+    category: 'parse_changed',
+    reason: 'duplicate_identity',
+  });
+  expect(discardDetail).not.toHaveBeenCalled();
+});
+
+it('任一关键词达到会话容量就上报整轮无法继续', async () => {
+  const signal = new AbortController().signal;
+  const session = await connectPlatformProfileSearch(
+    {
+      connect: ({ search }) =>
+        Promise.resolve({
+          readNext: () =>
+            Promise.resolve({
+              candidates: [],
+              hasMore: true,
+              capacityReached: search?.keyword === '算法',
+            }),
+          readDetail: vi.fn(),
+          disconnect: vi.fn(),
+        }),
+    },
+    { profileVersionId: 'version', keywords: ['算法', '后端'] },
+    {},
+    signal,
+  );
+  await expect(session.readNext(signal)).resolves.toMatchObject({
+    hasMore: true,
+    capacityReached: true,
+  });
+});
+
 it('任一词连接失败时释放此前已经建立的搜索会话', async () => {
   const prior = { readNext: vi.fn(), readDetail: vi.fn(), disconnect: vi.fn() };
   const provider: PlatformSessionProvider = {

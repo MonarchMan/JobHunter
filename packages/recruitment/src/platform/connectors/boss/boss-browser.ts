@@ -50,7 +50,6 @@ export class BossBrowserSession implements PlatformSession {
   #failure: PlatformError | undefined;
   #busy = false;
   #hasMore = true;
-  #lastJobId: string | undefined;
   readonly #lifecycle: BossPageLifecycle;
   readonly #listPath: string;
   #detail:
@@ -303,7 +302,8 @@ export class BossBrowserSession implements PlatformSession {
   public async readNext(signal: AbortSignal): Promise<PlatformBatch> {
     return this.#exclusive(signal, async (operationSignal) => {
       operationSignal.throwIfAborted();
-      if (this.#remaining.size > 0) throw new PlatformError('session_unavailable');
+      if (this.#remaining.size > 0 || this.#client?.atCapacity())
+        throw new PlatformError('session_unavailable');
       if (!this.#hasMore) return { candidates: [], hasMore: false };
       // 1、正常页面与真实列表共同就绪才消费，不刷新或构造接口请求。
       const epoch = await this.#waitForList(operationSignal);
@@ -322,7 +322,6 @@ export class BossBrowserSession implements PlatformSession {
       // 2、原解析器检查重复、公司身份及分页矛盾；记录可点击的当前批次。
       const batch = await this.#client.readNext(operationSignal);
       this.#hasMore = batch.hasMore;
-      this.#lastJobId = batch.candidates.at(-1)?.externalJobId;
       this.#remaining.clear();
       for (const row of batch.candidates) this.#remaining.add(row.externalJobId);
       return batch;
@@ -347,7 +346,7 @@ export class BossBrowserSession implements PlatformSession {
       );
     const epoch = await this.#lifecycle.waitReady(signal, { timeoutMs: 20_000 });
     if (this.#hasObservedList()) return ready(signal);
-    const lastJobId = this.#lastJobId;
+    const lastJobId = this.#client.lastJobId;
     if (!lastJobId)
       throw new PlatformError('session_unavailable', null, 'next_page_control_unavailable');
     // 2、排队期间复核页面代次与预取，避免滚动已经变化的页面。

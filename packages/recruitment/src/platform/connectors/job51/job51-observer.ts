@@ -3,9 +3,10 @@ import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
 import { job51ContentTypeError, type Job51HttpSession } from './job51.js';
 import { associateBrowserFailure } from '../../application/response-diagnostics.js';
 
-/** 所选目标的有界事件桥，只观察只读职位端点，不获取响应正文。 */
+/** 所选目标的有界事件桥，成功的只读职位请求仅提供模板。 */
 export class Job51RequestObserver {
   #failureRequestId: string | undefined;
+  readonly #earlyHeaders = new Map<string, { at: number; headers: Record<string, string> }>();
   readonly #requests = new Map<
     string,
     {
@@ -47,10 +48,15 @@ export class Job51RequestObserver {
     if (event.data.sessionId !== this.sessionId) return;
     for (const [id, r] of this.#requests)
       if (Date.now() - r.at > 120_000) this.#requests.delete(id);
+    for (const [id, r] of this.#earlyHeaders)
+      if (Date.now() - r.at > 10_000) this.#earlyHeaders.delete(id);
     const id = typeof params.requestId === 'string' ? params.requestId : undefined;
     if (!id) return;
     if (this.#failureRequestId !== undefined && this.#failureRequestId !== id) return;
     if (method === 'Network.requestWillBeSent') {
+      const early = this.#earlyHeaders.get(id);
+      this.#earlyHeaders.delete(id);
+      this.#requests.delete(id);
       const parsed = z
         .object({ url: z.string(), method: z.string(), headers: z.record(z.string(), z.string()) })
         .safeParse(params.request);
@@ -60,15 +66,32 @@ export class Job51RequestObserver {
         return;
       const oldest = this.#requests.keys().next().value;
       if (this.#requests.size >= 5 && oldest !== undefined) this.#requests.delete(oldest);
-      this.#requests.set(id, { at: Date.now(), url: r.url, headers: r.headers });
+      this.#requests.set(id, {
+        at: Date.now(),
+        url: r.url,
+        headers: r.headers,
+        ...(early ? { extra: early.headers } : {}),
+      });
     }
     const request = this.#requests.get(id);
-    if (!request) return;
     // 2、必须收到本次成功响应和完整实际请求头后才可供 HTTP 使用。
     if (method === 'Network.requestWillBeSentExtraInfo') {
       const headers = z.record(z.string(), z.string()).safeParse(params.headers);
-      if (headers.success) request.extra = headers.data;
+      if (!headers.success) return;
+      if (!request) {
+        // CDP 不保证附加头在主事件之后到达。短暂保留同标签页的待配对头，不跨请求合并。
+        const authority = headers.data[':authority'] ?? headers.data.host;
+        const path = headers.data[':path'];
+        if (authority && authority !== 'we.51job.com') return;
+        if (path && !path.startsWith('/api/job/search-pc?')) return;
+        const oldest = this.#earlyHeaders.keys().next().value;
+        if (this.#earlyHeaders.size >= 5 && oldest !== undefined) this.#earlyHeaders.delete(oldest);
+        this.#earlyHeaders.set(id, { at: Date.now(), headers: headers.data });
+        return;
+      }
+      request.extra = headers.data;
     }
+    if (!request) return;
     if (method === 'Network.responseReceived') {
       const response = z
         .object({ status: z.number(), mimeType: z.string().optional() })
@@ -137,5 +160,6 @@ export class Job51RequestObserver {
   public clear(): void {
     this.#failureRequestId = undefined;
     this.#requests.clear();
+    this.#earlyHeaders.clear();
   }
 }

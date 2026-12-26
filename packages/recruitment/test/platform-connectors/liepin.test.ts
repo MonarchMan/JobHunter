@@ -187,6 +187,7 @@ assertExamples([
   ['partial', null],
   ['full', 'duplicate_list'],
   ['conflict', 'list_identity_conflict'],
+  ['company', 'list_identity_conflict'],
   ['within-page', 'list_duplicate_in_page'],
   ['unknown-url', 'list_job_url'],
 ] as const)('关键词续页对 %s 使用对应的身份处理', async (mode, reason) => {
@@ -205,9 +206,11 @@ assertExamples([
         ? [row]
         : mode === 'conflict'
           ? [{ ...row, job: { ...row.job, jobId: row.job.jobId + 1 } }, next]
-          : mode === 'within-page'
-            ? [next, next]
-            : [{ ...next, job: { ...next.job, link: 'https://example.com/job/2' } }];
+          : mode === 'company'
+            ? [{ ...row, comp: { ...row.comp, compId: 456 } }, next]
+            : mode === 'within-page'
+              ? [next, next]
+              : [{ ...next, job: { ...next.job, link: 'https://example.com/job/2' } }];
   const response = (currentPage: number, jobCardList: typeof rows): Response =>
     Response.json({
       flag: 1,
@@ -241,6 +244,79 @@ assertExamples([
     });
   }
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('列表缺失公司 ID 时从详情核对的公司身份约束后续分页', async () => {
+  const list = (currentPage: number, compId: number | null): Response =>
+    Response.json({
+      flag: 1,
+      data: {
+        data: { jobCardList: [{ ...row, comp: { ...row.comp, compId } }] },
+        pagination: { currentPage, pageSize: 40, totalPage: 2, hasNext: currentPage === 0 },
+        passThroughData: { scene: 'input', skId: '', fkId: '', ckId: 'sample' },
+      },
+    });
+  const session = new LiepinRecommendationHttpSession({
+    template: searchTemplate,
+    expectedKeyword: 'AI应用开发',
+    browserResponse: vi
+      .fn()
+      .mockResolvedValueOnce(list(0, null))
+      .mockResolvedValueOnce(
+        new Response(`<script type="application/ld+json">${JSON.stringify(posting)}</script>`, {
+          headers: { 'content-type': 'text/html' },
+        }),
+      )
+      .mockResolvedValueOnce(list(1, 456)),
+  });
+  await session.readNext(signal);
+  await expect(session.readDetail('job:1980000001', signal)).resolves.toMatchObject({
+    externalCompanyId: '123',
+  });
+  await expect(session.readNext(signal)).rejects.toMatchObject({
+    reason: 'list_identity_conflict',
+  });
+});
+
+it('下一页超过身份上限时保留官网翻页证据并停止发请求', async () => {
+  let page = 0;
+  const browserResponse = vi.fn(() => {
+    const currentPage = page++;
+    // 首批少一条，第 20 批后只剩一个身份名额。
+    const jobCardList = Array.from({ length: currentPage === 0 ? 99 : 100 }, (_, index) => {
+      const jobId = 1 + currentPage * 100 + index;
+      return {
+        ...row,
+        job: { ...row.job, jobId, link: `https://www.liepin.com/job/${String(jobId)}.shtml` },
+      };
+    });
+    return Promise.resolve(
+      Response.json({
+        flag: 1,
+        data: {
+          data: { jobCardList },
+          pagination: { currentPage, pageSize: 100, totalPage: 25, hasNext: true },
+          passThroughData: { scene: 'input', skId: '', fkId: '', ckId: 'sample' },
+        },
+      }),
+    );
+  });
+  const session = new LiepinRecommendationHttpSession({
+    template: {
+      ...searchTemplate,
+      body: searchTemplate.body.replace('"pageSize":40', '"pageSize":100'),
+    },
+    expectedKeyword: 'AI应用开发',
+    browserResponse,
+  });
+  for (let index = 0; index < 19; index++)
+    expect((await session.readNext(signal)).capacityReached).toBeUndefined();
+  await expect(session.readNext(signal)).resolves.toMatchObject({
+    hasMore: true,
+    capacityReached: true,
+  });
+  await expect(session.readNext(signal)).rejects.toMatchObject({ category: 'session_unavailable' });
+  expect(browserResponse).toHaveBeenCalledTimes(20);
 });
 
 it('搜索模板关键词错配、非首页或推荐接口不得通过初始化', () => {
