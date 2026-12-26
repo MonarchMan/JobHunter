@@ -24,6 +24,11 @@ import type {
 } from '../../contracts/profile-search.js';
 import { platformFilterReason } from './platform-list-filter.js';
 import { observePlatformRequests } from './platform-requests.js';
+import {
+  checkpointMatches,
+  platformScopeHash,
+  type PlatformCheckpoint,
+} from './platform-checkpoint.js';
 import { connectPlatformProfileSearch } from './platform-profile-search.js';
 import {
   clearPlatformResponse,
@@ -97,6 +102,8 @@ export type PlatformResult = z.infer<typeof platformResultSchema>;
 
 /** 平台持久化端口负责代次及取消的事务内复核，并复用正式职位模型。 */
 export interface PlatformRepository {
+  /** 只读取同平台最新一次失败或取消的资料获取任务。 */
+  readCheckpoint?(sourceTaskId: string, currentTaskId: string): PlatformCheckpoint | null;
   /** 仅为当前运行任务记录脱敏进度，取消时仍可保存已提交统计。 */
   recordProgress(taskId: string, generation: number, progress: PlatformProgress, now: number): void;
   reset(now: number): number;
@@ -139,7 +146,9 @@ export class PlatformBrowsingService {
   #busy = false;
   #sessionEpoch = 0;
   #failed = false;
-  #profileVersionId: string | null = null;
+  #profileScope: string | null = null;
+  #keywordBatches: number[] = [];
+  #endedKeywords = new Set<string>();
   #searchKeywords: readonly string[] = [];
   #filters: PlatformListFilters | undefined;
   #unsubscribe: (() => void) | undefined;
@@ -173,7 +182,9 @@ export class PlatformBrowsingService {
     this.#session = null;
     this.#generation = null;
     this.#failed = false;
-    this.#profileVersionId = null;
+    this.#profileScope = null;
+    this.#keywordBatches = [];
+    this.#endedKeywords.clear();
     this.#searchKeywords = [];
     this.#filters = undefined;
     this.#pending = null;
@@ -234,6 +245,28 @@ export class PlatformBrowsingService {
     if (this.#session && this.#sessionEpoch !== permit.epoch) this.close();
     if (!permit.enabled && command.action !== 'disconnect')
       throw new PlatformError('session_unavailable', null, 'extension_disabled');
+    // 0、先验证任务引用和资料范围。无效恢复不得关闭已有会话或访问官网。
+    const resumeFromTaskId = command.action === 'acquire' ? command.resumeFromTaskId : undefined;
+    const resumePlan = resumeFromTaskId ? this.profiles?.plan() : undefined;
+    const checkpoint = resumeFromTaskId
+      ? this.repository.readCheckpoint?.(resumeFromTaskId, taskId)
+      : null;
+    if (resumeFromTaskId) {
+      if (
+        command.action !== 'acquire' ||
+        !command.profileSearch ||
+        !command.reconnect ||
+        command.search ||
+        command.targetId ||
+        command.generation !== this.repository.generation() ||
+        !checkpoint ||
+        !resumePlan ||
+        !checkpointMatches(checkpoint, resumePlan, this.batchesPerRun, this.now())
+      )
+        throw new PlatformError('session_unavailable', null, 'resume_expired');
+      progress.checkpoint = checkpoint;
+      progress.replayedBatches = 0;
+    }
     // 旧客户端动作不得销毁当前有效连接。
     if (
       command.action !== 'connect' &&
@@ -298,7 +331,7 @@ export class PlatformBrowsingService {
     try {
       signal.throwIfAborted();
       // 0.b、旧推荐连接不能被日常搜索复用；在进度边界内拒绝，提供明确重连提示。
-      if (profileAcquisition && this.#session && !this.#profileVersionId)
+      if (profileAcquisition && this.#session && !this.#profileScope)
         throw new PlatformError('session_unavailable', null, 'query_changed');
       // 1、连接总是新代次，旧游标不能用于另一个账号或重启后的进程。
       if (command.action === 'connect') {
@@ -308,7 +341,7 @@ export class PlatformBrowsingService {
         report();
         if (command.profileSearch && command.search)
           throw new PlatformError('session_unavailable', null, 'query_changed');
-        const plan = command.profileSearch ? (this.profiles ? this.profiles.plan() : null) : null;
+        const plan = command.profileSearch ? (resumePlan ?? this.profiles?.plan()) : null;
         if (command.profileSearch && !plan)
           throw new PlatformError('session_unavailable', null, 'profile_required');
         const session = plan
@@ -324,7 +357,8 @@ export class PlatformBrowsingService {
         }
         this.#session = session;
         this.#sessionEpoch = permit.epoch;
-        this.#profileVersionId = plan?.profileVersionId ?? null;
+        this.#profileScope = plan ? platformScopeHash(plan) : null;
+        this.#keywordBatches = plan?.keywords.map(() => 0) ?? [];
         this.#searchKeywords = plan?.keywords ?? [];
         this.#filters = plan?.filters;
         this.repository.setStatus(generation, 'connected', this.now());
@@ -355,11 +389,6 @@ export class PlatformBrowsingService {
       const generation = command.generation;
       if (this.repository.generation() !== generation)
         throw new PlatformError('session_unavailable');
-      // 1.c、显式 next 与日常 acquire 一样，不得在资料修改后悄悄沿用旧查询。
-      if (command.action === 'next' && this.#profileVersionId) {
-        if (this.profiles?.plan().profileVersionId !== this.#profileVersionId)
-          throw new PlatformError('session_unavailable', null, 'query_changed');
-      }
       if (command.action === 'disconnect') {
         this.close();
         const next = this.repository.reset(this.now());
@@ -399,11 +428,25 @@ export class PlatformBrowsingService {
       }
       const savedCompanies = new Map<string, string>();
       const keywordTotals = new Map<string, NonNullable<PlatformResult['searchBatches']>[number]>();
-      for (let batchNumber = 1; ; batchNumber++) {
+      // 2.a、记录本轮在现有会话中的起点。恢复时新会话需要按自然顺序复核此前的列表。
+      if (acquire && this.#profileScope && !checkpoint) {
+        progress.checkpoint = {
+          scopeHash: this.#profileScope,
+          startedAt: this.now(),
+          batchOffset: Math.max(0, ...this.#keywordBatches),
+          batchLimit: this.batchesPerRun,
+          completedBatches: 0,
+          keywordBatches: [...this.#keywordBatches],
+        };
+      }
+      const offset = checkpoint?.batchOffset ?? 0;
+      const replayThrough = offset + (checkpoint?.completedBatches ?? 0);
+      for (let page = 1; ; page++) {
+        const batchNumber = page - offset;
         const processedBeforeBatch = progress.processed;
         progress.stage = 'list';
         if (acquire) {
-          progress.batchNumber = batchNumber;
+          progress.batchNumber = Math.max(1, batchNumber);
           progress.batchLimit = this.batchesPerRun;
         }
         report();
@@ -417,9 +460,9 @@ export class PlatformBrowsingService {
         )
           throw new PlatformError('session_unavailable');
         if (
-          batchNumber > 1 &&
-          this.#profileVersionId &&
-          this.profiles?.plan().profileVersionId !== this.#profileVersionId
+          command.action === 'next' &&
+          this.#profileScope &&
+          (!this.profiles || platformScopeHash(this.profiles.plan()) !== this.#profileScope)
         )
           throw new PlatformError('session_unavailable', null, 'query_changed');
         let result: PlatformBatch;
@@ -655,17 +698,33 @@ export class PlatformBrowsingService {
           if (this.#pending) this.#pending.processed = progress.processed - processedBeforeBatch;
         }
         this.#pending = null;
-        // 2.c、批间等待结束后复核许可；停用仍交回刚完成的批次统计。
+        // 2.c、仅整批完成后推进各词游标。已到末页的词在后续批次没有新页。
+        result.searchBatches?.forEach((part, index) => {
+          if (this.#endedKeywords.has(part.keyword)) return;
+          this.#keywordBatches[index] = (this.#keywordBatches[index] ?? 0) + 1;
+          if (!part.hasMore) this.#endedKeywords.add(part.keyword);
+        });
+        if (page <= replayThrough) progress.replayedBatches = page;
+        if (progress.checkpoint && page >= replayThrough) {
+          progress.checkpoint = {
+            ...progress.checkpoint,
+            completedBatches: batchNumber,
+            keywordBatches: [...this.#keywordBatches],
+          };
+        }
+        // 2.d、批间等待结束后复核许可；停用仍交回刚完成的批次统计。
         if (
           acquire &&
           result.hasMore &&
           batchNumber < this.batchesPerRun &&
           this.activation().epoch === permit.epoch
         ) {
+          report();
           if (this.batchIntervalMs > 0) await delay(this.batchIntervalMs, undefined, { signal });
           if (this.activation().epoch === permit.epoch) continue;
         }
         progress.stage = 'complete';
+        delete progress.checkpoint;
         report();
         this.repository.setStatus(generation, 'available', this.now());
         return {
@@ -679,6 +738,7 @@ export class PlatformBrowsingService {
           candidates: [...result.candidates],
           skippedMissingCompanyId: progress.skipped || result.skippedMissingCompanyId,
           ...(command.action === 'resume' ? { resumedFromTaskId: command.sourceTaskId } : {}),
+          ...(resumeFromTaskId ? { resumedFromTaskId: resumeFromTaskId } : {}),
         };
       }
     } catch (error) {
@@ -776,7 +836,10 @@ export function createPlatformTaskHandler(
     manualRetryPayload: (payload) => {
       // 1、失败任务的手动重试显式重连；普通 Worker 领取不得重建连接。
       const command = payloadSchema.parse(payload);
-      return command.action === 'acquire' ? { ...command, reconnect: true } : command;
+      if (command.action !== 'acquire') return command;
+      // 2、普通重试会清除当前进度，只有来源页的显式断点操作可以沿用旧轮次。
+      delete command.resumeFromTaskId;
+      return { ...command, reconnect: true };
     },
     leaseDurationMs: 60_000,
     concurrencyKey: () => `platform:${providerKey}`,

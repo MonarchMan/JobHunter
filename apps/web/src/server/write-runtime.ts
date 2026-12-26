@@ -368,6 +368,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
         key,
         platformProfiles,
         () => preferences.platform(key).enabled,
+        config.platforms.batchesPerRun.value,
       ),
     ]),
   ) as Record<PlatformProviderKey, WebPlatformService>;

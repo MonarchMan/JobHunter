@@ -27,6 +27,87 @@ test('职位来源分组支持与四个平台关键词联合筛选', async ({ pa
   }
 });
 
+/** 只拦截本地平台接口，核对中断、刷新和手动恢复的发布边界。 */
+for (const [reason, confirmation] of [
+  ['access_blocked', '我已在平台完成短信或安全验证'],
+  ['rate_limited', '我已确认平台解除限流'],
+  ['cancelled', null],
+] as const) {
+  test(`平台中断 ${reason} 后仅按用户确认的断点恢复`, async ({ page }) => {
+    const taskId = '018f0000-0000-7000-8000-000000000911';
+    const nextId = '018f0000-0000-7000-8000-000000000912';
+    const generation = reason === 'cancelled' ? null : 7;
+    const commands: unknown[] = [];
+    const snapshot = {
+      batch: null,
+      saved: {},
+      profileSearch: { keywords: ['算法工程师'], error: null },
+    };
+    const interrupted = {
+      ...snapshot,
+      connection: generation === null ? null : { generation, status: reason },
+      task: { id: taskId, status: reason === 'cancelled' ? 'cancelled' : 'failed', error: null },
+      resume: { taskId, batchNumber: 3, batchLimit: 10, restriction: confirmation ? reason : null },
+    };
+    const running = {
+      ...snapshot,
+      connection: { generation: 8, status: 'connected' },
+      task: {
+        id: nextId,
+        status: 'running',
+        error: null,
+        progress: {
+          stage: 'list',
+          total: null,
+          processed: 0,
+          saved: 0,
+          skipped: 0,
+          failure: null,
+          replayedBatches: 2,
+        },
+      },
+    };
+    await page.route('**/api/platforms/liepin', async (route) => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({ json: { data: commands.length ? running : interrupted } });
+      }
+      const body = route.request().postDataJSON() as { command: unknown };
+      commands.push(body.command);
+      return route.fulfill({ status: 202, json: { data: { taskId: nextId } } });
+    });
+
+    // 1、刷新可恢复的任务只读状态，连接授权和解除限制的确认不会自动请求平台。
+    await page.goto('/sources?channel=platform&provider=liepin');
+    const resume = page.getByRole('button', { name: '从断点恢复' });
+    await expect(resume).toBeDisabled();
+    await page.reload();
+    await expect(page.getByText('第 3 批中断（共 10 批）')).toBeVisible();
+    await expect(resume).toBeDisabled();
+    await page.getByRole('checkbox', { name: /允许自动连接/ }).check();
+    if (confirmation) {
+      await expect(resume).toBeDisabled();
+      await page.getByRole('checkbox', { name: confirmation }).check();
+    }
+    await expect(resume).toBeEnabled();
+    expect(commands).toEqual([]);
+
+    // 2、点击只发送原任务标识及当前代次，复核列表时不再提供旧断点。
+    await resume.click();
+    await expect(page.getByText('已复核列表 2 批')).toBeVisible();
+    await expect(resume).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '获取职位' })).toBeDisabled();
+    expect(commands).toEqual([
+      {
+        action: 'acquire',
+        generation,
+        profileSearch: true,
+        reconnect: true,
+        resumeFromTaskId: taskId,
+      },
+    ]);
+  });
+}
+
 /** 合成本地状态覆盖批次进度、失败保留与断线，不访问任何招聘网站。 */
 test('平台进度与错误可读，断线禁用采集，窄屏和键盘保留诊断入口', async ({ page }) => {
   const progress = {

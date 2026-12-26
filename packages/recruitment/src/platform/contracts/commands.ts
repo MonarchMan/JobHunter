@@ -33,6 +33,7 @@ export const platformCommandPayloadSchema = z.discriminatedUnion('action', [
       action: z.literal('acquire'),
       generation: z.number().int().positive().nullable(),
       reconnect: z.literal(true).optional(),
+      resumeFromTaskId: z.uuid().optional(),
       search: platformSearchSchema.optional(),
       profileSearch: z.literal(true).optional(),
       targetId: z
@@ -66,6 +67,12 @@ export function platformCommandSchema(
   key: PlatformProviderKey,
 ): typeof platformCommandPayloadSchema {
   return platformCommandPayloadSchema.superRefine((command, ctx) => {
+    if (
+      command.action === 'acquire' &&
+      command.resumeFromTaskId &&
+      (!command.reconnect || !command.profileSearch || command.search || command.targetId)
+    )
+      ctx.addIssue({ code: 'custom', message: '断点恢复只允许显式重连原资料搜索。' });
     if (command.action === 'resume' && !platformDefinitions[key].supportsResume)
       ctx.addIssue({
         code: 'custom',

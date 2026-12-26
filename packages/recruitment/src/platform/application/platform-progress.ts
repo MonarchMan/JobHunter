@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PlatformError } from '../contracts/index.js';
 import { platformFilterReasons } from './platform-list-filter.js';
+import { platformCheckpointSchema } from './platform-checkpoint.js';
 
 const evidenceSchema = z
   .object({
@@ -146,6 +147,8 @@ export const platformProgressSchema = z
     total: z.number().int().nonnegative().nullable(),
     batchNumber: z.number().int().positive().optional(),
     batchLimit: z.number().int().positive().optional(),
+    checkpoint: platformCheckpointSchema.optional(),
+    replayedBatches: z.number().int().nonnegative().optional(),
     processed: z.number().int().nonnegative(),
     saved: z.number().int().nonnegative(),
     reused: z.number().int().nonnegative().optional(),
@@ -296,6 +299,10 @@ const failureByReason: Partial<
   query_changed: {
     title: '搜索条件已改变',
     message: '搜索条件已改变，请显式重新连接；旧批次不会混入新查询。',
+  },
+  resume_expired: {
+    title: '采集断点已失效',
+    message: '断点已过期或不再适用于当前查询，请重新获取职位。',
   },
   auth_context_missing: {
     title: '未取得平台登录信息',

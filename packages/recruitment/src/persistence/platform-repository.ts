@@ -2,7 +2,12 @@ import {
   platformProgressSchema,
   type PlatformProgress,
 } from '../platform/application/platform-progress.js';
+import {
+  platformCheckpointSchema,
+  type PlatformCheckpoint,
+} from '../platform/application/platform-checkpoint.js';
 import type { PlatformRepository } from '../platform/application/platforms.js';
+import { platformCommandSchema } from '../platform/contracts/commands.js';
 import {
   platformDefinitions,
   type PlatformCandidate,
@@ -106,6 +111,38 @@ export class SqlitePlatformRepository implements PlatformRepository {
           .get(this.providerKey) as { generation: number } | undefined
       )?.generation ?? null
     );
+  }
+
+  /** 恢复只读取同平台最新一次人工获取的断点，不将历史请求参数交给新任务。 */
+  public readCheckpoint(sourceTaskId: string, currentTaskId: string): PlatformCheckpoint | null {
+    // 1、同一快照复核当前任务和历史任务。排序与任务列表一致，先取最新再检查状态，
+    // 以免新操作成功、排队或缺少断点时错误退回更早的一轮。
+    const row = this.client
+      .prepare<unknown[], { private_state: string; checkpoint: string | null }>(
+        `SELECT source.private_state, source.public_state -> '$.progress.checkpoint' AS checkpoint
+         FROM tasks AS active JOIN tasks AS source ON source.task_type=active.task_type
+         WHERE active.id=? AND active.task_type=? AND active.status='running'
+           AND active.cancel_requested_at IS NULL AND active.parent_task_id IS NULL
+           AND active.idempotency_key NOT GLOB 'schedule:*'
+           AND source.id=? AND source.parent_task_id IS NULL
+           AND source.idempotency_key NOT GLOB 'schedule:*'
+           AND source.status IN ('failed','cancelled') AND source.created_at<=active.created_at
+           AND source.id=(
+             SELECT id FROM tasks WHERE task_type=active.task_type AND id<>active.id
+             ORDER BY created_at DESC, id ASC LIMIT 1
+           )
+           AND json_valid(source.private_state) AND json_valid(source.public_state)`,
+      )
+      .get(currentTaskId, `platform.${this.providerKey}`, sourceTaskId);
+    if (!row?.checkpoint) return null;
+    // 2、历史请求也须符合本平台现有契约。损坏、手填搜索和非获取命令均不可恢复。
+    const command = platformCommandSchema(this.providerKey).safeParse(
+      JSON.parse(row.private_state),
+    );
+    if (!command.success || command.data.action !== 'acquire' || !command.data.profileSearch)
+      return null;
+    const checkpoint = platformCheckpointSchema.safeParse(JSON.parse(row.checkpoint));
+    return checkpoint.success ? checkpoint.data : null;
   }
 
   /** 任务结果承载白名单进度；租约丢失或旧代次不能覆盖新状态。 */

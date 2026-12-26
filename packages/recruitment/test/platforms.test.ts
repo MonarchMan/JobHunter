@@ -2,6 +2,7 @@ import { assertExamples } from '../../../scripts/test/examples.js';
 import { expect, it, vi, type Mock } from 'vitest';
 import { parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
 import { recordPlatformRequest } from '../src/platform/application/platform-requests.js';
+import { platformScopeHash } from '../src/platform/application/platform-checkpoint.js';
 import {
   platformCommandSchema,
   platformProviderKeys,
@@ -326,6 +327,83 @@ function batchFixture(
     );
   return { repository, session, save, controller, events, detail, connect, next, resume, acquire };
 }
+
+it('恢复前拒绝过期、改词、条件或代次变化的断点，重读时尊重提前结束的末页', async () => {
+  const f = batchFixture();
+  const plan = { profileVersionId: 'profile', keywords: ['开发', '测试'] };
+  const source = '018f0000-0000-7000-8000-000000000911';
+  const command = {
+    action: 'acquire',
+    generation: 0,
+    reconnect: true,
+    profileSearch: true,
+    resumeFromTaskId: source,
+  } as const;
+  const checkpoint = {
+    scopeHash: platformScopeHash(plan),
+    batchOffset: 2,
+    batchLimit: 3,
+    completedBatches: 1,
+    keywordBatches: [3, 1],
+    startedAt: 1000,
+  };
+  let now = 1000 + 6 * 60 * 60_000;
+  const connect = vi.fn(() => Promise.resolve(f.session));
+  f.repository.readCheckpoint = (id) => (id === source ? checkpoint : null);
+  const service = new BossPlatformService(
+    { connect },
+    f.repository,
+    () => now,
+    { plan: () => plan },
+    3,
+  );
+  const resume = (): Promise<PlatformResult> =>
+    service.execute(command, 'new-task', f.controller.signal);
+  await expect(resume()).rejects.toMatchObject({ reason: 'resume_expired' });
+  now -= 1;
+  plan.keywords.reverse();
+  await expect(resume()).rejects.toMatchObject({ reason: 'resume_expired' });
+  plan.keywords.reverse();
+  checkpoint.scopeHash = platformScopeHash({
+    ...plan,
+    filters: {
+      blockedCompanies: ['甲公司'],
+      excludedTitleTerms: [],
+      recruitmentCategories: [],
+      minMonthlySalary: null,
+      maxMonthlySalary: null,
+    },
+  });
+  await expect(resume()).rejects.toMatchObject({ reason: 'resume_expired' });
+  checkpoint.scopeHash = platformScopeHash(plan);
+  await expect(
+    service.execute({ ...command, generation: 2 }, 'new-task', f.controller.signal),
+  ).rejects.toMatchObject({ reason: 'resume_expired' });
+  expect(connect).not.toHaveBeenCalled();
+  f.session.readNext.mockResolvedValue({ candidates: [], hasMore: false });
+  await expect(resume()).resolves.toMatchObject({
+    hasMore: false,
+    resumedFromTaskId: source,
+    progress: { replayedBatches: 1, saved: 0 },
+  });
+  expect(f.session.readNext).toHaveBeenCalledTimes(2);
+  expect(f.session.readDetail).not.toHaveBeenCalled();
+});
+
+it('断点命令限于显式重连的资料搜索，任务页普通重试不沿用历史引用', () => {
+  const handler = createPlatformTaskHandler('liepin', { execute: vi.fn() });
+  const base = { action: 'acquire', generation: 1, reconnect: true, profileSearch: true };
+  const command = { ...base, resumeFromTaskId: '018f0000-0000-7000-8000-000000000911' };
+  expect(handler.payloadSchema.parse(command)).toEqual(command);
+  expect(handler.manualRetryPayload?.(command, null)).toEqual(base);
+  for (const fields of [
+    { reconnect: undefined },
+    { profileSearch: undefined },
+    { search },
+    { targetId: 'test' },
+  ])
+    expect(() => handler.payloadSchema.parse({ ...command, ...fields })).toThrow();
+});
 
 it('请求统计按任务重置，包含失败发送和实际间隔，复用不虚增详情次数', async () => {
   let now = 10_000;

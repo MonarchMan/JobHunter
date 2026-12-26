@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { PlatformProviderKey } from '@jobhunter/recruitment/platform-contracts';
 import { platformCommandPayloadSchema, platformCommandSchema } from '../contracts/commands.js';
 import { platformResultSchema, type PlatformResult } from './platforms.js';
+import { checkpointMatches } from './platform-checkpoint.js';
 import type { TaskService } from '@jobhunter/common/tasks';
 import type { TaskStatus, EnqueueTaskResult } from '@jobhunter/common/tasks';
 import {
@@ -20,6 +21,13 @@ export interface WebPlatformSnapshot {
   saved: Record<string, string>;
   /** 仅投影默认资料的搜索词及修正提示，不传递简历正文。 */
   profileSearch?: { keywords: readonly string[]; error: string | null };
+  /** 重启后可独立展示的手动恢复入口，页面无需知道查询摘要和词级游标。 */
+  resume?: {
+    taskId: string;
+    batchNumber: number;
+    batchLimit: number;
+    restriction: 'access_blocked' | 'rate_limited' | null;
+  };
   task: {
     id: string;
     status: TaskStatus;
@@ -51,6 +59,7 @@ export class WebPlatformService {
     private readonly providerKey: PlatformProviderKey = 'boss',
     private readonly profiles?: PlatformProfileSearchPlanProvider,
     private readonly enabled: () => boolean = () => true,
+    private readonly batchLimit?: number,
   ) {
     this.mutationSchema = webPlatformMutationSchema.extend({
       command: platformCommandSchema(providerKey),
@@ -92,12 +101,39 @@ export class WebPlatformService {
         : null;
     // 3、只投影可搜索的意向词或固定修正说明，绝不传递原始简历正文。
     let profileSearch: WebPlatformSnapshot['profileSearch'];
+    let resume: WebPlatformSnapshot['resume'];
+    // 3.a、恢复依赖任务和查询的身份，不依赖上个 Worker 已失效的连接代次。
+    const checkpoint = current.success ? current.data.progress?.checkpoint : undefined;
+    if (progress) delete progress.checkpoint;
     if (this.profiles) {
       try {
+        const plan = this.profiles.plan();
         profileSearch = {
-          keywords: this.profiles.plan().keywords,
+          keywords: plan.keywords,
           error: null,
         };
+        if (
+          checkpoint &&
+          latest &&
+          (latest.status === 'failed' || latest.status === 'cancelled') &&
+          !latest.parentTaskId &&
+          !latest.idempotencyKey.startsWith('schedule:') &&
+          this.enabled() &&
+          checkpointMatches(checkpoint, plan, this.batchLimit ?? checkpoint.batchLimit, Date.now())
+        ) {
+          const source = platformCommandSchema(this.providerKey).safeParse(latest.payload);
+          const failure = current.success ? current.data.progress?.failure : null;
+          if (source.success && source.data.action === 'acquire' && source.data.profileSearch)
+            resume = {
+              taskId: String(latest.id),
+              batchNumber: checkpoint.completedBatches + 1,
+              batchLimit: checkpoint.batchLimit,
+              restriction:
+                failure?.category === 'access_blocked' || failure?.category === 'rate_limited'
+                  ? failure.category
+                  : null,
+            };
+        }
       } catch (error) {
         profileSearch = {
           keywords: [],
@@ -109,6 +145,7 @@ export class WebPlatformService {
       ...(!this.enabled() ? { extensionDisabled: true } : {}),
       connection,
       ...(profileSearch ? { profileSearch } : {}),
+      ...(resume ? { resume } : {}),
       ...(current.success &&
       current.data.generation === connection?.generation &&
       current.data.status === 'selection_required'

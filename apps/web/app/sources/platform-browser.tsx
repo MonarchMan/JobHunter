@@ -92,6 +92,7 @@ export function PlatformBrowser({
   const [requestInterval, setRequestInterval] = useState(initialInterval);
   const [savedRequestInterval, setSavedRequestInterval] = useState(initialInterval);
   const [consent, setConsent] = useState(false);
+  const [verifiedTaskId, setVerifiedTaskId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [readError, setReadError] = useState(false);
@@ -116,6 +117,13 @@ export function PlatformBrowser({
     state.connection?.status === 'connected' || state.connection?.status === 'available';
   const disabled =
     !!state.extensionDisabled || busy || active || readError || intent.current !== null;
+  const acquireDisabled =
+    disabled ||
+    !!state.profileSearch?.error ||
+    (!usable && !consent) ||
+    (usable && state.batch?.hasMore === false);
+  // 恢复必须由用户发起。验证确认仅对原中断任务有效，发布新任务后立即隐藏旧断点。
+  const checkpoint = active ? undefined : state.resume;
   const frozen =
     !usable &&
     !!generation &&
@@ -215,6 +223,7 @@ export function PlatformBrowser({
       if (!response.ok || !result.data) throw new Error(result.error?.message ?? '提交结果未知。');
       intent.current = null;
       const taskId = result.data.taskId;
+      setVerifiedTaskId(null);
       mutationVersion.current++;
       setState((previous) => ({
         ...previous,
@@ -323,17 +332,32 @@ export function PlatformBrowser({
             {state.profileSearch.error}
           </p>
         )}
+        {checkpoint && (
+          <div className={styles.consent} id={`${provider}-checkpoint`}>
+            第 {checkpoint.batchNumber} 批中断（共 {checkpoint.batchLimit} 批）
+          </div>
+        )}
         {!usable && connectionConsent}
+        {checkpoint?.restriction && (
+          <label className={styles.consent}>
+            <input
+              type="checkbox"
+              checked={verifiedTaskId === checkpoint.taskId}
+              disabled={disabled}
+              onChange={(event) => {
+                setVerifiedTaskId(event.target.checked ? checkpoint.taskId : null);
+              }}
+            />
+            {checkpoint.restriction === 'rate_limited'
+              ? '我已确认平台解除限流'
+              : '我已在平台完成短信或安全验证'}
+          </label>
+        )}
         <div className={styles.actions}>
           <button
             type="button"
             className="button-primary"
-            disabled={
-              disabled ||
-              !!state.profileSearch?.error ||
-              (!usable && !consent) ||
-              (usable && state.batch?.hasMore === false)
-            }
+            disabled={acquireDisabled}
             onClick={() =>
               void submit(
                 frozen
@@ -347,6 +371,28 @@ export function PlatformBrowser({
           >
             {frozen ? '重新连接' : '获取职位'}
           </button>
+          {checkpoint && (
+            <button
+              type="button"
+              className="button-secondary"
+              aria-describedby={`${provider}-checkpoint`}
+              disabled={
+                acquireDisabled ||
+                (!!checkpoint.restriction && verifiedTaskId !== checkpoint.taskId)
+              }
+              onClick={() =>
+                void submit({
+                  action: 'acquire',
+                  generation: generation ?? null,
+                  profileSearch: true,
+                  reconnect: true,
+                  resumeFromTaskId: checkpoint.taskId,
+                })
+              }
+            >
+              从断点恢复
+            </button>
+          )}
           <ContextLink
             className="button-secondary"
             href={`/jobs?source=platform&provider=${provider}`}
@@ -392,6 +438,7 @@ export function PlatformBrowser({
           </div>
           <div role="status">
             {active && <p>{progress ? stageLabels[progress.stage] : '等待执行'}</p>}
+            {!!progress?.replayedBatches && <p>已复核列表 {progress.replayedBatches} 批</p>}
             {state.task?.status === 'cancelled' && <p>任务已取消</p>}
             {state.task?.error && <p className={styles.error}>{state.task.error}</p>}
             {(progress ?? (!active && state.batch)) && (
