@@ -238,6 +238,28 @@ test('渠道共用计划、来源独立采集，切换和保存失败保留草�
   await expect(card.getByText('每天 03:00')).toBeVisible();
 });
 
+test('窄屏选择时间不会滚动抽屉，时分面板避开底部按钮', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/sources?q=百度&pageSize=3&pageRows=3');
+  await page.getByRole('button', { name: '百度渠道设置' }).click();
+  const drawer = page.getByRole('dialog', { name: '百度 · 渠道设置' });
+  const trigger = drawer.getByRole('button', { name: '选择执行时间' });
+  // 先定位到时间按钮，单独检查展开面板是否带动外层滚动。
+  await trigger.focus();
+  const top = await trigger.evaluate((element) => element.getBoundingClientRect().top);
+  await trigger.press('Enter');
+  const panel = drawer.getByRole('dialog', { name: '选择执行时间' });
+  await expect(panel).toBeInViewport({ ratio: 1 });
+  const box = await panel.boundingBox();
+  const save = await drawer.getByRole('button', { name: '保存' }).boundingBox();
+  if (!box || !save) throw new Error('时间面板或保存按钮不可见');
+  expect(box.y + box.height).toBeLessThan(save.y);
+  expect(await trigger.evaluate((element) => element.getBoundingClientRect().top)).toBeCloseTo(top);
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await expect(drawer.getByRole('textbox', { name: '执行时间' })).toBeFocused();
+});
+
 test('小屏渠道设置可校验页长、切换定时同步和放弃草稿', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto('/sources?q=百度&pageSize=3&pageRows=3');

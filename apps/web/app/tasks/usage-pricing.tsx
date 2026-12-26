@@ -1,5 +1,14 @@
 'use client';
-import { memo, useCallback, useEffect, useState, type ReactElement, type SubmitEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type SubmitEvent,
+} from 'react';
 import type { ManagedPrice, PriceSetting } from '@jobhunter/common/config/pricing-settings';
 import { useSearchParams } from 'next/navigation.js';
 import { parsePageSize } from '../../src/shared/page-size.js';
@@ -32,6 +41,33 @@ export function UsagePricing(): ReactElement {
   const [edit, setEdit] = useState<ManagedPrice | 'new' | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
+  const add = useRef<HTMLButtonElement>(null);
+  const alert = useRef<HTMLParagraphElement>(null);
+  const origin = useRef<{ button: HTMLButtonElement; top: number } | null>(null);
+  // 1、列表与表单共用地址。切换到表单时从标题开始阅读，避免继承列表的滚动位置。
+  useLayoutEffect(() => {
+    if (edit) {
+      title.current?.focus({ preventScroll: true });
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      return;
+    }
+    const previous = origin.current;
+    if (!previous) return;
+    origin.current = null;
+    // 2、保留目录节点以恢复横向滚动。恢复默认后若原报价消失，回到新增入口。
+    if (previous.button.isConnected) {
+      previous.button.focus({ preventScroll: true });
+      window.scrollTo({ top: previous.top, behavior: 'instant' });
+    } else {
+      add.current?.focus();
+    }
+  }, [edit]);
+  useLayoutEffect(() => {
+    if (!error || !alert.current) return;
+    alert.current.focus({ preventScroll: true });
+    alert.current.scrollIntoView({ block: 'center' });
+  }, [error]);
   useEffect(() => {
     const controller = new AbortController();
     void fetch('/api/settings/pricing', { signal: controller.signal, cache: 'no-store' })
@@ -92,7 +128,8 @@ export function UsagePricing(): ReactElement {
       setBusy(false);
     }
   }, []);
-  const beginEdit = useCallback((item: ManagedPrice) => {
+  const beginEdit = useCallback((item: ManagedPrice | 'new', button: HTMLButtonElement) => {
+    origin.current = { button, top: window.scrollY };
     setEdit(item);
     setError('');
   }, []);
@@ -124,10 +161,16 @@ export function UsagePricing(): ReactElement {
   const row = edit && edit !== 'new' ? edit : null;
   return (
     <>
-      {error && <p role="alert">{error}</p>}
-      {edit ? (
+      {error && (
+        <p ref={alert} role="alert" tabIndex={-1}>
+          {error}
+        </p>
+      )}
+      {edit && (
         <form className={styles.priceForm} onSubmit={(event) => void save(event)}>
-          <h2>{row ? '编辑定价' : '新增定价'}</h2>
+          <h2 ref={title} tabIndex={-1}>
+            {row ? '编辑定价' : '新增定价'}
+          </h2>
           <label>
             供应商主机
             <input
@@ -205,73 +248,73 @@ export function UsagePricing(): ReactElement {
             </button>
           </div>
         </form>
-      ) : (
-        <section aria-label="定价目录" className={styles.catalog}>
-          <div className={styles.toolbar}>
-            <h2>模型定价{matches && <small> · {matches.length}</small>}</h2>
-            <span>每百万 Tokens</span>
-            <input
-              type="search"
-              aria-label="搜索供应商或模型"
-              placeholder="搜索供应商或模型"
-              value={query}
-              onChange={(e) => {
-                window.history.replaceState(null, '', priceHref(1, e.target.value));
-              }}
-            />
-            <button
-              type="button"
-              className="button-secondary"
-              disabled={!rows || busy}
-              onClick={() => {
-                setEdit('new');
-              }}
-            >
-              新增定价
-            </button>
-          </div>
-          {(matches !== undefined || !error) && (
-            <DataTable
-              loading={!rows || busy}
-              label="模型定价"
-              columns={['模型', '币种', ...tableFields.map(([, label]) => label), '操作']}
-              tableClassName={styles.prices}
-              empty={
-                !matches ? (
-                  <span className="sr-only">正在加载定价…</span>
-                ) : (
-                  matches.length === 0 && '没有匹配的定价'
-                )
-              }
-              pagination={
-                matches?.length
-                  ? {
-                      currentPage: page,
-                      totalPages,
-                      total: matches.length,
-                      pageSize,
-                      pageParameter: 'pricePage',
-                      sizeParameter: 'pricePageSize',
-                      label: '模型定价分页',
-                      local: true,
-                      createHref: priceHref,
-                    }
-                  : undefined
-              }
-            >
-              {matches?.slice((page - 1) * pageSize, page * pageSize).map((item) => (
-                <PriceRow
-                  key={JSON.stringify([item.provider, item.model, item.currency])}
-                  item={item}
-                  busy={busy}
-                  edit={beginEdit}
-                  remove={remove}
-                />
-              ))}
-            </DataTable>
-          )}
-        </section>
       )}
+      <section aria-label="定价目录" className={styles.catalog} hidden={!!edit}>
+        <div className={styles.toolbar}>
+          <h2>模型定价{matches && <small> · {matches.length}</small>}</h2>
+          <span>每百万 Tokens</span>
+          <input
+            type="search"
+            aria-label="搜索供应商或模型"
+            placeholder="搜索供应商或模型"
+            value={query}
+            onChange={(e) => {
+              window.history.replaceState(null, '', priceHref(1, e.target.value));
+            }}
+          />
+          <button
+            ref={add}
+            type="button"
+            className="button-secondary"
+            disabled={!rows || busy}
+            onClick={(event) => {
+              beginEdit('new', event.currentTarget);
+            }}
+          >
+            新增定价
+          </button>
+        </div>
+        {(matches !== undefined || !error) && (
+          <DataTable
+            loading={!rows || busy}
+            label="模型定价"
+            columns={['模型', '币种', ...tableFields.map(([, label]) => label), '操作']}
+            tableClassName={styles.prices}
+            empty={
+              !matches ? (
+                <span className="sr-only">正在加载定价…</span>
+              ) : (
+                matches.length === 0 && '没有匹配的定价'
+              )
+            }
+            pagination={
+              matches?.length
+                ? {
+                    currentPage: page,
+                    totalPages,
+                    total: matches.length,
+                    pageSize,
+                    pageParameter: 'pricePage',
+                    sizeParameter: 'pricePageSize',
+                    label: '模型定价分页',
+                    local: true,
+                    createHref: priceHref,
+                  }
+                : undefined
+            }
+          >
+            {matches?.slice((page - 1) * pageSize, page * pageSize).map((item) => (
+              <PriceRow
+                key={JSON.stringify([item.provider, item.model, item.currency])}
+                item={item}
+                busy={busy}
+                edit={beginEdit}
+                remove={remove}
+              />
+            ))}
+          </DataTable>
+        )}
+      </section>
     </>
   );
 }
@@ -285,7 +328,7 @@ const PriceRow = memo(function PriceRow({
 }: {
   item: ManagedPrice;
   busy: boolean;
-  edit: (item: ManagedPrice) => void;
+  edit: (item: ManagedPrice, button: HTMLButtonElement) => void;
   remove: (item: ManagedPrice) => Promise<void>;
 }): ReactElement {
   return (
@@ -303,8 +346,8 @@ const PriceRow = memo(function PriceRow({
             disabled={busy}
             className="button-secondary"
             aria-label={`编辑 ${item.model}（${item.provider}，${item.currency}）`}
-            onClick={() => {
-              edit(item);
+            onClick={(event) => {
+              edit(item, event.currentTarget);
             }}
           >
             <Icon name="edit" size={16} />

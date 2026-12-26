@@ -355,6 +355,41 @@ test('drills into a bucket and manages an unused gateway price on its own tab', 
   );
 });
 
+test('窄屏定价编辑从标题开始，取消后恢复操作行、横向位置和焦点', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/tasks?tab=pricing&pricePage=2');
+  const table = page.getByRole('table', { name: '模型定价' });
+  const edit = table.getByRole('button', { name: /^编辑/ }).nth(12);
+  await edit.evaluate((element) => {
+    element.scrollIntoView({ block: 'center', inline: 'end' });
+  });
+  const origin = await edit.boundingBox();
+  if (!origin) throw new Error('未显示定价操作列');
+  await edit.click();
+  const title = page.getByRole('heading', { name: '编辑定价' });
+  await expect(title).toBeFocused();
+  await expect(title).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(edit).toBeFocused();
+  await expect(edit).toBeInViewport({ ratio: 1 });
+  expect((await edit.boundingBox())?.x).toBeCloseTo(origin.x, 0);
+  expect((await edit.boundingBox())?.y).toBeCloseTo(origin.y, 0);
+  await expect(page).toHaveURL(/pricePage=2/);
+
+  const add = page.getByRole('button', { name: '新增定价' });
+  await add.click();
+  await page.getByRole('button', { name: '保存' }).click();
+  await expect(page.getByLabel('供应商主机')).toBeFocused();
+  await page.getByLabel('供应商主机').fill('pricing.test');
+  await page.getByLabel('模型', { exact: true }).fill('fixture');
+  await page.getByRole('button', { name: '保存' }).click();
+  const error = page.getByRole('alert').filter({ hasText: '请至少填写一项单价' });
+  await expect(error).toBeFocused();
+  await expect(error).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(add).toBeFocused();
+});
+
 test('paginates the price catalog and deletes the selected quote across reloads', async ({
   page,
 }) => {

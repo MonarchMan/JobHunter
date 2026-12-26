@@ -335,6 +335,33 @@ test('折叠分组保留当前对话和草稿，清空搜索后恢复原视图',
   await expect(input).toHaveValue('未发送的追问');
 });
 
+test('窄屏新建项目时长目录名不挤出弹窗操作，关闭后焦点返回入口', async ({ page }) => {
+  const folder = 'project-with-a-very-long-directory-name-without-spaces'.repeat(2);
+  await page.route('**/api/ai/project-folders', (route) =>
+    route.fulfill({ json: { data: ['/tmp/' + folder] } }),
+  );
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/interview');
+  await page.getByRole('button', { name: '会话设置' }).click();
+  const create = page.getByRole('button', { name: '新建项目' });
+  await create.click();
+  const dialog = page.getByRole('dialog', { name: '新建项目' });
+  await dialog.getByLabel('项目名称').fill('移动端项目');
+  await dialog.getByRole('button', { name: '添加文件夹' }).click();
+  const remove = dialog.getByRole('button', { name: '移除文件夹 ' + folder });
+  for (const width of [320, 375]) {
+    await page.setViewportSize({ width, height: 640 });
+    await expect(remove).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole('button', { name: '关闭' })).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole('button', { name: '保存' })).toBeInViewport({ ratio: 1 });
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await remove.click();
+  await expect(remove).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(create).toBeFocused();
+});
+
 test('手机继续已有面试时可直接回答，并能用键盘展开会话设置', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/interview');

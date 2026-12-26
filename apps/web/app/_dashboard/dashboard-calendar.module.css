@@ -302,6 +302,12 @@
   box-shadow: var(--shadow-dialog);
 }
 
+/* 标题、筛选和加载错误都按实际高度布局，滚动区域只占剩余空间。 */
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
 .dialog::backdrop {
   background: var(--overlay-backdrop);
   backdrop-filter: blur(3px);
@@ -309,6 +315,7 @@
 
 .dialogHeader {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
@@ -330,6 +337,7 @@
 
 .dialogToolbar {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
@@ -378,6 +386,7 @@
 
 .loadError {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
@@ -389,7 +398,8 @@
 
 .dialogBody {
   display: grid;
-  height: calc(100% - 8.6rem);
+  flex: 1;
+  min-height: 0;
   grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.34fr);
 }
 
@@ -644,8 +654,8 @@
   }
 
   .dialogBody {
-    height: calc(100% - 11.8rem);
     overflow: auto;
+    overscroll-behavior: contain;
   }
 
   .fullCalendar {
@@ -714,10 +724,6 @@
     flex: 0 0 auto;
   }
 
-  .dialogBody {
-    height: calc(100% - 11.6rem);
-  }
-
   .fullCalendar {
     padding: 0.55rem 0.45rem 0.8rem;
   }
@@ -734,5 +740,35 @@
 
   .agenda {
     padding: 0.85rem;
+  }
+}
+
+@media (max-height: 420px) {
+  .dialogHeader,
+  .dialogToolbar {
+    gap: 0.5rem;
+    padding-block: 0.4rem;
+  }
+
+  .dialogHeader span {
+    display: none;
+  }
+
+  .dialogHeader h2 {
+    margin: 0;
+    font-size: 1rem;
+  }
+
+  .monthNavigation strong {
+    min-width: 0;
+  }
+
+  .dialogToolbar {
+    flex-flow: row wrap;
+  }
+
+  .monthNavigation,
+  .filters {
+    gap: 0.3rem;
   }
 }

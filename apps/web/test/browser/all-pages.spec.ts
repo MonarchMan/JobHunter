@@ -22,7 +22,13 @@ async function routes(directory: string, prefix = ''): Promise<string[]> {
 
 // 1、逐路由独立计时与报告，避免所有页面首次编译共用一个总超时而漏验后半部分。
 const actualRoutes = await routes(fileURLToPath(new URL('../../app', import.meta.url)));
-const extraViews = ['/my?tab=applications', '/my?tab=profile', '/tasks?tab=usage'];
+const extraViews = [
+  '/my?tab=applications',
+  '/my?tab=profile',
+  '/tasks?tab=usage',
+  '/tasks?tab=pricing',
+  '/sources?channel=platform',
+];
 let destinations: Record<string, string>;
 test.beforeAll(async ({ request, baseURL }) => {
   test.setTimeout(60_000);
@@ -127,6 +133,14 @@ for (const route of [...actualRoutes, ...extraViews]) {
       await expect(page.getByRole('heading', { name: '404', exact: true })).toHaveCount(0);
       await expect(page.locator('body')).not.toContainText('Application error:');
       await page.waitForLoadState('networkidle');
+      // 3、手机竖屏和横屏都允许表格内部横向滚动，但不能撑宽整个文档。
+      for (const viewport of [
+        { width: 320, height: 568 },
+        { width: 568, height: 320 },
+      ]) {
+        await page.setViewportSize(viewport);
+        await expect(page.locator('html')).toHaveJSProperty('scrollWidth', viewport.width);
+      }
       expect(errors).toEqual([]);
     } finally {
       page.off('pageerror', onError);

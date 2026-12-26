@@ -4,6 +4,13 @@
   height: 2rem;
   flex: 0 0 auto;
   font-variant-numeric: tabular-nums;
+  scroll-margin-top: var(--section-offset, 0px);
+}
+
+@media (max-width: 600px) {
+  .picker {
+    scroll-margin-bottom: var(--mobile-nav-height);
+  }
 }
 
 .picker > input {
@@ -30,9 +37,8 @@
 .panel {
   position: absolute;
   z-index: 60;
-  top: calc(100% + 0.35rem);
-  right: 0;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: repeat(2, minmax(0, 1fr));
   width: 8rem;
   gap: 0.25rem;
@@ -43,7 +49,10 @@
   box-shadow: var(--shadow-popover);
 }
 .column {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
+  min-height: 0;
   text-align: center;
 }
 .column > span {
@@ -53,6 +62,7 @@
   color: var(--muted-ink);
 }
 .options {
+  position: relative;
   max-height: 10rem;
   overflow-y: auto;
   overscroll-behavior: contain;

@@ -504,6 +504,10 @@
 .dialog::backdrop {
   background: rgb(0 0 0/0.25);
 }
+.dialog .createForm {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
 .promptEditor input {
   min-width: 0;
   width: 100%;
@@ -579,6 +583,7 @@
   padding-right: 0.45rem;
 }
 .folder button {
+  flex: none;
   margin-left: auto;
 }
 .addFolder {

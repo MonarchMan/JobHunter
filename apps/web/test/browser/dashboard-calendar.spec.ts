@@ -95,4 +95,23 @@ test('keeps the calendar dialog inside a narrow viewport', async ({ page }) => {
   await expect(dialog.getByRole('button', { name: '上个月' })).toBeVisible();
   await expect(dialog.getByRole('button', { name: '下个月' })).toBeVisible();
   await expect(dialog.getByRole('button', { name: '全部' })).toBeVisible();
+  // 工具栏折行或横竖屏切换时，正文的最后一行仍应能完全滚入窗口。
+  for (const viewport of [
+    { width: 320, height: 568 },
+    { width: 568, height: 320 },
+    { width: 768, height: 1024 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const body = dialog.locator('[aria-busy]');
+    const space = await body.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+      return element.getBoundingClientRect().height;
+    });
+    expect(space).toBeGreaterThan(viewport.height / 2);
+    await expect(body).toBeInViewport({ ratio: 1 });
+    expect(await dialog.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0);
+    await expect(dialog.getByRole('button', { name: '关闭招聘日程' })).toBeInViewport();
+  }
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: '展开招聘日程' })).toBeFocused();
 });

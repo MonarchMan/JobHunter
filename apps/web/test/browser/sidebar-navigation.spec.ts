@@ -1,5 +1,16 @@
 import { expect, test } from '@playwright/test';
 
+test('窄屏滚动时吸顶品牌栏遮住下方正文，不与列表文字重叠', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/sources');
+  const header = page.getByRole('banner');
+  await page.mouse.move(160, 300);
+  await page.mouse.wheel(0, 230);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await expect(header).toHaveCSS('top', '0px');
+  await expect(header).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+});
+
 test('启动期间的侧栏和勾选操作只生效一次，水合后直接处理新点击', async ({ page }) => {
   // 阻塞根布局的客户端代码，保留可见的服务端正文，不依赖固定的加载时长。
   const release = Promise.withResolvers<undefined>();

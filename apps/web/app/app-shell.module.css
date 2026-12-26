@@ -15,7 +15,7 @@
   justify-content: space-between;
   padding: 0 3vw;
   border-bottom: 1px solid var(--border);
-  background: var(--surface-glass);
+  background: var(--surface-translucent);
   backdrop-filter: blur(16px);
 }
 
@@ -166,6 +166,7 @@
     min-height: 3.75rem;
     align-items: start;
     padding: 0.75rem;
+    background: var(--surface);
     backdrop-filter: none;
   }
 

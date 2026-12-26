@@ -54,7 +54,7 @@ test('官网公司实时搜索覆盖全部分页，宽窄屏工具栏位于页�
   await page.setViewportSize({ width: 390, height: 900 });
   await expect(pagination.getByRole('combobox')).toHaveText('3 条/页');
   await expect(search).toHaveValue('HUAWEI');
-  for (const width of [390, 1440]) {
+  for (const width of [320, 390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     const [header, filter, input, button] = await Promise.all([
       tabs.boundingBox(),
