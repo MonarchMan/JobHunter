@@ -47,20 +47,37 @@ export function seedUsageFixture(client: SqliteDatabaseHandle['client'], runId: 
       totalCostMicros: 5000000,
     },
   });
+  // 同一供应商分别缺少报价、缺少用量。前者放在昨日，避免改变今日账单的统计口径。
+  const unpriced = {
+    ...base,
+    provider: 'api.deepseek.com',
+    inputCostMicros: null,
+    outputCostMicros: null,
+    cacheReadCostMicros: null,
+    cacheWriteCostMicros: null,
+    totalCostMicros: null,
+    pricingVersion: 'unpriced',
+    period: 'unknown',
+    precision: 'unpriced',
+    rates: null,
+  } as const;
+  ledger.save(runId, {
+    id: 'fixture:unpriced',
+    state: 'completed',
+    billing: { ...unpriced, model: 'unpriced-fixture', requestedAt: midnight - 1 },
+  });
   ledger.save(runId, {
     id: 'fixture:unknown-cost',
     state: 'completed',
     billing: {
-      ...base,
+      ...unpriced,
       model: 'unknown-cost-fixture',
-      provider: 'api.deepseek.com',
       requestedAt: now,
       inputTokens: null,
       outputTokens: null,
       cacheReadTokens: null,
       cacheWriteTokens: null,
       uncachedInputTokens: null,
-      totalCostMicros: null,
     },
   });
   ledger.save(runId, {

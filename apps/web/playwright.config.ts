@@ -6,12 +6,18 @@ const address = browserFixtureAddress(process.env);
 // 1、子进程继承同一轮标识；每次独立运行使用新身份和构建目录。
 const runId = process.env.JOBHUNTER_BROWSER_TEST_RUN_ID ?? randomUUID();
 process.env.JOBHUNTER_BROWSER_TEST_RUN_ID = runId;
+const pageChecks = /[\\/](?:accessibility|all-pages)\.spec\.ts$/;
 
 /** 浏览器端端到端测试的运行环境配置。 */
 export default defineConfig({
   testDir: './test/browser',
   fullyParallel: false,
-  workers: 1,
+  // 巡检只读取页面，动态路由使用独立样本。共享配置和业务数据的交互仍串行执行。
+  workers: 2,
+  projects: [
+    { name: 'pages', testMatch: pageChecks, workers: 1 },
+    { name: 'flows', testIgnore: pageChecks, workers: 1 },
+  ],
   // 开发夹具首次访问会编译页面和 API；超时预算不作为导航性能断言。
   timeout: 90_000,
   expect: { timeout: 15_000 },

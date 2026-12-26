@@ -12,7 +12,6 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { makeCandidateProfile } from '@jobhunter/user/testing';
-import { FakeModel } from '@jobhunter/common/testing';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { SqliteRecruitmentMailRepository } from '@jobhunter/recruitment/persistence/sqlite-recruitment-mail-repository';
 import { seedPlatformJobs } from '../fixtures/platform-jobs.js';
@@ -109,20 +108,9 @@ const campusJobs = [
   }),
 ] as const;
 
-/** A deterministic adapter-like fixture keeps browser tests independent of public websites. */
-/** 构造测试输入或执行断言的辅助逻辑。 */
-class FakeAdapter {
-  public readonly jobs = campusJobs;
-
-  public normalize(job: NormalizedJob): NormalizedJob {
-    return job;
-  }
-}
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
-async function loadProfileFromFakeModel(): Promise<CandidateProfileData> {
-  const model = new FakeModel<{ readonly resume: string }, CandidateProfileData>();
-  const profile = makeCandidateProfile({
+/** 评分和编辑共用的初始画像，保留可核对的教育和技能证据。 */
+function createProfile(): CandidateProfileData {
+  return makeCandidateProfile({
     targetRoles: ['研发', '大模型应用实习生', 'Agent 实习生'],
     preferences: {
       locations: ['深圳'],
@@ -154,8 +142,6 @@ async function loadProfileFromFakeModel(): Promise<CandidateProfileData> {
     yearsOfExperience: null,
     managementExperience: null,
   });
-  model.enqueue(profile);
-  return model.invoke({ resume: '校招实习简历 fixture' });
 }
 
 function insertJob(
@@ -206,12 +192,11 @@ function insertJob(
     .run(input.contentId, 'c'.repeat(64), 'b'.repeat(64), job.detailUrl, input.id);
 }
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
-async function seedFixture(dataRoot: string): Promise<void> {
+/** 仅在本轮隔离目录写入跨页面验收所需的合成数据。 */
+function seedFixture(dataRoot: string): void {
   const database = openSqliteDatabase({ dataRoot });
   seedPlatformJobs(database, { bossCount: 11 });
-  const adapter = new FakeAdapter();
-  const profile = await loadProfileFromFakeModel();
+  const profile = createProfile();
   const interviewProfile = makeCandidateProfile({
     targetRoles: [],
     projects: [
@@ -378,9 +363,7 @@ INSERT INTO tasks(id,task_type,private_state,public_state,status,idempotency_key
       now: Date.now(),
     });
 
-    const [activeJob, staleJob, closedJob] = adapter.jobs.map((job) => adapter.normalize(job));
-    if (!activeJob || !staleJob || !closedJob)
-      throw new Error('FakeAdapter fixture is incomplete.');
+    const [activeJob, staleJob, closedJob] = campusJobs;
     insertJob(database, activeJob, {
       id: ids.activeJob,
       status: 'active',
@@ -688,7 +671,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
 const fixtureAddress = browserFixtureAddress(process.env);
 const dataRoot = await mkdtemp(path.join(os.tmpdir(), 'jobhunter-web-browser-'));
 const fixtureCredentialRef = 'os:jobhunter/mail/browser-fixture-qq';
-await seedFixture(dataRoot);
+seedFixture(dataRoot);
 await mkdir(path.join(dataRoot, 'mail'), { recursive: true });
 await writeFile(
   path.join(dataRoot, 'mail', 'mailboxes.json'),
@@ -713,7 +696,7 @@ await writeFile(
   'utf8',
 );
 
-// 浏览器用例使用本地兼容端点，连接测试、对话和研究均走真实模型适配器。
+// 浏览器用例只为连接测试与 AI 对话模拟模型响应，意外请求直接失败。
 const modelServer = createServer((request, response) => {
   const expectedKey = request.url?.startsWith('/other/')
     ? 'browser-draft-key'
@@ -737,9 +720,6 @@ const modelServer = createServer((request, response) => {
     const userMessage = payload.messages.find((message) => message.role === 'user');
     const agentRequest = JSON.parse(userMessage?.content ?? '{}') as {
       readonly outputContract?: { readonly name?: string };
-      readonly input?: {
-        readonly allowedEvidenceRefs?: readonly { readonly kind: string; readonly id: string }[];
-      };
     };
     const usage = { prompt_tokens: 100, completion_tokens: 40 };
     const complete = (output: unknown): void => {
@@ -751,55 +731,28 @@ const modelServer = createServer((request, response) => {
         }),
       );
     };
-    // 1、让旧模型真实失败，新模型可用于验证同一进程中保存后的重试。
-    if (payload.model === 'fixture-retired') {
-      response.writeHead(404, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ error: { message: 'Fixture model unavailable' } }));
-      return;
-    }
     if (agentRequest.outputContract?.name === 'connection_test') {
       complete({ ok: payload.model !== 'fixture-invalid-probe' });
       return;
     }
-    if (agentRequest.outputContract?.name === 'ai_reply') {
-      const content =
-        payload.model === 'fixture-replacement' ? '已由新模型重新生成' : '测试流式回复';
-      if (!payload.stream) {
-        const timer = setTimeout(() => {
-          complete({ content });
-        }, 1_000);
-        response.once('close', () => {
-          clearTimeout(timer);
-        });
-        return;
-      }
-      response.writeHead(200, { 'content-type': 'text/event-stream' });
-      const output = JSON.stringify({ content });
-      const end = output.length - 4;
-      const first = { choices: [{ delta: { content: output.slice(0, end) } }] };
-      response.write(`data: ${JSON.stringify(first)}\n\n`);
-      const timer = setTimeout(() => {
-        const choices = [{ delta: { content: output.slice(end) }, finish_reason: 'stop' }];
-        response.end(`data: ${JSON.stringify({ choices, usage })}\n\ndata: [DONE]\n\n`);
-      }, 3_000);
-      response.once('close', () => {
-        clearTimeout(timer);
-      });
+    if (agentRequest.outputContract?.name !== 'ai_reply' || !payload.stream) {
+      response.writeHead(400);
+      response.end('Unexpected browser fixture request');
       return;
     }
-    // 2、深档必须引用已选资料；浅档仍使用简历项目引用。
-    const evidence =
-      agentRequest.input?.allowedEvidenceRefs?.find((item) => item.kind === 'project_material') ??
-      agentRequest.input?.allowedEvidenceRefs?.[0];
-    setTimeout(() => {
-      complete({
-        question: '这个项目最初要解决什么问题，你如何判断目标已经达成？',
-        intent: '确认项目背景和成功标准。',
-        primaryDimension: 'background_goal',
-        guidanceSlots: ['业务背景', '目标用户', '成功标准'],
-        evidenceRefs: evidence ? [evidence] : [],
-      });
-    }, 800);
+    // 分两段返回，保留用户中止生成和切换会话的时间窗口。
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    const content = payload.model === 'fixture-replacement' ? '已由新模型重新生成' : '测试流式回复';
+    const output = JSON.stringify({ content });
+    const first = { choices: [{ delta: { content: output.slice(0, -4) } }] };
+    response.write(`data: ${JSON.stringify(first)}\n\n`);
+    const timer = setTimeout(() => {
+      const choices = [{ delta: { content: output.slice(-4) }, finish_reason: 'stop' }];
+      response.end(`data: ${JSON.stringify({ choices, usage })}\n\ndata: [DONE]\n\n`);
+    }, 1_200);
+    response.once('close', () => {
+      clearTimeout(timer);
+    });
   });
 });
 await new Promise<void>((resolve, reject) => {

@@ -211,5 +211,5 @@
 - Component-state/visual regression coverage: 工作台、职位、来源、任务、资料、设置代表状态。
 - Canonical sibling flow used for comparison: 职位筛选/分页和任务筛选/分页。
 - Project audit command/result: 实施完成后记录。
-- CRUD full-flow evidence: `apps/web/test/browser/core.e2e.spec.ts`。
-- Failure-path evidence: `apps/web/test/browser/accessibility.spec.ts` 与路由 E2E。
+- 业务流程和失败恢复由 `apps/web/test/browser/` 下各领域用例与路由 E2E 验证。
+- `all-pages.spec.ts` 巡检全部页面，`accessibility.spec.ts` 验证无障碍与键盘交互。
