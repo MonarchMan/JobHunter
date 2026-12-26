@@ -24,7 +24,7 @@ import type {
   PlatformProfileSearchPlanProvider,
 } from '../../contracts/profile-search.js';
 import { platformFilterReason } from './platform-list-filter.js';
-import { observePlatformRequests } from './platform-requests.js';
+import { observePlatformRequests, observePlatformWindows } from './platform-requests.js';
 import {
   checkpointMatches,
   platformScopeHash,
@@ -155,6 +155,7 @@ export class PlatformBrowsingService {
   #busy = false;
   #sessionEpoch = 0;
   #failed = false;
+  #disconnected = false;
   #profileScope: string | null = null;
   /** 已结束的正常轮次仅保留可复核的位置，不能持有上一轮页面及认证上下文。 */
   #continuation: { position: PlatformCheckpoint; saved: Map<string, SavedIdentity> } | null = null;
@@ -190,6 +191,7 @@ export class PlatformBrowsingService {
     this.#unsubscribe?.();
     this.#unsubscribe = undefined;
     this.#session = null;
+    this.#disconnected = false;
     this.#profileScope = null;
     this.#keywordBatches = [];
     this.#endedKeywords.clear();
@@ -418,6 +420,7 @@ export class PlatformBrowsingService {
           )
             return;
           this.#failed = true;
+          this.#disconnected = true;
           this.#pending = null;
           this.repository.setStatus(generation, 'unavailable', this.now());
         });
@@ -831,7 +834,17 @@ export class PlatformBrowsingService {
           ...(resumeFromTaskId ? { resumedFromTaskId: resumeFromTaskId } : {}),
         };
       }
-    } catch (error) {
+    } catch (cause) {
+      // 3、租约确认已断开时补齐缺失的诊断原因。保留原异常和已有的业务分类。
+      const error =
+        this.#disconnected &&
+        cause instanceof PlatformError &&
+        cause.category === 'session_unavailable' &&
+        !cause.reason
+          ? Object.assign(new PlatformError('session_unavailable', null, 'browser_disconnected'), {
+              cause,
+            })
+          : cause;
       terminalError = error;
       // 3.a、选择页是无凭据的中间结果；用户确认之前不读 Cookie 或职位。
       if (
@@ -929,6 +942,7 @@ export function createPlatformTaskHandler(
   const payloadSchema = platformCommandSchema(providerKey);
   return {
     executionAffinity: `platform:${providerKey}`,
+    executionAffinityGroup: 'platform.cdp',
     releasesExecutionAffinity: (output) =>
       output.status === 'disconnected' || output.status === 'selection_required',
     taskType: `platform.${providerKey}`,
@@ -954,7 +968,14 @@ export function createPlatformTaskHandler(
       if (!taskId) throw new TaskExecutionError('invalid_config', 'Platform task ID is required.');
       try {
         const execute = (): Promise<PlatformResult> =>
-          service.execute(payload, taskId, context.signal);
+          observePlatformWindows(
+            (outcome) => {
+              const fields = { taskId, provider: providerKey, outcome };
+              if (outcome === 'failed') context.logger.warn('platform.window.cleanup', fields);
+              else context.logger.info('platform.window.cleanup', fields);
+            },
+            () => service.execute(payload, taskId, context.signal),
+          );
         return await (logResponse
           ? withPlatformResponseDiagnostics(execute, async (response) => {
               try {

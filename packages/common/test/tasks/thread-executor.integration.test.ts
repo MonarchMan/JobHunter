@@ -182,6 +182,45 @@ describe('bounded task thread pool', () => {
     second.release();
     expect(pool.activeCount).toBe(0);
   });
+  it('共享偏好优先复用同组线程，满载时只允许新会话分流', async () => {
+    const pool = createPool({ minThreads: 2, maxThreads: 2, maxTasksPerThread: 2 });
+    await pool.initialize();
+    // 1、两个独立会话即使第二个线程空闲，也优先复用已有资源。
+    const first = required(pool.reserve('test', 'a', 'resource'));
+    const firstWork = first.execute(task(), context());
+    const second = required(pool.reserve('test', 'b', 'resource'));
+    const secondWork = second.execute(task(), context());
+    expect(pool.reserve('test', 'a', 'resource')).toBeUndefined();
+    // 2、满载后第三个会话分流，原线程恢复可用也不能迁移已有会话。
+    const third = required(pool.reserve('test', 'c', 'resource'));
+    const [a, b, c] = await Promise.all([firstWork, secondWork, third.execute(task(), context())]);
+    expect(b).toBe(a);
+    expect(c).not.toBe(a);
+    first.release();
+    second.release();
+    const pinned = required(pool.reserve('test', 'c', 'resource'));
+    expect(await pinned.execute(task(), context())).toBe(c);
+    pinned.release();
+    third.release();
+    // 3、只释放部分会话不影响剩余组员。重建 c 时应继续复用 b。
+    pool.releaseAffinity('a');
+    pool.releaseAffinity('c');
+    expect(pool.metrics().sessionPins).toBe(1);
+    const reconnected = required(pool.reserve('test', 'c', 'resource'));
+    expect(await reconnected.execute(task(), context())).toBe(b);
+    reconnected.release();
+    pool.releaseAffinity('b');
+    pool.releaseAffinity('c');
+    // 4、最后一个组员离开后，按普通负载分配，不保留历史偏好。
+    const ordinary = required(pool.reserve('test'));
+    const fresh = required(pool.reserve('test', 'new', 'resource'));
+    expect(await ordinary.execute(task(), context())).toBe(a);
+    expect(await fresh.execute(task(), context())).toBe(c);
+    ordinary.release();
+    fresh.release();
+    pool.releaseAffinity('new');
+    expect(pool.metrics()).toMatchObject({ sessionPins: 0, taskActive: 0 });
+  });
   it('单来源等待令牌时，其他来源仍可使用第二个线程的四个名额', async () => {
     const network = new AsyncSemaphore(10);
     const pool = createPool({ maxThreads: 2, maxTasksPerThread: 4 }, undefined, network);
@@ -285,11 +324,14 @@ describe('bounded task thread pool', () => {
       `const {parentPort:p}=require('node:worker_threads');p.on('message',m=>{if(m.kind==='execute')process.exit(7)});p.postMessage({kind:'ready'});`,
     );
     await pool.initialize();
-    await expect(pool.execute(task(), context())).rejects.toMatchObject({
+    const pinned = required(pool.reserve('test', 'session', 'resource'));
+    await expect(pinned.execute(task(), context())).rejects.toMatchObject({
       category: 'network_temporary',
       message: 'Task worker exited.',
       cause: { message: 'Task worker exit code: 7' },
     });
+    pinned.release();
+    expect(pool.metrics().sessionPins).toBe(0);
   });
   it('fails initialization when a worker never becomes ready', async () => {
     const pool = createPool(

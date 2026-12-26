@@ -20,7 +20,8 @@ interface ThreadSlot {
   heartbeat: number;
   utilization: number;
   terminationCause?: Error;
-  affinities: Set<string>;
+  /** 会话键对应可选资源组，按会话释放，无额外计数或永久占位。 */
+  affinities: Map<string, string | undefined>;
   initialized: Promise<void>;
   resolveReady(): void;
   rejectReady(error: Error): void;
@@ -83,23 +84,33 @@ export class ThreadTaskExecutor implements TaskExecutionPort {
   }
 
   /** 领取前原子预留，池满返回空值，由调度者稍后公平重试。 */
-  reserve(_taskType: string, affinity?: string): TaskExecutionReservation | undefined {
+  reserve(
+    _taskType: string,
+    affinity?: string,
+    affinityGroup?: string,
+  ): TaskExecutionReservation | undefined {
     this.assertHealthy();
     if (this.#closed || this.activeCount >= this.options.maxActiveTasks) return undefined;
     let slot = affinity ? this.#affinities.get(affinity) : undefined;
     if (slot && (!slot.ready || slot.stopping || slot.active >= this.options.maxTasksPerThread))
       return undefined;
-    slot ??= [...this.#slots]
-      .filter(
-        (item) =>
-          item.ready &&
-          !item.stopping &&
-          item.active < this.options.maxTasksPerThread &&
-          (item.utilization < 0.9 || item.active === 0),
-      )
-      .sort((a, b) => a.active - b.active || a.affinities.size - b.affinities.size)[0];
     if (!slot) {
-      // 1、外部请求已饱和时增加线程无法增加吞吐；只在本地容量不足时扩容。
+      // 1、已固定会话不迁移。新会话仅在满足正常容量和健康条件的线程间应用偏好。
+      const available = [...this.#slots]
+        .filter(
+          (item) =>
+            item.ready &&
+            !item.stopping &&
+            item.active < this.options.maxTasksPerThread &&
+            (item.utilization < 0.9 || item.active === 0),
+        )
+        .sort((a, b) => a.active - b.active || a.affinities.size - b.affinities.size);
+      if (affinityGroup)
+        slot = available.find((item) => [...item.affinities.values()].includes(affinityGroup));
+      slot ??= available[0];
+    }
+    if (!slot) {
+      // 2、外部请求已饱和时增加线程无法增加吞吐；只在本地容量不足时扩容。
       if (!this.network.saturated) this.#scaleUp();
       return undefined;
     }
@@ -121,7 +132,7 @@ export class ThreadTaskExecutor implements TaskExecutionPort {
         used = true;
         if (affinity) {
           this.#affinities.set(affinity, selected);
-          selected.affinities.add(affinity);
+          selected.affinities.set(affinity, affinityGroup ?? selected.affinities.get(affinity));
         }
         return this.#execute(selected, task, context);
       },
@@ -194,7 +205,7 @@ export class ThreadTaskExecutor implements TaskExecutionPort {
       lastActive: Date.now(),
       heartbeat: Date.now(),
       utilization: 0,
-      affinities: new Set(),
+      affinities: new Map(),
       initialized,
       resolveReady,
       rejectReady,
@@ -410,8 +421,9 @@ export class ThreadTaskExecutor implements TaskExecutionPort {
   #remove(slot: ThreadSlot): void {
     clearTimeout(slot.startup);
     this.#slots.delete(slot);
-    for (const key of slot.affinities)
+    for (const key of slot.affinities.keys())
       if (this.#affinities.get(key) === slot) this.#affinities.delete(key);
+    slot.affinities.clear();
     for (const permit of this.#permits.values())
       if (permit.slot === slot) {
         permit.abort.abort();

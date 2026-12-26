@@ -54,6 +54,8 @@ export interface TaskHandler<TPayload, TOutput> {
   readonly defaultQueueConcurrency?: number;
   /** 有状态处理器声明固定执行域；同域会话始终归属同一线程。 */
   readonly executionAffinity?: string;
+  /** 首次分派优先复用持有同组会话的线程，不影响队列额度或已有会话的归属。 */
+  readonly executionAffinityGroup?: string;
   /** 结果确认内存会话已释放时允许线程缩容。 */
   readonly releasesExecutionAffinity?: (output: TOutput) => boolean;
   readonly taskType: string;

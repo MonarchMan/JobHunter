@@ -77,6 +77,7 @@ function register(
     ...(queueKey ? { queueKey } : {}),
     ...(defaultQueueConcurrency !== undefined ? { defaultQueueConcurrency } : {}),
     executionAffinity: `session:${taskType}`,
+    executionAffinityGroup: 'shared-resource',
     payloadSchema: z.object({}).strict(),
     outputSchema: voidTaskOutputSchema,
     defaultMaxAttempts: 3,
@@ -130,8 +131,8 @@ for (const pooled of [false, true]) {
     register(registry, 'idle', () => Promise.resolve());
     const executor: TaskExecutionPort = {
       execute: (task, context) => registry.execute(task.taskType, context, task.payload),
-      reserve: (type, affinity) => {
-        reservations.push(`${type}/${affinity ?? ''}`);
+      reserve: (type, affinity, group) => {
+        reservations.push(`${type}/${affinity ?? ''}/${group ?? ''}`);
         return {
           execute: (task, context) => registry.execute(task.taskType, context, task.payload),
           release() {
@@ -159,8 +160,8 @@ for (const pooled of [false, true]) {
       if (pooled) {
         // 空队列和已取完的类型不再触发线程预留或扩容。
         expect(reservations).toHaveLength(4);
-        expect(reservations).toContain('a/session:a');
-        expect(reservations).toContain('b/session:b');
+        expect(reservations).toContain('a/session:a/shared-resource');
+        expect(reservations).toContain('b/session:b/shared-resource');
       }
     } finally {
       release.resolve(undefined);

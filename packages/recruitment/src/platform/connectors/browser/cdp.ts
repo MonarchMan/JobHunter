@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { recordPlatformRequest } from '../../application/platform-requests.js';
 import { browserPortFile } from './browser-discovery.js';
 import { CdpConnectionManager, type CdpConnectionLease } from './cdp-connection.js';
+import { CdpOwnedPages } from './cdp-owned-pages.js';
 import { PlatformRequestPacer, type PlatformNetwork } from './request-pacing.js';
 
 /** 调用方可指定已授权的调试目标和搜索条件；协议校验由平台负责。 */
@@ -104,8 +105,7 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
     let connection: CdpConnectionLease | undefined;
     let handedOff = false;
     const observation: SessionObservation = {};
-    let release: ((error?: unknown) => Promise<void>) | undefined;
-    let initializationError: unknown;
+    let release: (() => Promise<void>) | undefined;
     let creatingOwned = false;
     try {
       // 2、Worker 注入的管理器跨平台／关键词复用 Socket，租约独占页面与观察器。
@@ -135,20 +135,21 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
         observation.onEvent?.(raw);
       });
       try {
+        const pages = new CdpOwnedPages(connections, lease);
+        await pages.recover(input.targetId, signal);
+        signal.throwIfAborted();
         const call = (
           method: string,
           params: unknown,
           sessionId?: string,
           operationSignal: AbortSignal = signal,
-        ): Promise<unknown> => lease.call(method, params, sessionId, operationSignal);
-        const ownedTargets = new Set<string>();
+        ): Promise<unknown> => pages.call(method, params, sessionId, operationSignal);
         let detailTarget: string | undefined;
-        let verification: { targetId: string; error: PlatformError } | undefined;
         const roundGate = input.roundGate ?? new AbortController();
         /** 仅登记最初触发的自建窗口。发起请求的页面未必是实际进入验证的页面。 */
         const reportGate = (targetId: string, error: PlatformError): void => {
-          if (roundGate.signal.aborted || !ownedTargets.has(targetId)) return;
-          if (requiresVerification(error)) verification = { targetId, error };
+          if (roundGate.signal.aborted || !pages.has(targetId)) return;
+          if (requiresVerification(error)) pages.preserve(targetId);
           roundGate.abort(error);
         };
         /** 同一轮各词级租约会收到相同的终止异常，只有原始抛错页面可以保留。 */
@@ -160,7 +161,7 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
             return await operation();
           } catch (error) {
             if (targetId && !roundGate.signal.aborted && requiresVerification(error))
-              verification = { targetId, error };
+              pages.preserve(targetId);
             throw error;
           }
         };
@@ -169,26 +170,13 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
           // 2.c、只关闭本租约自建页；借用页和临时 attach 由租约统一 detach。
           observation.clearObservation?.();
           observation.session?.disconnect();
-          for (const targetId of ownedTargets) {
-            await call(
-              'Target.closeTarget',
-              { targetId },
-              undefined,
-              AbortSignal.timeout(5_000),
-            ).catch(() => undefined);
-          }
+          await pages.cleanup();
         });
-        release = (error) => {
+        release = () => {
           if (releasing) return releasing;
-          // 2.d、只移交触发验证的自建页。租约仍完整解绑，后续同步不再控制此页。
-          if (
-            verification &&
-            (verification.error === error || verification.error === roundGate.signal.reason)
-          )
-            ownedTargets.delete(verification.targetId);
           releasing = (async () => {
             await lease.release();
-            // 2.e、独立诊断仍独占 Socket；共享 Worker 只释放租约、不关闭管理器。
+            // 2.d、独立诊断仍独占 Socket；共享 Worker 只释放租约、不关闭管理器。
             if (!this.connections) await connections.close();
           })();
           return releasing;
@@ -219,7 +207,7 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
                 AbortSignal.timeout(5_000),
               ),
             ).targetId;
-            ownedTargets.add(targetId);
+            pages.add(targetId);
             if (purpose === 'detail') detailTarget = targetId;
             signal.throwIfAborted();
             return targetId;
@@ -315,7 +303,6 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
         signal.removeEventListener('abort', abort);
       }
     } catch (error) {
-      initializationError = error;
       if (error instanceof PlatformError) throw error;
       throw new PlatformError('session_unavailable');
     } finally {
@@ -325,7 +312,7 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
       if (!handedOff) {
         observation.clearObservation?.();
         observation.session?.disconnect();
-        await release?.(initializationError);
+        await release?.();
         await connection?.release();
         if (!this.connections) await connections.close();
       }

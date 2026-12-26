@@ -1,7 +1,11 @@
 import { assertExamples } from '../../../scripts/test/examples.js';
 import { expect, it, vi, type Mock } from 'vitest';
 import { parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
-import { recordPlatformRequest } from '../src/platform/application/platform-requests.js';
+import {
+  observePlatformWindows,
+  platformWindowReporter,
+  recordPlatformRequest,
+} from '../src/platform/application/platform-requests.js';
 import { platformScopeHash } from '../src/platform/application/platform-checkpoint.js';
 import {
   platformCommandSchema,
@@ -67,6 +71,22 @@ it('各平台均可复用已有代次，手动恢复只对支持它的插件开�
         .success,
     ).toBe(false);
   }
+});
+
+it('共享连接回调只记录原始租约清理结果，不串入其他平台或已结束的任务', async () => {
+  const original = vi.fn();
+  const other = vi.fn();
+  const late = await observePlatformWindows(original, () => {
+    const report = platformWindowReporter();
+    return observePlatformWindows(other, () => {
+      report('failed');
+      platformWindowReporter()('closed');
+      return Promise.resolve(report);
+    });
+  });
+  late('preserved');
+  expect(original.mock.calls).toEqual([['failed']]);
+  expect(other.mock.calls).toEqual([['closed']]);
 });
 
 it('平台任务包装入库异常时保留日志所需的原始 cause', async () => {
@@ -1483,7 +1503,7 @@ assertExamples(['list', 'detail'] as const)(
       });
     await expect(
       service.execute({ action: 'next', generation: 1 }, 'next', fixture.controller.signal),
-    ).rejects.toMatchObject({ category: 'session_unavailable' });
+    ).rejects.toMatchObject({ category: 'session_unavailable', reason: 'browser_disconnected' });
     expect(fixture.save).not.toHaveBeenCalled();
     expect(fixture.repository.setStatus).toHaveBeenLastCalledWith(
       1,

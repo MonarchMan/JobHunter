@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
 import { PlatformBrowsingService } from '@jobhunter/recruitment/platform-application/platforms';
+import { observePlatformWindows } from '../../src/platform/application/platform-requests.js';
 import { BossBrowserSession } from '../../src/platform/connectors/boss/boss-browser.js';
 import {
   CdpConnectionManager,
@@ -453,6 +454,114 @@ assertExamples(['cancel', 'timeout'] as const, restartExampleFixture)(
   },
 );
 
+/** 给合成租约附加指定页，测试按响应返回的编号路由。 */
+async function attach(lease: CdpConnectionLease, targetId: string): Promise<string> {
+  const attached = (await lease.call(
+    'Target.attachToTarget',
+    { targetId, flatten: true },
+    undefined,
+    new AbortController().signal,
+  )) as { sessionId: string };
+  return attached.sessionId;
+}
+
+it('浏览器级分离事件仅冻结所属租约，重复通知及跨租约伪造事件无效', async () => {
+  const pool = manager();
+  const first = await acquire(pool);
+  const second = await acquire(pool);
+  const sessionId = await attach(first, 'first');
+  const other = await attach(second, 'second');
+  const socket = required(MultiplexSocket.instances[0]);
+  const lost = vi.fn();
+  first.onDisconnected(lost);
+  const signal = new AbortController().signal;
+  socket.silent.add('Runtime.evaluate');
+  const pending = first.call('Runtime.evaluate', {}, sessionId, signal);
+  const detached = { method: 'Target.detachedFromTarget', params: { sessionId } };
+  socket.message({ ...detached, sessionId: other });
+  expect(lost).not.toHaveBeenCalled();
+  socket.message(detached);
+  socket.message(detached);
+  await expect(pending).rejects.toThrow('session_unavailable');
+  expect(lost).toHaveBeenCalledTimes(1);
+  expect(first.available).toBe(false);
+  await expect(second.call('Network.enable', {}, other, signal)).resolves.toEqual({});
+  expect(socket.readyState).toBe(1);
+});
+
+it('主动分离先于命令确认送达时，保留租约和其他附加关系并拒绝跨租约关闭', async () => {
+  const pool = manager();
+  const first = await acquire(pool);
+  const second = await acquire(pool);
+  const sessionId = await attach(first, 'temporary');
+  const remaining = await attach(first, 'primary');
+  const socket = required(MultiplexSocket.instances[0]);
+  const signal = new AbortController().signal;
+  await expect(
+    second.call('Target.closeTarget', { targetId: 'primary' }, undefined, signal),
+  ).rejects.toThrow('session_unavailable');
+  await expect(
+    second.call('Target.detachFromTarget', { sessionId: 'unknown' }, undefined, signal),
+  ).rejects.toThrow('session_unavailable');
+  expect(socket.commands).toHaveLength(2);
+  const detaching = first.call('Target.detachFromTarget', { sessionId }, undefined, signal);
+  socket.message({ method: 'Target.detachedFromTarget', params: { sessionId } });
+  await detaching;
+  await expect(first.call('Network.enable', {}, sessionId, signal)).rejects.toThrow(
+    'session_unavailable',
+  );
+  await expect(first.call('Network.enable', {}, remaining, signal)).resolves.toEqual({});
+  expect(first.available).toBe(true);
+  expect(second.available).toBe(true);
+});
+
+assertExamples(['event', 'result'], restartExampleFixture)(
+  '超限 %s 只中止可识别的租约，不交付正文或关闭共享连接',
+  async (kind) => {
+    const pool = manager();
+    const first = await acquire(pool);
+    const second = await acquire(pool);
+    const sessionId = await attach(first, 'page');
+    const socket = required(MultiplexSocket.instances[0]);
+    const observer = vi.fn();
+    first.observe(observer);
+    const signal = new AbortController().signal;
+    const body = 'x'.repeat(4_000_000);
+    if (kind === 'event') {
+      socket.message({ method: 'Network.requestWillBeSent', params: { body }, sessionId });
+    } else {
+      socket.silent.add('Network.getResponseBody');
+      const pending = first.call('Network.getResponseBody', {}, sessionId, signal);
+      socket.message({ id: required(socket.commands.at(-1)).id, result: { body } });
+      await expect(pending).rejects.toThrow('session_unavailable');
+    }
+    expect(observer).not.toHaveBeenCalled();
+    expect(first.available).toBe(false);
+    await expect(second.call('Target.getTargets', {}, undefined, signal)).resolves.toHaveProperty(
+      'targetInfos',
+    );
+    expect(socket.readyState).toBe(1);
+  },
+);
+
+assertExamples(['invalid', 'unattributed', 'hard_limit'], restartExampleFixture)(
+  '无法安全归属的传输损坏 %s 关闭底层连接',
+  async (kind) => {
+    const pool = manager();
+    const first = await acquire(pool);
+    const second = await acquire(pool);
+    const sessionId = await attach(first, 'page');
+    const socket = required(MultiplexSocket.instances[0]);
+    if (kind === 'invalid') socket.dispatchEvent(new MessageEvent('message', { data: '{' }));
+    else if (kind === 'unattributed') socket.message({ result: 'x'.repeat(4_000_000) });
+    else
+      socket.message({ sessionId, method: 'Page.test', params: { body: 'x'.repeat(8_000_000) } });
+    expect(first.available).toBe(false);
+    expect(second.available).toBe(false);
+    expect(socket.readyState).toBe(3);
+  },
+);
+
 it('真正断线使全部租约失效，只在下一次明确 acquire 时建立新连接', async () => {
   const pool = manager(),
     a = await acquire(pool),
@@ -471,17 +580,21 @@ it('真正断线使全部租约失效，只在下一次明确 acquire 时建立�
   expect(late).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(30_000);
   expect(MultiplexSocket.instances).toHaveLength(1);
-  await acquire(pool);
+  const reconnected = await acquire(pool);
+  expect(reconnected.browserIdentity).toBe(a.browserIdentity);
+  expect(reconnected.browserIdentity).not.toContain('/devtools/');
   expect(MultiplexSocket.instances).toHaveLength(2);
 });
 
 it('不同端点和不同 Worker 管理器独立，关闭一个不影响另一个', async () => {
   const first = manager(),
     second = manager();
-  await acquire(first);
+  const initial = await acquire(first);
   vi.mocked(readFile).mockResolvedValueOnce('9333\n/devtools/browser/other');
   const otherBrowser = await acquire(first, '/other/DevToolsActivePort');
   const otherWorker = await acquire(second);
+  expect(initial.browserIdentity).not.toBe(otherBrowser.browserIdentity);
+  expect(initial.browserIdentity).not.toBe(otherWorker.browserIdentity);
   expect(MultiplexSocket.instances).toHaveLength(3);
   await first.close();
   expect(otherBrowser.available).toBe(false);
@@ -556,6 +669,29 @@ assertExamples(
   expect(socket.commands.at(-1)).toMatchObject({ method: cleanup, params: result });
   expect(b.available).toBe(true);
   expect(socket.readyState).toBe(1);
+});
+
+it('迟到页面关闭失败记入原任务，不能串入同时共享连接的其他任务', async () => {
+  const pool = manager();
+  const original = vi.fn();
+  const other = vi.fn();
+  await observePlatformWindows(original, async () => {
+    const lease = await acquire(pool);
+    const socket = required(MultiplexSocket.instances[0]);
+    socket.silent.add('Target.createTarget');
+    const pending = lease.call('Target.createTarget', {}, undefined, new AbortController().signal);
+    const command = required(socket.commands.at(-1));
+    const failure = expect(pending).rejects.toThrow('session_unavailable');
+    await lease.release();
+    await failure;
+    await observePlatformWindows(other, async () => {
+      socket.failMethod = 'Target.closeTarget';
+      socket.message({ id: command.id, result: { targetId: 'late' } });
+      await vi.advanceTimersByTimeAsync(1);
+    });
+  });
+  expect(original.mock.calls).toEqual([['failed']]);
+  expect(other).not.toHaveBeenCalled();
 });
 
 it('Worker 退出清理有五秒上限，借用页不因 detach 超时被关闭', async () => {

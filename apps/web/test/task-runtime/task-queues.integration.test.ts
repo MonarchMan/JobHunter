@@ -49,6 +49,7 @@ for (const [name, create] of [
         if (handler.queueKey === 'platform.acquisition') {
           expect(handler.defaultQueueConcurrency).toBe(4);
           expect(handler.executionAffinity).toBe(handler.taskType.replace('.', ':'));
+          expect(handler.executionAffinityGroup).toBe('platform.cdp');
         }
       }
       expect(groups.get('file.io')?.sort()).toEqual([

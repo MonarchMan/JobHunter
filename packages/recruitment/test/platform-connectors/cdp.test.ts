@@ -2,7 +2,11 @@ import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setTimeout as delay } from 'node:timers/promises';
 import type * as timers from 'node:timers/promises';
-import { observePlatformRequests } from '../../src/platform/application/platform-requests.js';
+import {
+  observePlatformRequests,
+  observePlatformWindows,
+} from '../../src/platform/application/platform-requests.js';
+import { CdpConnectionManager } from '../../src/platform/connectors/browser/cdp-connection.js';
 import { connectPlatformProfileSearch } from '../../src/platform/application/platform-profile-search.js';
 import {
   BossCdpSessionProvider,
@@ -40,6 +44,11 @@ class FakeSocket extends EventTarget {
   static bossSecurity = 'old';
   static bossAutoSecurityReturn = false;
   static bossMissingLink = false;
+  static trackedDocument = false;
+  static closeSuccess = true;
+  static untouched = true;
+  static documentUrl = 'https://we.51job.com/pc/search';
+  static loader = 'original';
   readyState = 0;
   methods: string[] = [];
   commands: {
@@ -115,8 +124,21 @@ class FakeSocket extends EventTarget {
           ? 'worker-detail'
           : 'worker-owned',
       },
-      'Target.closeTarget': { success: true },
-      'Page.navigate': {},
+      'Target.closeTarget': { success: FakeSocket.closeSuccess },
+      'Target.getTargetInfo': {
+        targetInfo: {
+          targetId: request.params?.targetId,
+          type: 'page',
+          attached: false,
+          url: FakeSocket.documentUrl,
+        },
+      },
+      'Page.navigate': FakeSocket.trackedDocument ? { frameId: 'main', loaderId: 'original' } : {},
+      'Page.getFrameTree': {
+        frameTree: {
+          frame: { id: 'main', loaderId: FakeSocket.loader, url: FakeSocket.documentUrl },
+        },
+      },
       'Network.getResponseBody': {
         body:
           typeof FakeSocket.responseBodies.get(String(request.params?.requestId)) === 'string'
@@ -192,6 +214,8 @@ class FakeSocket extends EventTarget {
       },
       'Target.detachFromTarget': {},
     };
+    if (request.params?.expression?.includes('navigator.userActivation'))
+      responses['Runtime.evaluate'] = { result: { value: FakeSocket.untouched } };
     queueMicrotask(() =>
       this.dispatchEvent(
         new MessageEvent('message', {
@@ -529,6 +553,11 @@ function prepareExampleFixture(): void {
   FakeSocket.bossSecurity = 'old';
   FakeSocket.bossAutoSecurityReturn = false;
   FakeSocket.bossMissingLink = false;
+  FakeSocket.trackedDocument = false;
+  FakeSocket.closeSuccess = true;
+  FakeSocket.untouched = true;
+  FakeSocket.documentUrl = 'https://we.51job.com/pc/search';
+  FakeSocket.loader = 'original';
   vi.stubGlobal('WebSocket', FakeSocket);
 }
 beforeEach(prepareExampleFixture);
@@ -732,6 +761,63 @@ it('前程无忧专用页先安装监听再导航，重复断开只清理一次'
   session.disconnect();
   await vi.advanceTimersByTimeAsync(1);
   expect(socket.methods.filter((method) => method === 'Target.closeTarget')).toHaveLength(1);
+});
+
+assertExamples(
+  ['recovered', 'refused', 'changed', 'redirected', 'interactive', 'borrowed'] as const,
+  restartExampleFixture,
+)('自建窗口回收 %s 只在显式重连后核实同一浏览器原文档', async (mode) => {
+  FakeSocket.trackedDocument = true;
+  FakeSocket.targetUrl = FakeSocket.documentUrl;
+  const manager = new CdpConnectionManager();
+  const connector = new Job51CdpSessionProvider({ connections: manager });
+  const signal = new AbortController().signal;
+  const events = vi.fn();
+  await observePlatformWindows(events, async () => {
+    const pending = connector.connect({}, signal);
+    await vi.advanceTimersByTimeAsync(1);
+    const session = await pending;
+    if (mode === 'refused') FakeSocket.closeSuccess = false;
+    else FakeSocket.instances[0]?.close();
+    await session.release?.();
+    expect(FakeSocket.instances).toHaveLength(1);
+    expect(events.mock.calls).toEqual([['failed']]);
+    // 1、浏览器端文档或接管状态改变后，曾经创建过该目标也不能再关闭它。
+    FakeSocket.closeSuccess = true;
+    if (mode === 'changed') FakeSocket.loader = 'other';
+    if (mode === 'redirected') FakeSocket.documentUrl += '?changed=true';
+    if (mode === 'interactive') FakeSocket.untouched = false;
+    const borrowed = mode === 'borrowed' ? 'worker-owned' : 'valid';
+    if (mode === 'borrowed')
+      FakeSocket.extraTargets = [{ targetId: borrowed, type: 'page', url: FakeSocket.targetUrl }];
+    const next = connector.connect({ targetId: borrowed }, signal);
+    await vi.advanceTimersByTimeAsync(1);
+    const second = await next;
+    const socket = FakeSocket.instances.at(-1);
+    const close = mode === 'recovered' || mode === 'refused';
+    expect(events.mock.calls.at(-1)).toEqual([close ? 'recovered' : 'skipped']);
+    expect(socket?.methods.filter((method) => method === 'Target.closeTarget')).toHaveLength(
+      Number(close) + Number(mode === 'refused'),
+    );
+    // 2、每个候选核实一次，借用操作完成后不再关闭任何目标。
+    await second.release?.();
+    expect(events).toHaveBeenCalledTimes(2);
+    await manager.close();
+  });
+});
+
+it('同一租约站内翻页改变地址仍正常清理，自建文档切换到验证页时保留', async () => {
+  const events = vi.fn();
+  await observePlatformWindows(events, async () => {
+    FakeSocket.trackedDocument = true;
+    for (const url of ['https://we.51job.com/pc/search?page=2', 'https://we.51job.com/security']) {
+      const pending = new Job51CdpSessionProvider().connect({}, new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(1);
+      FakeSocket.documentUrl = url;
+      await (await pending).release?.();
+    }
+  });
+  expect(events.mock.calls).toEqual([['closed'], ['skipped']]);
 });
 
 it('前程无忧自建页只点击一次下一页，页面操作与 HTTP 读取共用间隔', async () => {

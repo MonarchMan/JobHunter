@@ -31,7 +31,11 @@ export interface TaskExecutionPort {
   assertHealthy?(): void;
   metrics?(): Readonly<Record<string, unknown>>;
   deferExpansion?(milliseconds: number): void;
-  reserve?(taskType: string, affinity?: string): TaskExecutionReservation | undefined;
+  reserve?(
+    taskType: string,
+    affinity?: string,
+    affinityGroup?: string,
+  ): TaskExecutionReservation | undefined;
   releaseAffinity?(key: string): void;
   execute(task: TaskRecord, context: TaskHandlerContext): Promise<unknown>;
 }
@@ -211,10 +215,12 @@ export class WorkerEngine implements TaskCancellationNotifier {
           (this.#options.taskTypeConcurrency[queueType] ?? 1)
       )
         continue;
-      const affinity = this.#registry.has(queueType)
-        ? this.#registry.get(queueType).executionAffinity
-        : undefined;
-      const reservation = this.#executor?.reserve?.(queueType, affinity);
+      const handler = this.#registry.has(queueType) ? this.#registry.get(queueType) : undefined;
+      const reservation = this.#executor?.reserve?.(
+        queueType,
+        handler?.executionAffinity,
+        handler?.executionAffinityGroup,
+      );
       if (this.#executor?.reserve && !reservation) continue;
       const roots = this.#options.rootTaskIds();
       let task: TaskRecord | null;

@@ -1,7 +1,23 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
 import { z } from 'zod';
+import { platformWindowReporter } from '../../application/platform-requests.js';
+
+// 保持原业务交付上限；仅在有界范围内额外解析信封，定位超限消息归属。
+const deliveryLimit = 4_000_000;
+const transportLimit = 8_000_000;
+const sessionSchema = z.object({ sessionId: z.string().min(1).max(512) });
+const targetSchema = z.object({ targetId: z.string().min(1).max(512) });
+const envelopeSchema = z.object({
+  id: z.int().positive().optional(),
+  sessionId: sessionSchema.shape.sessionId.optional(),
+  method: z.string().min(1).max(512).optional(),
+  params: z.unknown().optional(),
+  result: z.unknown().optional(),
+  error: z.unknown().optional(),
+});
 
 /** 命令属于租约而非平台全局；取消时只拒绝该租约的在途响应。 */
 interface PendingCommand {
@@ -16,6 +32,7 @@ interface PendingCommand {
 export class CdpConnectionManager {
   public constructor(public readonly browser: 'auto' | 'chrome' | 'edge' = 'auto') {}
   readonly #connections = new Map<string, CdpConnection>();
+  readonly #identityKey = randomBytes(32);
   #closed = false;
 
   /** 同端点并发等待共用一个 Socket；调用者取消不撤销其他等待者。 */
@@ -49,7 +66,8 @@ export class CdpConnectionManager {
     // 2、登记连接与创建租约之间不 await，避免并发初始化重复申请授权。
     let connection = this.#connections.get(url);
     if (!connection) {
-      connection = new CdpConnection(url, () => {
+      const identity = createHmac('sha256', this.#identityKey).update(url).digest('hex');
+      connection = new CdpConnection(url, identity, () => {
         if (this.#connections.get(url) === connection) this.#connections.delete(url);
       });
       this.#connections.set(url, connection);
@@ -74,6 +92,7 @@ export class CdpConnectionManager {
 
 /** 一个平台／关键词的连接租约，只能收到自己的页面事件和命令结果。 */
 export class CdpConnectionLease {
+  public readonly reportWindow = platformWindowReporter();
   #released = false;
   #lost = false;
   #releasing: Promise<void> | undefined;
@@ -82,6 +101,11 @@ export class CdpConnectionLease {
   readonly #listeners = new Set<() => void>();
 
   public constructor(private readonly connection: CdpConnection) {}
+
+  /** 只在本管理器内区分浏览器实例，同一端点重连后可核实遗留窗口，不外传调试地址。 */
+  public get browserIdentity(): string {
+    return this.connection.browserIdentity;
+  }
 
   public get available(): boolean {
     return !this.#released && !this.#releasing && !this.#lost && this.connection.open;
@@ -144,9 +168,9 @@ export class CdpConnectionLease {
     }
   }
 
-  /** 物理断线同步广播一次，并清除内存中的监听及业务上下文。 */
+  /** 意外分离、超限或物理断线只通知一次，主动清理不报告为断线。 */
   public invalidate(): void {
-    if (this.#lost || this.#released) return;
+    if (this.#lost || this.#released || this.#releasing) return;
     this.#lost = true;
     for (const listener of this.#listeners) {
       try {
@@ -184,7 +208,8 @@ export class CdpConnectionLease {
 class CdpConnection {
   readonly #socket: WebSocket;
   readonly #leases = new Set<CdpConnectionLease>();
-  readonly #sessions = new Map<string, CdpConnectionLease>();
+  readonly #sessions = new Map<string, { owner: CdpConnectionLease; targetId: string }>();
+  readonly #ownedTargets = new Map<string, CdpConnectionLease>();
   readonly #pending = new Map<number, PendingCommand>();
   readonly #lateResources = new Map<
     number,
@@ -199,7 +224,11 @@ class CdpConnection {
   #closed = false;
   readonly ready: Promise<void>;
 
-  public constructor(url: string, onClosed: () => void) {
+  public constructor(
+    url: string,
+    public readonly browserIdentity: string,
+    onClosed: () => void,
+  ) {
     this.#socket = new WebSocket(url);
     this.ready = new Promise<void>((resolve, reject) => {
       this.#socket.addEventListener(
@@ -220,6 +249,7 @@ class CdpConnection {
         for (const resource of this.#lateResources.values()) clearTimeout(resource.timer);
         this.#lateResources.clear();
         this.#sessions.clear();
+        this.#ownedTargets.clear();
         onClosed();
         for (const lease of this.#leases) lease.invalidate();
       };
@@ -233,22 +263,36 @@ class CdpConnection {
     this.#socket.addEventListener('message', (event) => {
       try {
         // 1、只校验传输信封，正文仍交由各平台在自身边界解析。
-        if (typeof event.data !== 'string' || event.data.length > 4_000_000)
+        if (typeof event.data !== 'string' || event.data.length > transportLimit)
           throw new Error('invalid message');
         const raw: unknown = JSON.parse(event.data);
-        const message = z
-          .object({
-            id: z.number().optional(),
-            sessionId: z.string().optional(),
-            result: z.unknown().optional(),
-            error: z.unknown().optional(),
-          })
-          .parse(raw);
-        if (message.id === undefined) {
-          if (message.sessionId) this.#sessions.get(message.sessionId)?.accept(raw);
+        const message = envelopeSchema.parse(raw);
+        // 1.a、浏览器级分离事件将附加会话放在 params 中；子会话事件不可撤销其他租约。
+        if (message.id === undefined && message.method === 'Target.detachedFromTarget') {
+          const { sessionId } = sessionSchema.parse(message.params);
+          const binding = this.#sessions.get(sessionId);
+          if (!binding) return;
+          if (message.sessionId && this.#sessions.get(message.sessionId)?.owner !== binding.owner)
+            return;
+          this.#sessions.delete(sessionId);
+          binding.owner.invalidate();
           return;
         }
-        // 1.a、取消后的新页／attach 可能迟到，只有界清理其资源，不交付业务响应。
+        // 1.b、命令按待处理 ID 归属，事件按附加会话归属；未知大包不猜测所有者。
+        if (event.data.length > deliveryLimit) {
+          const owner =
+            message.id !== undefined
+              ? (this.#pending.get(message.id) ?? this.#lateResources.get(message.id))?.owner
+              : message.sessionId && this.#sessions.get(message.sessionId)?.owner;
+          if (!owner) throw new Error('unattributed oversized message');
+          owner.invalidate();
+          return;
+        }
+        if (message.id === undefined) {
+          if (message.sessionId) this.#sessions.get(message.sessionId)?.owner.accept(raw);
+          return;
+        }
+        // 1.c、取消后的新页／attach 可能迟到，只有界清理其资源，不交付业务响应。
         const late = this.#lateResources.get(message.id);
         if (late) {
           clearTimeout(late.timer);
@@ -263,7 +307,8 @@ class CdpConnection {
             late.method === 'Target.attachToTarget' &&
             sessionId &&
             !this.#sessions.has(sessionId)
-          )
+          ) {
+            this.#sessions.set(sessionId, { owner: late.owner, targetId: '' });
             void this.call(
               late.owner,
               'Target.detachFromTarget',
@@ -271,14 +316,25 @@ class CdpConnection {
               undefined,
               AbortSignal.timeout(5000),
             ).catch(() => undefined);
-          else if (late.method === 'Target.createTarget' && targetId)
+          } else if (late.method === 'Target.createTarget' && targetId)
             void this.call(
               late.owner,
               'Target.closeTarget',
               { targetId },
               undefined,
               AbortSignal.timeout(5000),
-            ).catch(() => undefined);
+            ).then(
+              (value) => {
+                late.owner.reportWindow(
+                  z.object({ success: z.literal(true) }).safeParse(value).success
+                    ? 'closed'
+                    : 'failed',
+                );
+              },
+              () => {
+                late.owner.reportWindow('failed');
+              },
+            );
           return;
         }
         const request = this.#pending.get(message.id);
@@ -290,11 +346,23 @@ class CdpConnection {
         }
         // 2、attach 响应交付前就登记路由，避免同轮到达的首页事件丢失。
         if (request.method === 'Target.attachToTarget') {
-          const attached = z.object({ sessionId: z.string() }).safeParse(message.result);
-          if (attached.success) this.#sessions.set(attached.data.sessionId, request.owner);
-        } else if (request.method === 'Target.detachFromTarget') {
-          const detached = z.object({ sessionId: z.string() }).safeParse(request.params);
-          if (detached.success) this.#sessions.delete(detached.data.sessionId);
+          const attached = sessionSchema.safeParse(message.result);
+          const target = targetSchema.safeParse(request.params);
+          if (!attached.success || !target.success || this.#sessions.has(attached.data.sessionId)) {
+            request.reject(new PlatformError('session_unavailable'));
+            return;
+          }
+          this.#sessions.set(attached.data.sessionId, {
+            owner: request.owner,
+            targetId: target.data.targetId,
+          });
+        } else if (request.method === 'Target.createTarget') {
+          const target = targetSchema.safeParse(message.result);
+          if (!target.success || this.#belongsToOther(request.owner, target.data.targetId)) {
+            request.reject(new PlatformError('session_unavailable'));
+            return;
+          }
+          this.#ownedTargets.set(target.data.targetId, request.owner);
         }
         request.resolve(message.result);
       } catch {
@@ -314,6 +382,16 @@ class CdpConnection {
     return lease;
   }
 
+  /** 上层检查自建页及文档证据；底层额外保护仍归其他租约创建或附加的目标。 */
+  #belongsToOther(owner: CdpConnectionLease, targetId: string): boolean {
+    const creator = this.#ownedTargets.get(targetId);
+    if (creator && creator !== owner) return true;
+    for (const binding of this.#sessions.values()) {
+      if (binding.targetId === targetId && binding.owner !== owner) return true;
+    }
+    return false;
+  }
+
   /** 单连接内命令 ID 唯一；取消或超时不关闭其他租约的传输。 */
   public call(
     owner: CdpConnectionLease,
@@ -322,15 +400,22 @@ class CdpConnection {
     sessionId: string | undefined,
     signal: AbortSignal,
   ): Promise<unknown> {
-    if (!this.open || signal.aborted || (sessionId && this.#sessions.get(sessionId) !== owner))
+    if (
+      !this.open ||
+      signal.aborted ||
+      (sessionId && this.#sessions.get(sessionId)?.owner !== owner)
+    )
       return Promise.reject(new PlatformError('session_unavailable'));
     // 1、浏览器级 detach 的 sessionId 在参数中，也不能撤销其他租约的页面监听。
     if (method === 'Target.detachFromTarget') {
-      const detached = z.object({ sessionId: z.string() }).safeParse(params);
-      const attachedOwner = detached.success
-        ? this.#sessions.get(detached.data.sessionId)
-        : undefined;
-      if (attachedOwner && attachedOwner !== owner)
+      const detached = sessionSchema.safeParse(params);
+      if (!detached.success || this.#sessions.get(detached.data.sessionId)?.owner !== owner)
+        return Promise.reject(new PlatformError('session_unavailable'));
+      // 1.a、先撤销路由，分离事件可能比命令响应更早返回，不能误报为意外断开。
+      this.#sessions.delete(detached.data.sessionId);
+    } else if (method === 'Target.closeTarget') {
+      const target = targetSchema.safeParse(params);
+      if (!target.success || this.#belongsToOther(owner, target.data.targetId))
         return Promise.reject(new PlatformError('session_unavailable'));
     }
     // 2、每条命令的取消和超时只处理自己的 pending 项。
@@ -382,7 +467,7 @@ class CdpConnection {
 
   /** detach 只针对本租约创建的 attach，超时与断线均不重试。 */
   public async detach(owner: CdpConnectionLease): Promise<void> {
-    const sessions = [...this.#sessions].filter(([, lease]) => lease === owner);
+    const sessions = [...this.#sessions].filter(([, binding]) => binding.owner === owner);
     await Promise.all(
       sessions.map(async ([sessionId]) => {
         if (this.open)
@@ -393,7 +478,7 @@ class CdpConnection {
             undefined,
             AbortSignal.timeout(5000),
           ).catch(() => undefined);
-        this.#sessions.delete(sessionId);
+        if (this.#sessions.get(sessionId)?.owner === owner) this.#sessions.delete(sessionId);
       }),
     );
   }
@@ -402,6 +487,8 @@ class CdpConnection {
   public remove(owner: CdpConnectionLease): void {
     this.cancel(owner);
     this.#leases.delete(owner);
+    for (const [targetId, creator] of this.#ownedTargets)
+      if (creator === owner) this.#ownedTargets.delete(targetId);
     if (!this.#opened && this.#leases.size === 0) this.#socket.close();
   }
 
