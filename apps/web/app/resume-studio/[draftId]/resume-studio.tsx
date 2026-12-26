@@ -312,6 +312,7 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
   const [stale, setStale] = useState(initial.stale);
   const [active, setActive] = useState<StudioSectionId>('basic');
   const [saveState, setSaveState] = useState<SaveState>('saved');
+  const [retryAction, setRetryAction] = useState<'save' | 'refresh' | 'html' | 'pdf'>('save');
   const [message, setMessage] = useState('已保存');
   const [showRefresh, setShowRefresh] = useState(false);
   const [deleteSection, setDeleteSection] = useState<StudioSectionId | null>(null);
@@ -360,10 +361,20 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
 
   const save = async (next = pendingContent.current): Promise<boolean> => {
     const snapshot = JSON.stringify(next);
-    if (snapshot === savedJson.current) return true;
+    // 1、排到队首再与服务端快照比较。前一笔写入可能尚未完成，改回原值也需要保存。
     const perform = async (): Promise<boolean> => {
-      if (snapshot === savedJson.current) return true;
+      const markSaved = (): void => {
+        // 2、迟到的保存结果不能把正在编辑的新内容标成已保存。
+        if (pendingContent.current !== next) return;
+        setSaveState('saved');
+        setMessage('已保存');
+      };
+      if (snapshot === savedJson.current) {
+        markSaved();
+        return true;
+      }
       setSaveState('saving');
+      setRetryAction('save');
       setMessage('正在保存…');
       try {
         const response = await fetch(`/api/resume-drafts/${initial.draft.id}`, {
@@ -381,8 +392,7 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
         revisionRef.current = body.data.draft.revision;
         setRevision(body.data.draft.revision);
         savedJson.current = snapshot;
-        setSaveState('saved');
-        setMessage('已保存');
+        markSaved();
         return true;
       } catch {
         setSaveState('failed');
@@ -626,6 +636,7 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
       setSaveState('saved');
       setMessage('已使用最新在线简历重新生成');
     } catch (cause) {
+      setRetryAction('refresh');
       setSaveState('failed');
       setMessage(cause instanceof Error ? cause.message : '重新生成失败。');
     } finally {
@@ -634,10 +645,11 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
   };
 
   const exportResume = async (format: 'pdf' | 'html'): Promise<void> => {
-    if (saveState === 'conflict' || !(await save())) return;
+    if (saveState === 'conflict' || exporting !== null) return;
     setExporting(format);
-    setMessage(format === 'pdf' ? '正在生成 PDF…' : '正在生成 HTML…');
     try {
+      if (!(await save())) return;
+      setMessage(format === 'pdf' ? '正在生成 PDF…' : '正在生成 HTML…');
       const response = await fetch(`/api/resume-drafts/${initial.draft.id}/exports`, {
         method: 'POST',
         headers: await mutationHeaders(),
@@ -680,11 +692,19 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
       link.remove();
       setMessage(format === 'pdf' ? 'PDF 已导出' : 'HTML 已导出');
     } catch (cause) {
+      setRetryAction(format);
       setMessage(cause instanceof Error ? cause.message : '简历导出失败。');
       setSaveState('failed');
     } finally {
       setExporting(null);
     }
+  };
+
+  /** 重试原失败操作，重建模板仍需用户确认覆盖。 */
+  const retry = (): void => {
+    if (retryAction === 'refresh') setShowRefresh(true);
+    else if (retryAction === 'save') void save();
+    else void exportResume(retryAction);
   };
 
   const defaultStyle =
@@ -855,7 +875,7 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
         >
           <span>{message}</span>
           {saveState === 'failed' ? (
-            <button type="button" onClick={() => void save()}>
+            <button type="button" onClick={retry}>
               重试
             </button>
           ) : null}

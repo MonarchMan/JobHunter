@@ -36,7 +36,6 @@ export default async function MyPage({ searchParams }: MyPageProperties): Promis
         >
           {tab === 'applications' ? (
             <ApplicationsProgressContent
-              embedded
               selectedApplicationId={firstSearchParameter(query, 'application')}
             />
           ) : (

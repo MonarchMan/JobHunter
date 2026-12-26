@@ -6,6 +6,7 @@ import {
   normalizeJobTaxonomy,
 } from '@jobhunter/recruitment/domain/taxonomy';
 import type { CandidateProfileData } from '@jobhunter/user/domain';
+import type { ResumeTemplateKey } from '@jobhunter/user/templates';
 import type { ReactElement, ReactNode, SyntheticEvent } from 'react';
 import { useEffect, useId, useMemo, useRef, useState, useTransition } from 'react';
 import { createPortal } from 'react-dom';
@@ -15,6 +16,8 @@ import { DatePicker } from '../components/forms/date-picker.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { NumberField } from '../components/forms/number-field.js';
 import { useToast } from '../components/toast-provider.js';
+import { useLeaveConfirmation } from '../components/use-leave-confirmation.js';
+import { ResumeTemplateEntry } from './resume-template-entry.js';
 import { ResumePolish } from './resume-polish.js';
 import { emptyConstraints, MatchingConstraintsFields } from './matching-constraints.js';
 import styles from './resume-editor.module.css';
@@ -658,8 +661,17 @@ function PreviewDialog({
   );
 }
 
+/** “我的”切换到应聘进展或另一个档案时会卸载简历编辑器，目录和版本分页仍可直接使用。 */
+function leavesResume(destination: URL): boolean {
+  const current = new URL(window.location.href);
+  return (
+    destination.searchParams.get('tab') === 'applications' ||
+    destination.searchParams.get('profile') !== current.searchParams.get('profile')
+  );
+}
+
 export function ResumeEditor({
-  templateEntry,
+  templateOptions,
   profileId,
   versionId,
   profile,
@@ -667,7 +679,7 @@ export function ResumeEditor({
   profileId: string;
   versionId: string;
   profile: Draft;
-  templateEntry: ReactElement;
+  templateOptions: readonly { value: ResumeTemplateKey; label: string }[];
 }>): ReactElement {
   const router = useRouter();
   const { showToast } = useToast();
@@ -686,7 +698,6 @@ export function ResumeEditor({
     null,
   );
   const previewButton = useRef<HTMLButtonElement>(null);
-  const allowUnload = useRef(false);
   const baseline = useMemo(() => JSON.stringify(cleanDraft(initialDraft)), [initialDraft]);
   const dirty = useMemo(
     () => !saved && draft !== initialDraft && JSON.stringify(cleanDraft(draft)) !== baseline,
@@ -701,17 +712,7 @@ export function ResumeEditor({
     }
   }, []);
 
-  useEffect(() => {
-    if (!dirty) return;
-    const beforeUnload = (event: BeforeUnloadEvent): void => {
-      if (allowUnload.current) return;
-      event.preventDefault();
-    };
-    window.addEventListener('beforeunload', beforeUnload);
-    return () => {
-      window.removeEventListener('beforeunload', beforeUnload);
-    };
-  }, [dirty]);
+  useLeaveConfirmation(dirty, '简历尚未保存，确定放弃修改并离开吗？', leavesResume);
 
   const updateArray = <K extends keyof Draft>(key: K, value: Draft[K]): void => {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -742,7 +743,6 @@ export function ResumeEditor({
       });
       const body = (await response.json()) as { error?: { message?: string } };
       if (!response.ok) throw new Error(body.error?.message ?? '结构化简历保存失败。');
-      allowUnload.current = true;
       setSaved(true);
       // 保存会替换版本及表单，提示与刷新一起提交，避免下一次输入被迟到的快照覆盖。
       startRefresh(() => {
@@ -1243,7 +1243,7 @@ export function ResumeEditor({
       <footer className={styles['resume-editor-actions']} data-resume-editor-actions>
         {dirty ? <span>有尚未保存的修改</span> : null}
         <div>
-          {templateEntry}
+          <ResumeTemplateEntry profileId={profileId} options={templateOptions} dirty={dirty} />
           <button
             ref={previewButton}
             type="button"

@@ -42,6 +42,66 @@ async function restoreStudioTargetRoles(page: Page): Promise<void> {
 }
 
 test.describe('多模板简历制作', () => {
+  test('自动保存排队时改回原值，刷新后仍保留最后的输入', async ({ page }) => {
+    await page.goto(`/profile?profile=${profileId}`);
+    // 先恢复画像再创建草稿，后续打开同一模板会保留首次快照。
+    await restoreStudioTargetRoles(page);
+    await page.getByRole('button', { name: '导出', exact: true }).click();
+    await page.waitForURL(/\/resume-studio\//u);
+    const name = page.locator('iframe').contentFrame().locator('[data-field="basicInfo.name"]');
+    const status = page.locator('[data-resume-save-state]');
+    await name.fill('原始候选人');
+    await name.press('Tab');
+    await expect(status).toHaveText('已保存');
+    // 模拟前一次保存仍在网络中，下一次失焦时恰好改回服务端旧值。
+    const pending = Promise.withResolvers<undefined>();
+    const names: string[] = [];
+    await page.route('**/api/resume-drafts/*', async (route) => {
+      if (route.request().method() === 'PATCH') {
+        const data = route.request().postDataJSON() as {
+          content: { basicInfo: { name: string } };
+        };
+        names.push(data.content.basicInfo.name);
+        if (names.length === 1) await pending.promise;
+      }
+      await route.continue();
+    });
+    try {
+      await name.fill('临时候选人');
+      await name.press('Tab');
+      await expect.poll(() => names).toEqual(['临时候选人']);
+      await name.fill('原始候选人');
+      await name.press('Tab');
+    } finally {
+      pending.resolve(undefined);
+    }
+    await expect(status).toHaveText('已保存');
+    await page.reload();
+    await expect(name).toHaveText('原始候选人');
+    expect(names).toEqual(['临时候选人', '原始候选人']);
+  });
+
+  test('导出失败后重试沿用原格式，恢复后下载 HTML', async ({ page }) => {
+    await page.goto(`/profile?profile=${profileId}`);
+    await restoreStudioTargetRoles(page);
+    await page.getByRole('button', { name: '导出', exact: true }).click();
+    await page.waitForURL(/\/resume-studio\//u);
+    await page.route(
+      '**/api/resume-drafts/*/exports',
+      (route) => route.fulfill({ status: 503, json: { error: { message: '导出暂不可用' } } }),
+      { times: 1 },
+    );
+    await page.getByRole('button', { name: '导出 HTML' }).click();
+    const status = page.locator('[data-resume-save-state]');
+    await expect(status).toContainText('导出暂不可用');
+    const [file] = await Promise.all([
+      page.waitForEvent('download'),
+      status.getByRole('button', { name: '重试' }).click(),
+    ]);
+    expect(file.suggestedFilename()).toMatch(/\.html$/u);
+    await expect(status).toHaveText('HTML 已导出');
+  });
+
   test('keeps project paragraphs and bullets in one editor and supports multiline columns', async ({
     page,
   }, testInfo) => {

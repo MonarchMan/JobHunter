@@ -1,5 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { AxeBuilder } from '@axe-core/playwright';
+import { jobDirections } from '@jobhunter/recruitment/domain/taxonomy';
+
+/** 按行业声明逐项核对名称、顺序及可选范围，避免测试单独维护一份过期清单。 */
+function subfamilyOptions(family: string): string[] {
+  return [
+    '返回职位类别',
+    '不限',
+    ...jobDirections.filter((item) => item.family === family).map((item) => item.name),
+  ];
+}
 
 test('保存失败保留类别、细分与意向草稿', async ({ page }) => {
   await page.goto('/profile');
@@ -27,29 +37,7 @@ test('类别逐级选择仅在叶子确认，返回与取消保持原值', async
   await field.click();
   await page.getByRole('option', { name: '研发', exact: true }).click();
   await expect(page.getByRole('listbox', { name: '职位类别：研发' })).toBeVisible();
-  await expect(page.getByRole('option')).toHaveText([
-    '返回职位类别',
-    '不限',
-    '后端',
-    '前端',
-    '算法',
-    '客户端',
-    '嵌入式',
-    '游戏开发',
-    '自动驾驶',
-    '智能座舱',
-    '车控软件',
-    '机器人控制',
-    '机械设计',
-    '电气设计',
-    '芯片设计',
-    '数字IC',
-    '模拟IC',
-    '芯片验证',
-    '电芯研发',
-    '材料研发',
-    '电化学',
-  ]);
+  await expect(page.getByRole('option')).toHaveText(subfamilyOptions('研发'));
   await expect(page.getByText('不限 / 待确认', { exact: true })).toHaveCount(0);
   await page.getByRole('option', { name: '后端', exact: true }).click();
   await expect(field).toHaveText('研发 / 后端');
@@ -58,7 +46,7 @@ test('类别逐级选择仅在叶子确认，返回与取消保持原值', async
   // 1、进入另一个类别不提交中间状态，Escape 及外部点击均保留原选择。
   await field.click();
   await page.getByRole('option', { name: '产品', exact: true }).click();
-  await expect(page.getByRole('option')).toHaveText(['返回职位类别', '不限', '产品经理']);
+  await expect(page.getByRole('option')).toHaveText(subfamilyOptions('产品'));
   await expect(page.locator('input[name="jobCategory"]')).toHaveValue('研发/后端');
   await page.keyboard.press('Escape');
   await expect(field).toHaveText('研发 / 后端');
@@ -74,10 +62,10 @@ test('类别逐级选择仅在叶子确认，返回与取消保持原值', async
   await field.click();
   await page.getByRole('option', { name: '设计', exact: true }).click();
   await page.getByRole('option', { name: '返回职位类别', exact: true }).click();
-  await page.getByRole('option', { name: '销售', exact: true }).click();
+  await page.getByRole('option', { name: '市场', exact: true }).click();
   await expect(page.getByRole('option')).toHaveText(['返回职位类别', '不限']);
   await page.getByRole('option', { name: '不限', exact: true }).click();
-  await expect(field).toHaveText('销售 / 不限');
+  await expect(field).toHaveText('市场 / 不限');
   await field.click();
   await page.getByRole('option', { name: '请选择职位大类', exact: true }).click();
   await expect(field).toHaveText('请选择职位大类');

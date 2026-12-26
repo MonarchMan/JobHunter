@@ -12,9 +12,11 @@ import styles from './resume-template-entry.module.css';
 export function ResumeTemplateEntry({
   profileId,
   options,
+  dirty,
 }: Readonly<{
   profileId: string;
   options: readonly { value: ResumeTemplateKey; label: string }[];
+  dirty: boolean;
 }>): ReactElement {
   const router = useRouter();
   const [templateKey, setTemplateKey] = useState<ResumeTemplateKey>('technical-blueprint');
@@ -24,6 +26,8 @@ export function ResumeTemplateEntry({
   const [error, setError] = useState<string | null>(null);
 
   const openStudio = async (): Promise<void> => {
+    // 制作页使用已保存版本并通过程序跳转，离开确认必须先于草稿创建。
+    if (dirty && !window.confirm('简历尚未保存，确定放弃修改并使用已保存的版本导出吗？')) return;
     setSaving(true);
     setError(null);
     try {

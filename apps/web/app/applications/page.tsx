@@ -60,26 +60,24 @@ export default async function ApplicationsPage({
   return (
     <main id="main-content" className={styles.page} tabIndex={-1}>
       <ContextReturnLink />
+      <PageHeader title="应聘进展">
+        <span className={styles.headerHint}>按公司查看岗位流程与面试记录</span>
+      </PageHeader>
       <ApplicationsProgressContent selectedApplicationId={selectedApplicationId} />
     </main>
   );
 }
 
-/** 应聘进展内容区，供“我的”聚合页复用。 */
+/** 仅渲染应聘进展内容，标题由独立页面或“我的”页签提供。 */
 export async function ApplicationsProgressContent({
-  embedded = false,
   selectedApplicationId,
 }: Readonly<{
-  embedded?: boolean;
   selectedApplicationId?: string | undefined;
 }> = {}): Promise<ReactElement> {
   const container = await getWebContainer();
   const progress = container.services.applications.list();
   return (
     <>
-      <PageHeader title="应聘进展" level={embedded ? 2 : 1}>
-        <span className={styles.headerHint}>按公司查看岗位流程与面试记录</span>
-      </PageHeader>
       {progress.companies.length === 0 ? (
         <section
           className="empty-state page-empty-state"
@@ -271,8 +269,12 @@ function Pipeline({
   );
 }
 
-const scheduleTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' });
-const progressDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+// 与工作台日程按同一时区展示，避免宿主时区导致日期和时间跨天。
+const progressDate = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
 
 function ScheduleText({
   schedule,
@@ -280,14 +282,14 @@ function ScheduleText({
   readonly schedule: WebApplicationProgress['companies'][number]['applications'][number]['rounds'][number]['schedule'];
 }): ReactElement | null {
   if (!schedule) return null;
-  const date = schedule.scheduledStartLocalDate ?? schedule.deadlineLocalDate;
-  const time = schedule.scheduledStartAt
-    ? scheduleTime.format(new Date(schedule.scheduledStartAt))
-    : null;
+  // 精确时间本身包含日期，仅日期的安排则原样显示，不补上午夜。
+  const start = schedule.scheduledStartAt ?? schedule.scheduledStartLocalDate;
+  const value = start ?? schedule.deadlineAt ?? schedule.deadlineLocalDate;
+  const label = typeof value === 'number' ? progressDate.format(value) : value;
   return (
     <span className={styles.schedule}>
-      {date ?? '时间待定'}
-      {time ? ` · ${time}` : ''}
+      {start === null && label ? '截止 ' : ''}
+      {label ?? '时间待定'}
     </span>
   );
 }

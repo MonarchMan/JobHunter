@@ -1,5 +1,4 @@
 import { ExtractionReviewEntry } from './profile-on-demand.js';
-import { ResumeTemplateEntry } from './resume-template-entry.js';
 import { ResumeEditor } from './resume-editor.js';
 import { listPageSize } from '../../src/server/job-query.js';
 import type { Metadata } from 'next';
@@ -116,14 +115,9 @@ export default async function ProfilePage({
         }
       />
       <ResumeEditor
-        templateEntry={
-          <ResumeTemplateEntry
-            profileId={detail.profile.id}
-            options={container.services.resumeTemplates
-              .listTemplates()
-              .map(({ key, name }) => ({ value: key, label: name }))}
-          />
-        }
+        templateOptions={container.services.resumeTemplates
+          .listTemplates()
+          .map(({ key, name }) => ({ value: key, label: name }))}
         key={detail.current.id}
         profileId={detail.profile.id}
         versionId={detail.current.id}

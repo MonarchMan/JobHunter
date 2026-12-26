@@ -90,6 +90,30 @@ test('我的页直接显示简历导入和当前简历，不重复显示画像�
   ).not.toHaveValue('');
 });
 
+test('离开个人资料前保护未保存的简历，切换章节不打断编辑', async ({ page }) => {
+  await page.goto('/my?tab=profile');
+  const field = page.locator('[data-resume-editor]').getByLabel('姓名', { exact: true });
+  const original = await field.inputValue();
+  const warnings: string[] = [];
+  page.on('dialog', (dialog) => {
+    warnings.push(dialog.type());
+    void dialog.dismiss();
+  });
+  await field.fill('未保存的姓名');
+  await page.locator('[data-resume-edit-outline]').getByRole('link', { name: '求职意向' }).click();
+  expect(warnings).toEqual([]);
+  const progress = page.getByRole('link', { name: '应聘进展', exact: true });
+  await progress.click();
+  expect(warnings).toEqual(['confirm']);
+  await page.getByRole('button', { name: '导出', exact: true }).click();
+  expect(warnings).toEqual(['confirm', 'confirm']);
+  await expect(field).toHaveValue('未保存的姓名');
+  await field.fill(original);
+  await progress.click();
+  await expect(page).toHaveURL(/tab=applications/u);
+  expect(warnings).toEqual(['confirm', 'confirm']);
+});
+
 test('简历章节直达链接定位到求职意向', async ({ page }) => {
   await page.goto('/my?tab=profile#resume-intention');
   await expect(page.locator('#resume-intention')).toBeInViewport();
