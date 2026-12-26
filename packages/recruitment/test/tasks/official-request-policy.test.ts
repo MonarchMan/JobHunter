@@ -1,6 +1,7 @@
 import { AsyncSemaphore } from '@jobhunter/common/tasks';
 import { expect, it, vi } from 'vitest';
-import { officialRequestPolicy } from '../../src/tasks/official-request-policy.js';
+import { limitSourcePage, officialRequestPolicy } from '../../src/tasks/official-request-policy.js';
+import { runBrowserRequest } from '../../src/sources/shared/browser/collector.js';
 
 it('零间隔保留突发额度，正值不放宽官网原有的速率限制', () => {
   const policy = { requestsPerMinute: 6, burst: 3 };
@@ -33,12 +34,39 @@ it('变更独立间隔共用原来源预算，已有请求保留提交时的间�
 it('同渠道 HTTP 与浏览器翻页共享间隔，其他渠道可独立请求', async () => {
   vi.useFakeTimers();
   try {
-    const semaphore = new AsyncSemaphore(2);
+    const semaphore = new AsyncSemaphore(1);
     const policy = officialRequestPolicy({ requestsPerMinute: 60, burst: 3 }, 30000);
     const signal = new AbortController().signal;
     const sent: string[] = [];
     await semaphore.run(signal, () => Promise.resolve(sent.push('http')), { key: 'a', ...policy });
-    const page = semaphore.beforeSourceRequest('a', policy, signal).then(() => sent.push('page'));
+    const client = limitSourcePage(
+      {
+        snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
+        collect: async (request) => {
+          expect(request.minimumRequestIntervalMs).toBe(30000);
+          await runBrowserRequest(request, signal, () => Promise.resolve(sent.push('page')));
+          return { coverage: 'complete', pages: [] };
+        },
+      },
+      semaphore,
+      () => policy,
+      [],
+      30000,
+    );
+    const page = client.collect?.({
+      sourceKey: 'portal',
+      rateLimitKey: 'a',
+      requestId: 'test',
+      url: 'https://example.com/',
+      allowedHosts: ['example.com'],
+      signal,
+      maximumPages: 1,
+      maximumResponseBytes: 1024,
+      timeoutMs: 1000,
+      listEndpointPath: '/jobs',
+      responseShape: 'ats-job-posts',
+    });
+    expect(semaphore.activeCount).toBe(0);
     await semaphore.run(signal, () => Promise.resolve(sent.push('other')), { key: 'b', ...policy });
     await vi.advanceTimersByTimeAsync(29999);
     expect(sent).toEqual(['http', 'other']);

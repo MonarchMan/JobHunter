@@ -143,16 +143,15 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
     state.updatedAt = now;
   }
 
-  /** 同一来源只有一个请求申请网络名额，已持有名额的翻页请求不能被它阻塞。 */
+  /** 同一来源仅队首能申请网络名额，其他来源通过各自队列独立推进。 */
   #schedule(sourceKey: string, state: BucketState, policy: SourceRateLimitPolicy): void {
     if (state.timer) {
       clearTimeout(state.timer);
       state.timer = null;
     }
     this.#refill(state, policy);
-    while (state.queue.length > 0) {
-      const index = state.reserving ? state.queue.findIndex((item) => !item.reserve) : 0;
-      const waiter = state.queue[index];
+    while (!state.reserving && state.queue.length > 0) {
+      const waiter = state.queue[0];
       if (!waiter) return;
       // 请求间隔取自各自的采集快照。新任务不能通过重建令牌桶取得额外额度。
       const delayMs = Math.ceil(
@@ -169,7 +168,7 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
         state.timer.unref();
         return;
       }
-      state.queue.splice(index, 1);
+      state.queue.shift();
       waiter.signal.removeEventListener('abort', waiter.cancel);
       if (waiter.reserve) {
         state.reserving = true;
@@ -185,16 +184,6 @@ export class TokenBucketSourceRateLimitGate implements SourceRateLimitGate {
               return;
             }
             this.#refill(state, policy);
-            // 会话翻页可能已用掉该令牌。归还名额，保留原队首顺序等待下一个令牌。
-            if (
-              state.tokens < 1 ||
-              state.updatedAt < state.lastGrantedAt + waiter.minimumIntervalMs
-            ) {
-              release();
-              state.queue.unshift(waiter);
-              waiter.signal.addEventListener('abort', waiter.cancel, { once: true });
-              return;
-            }
             state.tokens -= 1;
             state.lastGrantedAt = state.updatedAt;
             waiter.resolve();

@@ -1,7 +1,9 @@
 import { EventEmitter } from 'node:events';
 import { chromium, type Browser, type BrowserContext } from 'playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AsyncSemaphore } from '@jobhunter/common/tasks';
 import { createSourcePageClient } from '@jobhunter/recruitment/tasks/browser-source';
+import { limitSourcePage } from '../../src/tasks/official-request-policy.js';
 import type { SourcePageCollectionResponseShape } from '@jobhunter/recruitment/source-contracts';
 import { resolveBrowserCollector } from '../../src/sources/browser-collectors.js';
 import { collectJsonPages } from '../../src/sources/browser-json-collector.js';
@@ -43,6 +45,21 @@ function fakeBrowser(): {
   return { browser: browser as unknown as Browser, close: browser.close, contexts };
 }
 
+/** 只挂起下一个匿名上下文中的导航，模拟不响应取消的浏览器。 */
+function stallNextNavigation(browser: Browser, started?: () => void): void {
+  const original = browser.newContext.bind(browser);
+  vi.spyOn(browser, 'newContext').mockImplementationOnce(async () => {
+    const context = await original();
+    const page = await context.newPage();
+    vi.spyOn(page, 'goto').mockImplementationOnce(() => {
+      started?.();
+      return new Promise<never>(() => undefined);
+    });
+    vi.spyOn(context, 'newPage').mockResolvedValue(page);
+    return context;
+  });
+}
+
 const request = {
   sourceKey: 'fixture',
   requestId: 'fixture',
@@ -55,6 +72,88 @@ const request = {
 afterEach(() => vi.restoreAllMocks());
 
 describe('Worker source browser ownership', () => {
+  it('首次等待来源令牌不消耗单页超时，获准发出后仍受原超时保护', async () => {
+    vi.useFakeTimers();
+    const fake = fakeBrowser();
+    vi.spyOn(chromium, 'launch').mockResolvedValue(fake.browser);
+    const network = new AsyncSemaphore(1);
+    const browser = createSourcePageClient();
+    const client = limitSourcePage(
+      browser,
+      network,
+      () => ({ requestsPerMinute: 1, burst: 1 }),
+      [],
+      0,
+    );
+    try {
+      await client.snapshot(request);
+      const waiting = client.snapshot(request);
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(fake.contexts[1]?.close).not.toHaveBeenCalled();
+      expect(network.activeCount).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(waiting).resolves.toMatchObject({ html: '<html></html>' });
+      expect(network.activeCount).toBe(0);
+      // 首次排队结束后计时恢复。忽略取消信号的网页也不能永久占用名额。
+      stallNextNavigation(fake.browser);
+      const timedOut = expect(client.snapshot(request)).rejects.toThrow('timed out');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(network.activeCount).toBe(1);
+      await vi.advanceTimersByTimeAsync(request.timeoutMs);
+      await timedOut;
+      expect(network.activeCount).toBe(0);
+    } finally {
+      await browser.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('先入浏览器池再取网络名额，等待入池和中断导航都不会占用其他来源的许可', async () => {
+    const fake = fakeBrowser();
+    vi.spyOn(chromium, 'launch').mockResolvedValue(fake.browser);
+    const entered = Promise.withResolvers<undefined>();
+    const first = new AbortController();
+    const third = new AbortController();
+    stallNextNavigation(fake.browser, () => {
+      entered.resolve(undefined);
+    });
+    const network = new AsyncSemaphore(1);
+    const browser = createSourcePageClient();
+    const client = limitSourcePage(
+      browser,
+      network,
+      () => ({ requestsPerMinute: 60, burst: 1 }),
+      [],
+      0,
+    );
+    try {
+      // 1、首导航占有唯一许可，第二来源入池等许可，第三来源排队且不申请许可。
+      const stalled = client.snapshot({ ...request, signal: first.signal });
+      await entered.promise;
+      const other = client.snapshot({ ...request, sourceKey: 'other' });
+      const queued = client.snapshot({ ...request, sourceKey: 'third', signal: third.signal });
+      await vi.waitFor(() => {
+        expect(network.queuedCount).toBe(1);
+      });
+      expect(network.activeCount).toBe(1);
+      expect(fake.contexts).toHaveLength(2);
+      third.abort();
+      await expect(queued).rejects.toMatchObject({ category: 'temporary' });
+      expect(network.queuedCount).toBe(1);
+      // 2、导航忽略取消时也要归还名额，放行另一个上下文中的请求。
+      first.abort();
+      await expect(stalled).rejects.toMatchObject({ category: 'temporary' });
+      await expect(other).resolves.toMatchObject({ html: '<html></html>' });
+      expect(network.activeCount).toBe(0);
+      expect(network.queuedCount).toBe(0);
+      for (const context of fake.contexts) expect(context.close).toHaveBeenCalledOnce();
+    } finally {
+      first.abort();
+      third.abort();
+      await browser.close();
+    }
+  });
+
   it('Moka 网页仅同轮同门户共享上下文，每个职位独立开页', async () => {
     const fake = fakeBrowser();
     vi.spyOn(chromium, 'launch').mockResolvedValue(fake.browser);
@@ -129,14 +228,7 @@ describe('Worker source browser ownership', () => {
   it('导航忽略取消时仍按整轮预算释放上下文', async () => {
     const fake = fakeBrowser();
     vi.spyOn(chromium, 'launch').mockResolvedValue(fake.browser);
-    const original = fake.browser.newContext.bind(fake.browser);
-    vi.spyOn(fake.browser, 'newContext').mockImplementationOnce(async () => {
-      const context = await original();
-      const page = await context.newPage();
-      vi.spyOn(page, 'goto').mockReturnValueOnce(new Promise<never>(() => undefined));
-      vi.spyOn(context, 'newPage').mockResolvedValue(page);
-      return context;
-    });
+    stallNextNavigation(fake.browser);
     const client = createSourcePageClient();
     await expect(client.snapshot({ ...request, timeoutMs: 30 })).rejects.toThrow('timed out');
     expect(fake.contexts[0]?.close).toHaveBeenCalledTimes(1);

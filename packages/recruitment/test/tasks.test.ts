@@ -43,33 +43,24 @@ describe('AsyncSemaphore', () => {
     }
   });
 
-  it('满载时同源浏览器可以翻页，排队的 HTTP 请求不会抢用翻页额度', async () => {
+  it('浏览器与同源 HTTP 按队列先后取得额度，翻页等待不占网络名额', async () => {
     vi.useFakeTimers();
     try {
       const network = new AsyncSemaphore(1);
       const signal = new AbortController().signal;
       const source = { key: 'a', requestsPerMinute: 60, burst: 1 };
-      const turn = Promise.withResolvers<undefined>();
       const order: string[] = [];
-      const browser = network.run(
-        signal,
-        async () => {
-          await turn.promise;
-          await network.beforeSourceRequest(source.key, source, signal);
-          order.push('page');
-        },
-        source,
-      );
+      await network.run(signal, () => Promise.resolve(order.push('first')), source);
       const http = network.run(signal, () => Promise.resolve(order.push('http')), source);
+      const browser = network.run(signal, () => Promise.resolve(order.push('page')), source);
       await vi.advanceTimersByTimeAsync(1_000);
-      expect(network.queuedCount).toBe(1);
-      turn.resolve(undefined);
+      expect(network.queuedCount).toBe(0);
       await vi.advanceTimersByTimeAsync(999);
-      expect(order).toEqual(['page']);
+      expect(order).toEqual(['first', 'http']);
       expect(network.activeCount).toBe(0);
       await vi.advanceTimersByTimeAsync(1);
       await Promise.all([browser, http]);
-      expect(order).toEqual(['page', 'http']);
+      expect(order).toEqual(['first', 'http', 'page']);
     } finally {
       vi.useRealTimers();
     }

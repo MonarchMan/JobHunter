@@ -7,6 +7,7 @@ import {
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
 import { xymDetail, xymSummary } from './xym.js';
+import { runBrowserRequest } from '../browser/collector.js';
 
 /** 前程无忧网申公开搜索组件以累计列表显示岗位，以 loaded 表示已到末页。 */
 interface ProjectList {
@@ -63,27 +64,30 @@ export async function collectXymCampus(
     for (; ; pageNumber++) {
       if (pageNumber > request.maximumPages)
         throw new SourceError('parse_changed', 'Campus project pagination exceeds limit.');
-      if (pageNumber > 1) {
-        await delay(1000, undefined, { signal });
-        await request.beforeRequest?.(signal);
-      }
-      const [response] = await Promise.all([
-        page.waitForResponse((reply) => isList(reply.url()), options),
-        pageNumber === 1
-          ? page.goto(request.url, { ...options, waitUntil: 'domcontentloaded' })
-          : list.evaluate((element) => {
-              (element as unknown as ListElement).__vue__.getMore();
-            }),
-      ]);
-      if (response.status() === 403 || response.status() === 429 || page.url() !== request.url)
-        throw new SourceError('access_blocked', 'Campus project access restricted.');
-      const body = await response.text();
-      if (
-        !response.ok() ||
-        Buffer.byteLength(body) > request.maximumResponseBytes ||
-        !/^\s*\{\s*status\s*:\s*'ok'\s*,\s*data\s*:/.test(body)
-      )
-        throw new SourceError('parse_changed', 'Campus project did not return a successful list.');
+      if (pageNumber > 1) await delay(1000, undefined, { signal });
+      const body = await runBrowserRequest(request, signal, async () => {
+        const [response] = await Promise.all([
+          page.waitForResponse((reply) => isList(reply.url()), options),
+          pageNumber === 1
+            ? page.goto(request.url, { ...options, waitUntil: 'domcontentloaded' })
+            : list.evaluate((element) => {
+                (element as unknown as ListElement).__vue__.getMore();
+              }),
+        ]);
+        if (response.status() === 403 || response.status() === 429 || page.url() !== request.url)
+          throw new SourceError('access_blocked', 'Campus project access restricted.');
+        const text = await response.text();
+        if (
+          !response.ok() ||
+          Buffer.byteLength(text) > request.maximumResponseBytes ||
+          !/^\s*\{\s*status\s*:\s*'ok'\s*,\s*data\s*:/.test(text)
+        )
+          throw new SourceError(
+            'parse_changed',
+            'Campus project did not return a successful list.',
+          );
+        return text;
+      });
       // 页码和总量来自公开响应，职位正文由页面已解析的数据提供，不执行响应文本。
       const index = /\bpageindex:\s*(\d+)/i.exec(body);
       const count = /\brecordcount:\s*(\d+)\s*,\s*records:/i.exec(body);
@@ -117,23 +121,24 @@ export async function collectXymCampus(
     for (const summary of rows.values()) {
       if (request.probe && records.length) break;
       await delay(1000, undefined, { signal });
-      await request.beforeRequest?.(signal);
       const target = request.url.replace('#/search?', '#/detail?') + '&JobID=' + summary.JobID;
       // 详情组件只在首次挂载时读取 JobID；连续切换哈希参数不会刷新职位正文。
       if (records.length) await page.goto('about:blank', options);
-      await page.goto(target, { ...options, waitUntil: 'domcontentloaded' });
-      if (page.url() !== target)
-        throw new SourceError('access_blocked', 'Campus project left its detail page.');
       const detailElement = page.locator('.detail');
-      await page.waitForFunction(
-        ({ node, id }) => {
-          const detail = (node as unknown as DetailElement).__vue__.condata as
-            { JobID?: string } | undefined;
-          return detail?.JobID === id;
-        },
-        { node: await detailElement.elementHandle(options), id: summary.JobID },
-        options,
-      );
+      await runBrowserRequest(request, signal, async () => {
+        await page.goto(target, { ...options, waitUntil: 'domcontentloaded' });
+        if (page.url() !== target)
+          throw new SourceError('access_blocked', 'Campus project left its detail page.');
+        await page.waitForFunction(
+          ({ node, id }) => {
+            const detail = (node as unknown as DetailElement).__vue__.condata as
+              { JobID?: string } | undefined;
+            return detail?.JobID === id;
+          },
+          { node: await detailElement.elementHandle(options), id: summary.JobID },
+          options,
+        );
+      });
       const row = xymDetail.parse(
         await detailElement.evaluate(
           (element) => (element as unknown as DetailElement).__vue__.condata,

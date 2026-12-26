@@ -13,9 +13,10 @@ import {
 } from './protocol.js';
 import { didiMokaRuntimeReady, invokeDidiMoka } from './native.js';
 import type { Page } from 'playwright';
-import type {
-  BrowserCollectionOptions,
-  BrowserPageSession,
+import {
+  runBrowserRequest,
+  type BrowserCollectionOptions,
+  type BrowserPageSession,
 } from '../../shared/browser/collector.js';
 import { checkMokaNavigation, withMokaRequest } from '../../shared/moka/navigation.js';
 
@@ -54,8 +55,7 @@ export async function collectDidiMoka(
     void page.close().catch(() => undefined);
   };
   signal.addEventListener('abort', close, { once: true });
-  // 复用详情不再导航，宿主为本次操作预扣的额度直接用于第一条请求。
-  let prepaid = session?.lastRequestAt !== undefined;
+  // 复用详情不再导航，仍按上次实际发送时间等待并单独申请本次详情额度。
   let last = session?.lastRequestAt ?? Date.now();
   const entry = new URL(site.entry);
   /** 同域不同租户不可混用，复用前仍核对当前页面。 */
@@ -72,15 +72,19 @@ export async function collectDidiMoka(
       undefined,
       { signal },
     );
-    if (!prepaid) await request.beforeRequest?.(signal);
-    prepaid = false;
-    checkPortal();
-    last = Date.now();
-    if (session) session.lastRequestAt = last;
-    const url = new URL(request.listEndpointPath, entry);
-    const timer = setTimeout(close, request.timeoutMs);
     try {
-      const result = await withMokaRequest(page, url, () => page.evaluate(invokeDidiMoka, input));
+      const result = await runBrowserRequest(
+        request,
+        signal,
+        () => {
+          checkPortal();
+          last = Date.now();
+          if (session) session.lastRequestAt = last;
+          const url = new URL(request.listEndpointPath, entry);
+          return withMokaRequest(page, url, () => page.evaluate(invokeDidiMoka, input));
+        },
+        close,
+      );
       if (Buffer.byteLength(JSON.stringify(result)) > request.maximumResponseBytes)
         throw new SourceError('parse_changed', 'Didi response exceeds size limit.');
       return result;
@@ -91,17 +95,18 @@ export async function collectDidiMoka(
         'Didi official client call failed.',
         { cause: error },
       );
-    } finally {
-      clearTimeout(timer);
     }
   };
   try {
     // 1、无职位列表的公开首页初始化原始客户端，不使用用户 profile 或登录态。
     if (signal.aborted) throw new SourceError('temporary', 'Didi collection was aborted.');
-    if (!prepaid) {
-      const navigation = await page.goto(site.entry.replace('#/jobs', '#/'), {
-        waitUntil: 'domcontentloaded',
-        timeout: request.timeoutMs,
+    if (session?.lastRequestAt === undefined) {
+      const navigation = await runBrowserRequest(request, signal, () => {
+        last = Date.now();
+        return page.goto(site.entry.replace('#/jobs', '#/'), {
+          waitUntil: 'domcontentloaded',
+          timeout: request.timeoutMs,
+        });
       });
       checkPortal();
       await checkMokaNavigation(page, navigation);

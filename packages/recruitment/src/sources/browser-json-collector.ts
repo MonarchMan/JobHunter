@@ -1,6 +1,6 @@
 import { logDiagnostic } from '@jobhunter/common/logging';
 import type { Page } from 'playwright';
-import type { BrowserCollectionOptions } from './shared/browser/collector.js';
+import { runBrowserRequest, type BrowserCollectionOptions } from './shared/browser/collector.js';
 import {
   buildBrowserPageRequest,
   browserListMethod,
@@ -186,7 +186,19 @@ async function requestJsonPage(
   if (request.minimumRequestIntervalMs) {
     await delay(request.minimumRequestIntervalMs, undefined, { signal: request.signal });
   }
-  await request.beforeRequest?.(request.signal);
+  return runBrowserRequest(request, request.signal, () =>
+    sendJsonPage(page, request, template, targetPage, expectedOffset),
+  );
+}
+
+/** 获准发送后重新核对会话与目标页，单次超时不计入排队等待。 */
+async function sendJsonPage(
+  page: Page,
+  request: SourcePageCollectionRequest,
+  template: BrowserRequestTemplate,
+  targetPage: number,
+  expectedOffset: number,
+): Promise<BrowserListPage> {
   // 2、在当前匿名会话中更新页码和容量，不导出会话凭据。
   checkBrowserUrl(page.url(), request);
   checkBrowserUrl(template.url, request, page.url());
@@ -288,24 +300,26 @@ export async function collectJsonPages(
         browserDebug('response', candidate.status(), request.listEndpointPath);
     });
   }
-  const [firstCapture] = await Promise.all([
-    waitForListResponse(page, request, 1, 0, request.timeoutMs),
-    page
-      .goto(request.url, {
-        waitUntil: 'domcontentloaded',
-        timeout: options.navigationTimeoutMs ?? request.timeoutMs,
-      })
-      .then(() => {
-        const fromHost = new URL(request.url).hostname;
-        const toHost = checkBrowserUrl(page.url(), request).hostname;
-        if (fromHost !== toHost)
-          logDiagnostic('info', 'browser.source.redirect', {
-            sourceKey: request.sourceKey,
-            fromHost,
-            toHost,
-          });
-      }),
-  ]);
+  const [firstCapture] = await runBrowserRequest(request, request.signal, () =>
+    Promise.all([
+      waitForListResponse(page, request, 1, 0, request.timeoutMs),
+      page
+        .goto(request.url, {
+          waitUntil: 'domcontentloaded',
+          timeout: options.navigationTimeoutMs ?? request.timeoutMs,
+        })
+        .then(() => {
+          const fromHost = new URL(request.url).hostname;
+          const toHost = checkBrowserUrl(page.url(), request).hostname;
+          if (fromHost !== toHost)
+            logDiagnostic('info', 'browser.source.redirect', {
+              sourceKey: request.sourceKey,
+              fromHost,
+              toHost,
+            });
+        }),
+    ]),
+  );
   // 2、异步跳转发生在文档加载和首个列表响应之间时同样需要验证。
   checkBrowserUrl(page.url(), request);
   return collectBrowserList(

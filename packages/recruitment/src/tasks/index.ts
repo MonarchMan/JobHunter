@@ -1,6 +1,6 @@
 import type { TaskRuntimeContext, TaskCapability } from '@jobhunter/common/task-runtime';
 import { ExtensionService } from '@jobhunter/recruitment/extensions';
-import { officialRequestPolicy } from './official-request-policy.js';
+import { limitSourcePage, officialRequestPolicy } from './official-request-policy.js';
 import { collectionRetryGuards } from '../sync/collection-retry.js';
 import { SqliteExtensionPreferences } from '@jobhunter/recruitment/persistence/extension-preferences';
 import type { JobIntakePolicy } from '../contracts/job-intake.js';
@@ -12,8 +12,6 @@ import {
   PlatformBrowsingService,
   createPlatformTaskHandler,
 } from '@jobhunter/recruitment/platform-application/platforms';
-import type { AsyncSemaphore } from '@jobhunter/common/tasks';
-import { AsyncSemaphoreCancelledError } from '@jobhunter/common/tasks';
 import { createSourceJobDetailTaskHandler } from '@jobhunter/recruitment/sync/job-detail-handler';
 import { createSourceSyncTaskHandler } from '@jobhunter/recruitment/sync/job-sync-handler';
 import { createSourceHealthTaskHandler } from '@jobhunter/recruitment/sync/source-health-handler';
@@ -60,7 +58,6 @@ import {
   type SourceRateLimitPolicy,
 } from '@jobhunter/recruitment/source-contracts';
 import type { SourceComposition } from '../sources/catalog/runtime.js';
-import { physicalSourceCatalog } from '../sources/catalog/industry-package.js';
 import {
   assertSourceCatalogAvailable,
   initializeSourceCatalog,
@@ -72,81 +69,6 @@ import {
   FileMailboxConfigStore,
   MailRuntimeStateStore,
 } from '@jobhunter/recruitment/mail-connectors';
-
-/** 为来源分页客户端施加页面访问节流。 */
-function limitSourcePage(
-  client: SourcePageClient,
-  semaphore: AsyncSemaphore,
-  policyFor: (key: string, intervalMs?: number) => SourceRateLimitPolicy,
-  catalog: SourceComposition['catalog'],
-  defaultIntervalMs: number,
-): SourcePageClient {
-  const collect = client.collect?.bind(client);
-  // 使用静态目录中的物理来源键，不能把同企业其他渠道或网页自报的域名一并授权。
-  const origins = new Map(
-    physicalSourceCatalog(catalog).map(({ source }) => [
-      source.adapterKey,
-      new URL(source.baseUrl).origin,
-    ]),
-  );
-  return {
-    async snapshot(request) {
-      try {
-        return await semaphore.run(request.signal, () => client.snapshot(request), {
-          ...policyFor(request.sourceKey, request.requestIntervalMs),
-          key: request.sourceKey,
-        });
-      } catch (error) {
-        if (error instanceof AsyncSemaphoreCancelledError) {
-          throw new SourceError('temporary', 'Browser request was cancelled while queued.');
-        }
-        throw error;
-      }
-    },
-    ...(collect
-      ? {
-          async collect(request) {
-            try {
-              const key = request.rateLimitKey ?? request.sourceKey;
-              const intervalMs = request.requestIntervalMs ?? defaultIntervalMs;
-              const policy = policyFor(key, intervalMs);
-              const catalogOrigin = origins.get(key);
-              // 整个浏览器会话共用一个名额，后续翻页仅申请来源额度。
-              const beforeRequest = (signal: AbortSignal): Promise<void> =>
-                semaphore.beforeSourceRequest(key, policy, signal);
-              return await semaphore.run(
-                request.signal,
-                () =>
-                  collect({
-                    ...request,
-                    // 首次导航可能早于首批列表响应，后续翻页还需遵守页面自身的等待时间。
-                    ...(intervalMs > 0
-                      ? {
-                          minimumRequestIntervalMs: Math.max(
-                            intervalMs,
-                            request.minimumRequestIntervalMs ?? 0,
-                          ),
-                        }
-                      : {}),
-                    beforeRequest,
-                    ...(catalogOrigin ? { catalogOrigin } : {}),
-                  }),
-                { ...policy, key },
-              );
-            } catch (error) {
-              if (error instanceof AsyncSemaphoreCancelledError) {
-                throw new SourceError(
-                  'temporary',
-                  'Browser collection was cancelled while queued.',
-                );
-              }
-              throw error;
-            }
-          },
-        }
-      : {}),
-  };
-}
 
 /** 招聘任务只消费入口注入的匹配计划与跨模块引用保护。 */
 export function createRecruitmentTasks(

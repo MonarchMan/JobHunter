@@ -35,6 +35,12 @@ export type SourcePageCollectionResponseShape =
   | '51job-campus-project'
   | 'wanxiang-jobs';
 
+/** 宿主按物理来源调度单次主动请求，操作完成后归还网络名额，不接管浏览器会话。 */
+export type SourcePageRequestRunner = <T>(
+  signal: AbortSignal,
+  send: () => Promise<T>,
+) => Promise<T>;
+
 /** 来源适配器使用的数据结构或契约。 */
 export interface SourcePageCollectionRequest {
   readonly sourceKey: string;
@@ -46,8 +52,8 @@ export interface SourcePageCollectionRequest {
   readonly rateLimitKey?: string;
   /** 由宿主从当前物理来源的内置目录注入，只额外授权该官网落地页及其同源列表。 */
   readonly catalogOrigin?: string;
-  /** 同一会话内主动发出的每次翻页与详情请求共用宿主限流。 */
-  readonly beforeRequest?: (signal: AbortSignal) => Promise<void>;
+  /** 首次导航、后续翻页和详情分别申请，等待间隔及消费页面时不占用名额。 */
+  readonly runRequest?: SourcePageRequestRunner;
   /** 流式驱动等待本页处理完成再翻页，已交付页不再放进返回集合。 */
   readonly onPage?: (page: SourcePageCollectionPage) => Promise<void>;
   readonly probe?: boolean;
@@ -100,6 +106,7 @@ export interface SourcePageClient {
   snapshot(request: {
     readonly sourceKey: string;
     readonly requestIntervalMs?: number | undefined;
+    readonly runRequest?: SourcePageRequestRunner;
     readonly requestId: string;
     readonly url: string;
     readonly allowedHosts: readonly string[];

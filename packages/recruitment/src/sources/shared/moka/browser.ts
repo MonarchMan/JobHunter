@@ -17,6 +17,7 @@ import {
 import { mokaRuntimeReady, invokeMoka } from './native.js';
 import { checkMokaNavigation, withMokaRequest } from './navigation.js';
 import { mokaPageSize } from '../../catalog/official-page-size.js';
+import { runBrowserRequest } from '../browser/collector.js';
 
 /** 在单个隔离匿名页面串行采集官方列表及必需正文，网络和详情调用均有截止时间。 */
 export async function collectMokaJobs(
@@ -61,34 +62,38 @@ export async function collectMokaJobs(
       undefined,
       { signal },
     );
-    await request.beforeRequest?.(signal);
-    last = Date.now();
-    const timer = setTimeout(close, request.timeoutMs);
-    try {
-      const path =
-        input.operation === 'list' ? request.listEndpointPath : '/api/outer/ats-apply/website/job';
-      const url = new URL(path, entry);
-      const args = {
-        orgId: site.orgId,
-        siteId: site.siteId,
-        site: site.site,
-        limit,
-        ...(input.operation === 'list' && selectedIds ? { categoryIds: selectedIds } : {}),
-        ...input,
-      };
-      const result = await withMokaRequest(page, url, () => page.evaluate(invokeMoka, args));
-      if (Buffer.byteLength(JSON.stringify(result)) > request.maximumResponseBytes)
-        throw new SourceError('parse_changed', 'Moka public response exceeds size limit.');
-      return result;
-    } finally {
-      clearTimeout(timer);
-    }
+    const path =
+      input.operation === 'list' ? request.listEndpointPath : '/api/outer/ats-apply/website/job';
+    const url = new URL(path, entry);
+    const args = {
+      orgId: site.orgId,
+      siteId: site.siteId,
+      site: site.site,
+      limit,
+      ...(input.operation === 'list' && selectedIds ? { categoryIds: selectedIds } : {}),
+      ...input,
+    };
+    const result = await runBrowserRequest(
+      request,
+      signal,
+      () => {
+        last = Date.now();
+        return withMokaRequest(page, url, () => page.evaluate(invokeMoka, args));
+      },
+      close,
+    );
+    if (Buffer.byteLength(JSON.stringify(result)) > request.maximumResponseBytes)
+      throw new SourceError('parse_changed', 'Moka public response exceeds size limit.');
+    return result;
   };
   try {
     // 1、正常加载官方页面；2、使用其公开 HTTP 客户端，不重放匿名签名或解密代码。
-    const navigation = await page.goto(entry.replace('#/jobs', '#/'), {
-      waitUntil: 'domcontentloaded',
-      timeout: request.timeoutMs,
+    const navigation = await runBrowserRequest(request, signal, () => {
+      last = Date.now();
+      return page.goto(entry.replace('#/jobs', '#/'), {
+        waitUntil: 'domcontentloaded',
+        timeout: request.timeoutMs,
+      });
     });
     if (new URL(page.url()).hostname !== 'app.mokahr.com')
       throw new SourceError('access_blocked', 'Moka browser left the official host.');

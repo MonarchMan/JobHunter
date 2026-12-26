@@ -39,7 +39,6 @@ export const fromThreadSchema = z.discriminatedUnion('kind', [
     source: z
       .object({
         key: z.string().min(1).max(256),
-        network: z.boolean().optional(),
         requestsPerMinute: z.number().positive(),
         burst: z.number().int().min(1).max(10000),
         minimumIntervalMs: z.number().nonnegative().optional(),

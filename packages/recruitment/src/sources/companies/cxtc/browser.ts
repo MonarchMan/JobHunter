@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Page } from 'playwright';
 import { z } from 'zod';
 import { read51JobProject } from '../../shared/official-portal/coapi-project.js';
+import { runBrowserRequest } from '../../shared/browser/collector.js';
 import {
   SourceError,
   isSourceError,
@@ -54,7 +55,9 @@ export async function collectCxtcCampus(
   signal.addEventListener('abort', close, { once: true });
   try {
     signal.throwIfAborted();
-    await page.goto(entry, { waitUntil: 'domcontentloaded', timeout: request.timeoutMs });
+    await runBrowserRequest(request, signal, () =>
+      page.goto(entry, { waitUntil: 'domcontentloaded', timeout: request.timeoutMs }),
+    );
     if (page.url() !== entry)
       throw new SourceError('access_blocked', 'XTC campus left its official project.');
     await page.waitForFunction(
@@ -67,16 +70,15 @@ export async function collectCxtcCampus(
     /** 逐次限流；官网回调未触发时必须终止本条请求。 */
     const read = async (id: string | null): Promise<unknown> => {
       await delay(1000, undefined, { signal });
-      await request.beforeRequest?.(signal);
-      const timeout = setTimeout(close, request.timeoutMs);
-      try {
-        const result = await page.evaluate(read51JobProject, id ?? { ctmid: project });
-        if (Buffer.byteLength(JSON.stringify(result)) > request.maximumResponseBytes)
-          throw new SourceError('parse_changed', 'XTC response exceeds size limit.');
-        return result;
-      } finally {
-        clearTimeout(timeout);
-      }
+      const result = await runBrowserRequest(
+        request,
+        signal,
+        () => page.evaluate(read51JobProject, id ?? { ctmid: project }),
+        close,
+      );
+      if (Buffer.byteLength(JSON.stringify(result)) > request.maximumResponseBytes)
+        throw new SourceError('parse_changed', 'XTC response exceeds size limit.');
+      return result;
     };
     // 1、读取网页已发布的分栏标签。未分栏的职位仍由项目和招聘单位确认归属。
     const divisions: { code: string; name: string }[] = [];
@@ -85,8 +87,7 @@ export async function collectCxtcCampus(
     for (let group = 0; group < (await groups.count()); group++) {
       if (group > 0) {
         await delay(1000, undefined, { signal });
-        await request.beforeRequest?.(signal);
-        await groups.nth(group).click();
+        await runBrowserRequest(request, signal, () => groups.nth(group).click());
       }
       const section = await page.locator('.clist .iem').evaluateAll((nodes) =>
         nodes.map((node) => ({

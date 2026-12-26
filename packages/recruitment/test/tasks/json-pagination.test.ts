@@ -1,6 +1,7 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import type { Page } from 'playwright';
 import { describe, expect, it, vi } from 'vitest';
+import { AsyncSemaphore } from '@jobhunter/common/tasks';
 import { collectJsonPages } from '@jobhunter/recruitment/tasks/browser-source';
 import { SourcePageStream } from '@jobhunter/recruitment/source-contracts';
 import type {
@@ -20,7 +21,7 @@ function fixture(
     status?: number;
     replayStatus?: number;
     redirectReplayToFirst?: boolean;
-    beforeRequest?: () => Promise<void>;
+    runRequest?: SourcePageCollectionRequest['runRequest'];
     maximumResponseBytes?: number;
     sharedJob?: boolean;
     many?: boolean;
@@ -133,7 +134,7 @@ function fixture(
     timeoutMs: 1000,
     maximumPages: options.maximumPages ?? 40,
     maximumResponseBytes: options.maximumResponseBytes ?? 100_000,
-    ...(options.beforeRequest ? { beforeRequest: options.beforeRequest } : {}),
+    ...(options.runRequest ? { runRequest: options.runRequest } : {}),
     pageSize: 2,
     responseShape: options.netease ? 'netease-jobs' : 'xiaomi-jobs',
     listEndpointPath: new URL(url).pathname,
@@ -325,17 +326,52 @@ describe('浏览器分页交付', () => {
 });
 
 describe('浏览器列表的传输边界', () => {
-  it('每次翻页和终页探测都先取令牌', async () => {
+  it('首次导航、每次翻页和终页探测都先取令牌', async () => {
     let tokens = 0;
     const h = fixture({
-      beforeRequest: () => {
+      runRequest: (_signal, send) => {
         tokens++;
-        return Promise.resolve();
+        return send();
       },
     });
     await h.run();
     expect(h.calls).toEqual([2, 3]);
-    expect(tokens).toBe(2);
+    expect(tokens).toBe(3);
+  });
+  it('流式交付和翻页等待不占唯一网络名额，其他来源可在间隔内发送', async () => {
+    vi.useFakeTimers();
+    try {
+      const network = new AsyncSemaphore(1);
+      const signal = new AbortController().signal;
+      const order: string[] = [];
+      const h = fixture({
+        runRequest: (active, send) =>
+          network.run(
+            active,
+            () => {
+              order.push('page');
+              return send();
+            },
+            { key: 'slow', requestsPerMinute: 60, burst: 1 },
+          ),
+      });
+      const iterator = h.stream[Symbol.asyncIterator]();
+      await expect(iterator.next()).resolves.toMatchObject({ value: { page: 1 } });
+      expect(network.activeCount).toBe(0);
+      await network.run(signal, () => Promise.resolve(order.push('consumer')));
+      const second = iterator.next();
+      await vi.advanceTimersByTimeAsync(999);
+      expect(network.activeCount).toBe(0);
+      await network.run(signal, () => Promise.resolve(order.push('other')));
+      expect(order).toEqual(['page', 'consumer', 'other']);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(second).resolves.toMatchObject({ value: { page: 2 } });
+      expect(order).toEqual(['page', 'consumer', 'other', 'page']);
+      await iterator.return(undefined);
+      expect(network.activeCount).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('首页和翻页使用相同错误分类，保留限流恢复时间', async () => {
     await expect(fixture({ status: 429 }).run()).rejects.toMatchObject({

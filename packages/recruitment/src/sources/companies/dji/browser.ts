@@ -8,7 +8,10 @@ import {
 import { djiSites, parseDjiPage } from './protocol.js';
 import { mokaPageSize } from '../../catalog/official-page-size.js';
 import { djiRuntimeReady, invokeDjiList } from './native.js';
-import type { BrowserCollectionOptions } from '../../shared/browser/collector.js';
+import {
+  runBrowserRequest,
+  type BrowserCollectionOptions,
+} from '../../shared/browser/collector.js';
 import { checkMokaNavigation, withMokaRequest } from '../../shared/moka/navigation.js';
 
 /** 浏览器执行公开列表客户端，逐页保留容量/总数证据；页面生命周期由 Worker 管理。 */
@@ -45,10 +48,9 @@ export async function collectDjiPages(
   try {
     if (signal.aborted) throw new SourceError('temporary', 'DJI collection aborted.');
     // 1、普通匿名页面初始化官方客户端；不提取密钥或复用用户会话。
-    const navigation = await page.goto(request.url, {
-      waitUntil: 'domcontentloaded',
-      timeout: request.timeoutMs,
-    });
+    const navigation = await runBrowserRequest(request, signal, () =>
+      page.goto(request.url, { waitUntil: 'domcontentloaded', timeout: request.timeoutMs }),
+    );
     if (new URL(page.url()).hostname !== 'apply.careers.dji.com')
       throw new SourceError('access_blocked', 'DJI browser left official host.');
     await checkMokaNavigation(page, navigation);
@@ -67,23 +69,21 @@ export async function collectDjiPages(
     // 2、每页和首个主动请求均间隔至少一秒，短页确认边界，重复页不得算成功。
     for (let number = 1; number <= maximum; number++) {
       await delay(Math.max(1000, request.minimumRequestIntervalMs ?? 0), undefined, { signal });
-      await request.beforeRequest?.(signal);
-      const timer = setTimeout(close, request.timeoutMs);
-      let result: unknown;
-      try {
-        const args = {
-          channel,
-          page: number,
-          limit: mokaPageSize,
-          ...(!request.probe && request.categoryIds?.length
-            ? { categoryIds: request.categoryIds }
-            : {}),
-        } as const;
-        const url = new URL(request.listEndpointPath, request.url);
-        result = await withMokaRequest(page, url, () => page.evaluate(invokeDjiList, args));
-      } finally {
-        clearTimeout(timer);
-      }
+      const args = {
+        channel,
+        page: number,
+        limit: mokaPageSize,
+        ...(!request.probe && request.categoryIds?.length
+          ? { categoryIds: request.categoryIds }
+          : {}),
+      } as const;
+      const url = new URL(request.listEndpointPath, request.url);
+      const result = await runBrowserRequest(
+        request,
+        signal,
+        () => withMokaRequest(page, url, () => page.evaluate(invokeDjiList, args)),
+        close,
+      );
       if (Buffer.byteLength(JSON.stringify(result)) > request.maximumResponseBytes)
         throw new SourceError('parse_changed', 'DJI page exceeds size limit.');
       const data = parseDjiPage(result);

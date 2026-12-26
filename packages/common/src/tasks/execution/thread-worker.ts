@@ -24,25 +24,11 @@ export class ThreadNetworkSemaphore extends AsyncSemaphore {
     this.#port = parentPort;
     parentPort.on('message', this.#receive);
   }
-  override async beforeSourceRequest(
-    sourceKey: string,
-    policy: { requestsPerMinute: number; burst: number },
-    signal: AbortSignal,
-  ): Promise<void> {
-    await this.#request(signal, () => Promise.resolve(), { key: sourceKey, ...policy });
-  }
   /** 一次申请两种许可，由宿主按真正的发放时间统一计量。 */
   override async run<T>(
     signal: AbortSignal,
     operation: () => Promise<T>,
     source?: NetworkSource,
-  ): Promise<T> {
-    return this.#request(signal, operation, source ? { ...source, network: true } : undefined);
-  }
-  async #request<T>(
-    signal: AbortSignal,
-    operation: () => Promise<T>,
-    source?: NetworkSource & { network?: boolean },
   ): Promise<T> {
     signal.throwIfAborted();
     const id = randomUUID();

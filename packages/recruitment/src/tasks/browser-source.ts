@@ -14,9 +14,10 @@ import {
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
 import { resolveBrowserCollector } from '../sources/browser-collectors.js';
-import type {
-  BrowserCollectionOptions,
-  BrowserPageSession,
+import {
+  runBrowserRequest,
+  type BrowserCollectionOptions,
+  type BrowserPageSession,
 } from '../sources/shared/browser/collector.js';
 
 export { resolveBrowserExecutablePath };
@@ -132,16 +133,18 @@ function createSessionFactory(
         async snapshot(request) {
           validateOfficialUrl(request.url, request.allowedHosts);
           const page = await single.openPage(request.signal);
-          const response = await page.goto(request.url, {
-            waitUntil: 'domcontentloaded',
-            timeout: request.timeoutMs,
+          return runBrowserRequest(request, request.signal, async () => {
+            const response = await page.goto(request.url, {
+              waitUntil: 'domcontentloaded',
+              timeout: request.timeoutMs,
+            });
+            if (response) classifyStatus(response.status(), new Headers(response.headers()));
+            validateOfficialUrl(page.url(), request.allowedHosts);
+            const html = await page.content();
+            if (Buffer.byteLength(html) > request.maximumResponseBytes)
+              throw new SourceError('parse_changed', 'Browser snapshot exceeds size limit.');
+            return { url: page.url(), html, capturedAt: Date.now() };
           });
-          if (response) classifyStatus(response.status(), new Headers(response.headers()));
-          validateOfficialUrl(page.url(), request.allowedHosts);
-          const html = await page.content();
-          if (Buffer.byteLength(html) > request.maximumResponseBytes)
-            throw new SourceError('parse_changed', 'Browser snapshot exceeds size limit.');
-          return { url: page.url(), html, capturedAt: Date.now() };
         },
         async collect(request) {
           // 1、先校验来源和协议，拒绝未知请求时不触碰浏览器。
@@ -210,7 +213,8 @@ export function createSourcePageClient(
     return browser;
   }
   const client = createPooledSourcePageClient(
-    new BrowserPool(createSessionFactory(options, getBrowser)),
+    // 每线程最多两个隔离浏览器操作，慢站点等待翻页时给另一来源留出会话空间。
+    new BrowserPool(createSessionFactory(options, getBrowser), { maxConcurrency: 2 }),
   );
   return {
     ...client,

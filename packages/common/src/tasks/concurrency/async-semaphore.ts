@@ -39,19 +39,6 @@ export class AsyncSemaphore {
     this.#capacity = capacity;
   }
 
-  /** 在持有网络名额的浏览器会话内翻页，只消耗来源令牌。 */
-  public beforeSourceRequest(
-    sourceKey: string,
-    policy: SourceRateLimitPolicy,
-    signal: AbortSignal,
-  ): Promise<void> {
-    return this.#sourceGate(sourceKey, policy).beforeRequest({
-      sourceKey,
-      signal,
-      minimumIntervalMs: policy.minimumIntervalMs,
-    });
-  }
-
   /** 相同键不能以不同速率重复注册，避免跨线程放大来源额度。 */
   #sourceGate(key: string, policy: SourceRateLimitPolicy): TokenBucketSourceRateLimitGate {
     const current = this.#sources.get(key);

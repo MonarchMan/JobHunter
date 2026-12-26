@@ -367,16 +367,8 @@ export class ThreadTaskExecutor implements TaskExecutionPort {
           slot.worker.postMessage({ kind: 'permit', id: data.id });
         });
       const { signal } = permit.abort;
-      const acquire = async (): Promise<void> => {
-        if (data.source && !data.source.network) {
-          // 浏览器翻页已在会话许可内，只等待来源令牌。
-          await this.network.beforeSourceRequest(data.source.key, data.source, signal);
-          signal.throwIfAborted();
-          return grant();
-        }
-        return this.network.run(signal, grant, data.source);
-      };
-      void acquire()
+      void this.network
+        .run(signal, grant, data.source)
         .catch((error: unknown) => {
           // 正常取消已由线程发出 release，其他错误不能让线程永久等待许可。
           if (!signal.aborted)

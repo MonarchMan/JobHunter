@@ -5,6 +5,7 @@ import {
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
 import { isMokaPlaceholder } from './placeholder.js';
+import { runBrowserRequest } from '../browser/collector.js';
 import { checkMokaNavigation, checkMokaResponse, withMokaRequest } from './navigation.js';
 
 const embeddedBodySelector =
@@ -35,7 +36,9 @@ export async function readMokaPublicPage(
       route === '/jobs' ? request.listEndpointPath : '/api/outer/ats-apply/website/job',
       url,
     );
-    return await withMokaRequest(page, endpoint, read);
+    return await runBrowserRequest(request, request.signal, () =>
+      withMokaRequest(page, endpoint, read),
+    );
   } finally {
     request.signal.removeEventListener('abort', close);
     await page.close().catch(() => undefined);

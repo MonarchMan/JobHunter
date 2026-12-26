@@ -9,6 +9,7 @@ import {
 } from '@jobhunter/recruitment/source-contracts';
 import { groupEntry, projectEntry } from './catalog.js';
 import { read51JobProject } from '../../shared/official-portal/coapi-project.js';
+import { runBrowserRequest } from '../../shared/browser/collector.js';
 
 const identity = z.object({
   ctmid: z.literal('3770'),
@@ -84,10 +85,9 @@ export async function collectWanxiangJobs(
   signal.addEventListener('abort', close, { once: true });
   try {
     signal.throwIfAborted();
-    const navigation = await page.goto(request.url, {
-      waitUntil: 'domcontentloaded',
-      timeout: request.timeoutMs,
-    });
+    const navigation = await runBrowserRequest(request, signal, () =>
+      page.goto(request.url, { waitUntil: 'domcontentloaded', timeout: request.timeoutMs }),
+    );
     if (!navigation?.ok() || page.url() !== request.url)
       throw new SourceError('access_blocked', 'Wanxiang page access restricted.');
     if (request.url === groupEntry) return await readGroup(page, request);
@@ -100,16 +100,15 @@ export async function collectWanxiangJobs(
     );
     const read = async (input: Parameters<typeof read51JobProject>[0]): Promise<unknown> => {
       await delay(1000, undefined, { signal });
-      await request.beforeRequest?.(signal);
-      const timer = setTimeout(close, request.timeoutMs);
-      try {
-        const result = await page.evaluate(read51JobProject, input);
-        if (Buffer.byteLength(JSON.stringify(result)) > request.maximumResponseBytes)
-          throw new SourceError('parse_changed', 'Wanxiang response exceeds size limit.');
-        return result;
-      } finally {
-        clearTimeout(timer);
-      }
+      const result = await runBrowserRequest(
+        request,
+        signal,
+        () => page.evaluate(read51JobProject, input),
+        close,
+      );
+      if (Buffer.byteLength(JSON.stringify(result)) > request.maximumResponseBytes)
+        throw new SourceError('parse_changed', 'Wanxiang response exceeds size limit.');
+      return result;
     };
     const pages: SourcePageCollection['pages'][number][] = [];
     const seen = new Set<string>();

@@ -16,7 +16,10 @@ import {
 } from './protocol.js';
 import { invokeKuaishouRuntime, kuaishouRuntimeReady } from './native.js';
 import type { Page } from 'playwright';
-import type { BrowserCollectionOptions } from '../../shared/browser/collector.js';
+import {
+  runBrowserRequest,
+  type BrowserCollectionOptions,
+} from '../../shared/browser/collector.js';
 
 /** 借用宿主隔离页面调用快手官网运行时，原始请求参数不进入日志。 */
 export async function collectKuaishouPages(
@@ -56,14 +59,15 @@ export async function collectKuaishouPages(
     input: Parameters<typeof invokeKuaishouRuntime>[0],
   ): Promise<unknown> => {
     await delay(Math.max(0, lastCall + interval - Date.now()), undefined, { signal });
-    await request.beforeRequest?.(signal);
-    lastCall = Date.now();
-    const timer = setTimeout(closeOnAbort, request.timeoutMs);
-    try {
-      return await page.evaluate(invokeKuaishouRuntime, input);
-    } finally {
-      clearTimeout(timer);
-    }
+    return runBrowserRequest(
+      request,
+      signal,
+      () => {
+        lastCall = Date.now();
+        return page.evaluate(invokeKuaishouRuntime, input);
+      },
+      closeOnAbort,
+    );
   };
   /** 单次调用有独立截止时间，结果大小受限；不输出上游请求头、签名或错误正文。 */
   const invoke = async (input: Parameters<typeof invokeKuaishouRuntime>[0]): Promise<unknown> => {
@@ -84,7 +88,9 @@ export async function collectKuaishouPages(
   };
   try {
     if (signal.aborted) throw new SourceError('temporary', 'Kuaishou collection was aborted.');
-    await page.goto(site.bootstrap, { waitUntil: 'domcontentloaded', timeout: request.timeoutMs });
+    await runBrowserRequest(request, signal, () =>
+      page.goto(site.bootstrap, { waitUntil: 'domcontentloaded', timeout: request.timeoutMs }),
+    );
     // 2、仅等待超时或生命周期中断允许重试；脚本错误须显式失败，避免掩盖确定性缺陷。
     await page
       .waitForFunction(kuaishouRuntimeReady, undefined, { timeout: request.timeoutMs })

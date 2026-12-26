@@ -5,6 +5,7 @@ import {
   withAbort,
   type SourcePageClient,
   type SourcePageCollectionRequest,
+  type SourcePageRequestRunner,
 } from '@jobhunter/recruitment/source-contracts';
 
 /** 来源适配器使用的数据结构或契约。 */
@@ -37,7 +38,12 @@ export interface BrowserPoolRequest<TPage, TResult> {
   readonly requestId: string;
   readonly signal: AbortSignal;
   readonly timeoutMs?: number;
-  readonly execute: (page: TPage, signal: AbortSignal) => Promise<TResult>;
+  readonly runRequest?: SourcePageRequestRunner | undefined;
+  readonly execute: (
+    page: TPage,
+    signal: AbortSignal,
+    runRequest: SourcePageRequestRunner,
+  ) => Promise<TResult>;
 }
 
 /** 来源适配器使用的数据结构或契约。 */
@@ -158,8 +164,29 @@ export class BrowserPool<TPage> {
   async #start<TResult>(item: QueueItem<TPage, TResult>): Promise<void> {
     const request = item.request;
     const timeoutMs = request.timeoutMs ?? this.#defaultTimeoutMs;
-    const timeoutSignal = AbortSignal.timeout(timeoutMs);
-    const signal = AbortSignal.any([request.signal, timeoutSignal]);
+    const timeout = new AbortController();
+    const signal = AbortSignal.any([request.signal, timeout.signal]);
+    const deadline = performance.now() + timeoutMs;
+    const expire = (): void => {
+      timeout.abort();
+    };
+    let timer = setTimeout(expire, timeoutMs).unref();
+    let first = true;
+    // 首次排队不消耗请求预算。后续翻页不得重置整轮期限。
+    const runRequest: SourcePageRequestRunner = (active, send) => {
+      if (!request.runRequest) return send();
+      if (!first) return request.runRequest(active, send);
+      first = false;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) expire();
+      active.throwIfAborted();
+      clearTimeout(timer);
+      return request.runRequest(active, () => {
+        active.throwIfAborted();
+        timer = setTimeout(expire, remaining).unref();
+        return send();
+      });
+    };
     let operationError: unknown;
     let completed = false;
     let result!: TResult;
@@ -177,10 +204,10 @@ export class BrowserPool<TPage> {
           throw new SourceError('temporary', 'Browser operation timed out or was cancelled.');
         }
         const page = session.page;
-        result = await withAbort(signal, () => request.execute(page, signal));
+        result = await withAbort(signal, () => request.execute(page, signal, runRequest));
         completed = true;
       } catch (error) {
-        operationError = this.#normalizeError(error, request.signal, timeoutSignal);
+        operationError = this.#normalizeError(error, request.signal, timeout.signal);
       }
 
       if (session) {
@@ -205,6 +232,7 @@ export class BrowserPool<TPage> {
         this.#settle(item, new SourceError('temporary', 'Browser operation did not complete.'));
       }
     } finally {
+      clearTimeout(timer);
       this.#active -= 1;
       this.#drain();
     }
@@ -268,7 +296,8 @@ export function createPooledSourcePageClient(
         requestId: request.requestId,
         signal: request.signal,
         timeoutMs: request.timeoutMs,
-        execute: (page, signal) => page.snapshot({ ...request, signal }),
+        runRequest: request.runRequest,
+        execute: (page, signal, runRequest) => page.snapshot({ ...request, signal, runRequest }),
       }),
     collect: (request: SourcePageCollectionRequest) =>
       pool.execute({
@@ -276,14 +305,15 @@ export function createPooledSourcePageClient(
         requestId: request.requestId,
         signal: request.signal,
         timeoutMs: request.operationTimeoutMs ?? request.timeoutMs,
-        execute: (page, signal) => {
+        runRequest: request.runRequest,
+        execute: (page, signal, runRequest) => {
           if (!page.collect) {
             throw new SourceError(
               'access_blocked',
               'Browser session does not support structured collection.',
             );
           }
-          return page.collect({ ...request, signal });
+          return page.collect({ ...request, signal, runRequest });
         },
       }),
   };

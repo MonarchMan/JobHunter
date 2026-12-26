@@ -6,6 +6,7 @@ import {
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
 import { jcetSapEntry, jcetSapReady, invokeJcetSap, parseJcetSapPage } from './protocol.js';
+import { runBrowserRequest } from '../../shared/browser/collector.js';
 
 /** 正常匿名 SAP 页面仅采集公开列表，原始身份总数在详情处理前验证。 */
 export async function collectJcetSap(
@@ -29,7 +30,9 @@ export async function collectJcetSap(
   signal.addEventListener('abort', close, { once: true });
   try {
     // 1、使用官方正常页面加载的客户端；2、只传分页排序参数，不传岗位密钥或会话参数。
-    await page.goto(jcetSapEntry, { waitUntil: 'domcontentloaded', timeout: request.timeoutMs });
+    await runBrowserRequest(request, signal, () =>
+      page.goto(jcetSapEntry, { waitUntil: 'domcontentloaded', timeout: request.timeoutMs }),
+    );
     if (new URL(page.url()).hostname !== 'career15.sapsf.cn')
       throw new SourceError('access_blocked', 'JCET browser left the official host.');
     await page.waitForFunction(jcetSapReady, undefined, { timeout: request.timeoutMs });
@@ -44,14 +47,12 @@ export async function collectJcetSap(
     // 3、额外短页确认终止，遇到重复满页或预算截断保留部分覆盖。
     for (let number = 1; number <= request.maximumPages; number++) {
       await delay(Math.max(1000, request.minimumRequestIntervalMs ?? 0), undefined, { signal });
-      await request.beforeRequest?.(signal);
-      const timer = setTimeout(close, request.timeoutMs);
-      let raw: unknown;
-      try {
-        raw = await page.evaluate(invokeJcetSap, number);
-      } finally {
-        clearTimeout(timer);
-      }
+      const raw = await runBrowserRequest(
+        request,
+        signal,
+        () => page.evaluate(invokeJcetSap, number),
+        close,
+      );
       if (Buffer.byteLength(JSON.stringify(raw)) > request.maximumResponseBytes)
         throw new SourceError('parse_changed', 'JCET SAP list exceeds response limit.');
       const parsed = parseJcetSapPage(raw, number);

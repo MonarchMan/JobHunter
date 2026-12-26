@@ -71,8 +71,14 @@ function harness(overrides: Partial<SourcePageCollectionRequest> = {}): {
 
 describe('Didi original browser lifecycle (SWT-014)', () => {
   it('同轮列表和两条详情只初始化一次，下一轮重新隔离且不重复扣详情额度', async () => {
-    const beforeRequest = vi.fn().mockResolvedValue(undefined);
-    const { page, request } = harness({ maximumPages: 1, beforeRequest });
+    let requests = 0;
+    const { page, request } = harness({
+      maximumPages: 1,
+      runRequest: (_signal, send) => {
+        requests++;
+        return send();
+      },
+    });
     const context = {
       newPage: vi.fn().mockResolvedValue(page),
       close: vi.fn().mockResolvedValue(undefined),
@@ -113,7 +119,8 @@ describe('Didi original browser lifecycle (SWT-014)', () => {
       expect(page.goto).toHaveBeenCalledOnce();
       expect(page.waitForFunction).toHaveBeenCalledOnce();
       expect(page.evaluate).toHaveBeenCalledTimes(3);
-      expect(beforeRequest).toHaveBeenCalledOnce();
+      // 首导航和列表各一次，复用页面时详情各一次。
+      expect(requests).toBe(4);
       expect(page.off.mock.calls).toEqual(page.on.mock.calls);
       expect(page.off).toHaveBeenCalledTimes(6);
       expect(context.close).not.toHaveBeenCalled();
@@ -126,6 +133,7 @@ describe('Didi original browser lifecycle (SWT-014)', () => {
         category: 'access_blocked',
       });
       await next.disposeAsync();
+      expect(requests).toBe(5);
       expect(browser.newContext).toHaveBeenCalledTimes(2);
       expect(context.close).toHaveBeenCalledTimes(2);
     } finally {
