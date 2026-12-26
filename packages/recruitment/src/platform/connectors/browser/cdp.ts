@@ -48,6 +48,9 @@ export interface PlatformPageContext {
   ) => Promise<unknown>;
   readonly openOwnedPage: (kind?: 'list' | 'navigation') => Promise<void>;
   readonly createOwnedPage: (purpose: 'detail') => Promise<string>;
+  /** 同轮其他关键词或闲置页面触发访问限制时，通知全部尚未完成的页面动作。 */
+  readonly gateSignal: AbortSignal;
+  readonly reportGate: (targetId: string, error: PlatformError) => void;
 }
 
 /** 只识别明确的安全验证，普通访问拒绝、限流和登录过期均须清理窗口。 */
@@ -141,6 +144,13 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
         const ownedTargets = new Set<string>();
         let detailTarget: string | undefined;
         let verification: { targetId: string; error: PlatformError } | undefined;
+        const roundGate = input.roundGate ?? new AbortController();
+        /** 仅登记最初触发的自建窗口。发起请求的页面未必是实际进入验证的页面。 */
+        const reportGate = (targetId: string, error: PlatformError): void => {
+          if (roundGate.signal.aborted || !ownedTargets.has(targetId)) return;
+          if (requiresVerification(error)) verification = { targetId, error };
+          roundGate.abort(error);
+        };
         /** 同一轮各词级租约会收到相同的终止异常，只有原始抛错页面可以保留。 */
         const observeVerification = async <T>(
           targetId: string | undefined,
@@ -149,7 +159,8 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
           try {
             return await operation();
           } catch (error) {
-            if (targetId && requiresVerification(error)) verification = { targetId, error };
+            if (targetId && !roundGate.signal.aborted && requiresVerification(error))
+              verification = { targetId, error };
             throw error;
           }
         };
@@ -170,7 +181,10 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
         release = (error) => {
           if (releasing) return releasing;
           // 2.d、只移交触发验证的自建页。租约仍完整解绑，后续同步不再控制此页。
-          if (verification && verification.error === error)
+          if (
+            verification &&
+            (verification.error === error || verification.error === roundGate.signal.reason)
+          )
             ownedTargets.delete(verification.targetId);
           releasing = (async () => {
             await lease.release();
@@ -254,6 +268,8 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
             observation,
             openOwnedPage,
             createOwnedPage,
+            gateSignal: roundGate.signal,
+            reportGate,
           }),
         );
         observation.session = session;

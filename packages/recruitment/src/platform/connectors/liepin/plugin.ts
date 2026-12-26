@@ -63,13 +63,18 @@ export class LiepinCdpSessionProvider extends CdpSessionProvider {
       openOwnedPage,
       createOwnedPage,
       observation,
+      gateSignal,
+      reportGate,
     } = context;
     const liepinBrowserMode =
       (input.acquisitionMode ?? platformDefinitions.liepin.modes[0]) === 'browser';
     // 2、按本站协议准备会话，交回统一的采集用例。
     if (liepinBrowserMode && input.search) {
       // 3.a、保留搜索页的官网分页状态，详情在另一后台窗口读取。
-      const observePage = async (sessionId: string): Promise<LiepinBrowserNavigation> => {
+      const observePage = async (
+        sessionId: string,
+        targetId: string,
+      ): Promise<LiepinBrowserNavigation> => {
         await call('Page.enable', {}, sessionId);
         await call(
           'Network.enable',
@@ -83,11 +88,15 @@ export class LiepinCdpSessionProvider extends CdpSessionProvider {
         return new LiepinBrowserNavigation({
           sessionId,
           pacer: this.pacer,
+          gateSignal,
+          onGate: (error) => {
+            reportGate(targetId, error);
+          },
           call: (method, params, operationSignal) =>
             call(method, params, sessionId, operationSignal),
         });
       };
-      const browser = await observePage(attached.sessionId);
+      const browser = await observePage(attached.sessionId, target.targetId);
       observation.onEvent = (message) => {
         browser.accept(message);
       };
@@ -99,11 +108,12 @@ export class LiepinCdpSessionProvider extends CdpSessionProvider {
       const endpoint = 'https://api-c.liepin.com/api/com.liepin.searchfront4c.pc-search-job';
       const first = await browser.read(ownedEntryUrl, signal, { endpoint, keyword, page: 0 });
       if (!first.template) throw new PlatformError('parse_changed', null, 'template');
+      gateSignal.throwIfAborted();
       const ownedDetailTarget = await createOwnedPage('detail');
       const detailAttached = z
         .object({ sessionId: z.string() })
         .parse(await call('Target.attachToTarget', { targetId: ownedDetailTarget, flatten: true }));
-      const detailPage = await observePage(detailAttached.sessionId);
+      const detailPage = await observePage(detailAttached.sessionId, ownedDetailTarget);
       observation.onEvent = (message) => {
         browser.accept(message);
         detailPage.accept(message);
@@ -119,6 +129,7 @@ export class LiepinCdpSessionProvider extends CdpSessionProvider {
         expectedKeyword: keyword,
         template: { url: endpoint, body: first.template },
         browserResponse: async (url, list, operationSignal) => {
+          gateSignal.throwIfAborted();
           if (!list) return (await detailPage.read(url, operationSignal)).response;
           if (firstResponse) {
             const response = firstResponse;

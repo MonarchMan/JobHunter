@@ -1,8 +1,9 @@
-import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
+import { PlatformError, platformHttpError } from '@jobhunter/recruitment/platform-contracts';
 
 /** 只在官网路径或标题明确指向短信验证时保留验证方式，不保存原始地址和标题。 */
 function smsVerification(status: number | null): PlatformError {
-  return new PlatformError('access_blocked', status, 'verification_required', {
+  return new PlatformError('access_blocked', null, 'verification_required', {
+    ...(status === null ? {} : { httpStatus: status }),
     verificationMethod: 'sms',
   });
 }
@@ -16,7 +17,7 @@ export function liepinVerificationError(
   const path = url.pathname.toLowerCase().replace(/\/$/, '');
   if (path === '/v/intercept/verifysms') return smsVerification(status);
   if (path.startsWith('/v/intercept/'))
-    return new PlatformError('access_blocked', status, 'redirect_challenge');
+    return platformHttpError('access_blocked', status, 'redirect_challenge');
   return undefined;
 }
 
@@ -31,8 +32,8 @@ export function liepinTitleError(html: string): PlatformError | undefined {
   if (/(?:^|[-_—|｜：:\s])(?:手机)?短信验证(?:码)?(?:$|[-_—|｜：:\s])/.test(title))
     return smsVerification(200);
   if (/安全中心|安全验证|人机验证/.test(title))
-    return new PlatformError('access_blocked', 200, 'verification_required');
+    return platformHttpError('access_blocked', 200, 'verification_required');
   if (/登录猎聘|猎聘登录|用户登录|账号登录/.test(title))
-    return new PlatformError('access_blocked', 200, 'redirect_login');
+    return platformHttpError('access_blocked', 200, 'redirect_login');
   return undefined;
 }

@@ -496,6 +496,8 @@ export function PlatformBrowser({
               <summary>失败诊断</summary>
               <p>
                 停止阶段：{stageLabels[progress.stage]} · 类别：{progress.failure.category}
+                {progress.failure.evidence?.httpStatus &&
+                  ` · HTTP ${String(progress.failure.evidence.httpStatus)}`}
                 {progress.failure.businessCode !== null &&
                   ` · 业务码：${String(progress.failure.businessCode)}`}
                 {progress.failure.reason && ` · 原因码：${progress.failure.reason}`}

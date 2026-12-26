@@ -128,6 +128,8 @@ assertExamples([
   ['parse_changed', 'detail_identity_mismatch'],
   ['parse_changed', 'detail_description_format'],
   ['session_unavailable', 'template_required'],
+  ['session_unavailable', 'next_page_control_unavailable'],
+  ['session_unavailable', 'job_link_unavailable'],
 ] as const)('固定平台诊断 %s／%s 不在任务进度中丢失', (category, reason) => {
   expect(platformFailure(new PlatformError(category, null, reason), false)).toMatchObject({
     category,
@@ -145,10 +147,17 @@ assertExamples([
 it('动态上游重定向目标不进入任务进度', () => {
   expect(
     platformFailure(
-      new PlatformError('access_blocked', 302, 'https://private.example/token'),
+      new PlatformError('access_blocked', null, 'https://private.example/token', {
+        httpStatus: 302,
+      }),
       false,
     ),
-  ).toEqual({ category: 'access_blocked', businessCode: 302, reason: null });
+  ).toEqual({
+    category: 'access_blocked',
+    businessCode: null,
+    reason: null,
+    evidence: { httpStatus: 302 },
+  });
 });
 
 assertExamples([
@@ -184,7 +193,8 @@ it('原始分页和身份对照通过白名单后可持久化，私有字段被�
 
 it('验证页与非 JSON 响应类型给出明确且不猜测正文的恢复提示', () => {
   const sms = platformFailure(
-    new PlatformError('access_blocked', 302, 'verification_required', {
+    new PlatformError('access_blocked', null, 'verification_required', {
+      httpStatus: 302,
       verificationMethod: 'sms',
     }),
     false,
@@ -687,6 +697,7 @@ it('隔离单条正文异常后继续翻页，单独记录失败响应及最近�
     .mockResolvedValueOnce({ candidates: ['1', '2', '3'].map(f.detail), hasMore: true })
     .mockResolvedValueOnce({ candidates: ['4', '5'].map(f.detail), hasMore: false });
   f.session.readDetail.mockImplementation((id) => {
+    recordPlatformRequest('detail');
     if (id === '2' || id === '4') {
       platformResponseText(new Response(), [Buffer.from('fixture-' + id)]);
       return Promise.reject(new PlatformJobParseError('detail_description_format'));
@@ -710,9 +721,24 @@ it('隔离单条正文异常后继续翻页，单独记录失败响应及最近�
   expect(platformProgressSchema.parse(result.progress)).toEqual(result.progress);
   expect(f.events).toEqual(['save:1', 'save:3', 'save:5']);
   expect(write.mock.calls).toEqual([
-    [{ status: 200, body: 'fixture-2' }],
-    [{ status: 200, body: 'fixture-4' }],
+    [{ status: 200, body: 'fixture-2', stage: 'detail', batchNumber: 1, requestNumber: 2 }],
+    [{ status: 200, body: 'fixture-4', stage: 'detail', batchNumber: 2, requestNumber: 4 }],
   ]);
+});
+
+it('保存失败不将成功的详情正文写入失败日志', async () => {
+  const f = batchFixture();
+  const write = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+  f.session.readDetail.mockImplementation((id) => {
+    platformResponseText(new Response(), [Buffer.from('valid response')]);
+    return Promise.resolve(f.detail(id));
+  });
+  const failure = new Error('save failed');
+  f.save.mockImplementation(() => {
+    throw failure;
+  });
+  await expect(withPlatformResponseDiagnostics(() => f.acquire(), write)).rejects.toBe(failure);
+  expect(write).not.toHaveBeenCalled();
 });
 
 it('隔离过正文异常后仍须停止身份冲突，不能误用上一条的响应', async () => {
@@ -818,7 +844,18 @@ assertExamples(['context_unchanged', 'resume_expired', 'auth_binding_changed'])(
   },
 );
 
-it('详情 37 后立即检查上下文并同任务续跑，不重抓已提交职位', async () => {
+it('明确验证即使附带恢复上下文也不会自动恢复或发出下一条请求', async () => {
+  const f = batchFixture();
+  await f.connect();
+  f.session.readDetail.mockRejectedValueOnce(
+    new PlatformError('access_blocked', 37, 'verification_required', undefined, 'check_context'),
+  );
+  await expect(f.next()).rejects.toMatchObject({ reason: 'verification_required' });
+  expect(f.session.resume).not.toHaveBeenCalled();
+  expect(f.session.readDetail).toHaveBeenCalledTimes(1);
+});
+
+it('仅调试模式可复核非验证上下文并同任务续跑，不重抓已提交职位', async () => {
   const f = batchFixture();
   await f.connect();
   f.session.resume.mockResolvedValue(undefined);
@@ -946,15 +983,22 @@ it('平台详情 302 保留已提交职位与固定重定向原因且不自动�
   await fixture.connect();
   fixture.session.readDetail.mockImplementation((id) =>
     id === '3'
-      ? Promise.reject(new PlatformError('access_blocked', 302, 'redirect_job'))
+      ? Promise.reject(
+          new PlatformError('access_blocked', null, 'redirect_job', { httpStatus: 302 }),
+        )
       : Promise.resolve(fixture.detail(id)),
   );
-  await expect(fixture.next()).rejects.toMatchObject({ businessCode: 302 });
+  await expect(fixture.next()).rejects.toMatchObject({ evidence: { httpStatus: 302 } });
   expect(fixture.save).toHaveBeenCalledTimes(2);
   expect(fixture.session.readDetail).toHaveBeenCalledTimes(3);
   expect(fixture.repository.recordProgress.mock.calls.at(-1)?.[2]).toMatchObject({
     saved: 2,
-    failure: { category: 'access_blocked', businessCode: 302, reason: 'redirect_job' },
+    failure: {
+      category: 'access_blocked',
+      businessCode: null,
+      reason: 'redirect_job',
+      evidence: { httpStatus: 302 },
+    },
   });
 });
 

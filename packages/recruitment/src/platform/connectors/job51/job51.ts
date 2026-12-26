@@ -9,6 +9,7 @@ import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-p
 import { z } from 'zod';
 import {
   PlatformError,
+  platformHttpError,
   platformSessionPageLimit,
   type PlatformSession,
   type PlatformBatch,
@@ -116,7 +117,7 @@ function job51SourceUrl(item: z.infer<typeof row>): string {
 /** 列表端点可能以 HTTP 200 返回官网验证页，只有明确的 WAF 标记才报告访问受限。 */
 export function job51ContentTypeError(body: string): PlatformError {
   return /<meta\s+name=["']aliyun_waf_aa["']/i.test(body)
-    ? new PlatformError('access_blocked', 200, 'verification_required')
+    ? platformHttpError('access_blocked', 200, 'verification_required')
     : new Job51ParseError('content_type');
 }
 
@@ -411,12 +412,13 @@ export class Job51HttpSession implements PlatformSession {
     });
     if (response.status !== 200) {
       await discardPlatformResponse(response, active);
-      throw new PlatformError(
+      throw platformHttpError(
         response.status === 429
           ? 'rate_limited'
           : response.status === 403
             ? 'access_blocked'
             : 'upstream_error',
+        response.status,
       );
     }
     const isJson = response.headers.get('content-type')?.includes('json');

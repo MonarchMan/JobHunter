@@ -19,6 +19,7 @@ export async function observePlatformRound(input: {
   provider: PlatformProviderKey;
   round: number;
   status: 'passed' | 'exhausted';
+  capacityReached?: boolean;
   taskId: string;
   saved: number;
   skipped: number;
@@ -63,7 +64,8 @@ export async function observePlatformRound(input: {
   ): Awaited<ReturnType<typeof observePlatformRound>> => ({
     provider: input.provider,
     round: input.round,
-    status: result.hasMore === false ? 'exhausted' : 'passed',
+    status: result.hasMore === false || result.capacityReached ? 'exhausted' : 'passed',
+    ...(result.capacityReached ? { capacityReached: true } : {}),
     taskId: String(task.id),
     saved: result.savedCount ?? 0,
     skipped:
@@ -79,7 +81,7 @@ export async function observePlatformRound(input: {
     if (previous?.status !== 'succeeded')
       throw new Error('Previous observation did not complete; observation stopped.');
     const result = validate(previous);
-    if (!result.hasMore) return summary(previous, result);
+    if (!result.hasMore || result.capacityReached) return summary(previous, result);
   }
   let task = find(input.round);
   if (!task) {

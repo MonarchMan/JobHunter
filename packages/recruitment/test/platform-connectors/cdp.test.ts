@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setTimeout as delay } from 'node:timers/promises';
 import type * as timers from 'node:timers/promises';
 import { observePlatformRequests } from '../../src/platform/application/platform-requests.js';
+import { connectPlatformProfileSearch } from '../../src/platform/application/platform-profile-search.js';
 import {
   BossCdpSessionProvider,
   ZhilianCdpSessionProvider,
@@ -382,7 +383,8 @@ it('猎聘使用独立后台窗口读取详情，并在原搜索页点击下一�
   const failure = await blocked;
   expect(failure).toMatchObject({
     category: 'access_blocked',
-    businessCode: 302,
+    businessCode: null,
+    evidence: { httpStatus: 302 },
     reason: 'verification_required',
   });
   // 首屏缓存、布局探测和短信验证跳转均不能二次计数，最后一次失败导航要计入。
@@ -396,6 +398,95 @@ it('猎聘使用独立后台窗口读取详情，并在原搜索页点击下一�
       .map((command) => command.params?.targetId),
   ).toEqual(['worker-owned']);
   expect(socket.methods.filter((method) => method === 'Target.detachFromTarget')).toHaveLength(2);
+});
+
+it('猎聘另一关键词的空闲搜索页迟发短信验证时立即中止详情等待，只保留验证页', async () => {
+  const signal = new AbortController().signal;
+  const keywords = ['算法工程师', '后端工程师'];
+  const pending = connectPlatformProfileSearch(
+    new LiepinCdpSessionProvider(),
+    { profileVersionId: 'version', keywords },
+    {},
+    signal,
+  );
+  const emit = (index: number, method: string, params: unknown): void => {
+    FakeSocket.instances[index]?.dispatchEvent(
+      new MessageEvent('message', {
+        data: JSON.stringify({ method, sessionId: 'attached', params }),
+      }),
+    );
+  };
+  // 1、两个独立词级租约均完成首批，只有第二个关键词需要读取详情。
+  const context = { scene: 'input', skId: '', fkId: '', ckId: 'fixture' };
+  for (const [index, key] of keywords.entries()) {
+    await vi.advanceTimersByTimeAsync(1);
+    const requestId = String(index);
+    emit(index, 'Page.frameNavigated', {
+      frame: { id: 'main', url: 'https://www.liepin.com/zhaopin/' },
+    });
+    emit(index, 'Network.requestWillBeSent', {
+      requestId,
+      request: {
+        method: 'POST',
+        url: 'https://api-c.liepin.com/api/com.liepin.searchfront4c.pc-search-job',
+        postData: JSON.stringify({
+          data: {
+            mainSearchPcConditionForm: { key, currentPage: 0, pageSize: 40 },
+            passThroughForm: context,
+          },
+        }),
+      },
+    });
+    const job = {
+      jobId: 123,
+      title: key,
+      link: 'https://www.liepin.com/job/123.shtml',
+      dq: '上海',
+      salary: '面议',
+    };
+    FakeSocket.responseBodies.set(requestId, {
+      flag: 1,
+      data: {
+        data: {
+          jobCardList: index ? [{ job, comp: { compId: 123, compName: '测试企业' } }] : [],
+        },
+        pagination: { currentPage: 0, pageSize: 40, totalPage: 1, hasNext: false },
+        passThroughData: context,
+      },
+    });
+    emit(index, 'Network.responseReceived', {
+      requestId,
+      response: { status: 200, mimeType: 'application/json' },
+    });
+    emit(index, 'Network.loadingFinished', { requestId });
+  }
+  const session = await pending;
+  await session.readNext(signal);
+  const blocked = session.readDetail('job:123', signal).catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(1);
+  // 2、子框架通知不影响详情，主框架触发时立即结束等待，无需推进节流时钟。
+  const url = 'https://safe.liepin.com/v/intercept/verifysms';
+  emit(0, 'Page.frameNavigated', { frame: { id: 'child', parentId: 'main', url } });
+  emit(0, 'Page.navigatedWithinDocument', { frameId: 'main', url });
+  const failure = await blocked;
+  expect(failure).toMatchObject({
+    category: 'access_blocked',
+    reason: 'verification_required',
+    evidence: { verificationMethod: 'sms' },
+  });
+  await session.release?.(failure);
+  expect(
+    FakeSocket.instances.map((socket) =>
+      socket.commands
+        .filter((command) => command.method === 'Target.closeTarget')
+        .map((command) => command.params?.targetId),
+    ),
+  ).toEqual([['worker-detail'], ['worker-owned', 'worker-detail']]);
+  expect(
+    FakeSocket.instances
+      .flatMap((socket) => socket.methods)
+      .filter((method) => method === 'Page.navigate'),
+  ).toHaveLength(2);
 });
 
 it('猎聘网页等待详情期间断线不会发送导航', async () => {
@@ -1386,11 +1477,7 @@ it('freezes HTTP failure without closing or reconnecting CDP', async () => {
   await expect(session.readNext(new AbortController().signal)).rejects.toMatchObject({
     category: 'session_unavailable',
   });
-  expect(fetcher).toHaveBeenCalledTimes(2);
-  const [firstRequest, secondRequest] = fetcher.mock.calls.map(([request]) =>
-    request instanceof Request ? request.url : request.toString(),
-  );
-  expect(secondRequest).toBe(firstRequest);
+  expect(fetcher).toHaveBeenCalledTimes(1);
   expect(FakeSocket.instances).toHaveLength(1);
   expect(FakeSocket.instances[0]?.readyState).toBe(1);
   session.disconnect();

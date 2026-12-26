@@ -75,9 +75,9 @@ it('离线 Chromium 在详情 302 后由中转文档发起短信验证导航，�
     await cdp.send('Fetch.enable', { patterns: [{ resourceType: 'Document' }] });
     await expect(navigation.read(detail, new AbortController().signal)).rejects.toMatchObject({
       category: 'access_blocked',
-      businessCode: 302,
+      businessCode: null,
       reason: 'verification_required',
-      evidence: { verificationMethod: 'sms' },
+      evidence: { httpStatus: 302, verificationMethod: 'sms' },
     });
     await page.waitForURL(sms, { timeout: 5_000 });
     expect(requests).toEqual([detail, intermediary, sms]);

@@ -7,6 +7,7 @@ import { recordPlatformRequest } from '../../application/platform-requests.js';
 import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import {
   PlatformError,
+  platformHttpError,
   platformSessionPageLimit,
   PlatformJobParseError,
   type PlatformSession,
@@ -15,7 +16,7 @@ import {
   type PlatformJobDetail,
 } from '@jobhunter/recruitment/platform-contracts';
 import { z } from 'zod';
-import { campusDescription } from './zhilian.js';
+import { assertZhilianResponse, campusDescription } from './zhilian.js';
 import type { ZhilianCampusRequestTemplate } from './zhilian-recommend.js';
 
 const origin = 'https://fe-api.zhaopin.com';
@@ -59,17 +60,12 @@ const rowSchema = z.object({
   education: text,
   workingExp: text,
 });
-const envelopeSchema = z.object({
-  code: z.number().int(),
-  apiCode: z.number().int(),
-  data: z.unknown(),
-});
 // 被拦截时可能只返回业务码，不能要求它仍携带完整成功结构。
-const blockedEnvelope = z.union([
-  z.object({ code: z.literal(2024) }),
-  z.object({ apiCode: z.literal(2024) }),
-]);
-const verificationSchema = z.object({ isVerification: z.number().int() });
+const envelopeSchema = z.object({
+  code: z.number().int().optional(),
+  apiCode: z.number().int().optional(),
+  data: z.unknown().optional(),
+});
 const batchSchema = z.object({
   statusCode: z.number().int(),
   isVerification: z.number().int(),
@@ -85,7 +81,7 @@ const detailSchema = z.object({
     positionWorkingExp: text,
     salary: text,
     education: text,
-    jobDesc: z.string().trim().max(200_000),
+    jobDesc: z.string().trim(),
   }),
   detailedCompany: z.object({ companyNumber: id, companyName: text.min(1) }),
 });
@@ -284,7 +280,6 @@ export class ZhilianSearchHttpSession implements PlatformSession {
       const parsed = batchSchema.safeParse(data);
       if (!parsed.success) throw new PlatformError('parse_changed', null, 'list_schema');
       const batch = parsed.data;
-      if (batch.statusCode !== 200) throw new PlatformError('upstream_error', batch.statusCode);
       const rows = batch.list;
       if (
         new Set(rows.map((r) => r.number)).size !== rows.length ||
@@ -448,12 +443,13 @@ export class ZhilianSearchHttpSession implements PlatformSession {
     });
     if (response.status !== 200) {
       await discardPlatformResponse(response, signal);
-      throw new PlatformError(
+      throw platformHttpError(
         response.status === 429
           ? 'rate_limited'
           : response.status === 403
             ? 'access_blocked'
             : 'upstream_error',
+        response.status,
       );
     }
     if (!response.headers.get('content-type')?.includes('json')) {
@@ -484,17 +480,12 @@ export class ZhilianSearchHttpSession implements PlatformSession {
     } catch {
       throw new PlatformError('parse_changed', null, 'json');
     }
-    if (blockedEnvelope.safeParse(raw).success) throw new PlatformError('access_blocked', 2024);
     const parsed = envelopeSchema.safeParse(raw);
     if (!parsed.success) throw new PlatformError('parse_changed', null, 'envelope');
-    if (parsed.data.code !== 200 || parsed.data.apiCode !== 200) {
-      const code = parsed.data.code !== 200 ? parsed.data.code : parsed.data.apiCode;
-      throw new PlatformError('upstream_error', code);
-    }
-    // 列表和详情均须先识别验证要求，不能将验证页面当成单条正文异常。
-    const gate = verificationSchema.safeParse(parsed.data.data);
-    if (gate.success && gate.data.isVerification !== 0)
-      throw new PlatformError('access_blocked', null, 'verification_required');
-    return parsed.data.data;
+    const { code, apiCode, data } = parsed.data;
+    assertZhilianResponse(data, code, apiCode);
+    if (code !== 200 || apiCode !== 200 || data === undefined)
+      throw new PlatformError('parse_changed', null, 'envelope');
+    return data;
   }
 }

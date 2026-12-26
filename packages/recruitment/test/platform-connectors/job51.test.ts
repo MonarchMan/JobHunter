@@ -343,7 +343,11 @@ assertExamples(
     fetch: vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status })),
   });
   s.offer(template());
-  await expect(s.readNext(new AbortController().signal)).rejects.toMatchObject({ category });
+  await expect(s.readNext(new AbortController().signal)).rejects.toMatchObject({
+    category,
+    businessCode: null,
+    evidence: { httpStatus: status },
+  });
 });
 
 it('counts known missing company identities without fabricating IDs', async () => {
@@ -498,6 +502,8 @@ it('stops HTTP pagination when the list returns a WAF page with status 200', asy
     await expect(session.readNext(signal)).rejects.toMatchObject({
       category: 'access_blocked',
       reason: 'verification_required',
+      businessCode: null,
+      evidence: { httpStatus: 200 },
     });
   }
   expect(fetcher).toHaveBeenCalledTimes(1);

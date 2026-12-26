@@ -32,6 +32,7 @@ import {
 } from './platform-checkpoint.js';
 import { connectPlatformProfileSearch, releasePlatformSession } from './platform-profile-search.js';
 import {
+  beginPlatformOperation,
   clearPlatformResponse,
   logFailedPlatformResponse,
   withPlatformResponseDiagnostics,
@@ -240,6 +241,12 @@ export class PlatformBrowsingService {
         const now = this.now();
         progress.requests ??= { list: 0, detail: 0, navigation: 0 };
         progress.requests[kind] += 1;
+        const { list, detail, navigation } = progress.requests;
+        beginPlatformOperation(
+          kind === 'navigation' ? 'connect' : kind,
+          progress.batchNumber,
+          list + detail + navigation,
+        );
         if (lastSentAt !== undefined && now >= lastSentAt)
           progress.requests.lastIntervalMs = now - lastSentAt;
         else delete progress.requests.lastIntervalMs;
@@ -382,9 +389,11 @@ export class PlatformBrowsingService {
           progress.replayedBatches = 0;
           report();
         }
+        beginPlatformOperation('connect');
         const session = plan
           ? await connectPlatformProfileSearch(this.provider, plan, command, signal)
           : await this.provider.connect(command, signal);
+        clearPlatformResponse();
         if (signal.aborted || this.repository.generation() !== generation) {
           await releasePlatformSession(session);
           throw new PlatformError('session_unavailable');
@@ -444,9 +453,10 @@ export class PlatformBrowsingService {
         progress.currentExternalJobId = command.externalJobId;
         progress.detailStartedAt = this.now();
         report();
-        clearPlatformResponse();
+        beginPlatformOperation('detail');
         this.repository.invalidateDetail?.(command.externalJobId, generation, taskId, this.now());
         const detail = await this.#session.readDetail(command.externalJobId, signal);
+        clearPlatformResponse();
         signal.throwIfAborted();
         if (this.#connectionFailed() || this.repository.generation() !== generation)
           throw new PlatformError('session_unavailable');
@@ -533,8 +543,9 @@ export class PlatformBrowsingService {
             break;
           }
           case 'next':
-            clearPlatformResponse();
+            beginPlatformOperation('list', progress.batchNumber);
             result = await this.#session.readNext(signal);
+            clearPlatformResponse();
             // 2.b、重读时按身份跳过已入库项。重排到旧页的新职位仍需处理。
             if (saved.size || continuation) {
               result = {
@@ -628,8 +639,9 @@ export class PlatformBrowsingService {
           let detail: PlatformJobDetail;
           for (;;) {
             try {
-              clearPlatformResponse();
+              beginPlatformOperation('detail', progress.batchNumber);
               detail = await this.#session.readDetail(candidate.externalJobId, signal);
+              clearPlatformResponse();
               break;
             } catch (error) {
               if (
@@ -639,6 +651,7 @@ export class PlatformBrowsingService {
               ) {
                 // 2.a.ii、仅隔离插件明确标记且会话可继续的异常，访问限制和身份冲突仍终止本轮。
                 if (error instanceof PlatformJobParseError) await logFailedPlatformResponse(error);
+                clearPlatformResponse();
                 signal.throwIfAborted();
                 if (this.#connectionFailed() || this.repository.generation() !== generation)
                   throw new PlatformError('session_unavailable');
@@ -668,6 +681,8 @@ export class PlatformBrowsingService {
               const pending = this.#pending;
               if (
                 !(error instanceof PlatformError) ||
+                error.category === 'rate_limited' ||
+                error.reason === 'verification_required' ||
                 (acquire && error.category === 'access_blocked') ||
                 error.recovery !== 'check_context' ||
                 !pending ||

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
+import { PlatformError, platformHttpError } from '@jobhunter/recruitment/platform-contracts';
 import { job51ContentTypeError, type Job51HttpSession } from './job51.js';
 import { associateBrowserFailure } from '../../application/response-diagnostics.js';
 
@@ -100,7 +100,7 @@ export class Job51RequestObserver {
       const { status, mimeType } = response.data;
       const error =
         status !== 200
-          ? new PlatformError(
+          ? platformHttpError(
               status === 429
                 ? 'rate_limited'
                 : status === 403
@@ -109,7 +109,7 @@ export class Job51RequestObserver {
               status,
             )
           : /^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(mimeType ?? '')
-            ? new PlatformError('parse_changed', null, 'content_type')
+            ? platformHttpError('parse_changed', status, 'content_type')
             : undefined;
       if (error) {
         // 只从已经发生的本页请求读取失败正文，失败模板不能送入 HTTP。

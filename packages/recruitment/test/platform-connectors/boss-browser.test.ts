@@ -641,7 +641,11 @@ it('正文获取失败、超大响应和 HTTP 限流保持脱敏分类', async (
   });
   const g = fixture();
   await g.emit(listUrl, list, 429);
-  await expect(g.session.readNext(signal())).rejects.toMatchObject({ category: 'rate_limited' });
+  await expect(g.session.readNext(signal())).rejects.toMatchObject({
+    category: 'rate_limited',
+    businessCode: null,
+    evidence: { httpStatus: 429 },
+  });
   const h = fixture();
   h.call.mockResolvedValueOnce({ body: 'x'.repeat(2 * 1024 * 1024 + 1), base64Encoded: false });
   await h.emit(listUrl, list);

@@ -6,6 +6,7 @@ import {
 import { recordPlatformRequest } from '../../application/platform-requests.js';
 import {
   PlatformError,
+  platformHttpError,
   PlatformJobParseError,
   type PlatformJobDetail,
   type PlatformSession,
@@ -39,7 +40,7 @@ const detailSchema = z.object({
   positionDetail: z.object({
     positionNumber: identifier,
     positionName: text,
-    jobDesc: z.string().trim().max(200_000),
+    jobDesc: z.string().trim(),
     positionWorkCity: text,
     positionWorkingExp: z.string().max(500),
     salary60: z.string().max(500),
@@ -47,6 +48,24 @@ const detailSchema = z.object({
   }),
   companyDetail: z.object({ companyNumber: identifier, companyName: text }),
 });
+const verificationSchema = z.object({ isVerification: z.number().int() });
+const statusSchema = z.object({ statusCode: z.number().int() });
+
+/** 校园及主站均先检查验证要求和业务码，不要求失败响应携带成功列表或详情。 */
+export function assertZhilianResponse(data: unknown, ...codes: (number | undefined)[]): void {
+  // 1、验证标记优先于通用拦截，保留业务码供排查，同时允许保留验证页。
+  const gate = verificationSchema.safeParse(data);
+  const status = statusSchema.safeParse(data);
+  const observed = [...codes, status.data?.statusCode];
+  const failure = observed.includes(2024)
+    ? 2024
+    : observed.find((code) => code !== undefined && code !== 200);
+  if (gate.success && gate.data.isVerification !== 0)
+    throw new PlatformError('access_blocked', failure ?? null, 'verification_required');
+  // 2、业务码来自 JSON，不能当作传输层 HTTP 状态。
+  if (failure !== undefined)
+    throw new PlatformError(failure === 2024 ? 'access_blocked' : 'upstream_error', failure);
+}
 
 /** 浏览器已展示且由用户选择的卡片；不以展示名称推测公司 ID。 */
 export type ZhilianCampusSelection = z.infer<typeof selectionSchema>;
@@ -85,6 +104,8 @@ function decodeDescriptionText(value: string): string {
 
 /** 解析已观察的无属性排版为纯文本；主站额外允许 div 与无序列表，校园边界保持不变。 */
 export function campusDescription(html: string, allowMainSiteFormatting = false): string {
+  // 身份已由调用方独立核对，超长正文只能影响当前职位。
+  if (html.length > 200_000) throw new PlatformJobParseError('detail_description_format');
   // 1、先分开标签与文本，实体还原出的尖括号只作为文字输出，不重新参与标签解析。
   const stack: { tag: 'p' | 'ol' | 'ul' | 'li' | 'div'; count: number }[] = [];
   let output = '';
@@ -148,11 +169,7 @@ export function parseZhilianCampusDetail(
   const envelope = envelopeSchema.safeParse(raw);
   if (!selected.success || !envelope.success)
     throw new PlatformError('parse_changed', null, 'detail_schema_invalid');
-  if (envelope.data.statusCode !== 200)
-    throw new PlatformError(
-      envelope.data.statusCode === 2024 ? 'access_blocked' : 'upstream_error',
-      envelope.data.statusCode,
-    );
+  assertZhilianResponse(envelope.data.data, envelope.data.statusCode);
   const parsed = detailSchema.safeParse(envelope.data.data);
   if (!parsed.success) throw new PlatformError('parse_changed', null, 'detail_schema_invalid');
   const { positionDetail: job, companyDetail: company } = parsed.data;
@@ -247,12 +264,13 @@ export class ZhilianCampusSelectionSession implements PlatformSession {
       // 2、状态、大小和协议均受限；不跟随重定向，不执行 HTML 或校验脚本。
       if (response.status !== 200) {
         await discardPlatformResponse(response, signal);
-        throw new PlatformError(
+        throw platformHttpError(
           response.status === 429
             ? 'rate_limited'
             : response.status === 403
               ? 'access_blocked'
               : 'upstream_error',
+          response.status,
         );
       }
       const reader = response.body?.getReader();

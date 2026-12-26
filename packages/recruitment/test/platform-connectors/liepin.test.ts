@@ -16,7 +16,8 @@ assertExamples([
   [503, 'text/html', '', 'upstream_error', null],
 ] as const)('浏览器列表响应 %s %s %s 保留失败类型', (status, mime, body, category, reason) => {
   expect(classifyLiepinBrowserResponse(status, mime, body, true)).toMatchObject({
-    businessCode: status,
+    businessCode: null,
+    evidence: { httpStatus: status },
     category,
     reason,
   });
@@ -812,6 +813,7 @@ it('未知业务码保留代码但不泄露原始文本或重试', async () => {
   await expect(session.readNext(signal)).rejects.toMatchObject({
     category: 'upstream_error',
     businessCode: -1400,
+    evidence: { httpStatus: 200 },
   });
   await expect(session.readNext(signal)).rejects.not.toThrow('private-token');
   expect(fetcher).toHaveBeenCalledTimes(1);
@@ -827,7 +829,8 @@ it('重定向登录墙不跟随，不向新目标携带 Cookie', async () => {
     );
   await expect(session.readDetail('job:1980000001', signal)).rejects.toMatchObject({
     category: 'access_blocked',
-    businessCode: 302,
+    businessCode: null,
+    evidence: { httpStatus: 302 },
     reason: 'redirect_login',
   });
   expect(fetcher).toHaveBeenCalledTimes(1);
@@ -930,7 +933,8 @@ assertExamples([
     .mockResolvedValue(new Response(html, { headers: { 'content-type': 'text/html' } }));
   await expect(session.readDetail('job:1980000001', signal)).rejects.toMatchObject({
     category,
-    businessCode: 200,
+    businessCode: null,
+    evidence: { httpStatus: 200 },
     reason,
   });
   expect(fetcher).toHaveBeenCalledTimes(1);
@@ -945,11 +949,13 @@ assertExamples([
   const expected = {
     category: 'access_blocked',
     reason: 'verification_required',
-    businessCode: 200,
-    evidence: sms ? { verificationMethod: 'sms' } : undefined,
+    businessCode: null,
+    evidence: { httpStatus: 200, ...(sms ? { verificationMethod: 'sms' } : {}) },
   };
   for (const list of [true, false]) {
-    expect(classifyLiepinBrowserResponse(200, 'text/html', html, list)).toMatchObject(expected);
+    const error = classifyLiepinBrowserResponse(200, 'text/html', html, list);
+    expect(error).toMatchObject(expected);
+    expect(error?.evidence?.verificationMethod).toBe(sms ? 'sms' : undefined);
     const { session, fetcher } = fixture();
     if (!list) await session.readNext(signal);
     fetcher
@@ -1017,9 +1023,12 @@ assertExamples([
   fetcher.mockReset().mockResolvedValue(new Response(null, { status: 302, headers }));
   await expect(session.readDetail('job:1980000001', signal)).rejects.toMatchObject({
     category: 'access_blocked',
-    businessCode: 302,
+    businessCode: null,
     reason,
-    evidence: reason === 'verification_required' ? { verificationMethod: 'sms' } : undefined,
+    evidence: {
+      httpStatus: 302,
+      ...(reason === 'verification_required' ? { verificationMethod: 'sms' } : {}),
+    },
   });
   expect(fetcher).toHaveBeenCalledTimes(1);
 });

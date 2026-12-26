@@ -43,6 +43,8 @@ const reasonSchema = z.enum([
   'page_state_unavailable',
   'list_response_timeout',
   'page_not_ready',
+  'next_page_control_unavailable',
+  'job_link_unavailable',
   'browser_operation_timeout',
   'login_required',
   'verification_required',

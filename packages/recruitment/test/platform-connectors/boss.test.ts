@@ -121,8 +121,11 @@ describe('BOSS HTTP 会话', () => {
       now += 1_000;
       await expect(client.readDetail('a', signal)).rejects.toMatchObject({
         businessCode: 37,
+        reason: 'verification_required',
         recovery: 'check_context',
       });
+      expect(renewContext).not.toHaveBeenCalled();
+      expect(fetcher).toHaveBeenCalledTimes(2);
       await client.resume(signal, { waitForChange: true });
       expect(renewContext).toHaveBeenCalledTimes(1);
       expect(fetcher).toHaveBeenCalledTimes(2);
@@ -234,7 +237,7 @@ describe('BOSS HTTP 会话', () => {
           mode === 'identity'
             ? Response.json(detail('other'))
             : new Response('', {
-                status: 429,
+                status: 503,
                 headers: { 'retry-after': '99999999999999999999999999999' },
               }),
         );
@@ -305,7 +308,22 @@ describe('BOSS HTTP 会话', () => {
     }
   });
 
-  assertExamples([429, 503])('HTTP %s 遵守 Retry-After，成功后返回同一完整详情', async (status) => {
+  assertExamples(['list', 'detail'])('HTTP 429 即使提供等待时间也立即停止 %s', async (stage) => {
+    const blocked = new Response('', { status: 429, headers: { 'retry-after': '1' } });
+    const { client, requests } = session(stage === 'list' ? [blocked] : [page(['a']), blocked]);
+    const signal = new AbortController().signal;
+    if (stage === 'detail') await client.readNext(signal);
+    const operation = stage === 'list' ? client.readNext(signal) : client.readDetail('a', signal);
+    await expect(operation).rejects.toMatchObject({
+      category: 'rate_limited',
+      businessCode: null,
+      evidence: { httpStatus: 429 },
+    });
+    await expect(client.readNext(signal)).rejects.toThrow('session_unavailable');
+    expect(requests).toHaveLength(stage === 'list' ? 1 : 2);
+  });
+
+  assertExamples([502, 503])('HTTP %s 遵守 Retry-After，成功后返回同一完整详情', async (status) => {
     let now = 1_800_000_000_000;
     const wait = vi.spyOn(timers, 'setTimeout').mockImplementation((delay) => {
       now += Number(delay);
@@ -779,7 +797,7 @@ describe('BOSS HTTP 会话', () => {
     }
   });
 
-  it('同页两次 37 后冻结会话且不泄露错误原文', async () => {
+  it('首页首次 37 即冻结会话且不泄露错误原文', async () => {
     const blocked = { code: 37, message: '您的环境存在异常. test-secret' };
     const { client, requests } = session([blocked, blocked]);
     const error: unknown = await client
@@ -795,7 +813,7 @@ describe('BOSS HTTP 会话', () => {
     await expect(client.readNext(new AbortController().signal)).rejects.toMatchObject({
       category: 'session_unavailable',
     });
-    expect(requests.map((r) => r.url.searchParams.get('page'))).toEqual(['1', '1']);
+    expect(requests.map((r) => r.url.searchParams.get('page'))).toEqual(['1']);
   });
 
   it('未知业务码不归为未登录', async () => {
@@ -806,7 +824,7 @@ describe('BOSS HTTP 会话', () => {
     });
   });
 
-  it('后续页 37 等待五秒只重试该页，成功后才推进游标', async () => {
+  it('后续页 37 立即停止，不重试也不推进游标', async () => {
     const wait = vi.spyOn(timers, 'setTimeout').mockResolvedValue(undefined);
     wait.mockClear();
     const { client, requests } = session([page(['a']), { code: 37 }, page(['b']), page(['c'])]);
@@ -814,14 +832,15 @@ describe('BOSS HTTP 会话', () => {
     try {
       await client.readNext(signal);
       const sent = vi.fn();
-      const retried = observePlatformRequests(sent, () => client.readNext(signal));
-      await expect(retried).resolves.toMatchObject({
-        candidates: [{ externalJobId: 'b' }],
+      const blocked = observePlatformRequests(sent, () => client.readNext(signal));
+      await expect(blocked).rejects.toMatchObject({
+        category: 'access_blocked',
+        businessCode: 37,
       });
-      expect(sent.mock.calls).toEqual([['list'], ['list']]);
-      await client.readNext(signal);
-      expect(wait).toHaveBeenCalledExactlyOnceWith(5_000, undefined, expect.anything());
-      expect(requests.map((r) => r.url.searchParams.get('page'))).toEqual(['1', '2', '2', '3']);
+      expect(sent.mock.calls).toEqual([['list']]);
+      await expect(client.readNext(signal)).rejects.toThrow('session_unavailable');
+      expect(wait).not.toHaveBeenCalled();
+      expect(requests.map((r) => r.url.searchParams.get('page'))).toEqual(['1', '2']);
     } finally {
       wait.mockRestore();
     }

@@ -162,10 +162,28 @@ assertExamples(['', '   ', '<p>&nbsp;</p>', '&unknown;', '<div>未闭合'], rese
   },
 );
 
+it('确认身份后的超长正文只影响本条，后续详情继续使用原会话', async () => {
+  const invalid = detailFixture();
+  invalid.data.detailedPosition.jobDesc = 'a'.repeat(200_001);
+  const valid = detailFixture();
+  valid.data.detailedPosition.positionNumber = 'SECOND';
+  const { session, fetcher } = setup([
+    batch([fixture.row, { ...fixture.row, number: 'SECOND' }]),
+    invalid,
+    valid,
+  ]);
+  await session.readNext(signal);
+  await expect(session.readDetail('TEST_JOB', signal)).rejects.toMatchObject({
+    reason: 'detail_description_format',
+  });
+  expect((await session.readDetail('SECOND', signal)).externalJobId).toBe('SECOND');
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
 it('freezes on detail identity and schema failures even if the description is also invalid', async () => {
   for (const reason of ['detail_identity_mismatch', 'detail_schema_invalid']) {
     const detail = detailFixture();
-    detail.data.detailedPosition.jobDesc = '&unknown;';
+    detail.data.detailedPosition.jobDesc = 'a'.repeat(200_001);
     detail.data.detailedCompany.companyNumber =
       reason === 'detail_identity_mismatch' ? 'OTHER' : '';
     const { session, fetcher } = setup([batch(), detail]);
@@ -177,6 +195,25 @@ it('freezes on detail identity and schema failures even if the description is al
     await expect(session.readNext(signal)).rejects.toThrow('session_unavailable');
     expect(fetcher).toHaveBeenCalledTimes(2);
   }
+});
+
+it('验证标记与业务拦截码同时返回时保留验证原因和业务码', async () => {
+  const { session, fetcher } = setup([{ code: 2024, data: { isVerification: 1 } }]);
+  await expect(session.readNext(signal)).rejects.toMatchObject({
+    category: 'access_blocked',
+    reason: 'verification_required',
+    businessCode: 2024,
+  });
+  await expect(session.readNext(signal)).rejects.toThrow('session_unavailable');
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('上游业务异常不要求提供成功列表字段', async () => {
+  const { session } = setup([{ code: 200, apiCode: 200, data: { statusCode: 502 } }]);
+  await expect(session.readNext(signal)).rejects.toMatchObject({
+    category: 'upstream_error',
+    businessCode: 502,
+  });
 });
 
 it('官网仅返回验证标记也立即停止，不能归为列表结构变化', async () => {
@@ -328,9 +365,12 @@ assertExamples([302, 403, 429, 500], resetExampleFixture)(
   async (status) => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status }));
     const session = new ZhilianSearchHttpSession({ templates: fixture.templates, fetch: fetcher });
-    await expect(session.readNext(signal)).rejects.toThrow(
-      status === 429 ? 'rate_limited' : status === 403 ? 'access_blocked' : 'upstream_error',
-    );
+    await expect(session.readNext(signal)).rejects.toMatchObject({
+      category:
+        status === 429 ? 'rate_limited' : status === 403 ? 'access_blocked' : 'upstream_error',
+      businessCode: null,
+      evidence: { httpStatus: status },
+    });
     expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe('manual');
     await expect(session.readNext(signal)).rejects.toThrow('session_unavailable');
   },

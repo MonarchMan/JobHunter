@@ -10,6 +10,7 @@ import { z } from 'zod';
 import {
   PlatformCompanyIdentityUnavailable,
   PlatformError,
+  platformHttpError,
   PlatformJobPaused,
   type PlatformSession,
   type PlatformBatch,
@@ -283,7 +284,12 @@ class LiepinParseError extends PlatformError {
       | 'body',
     evidence?: PlatformErrorEvidence,
   ) {
-    super('parse_changed', stage.startsWith('detail_') ? 200 : null, stage, evidence);
+    super(
+      'parse_changed',
+      null,
+      stage,
+      stage === 'template' ? evidence : { httpStatus: 200, ...evidence },
+    );
     this.message += ` [liepin:${stage}]`;
   }
 }
@@ -455,7 +461,7 @@ function parseDetail(
 /** 仅把重定向目标映射为固定原因码，绝不把 Location 或查询参数带入任务日志。 */
 function redirectError(location: string | null, sourceUrl: string, status: number): PlatformError {
   const blocked = (reason: string): PlatformError =>
-    new PlatformError('access_blocked', status, reason);
+    platformHttpError('access_blocked', status, reason);
   if (!location) return blocked('redirect_missing_location');
   const target = URL.parse(location, sourceUrl);
   if (!target) return blocked('redirect_invalid_location');
@@ -558,7 +564,9 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
       if (!envelope.success) throw new LiepinParseError('list_envelope');
       if (envelope.data.flag !== 1) {
         const code = Number(envelope.data.code);
-        throw new PlatformError('upstream_error', Number.isSafeInteger(code) ? code : null);
+        throw new PlatformError('upstream_error', Number.isSafeInteger(code) ? code : null, null, {
+          httpStatus: 200,
+        });
       }
       // 1.a、搜索响应使用显式页码；推荐仍保持 LOGIN→UP，不能混用两个协议。
       let nextTemplate: string | undefined;
@@ -808,7 +816,7 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
       await discardPlatformResponse(response, signal);
       if ([301, 302, 303, 307, 308].includes(response.status))
         throw redirectError(response.headers.get('location'), url, response.status);
-      throw new PlatformError(
+      throw platformHttpError(
         response.status === 429
           ? 'rate_limited'
           : [401, 403].includes(response.status)

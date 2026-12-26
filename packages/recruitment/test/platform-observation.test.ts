@@ -82,6 +82,22 @@ assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
       status: 'exhausted',
     });
     await expect(observePlatformRound(input)).resolves.toMatchObject({ status: 'exhausted' });
+    rows[1] = {
+      ...current,
+      status: 'succeeded',
+      result: {
+        generation: 1,
+        status: 'available',
+        savedCount: 0,
+        candidates: [],
+        hasMore: true,
+        capacityReached: true,
+      },
+    };
+    await expect(observePlatformRound({ ...input, round: 1 })).resolves.toMatchObject({
+      status: 'exhausted',
+      capacityReached: true,
+    });
     expect(enqueue).toHaveBeenCalledTimes(1);
   },
 );

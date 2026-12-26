@@ -6,6 +6,7 @@ import {
 import { recordPlatformRequest } from '../../application/platform-requests.js';
 import {
   PlatformError,
+  platformHttpError,
   platformSessionPageLimit,
   type PlatformBatch,
   type PlatformCandidate,
@@ -107,7 +108,7 @@ class BossRetryableResponse extends PlatformError {
     status: number,
     public readonly retryAfterMs: number,
   ) {
-    super(status === 429 ? 'rate_limited' : 'upstream_error');
+    super('upstream_error', null, null, { httpStatus: status });
   }
 }
 
@@ -149,7 +150,7 @@ class BossSecurityCheckError extends PlatformError {
     super(
       'access_blocked',
       37,
-      'security_check',
+      input.endpoint === 'detail' ? 'verification_required' : 'security_check',
       undefined,
       input.detailPaused ? 'check_context' : undefined,
     );
@@ -427,7 +428,7 @@ export class BossHttpSession {
       url.searchParams.set('page', String(this.#page + 1));
       url.searchParams.set('pageSize', '15');
       url.searchParams.set('_', String(this.#now()));
-      const result = listSchema.safeParse(await this.#requestList(url, signal));
+      const result = listSchema.safeParse(await this.#request(url, signal));
       if (!result.success) throw new PlatformError('parse_changed');
       // 2、重复批次和矛盾空结果不可伪装成正常末页。
       const rows = result.data.jobList;
@@ -545,31 +546,6 @@ export class BossHttpSession {
       throw error instanceof PlatformError ? error : new PlatformError('network_error');
     } finally {
       this.#busy = false;
-    }
-  }
-
-  /** 显式 HTTP 列表遇安全检查时只延迟重试当前页一次。 */
-  async #requestList(url: URL, signal: AbortSignal): Promise<unknown> {
-    try {
-      return await this.#request(url, signal);
-    } catch (error) {
-      if (
-        this.#browserResponse ||
-        !(error instanceof BossSecurityCheckError) ||
-        signal.aborted ||
-        this.#abort.signal.aborted ||
-        this.#now() + 5_000 >= this.#batchExpiresAt
-      )
-        throw error;
-      const retrySignal = AbortSignal.any([
-        signal,
-        this.#abort.signal,
-        ...(this.#lifecycle ? [this.#lifecycle.signal] : []),
-        AbortSignal.timeout(Math.max(1, this.#batchExpiresAt - this.#now())),
-      ]);
-      await wait(5_000, undefined, { signal: retrySignal });
-      // 单次请求直接返回，失败后不进入传输重试循环，也不推进页码。
-      return this.#requestAttempt(url, retrySignal);
     }
   }
 
@@ -695,7 +671,7 @@ export class BossHttpSession {
     if (response.status !== 200) {
       await discardPlatformResponse(response, signal);
       // 2.a、只对白名单状态解析服务器等待时间；过长等待由外层批次期限拒绝。
-      if ([429, 500, 502, 503, 504].includes(response.status)) {
+      if ([500, 502, 503, 504].includes(response.status)) {
         const value = response.headers.get('retry-after');
         const after =
           value && /^\d+$/.test(value)
@@ -708,12 +684,13 @@ export class BossHttpSession {
           Number.isNaN(after) ? 0 : Math.max(0, after),
         );
       }
-      throw new PlatformError(
+      throw platformHttpError(
         response.status === 429
           ? 'rate_limited'
           : response.status === 403
             ? 'access_blocked'
             : 'upstream_error',
+        response.status,
       );
     }
     const reader = response.body?.getReader();
@@ -744,7 +721,7 @@ export class BossHttpSession {
     const parsed = envelope.safeParse(raw);
     if (!parsed.success) throw new PlatformError('parse_changed');
     if (parsed.data.code === 37) {
-      // 3.a、仅 HTTP 详情设置恢复上下文；列表的单次重试由列表入口处理。
+      // 3.a、列表与详情都立即停止，仅 HTTP 详情为显式手动操作保留恢复上下文。
       const identity = this.#contextIdentity({ cookies: this.#cookies, token: this.#token });
       if (
         jobId &&

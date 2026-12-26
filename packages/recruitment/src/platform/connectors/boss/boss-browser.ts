@@ -2,6 +2,7 @@ import { associateBrowserFailure } from '../../application/response-diagnostics.
 import { recordPlatformRequest } from '../../application/platform-requests.js';
 import {
   PlatformError,
+  platformHttpError,
   type PlatformBatch,
   type PlatformJobDetail,
   type PlatformSession,
@@ -230,10 +231,16 @@ export class BossBrowserSession implements PlatformSession {
     const statusError =
       status === 200
         ? undefined
-        : new PlatformError(
-            status === 429 ? 'rate_limited' : status === 403 ? 'access_blocked' : 'upstream_error',
-            status,
-          );
+        : status === undefined
+          ? new PlatformError('parse_changed')
+          : platformHttpError(
+              status === 429
+                ? 'rate_limited'
+                : status === 403
+                  ? 'access_blocked'
+                  : 'upstream_error',
+              status,
+            );
     let responseText: string | undefined;
     try {
       let rawResult: unknown;

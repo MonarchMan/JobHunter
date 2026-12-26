@@ -4,12 +4,16 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 export interface PlatformResponseDiagnostic {
   readonly status: number;
   readonly body: string;
+  readonly stage?: 'connect' | 'list' | 'detail';
+  readonly batchNumber?: number;
+  readonly requestNumber?: number;
 }
 
 /** 将当前请求的有界正文交给调用任务的本地日志。 */
 type ResponseWriter = (response: PlatformResponseDiagnostic) => Promise<void>;
 const scope = new AsyncLocalStorage<{
   response?: PlatformResponseDiagnostic;
+  operation?: Pick<PlatformResponseDiagnostic, 'stage' | 'batchNumber' | 'requestNumber'>;
   write: ResponseWriter;
 }>();
 const browserFailures = new WeakMap<Error, PlatformResponseDiagnostic>();
@@ -37,7 +41,23 @@ export async function logFailedPlatformResponse(error: unknown): Promise<void> {
   const response =
     (error instanceof Error ? browserFailures.get(error) : undefined) ?? state.response;
   delete state.response;
-  if (response) await state.write(response).catch(() => undefined);
+  if (response) await state.write({ ...state.operation, ...response }).catch(() => undefined);
+}
+
+/** 操作开始时切断上一条响应。批次与实际发出请求的序号独立于详情进度。 */
+export function beginPlatformOperation(
+  stage: 'connect' | 'list' | 'detail',
+  batchNumber?: number,
+  requestNumber?: number,
+): void {
+  const state = scope.getStore();
+  if (!state) return;
+  delete state.response;
+  state.operation = {
+    stage,
+    ...(batchNumber === undefined ? {} : { batchNumber }),
+    ...(requestNumber === undefined ? {} : { requestNumber }),
+  };
 }
 
 /** 新 HTTP 请求或详情操作开始时丢弃旧正文，避免关联到无响应的失败。 */
@@ -50,7 +70,8 @@ export function clearPlatformResponse(): void {
 export function platformResponseText(response: Response, chunks: readonly Uint8Array[]): string {
   const body = Buffer.concat(chunks).toString('utf8');
   const state = scope.getStore();
-  if (state) state.response = { status: response.status, body };
+  if (state && Buffer.byteLength(body) <= bodyLimit)
+    state.response = { status: response.status, body };
   return body;
 }
 

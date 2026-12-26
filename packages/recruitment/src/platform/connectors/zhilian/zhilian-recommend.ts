@@ -7,6 +7,7 @@ import { recordPlatformRequest } from '../../application/platform-requests.js';
 import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import {
   PlatformError,
+  platformHttpError,
   PlatformJobParseError,
   type PlatformSession,
   type PlatformBatch,
@@ -14,7 +15,7 @@ import {
   type PlatformJobDetail,
 } from '@jobhunter/recruitment/platform-contracts';
 import { z } from 'zod';
-import { ZhilianCampusSelectionSession } from './zhilian.js';
+import { assertZhilianResponse, ZhilianCampusSelectionSession } from './zhilian.js';
 
 const endpoint =
   'https://cgate.zhaopin.com/positionbusiness/searchRecommendCampus/searchRecommendCampusPcSubject';
@@ -174,11 +175,7 @@ export class ZhilianCampusHttpSession implements PlatformSession {
       const raw = await this.#pacer.run(activeSignal, () => this.#list(body, activeSignal));
       const outer = envelope.safeParse(raw);
       if (!outer.success) throw new PlatformError('parse_changed', null, 'list_envelope');
-      if (outer.data.statusCode !== 200)
-        throw new PlatformError(
-          outer.data.statusCode === 2024 ? 'access_blocked' : 'upstream_error',
-          outer.data.statusCode,
-        );
+      assertZhilianResponse(outer.data.data, outer.data.statusCode);
       const parsed = batchSchema.safeParse(outer.data.data);
       if (!parsed.success) throw new PlatformError('parse_changed', null, 'list_schema');
       const rows = parsed.data.list;
@@ -293,12 +290,13 @@ export class ZhilianCampusHttpSession implements PlatformSession {
     });
     if (response.status !== 200) {
       await discardPlatformResponse(response, signal);
-      throw new PlatformError(
+      throw platformHttpError(
         response.status === 429
           ? 'rate_limited'
           : response.status === 403
             ? 'access_blocked'
             : 'upstream_error',
+        response.status,
       );
     }
     const reader = response.body?.getReader();

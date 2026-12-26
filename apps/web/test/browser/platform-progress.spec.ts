@@ -171,9 +171,15 @@ test('平台进度与错误可读，断线禁用采集，窄屏和键盘保留�
   state.task.status = 'failed';
   state.task.error =
     '职位数据格式或身份校验未通过，已停止请求。请保留任务编号供排查，无需反复登录。';
-  progress.failure = { category: 'parse_changed', businessCode: 123, reason: 'detail_identity' };
+  progress.failure = {
+    category: 'parse_changed',
+    businessCode: 123,
+    reason: 'detail_identity',
+    evidence: { httpStatus: 200 },
+  };
   state.connection.status = 'unavailable';
   await page.getByText('失败诊断', { exact: true }).click();
+  await expect(page.getByText(/HTTP 200.*业务码：123/)).toBeVisible({ timeout: 10000 });
   await expect(page.getByText('原因码：detail_identity', { exact: false })).toBeVisible({
     timeout: 10000,
   });

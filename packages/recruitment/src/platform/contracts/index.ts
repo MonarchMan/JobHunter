@@ -41,10 +41,20 @@ export class PlatformError extends Error {
   }
 }
 
+/** 区分传输层状态和平台响应体中的业务码。 */
+export function platformHttpError(
+  category: PlatformErrorCategory,
+  status: number | null | undefined,
+  reason?: string,
+): PlatformError {
+  if (status === null || status === undefined) return new PlatformError(category, null, reason);
+  return new PlatformError(category, null, reason, { httpStatus: status });
+}
+
 /** 官网明确暂停该职位，本条没有可入库详情，批次可继续。 */
 export class PlatformJobPaused extends PlatformError {
   public constructor() {
-    super('upstream_error', 200, 'job_paused');
+    super('upstream_error', null, 'job_paused', { httpStatus: 200 });
   }
 }
 
@@ -59,7 +69,7 @@ export class PlatformJobParseError extends PlatformError {
 /** 列表没有公司 ID，详情也无法确认同一公司。批次可跳过此职位。 */
 export class PlatformCompanyIdentityUnavailable extends PlatformError {
   public constructor() {
-    super('parse_changed', 200, 'detail_company_identity_unavailable');
+    super('parse_changed', null, 'detail_company_identity_unavailable', { httpStatus: 200 });
   }
 }
 
@@ -150,6 +160,8 @@ export interface PlatformSessionProvider {
       readonly acquisitionMode?: PlatformMode | undefined;
       /** 单个词的非敏感搜索条件；认证字段只能来自浏览器内存。 */
       readonly search?: { readonly keyword: string; readonly city: string } | undefined;
+      /** 同轮任一页面迟发的访问限制须打断其他关键词的等待，作用域仅限本次内存会话。 */
+      readonly roundGate?: AbortController;
     },
     signal: AbortSignal,
   ): Promise<PlatformSession>;

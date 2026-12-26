@@ -113,9 +113,9 @@ it.each(['连续重定向', '中转页脚本导航', '主框架落地', '同文�
     // 2、无需等到观察期结束，诊断内只保留固定代码。
     await expect(result).rejects.toMatchObject({
       category: 'access_blocked',
-      businessCode: 302,
+      businessCode: null,
       reason: 'verification_required',
-      evidence: { verificationMethod: 'sms' },
+      evidence: { httpStatus: 302, verificationMethod: 'sms' },
     });
     expect(JSON.stringify(await result.catch((error: unknown) => error))).not.toContain(
       'fixture-secret',
@@ -130,9 +130,9 @@ it('猎聘未确认的站内跳转不续期，不因其他会话、子框架和�
   document(intermediary, 302);
   const check = expect(result).rejects.toMatchObject({
     category: 'access_blocked',
-    businessCode: 302,
+    businessCode: null,
     reason: 'redirect_internal_other',
-    evidence: undefined,
+    evidence: { httpStatus: 302 },
   });
   event('Page.frameNavigated', { frame: { id: 'main', url: sms } }, 'another');
   event('Page.frameNavigated', { frame: { id: 'child', url: sms, parentId: 'main' } });
@@ -162,9 +162,9 @@ it.each([
   document(url, 302);
   await expect(result).rejects.toMatchObject({
     category: 'access_blocked',
-    businessCode: 302,
+    businessCode: null,
     reason,
-    evidence: undefined,
+    evidence: { httpStatus: 302 },
   });
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -179,7 +179,11 @@ it.each(['主动取消', '断线', '导航超时'])('猎聘中转观察响应%s�
   if (kind === '导航超时') deadline.abort();
   await expect(result).rejects.toMatchObject(
     kind === '导航超时'
-      ? { category: 'access_blocked', businessCode: 302, reason: 'redirect_internal_other' }
+      ? {
+          category: 'access_blocked',
+          evidence: { httpStatus: 302 },
+          reason: 'redirect_internal_other',
+        }
       : { category: 'session_unavailable' },
   );
   expect(vi.getTimerCount()).toBe(0);

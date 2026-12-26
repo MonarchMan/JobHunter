@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
+import { PlatformError, platformHttpError } from '@jobhunter/recruitment/platform-contracts';
 import { z } from 'zod';
 import { associateBrowserFailure } from '../../application/response-diagnostics.js';
 import { recordPlatformRequest } from '../../application/platform-requests.js';
@@ -74,12 +74,15 @@ interface Navigation {
 export class LiepinBrowserNavigation {
   readonly #abort = new AbortController();
   #pending: Navigation | undefined;
+  #mainFrameId: string | undefined;
 
   public constructor(
     private readonly input: {
       sessionId: string;
       call: (method: string, params: unknown, signal: AbortSignal) => Promise<unknown>;
       pacer: PlatformRequestPacer;
+      gateSignal?: AbortSignal;
+      onGate?: (error: PlatformError) => void;
     },
   ) {}
 
@@ -103,17 +106,31 @@ export class LiepinBrowserNavigation {
     list?: Navigation['list'],
   ): Promise<PageResponse> {
     if (this.#pending) throw new PlatformError('session_unavailable');
-    const navigationSignal = AbortSignal.any([signal, this.#abort.signal]);
-    // 1、详情和续页在本次导航前等待，首屏查询直接使用固定间隔。
-    if (!list || list.page > 0) {
-      const [minimum, maximum] = list ? [20_000, 35_000] : [10_000, 18_000];
-      const waitMs = minimum + Math.floor(Math.random() * (maximum - minimum + 1));
-      await delay(waitMs, undefined, { signal: navigationSignal });
+    const { gateSignal } = this.input;
+    gateSignal?.throwIfAborted();
+    const navigationSignal = AbortSignal.any([
+      signal,
+      this.#abort.signal,
+      ...(gateSignal ? [gateSignal] : []),
+    ]);
+    try {
+      // 1、详情和续页在本次导航前等待，首屏查询直接使用固定间隔。
+      if (!list || list.page > 0) {
+        const [minimum, maximum] = list ? [20_000, 35_000] : [10_000, 18_000];
+        const waitMs = minimum + Math.floor(Math.random() * (maximum - minimum + 1));
+        await delay(waitMs, undefined, { signal: navigationSignal });
+      }
+      // 2、随机等待及配置间隔均不占宿主网络许可，获准后才操作页面。
+      const response = await this.input.pacer.run(navigationSignal, () =>
+        this.#navigate(url, navigationSignal, list),
+      );
+      gateSignal?.throwIfAborted();
+      return response;
+    } catch (error) {
+      // 3、计时器和 CDP 各自包装取消错误，优先保留触发中断的原始访问限制。
+      gateSignal?.throwIfAborted();
+      throw error;
     }
-    // 2、随机等待及配置间隔均不占宿主网络许可，获准后才操作页面。
-    return this.input.pacer.run(navigationSignal, () =>
-      this.#navigate(url, navigationSignal, list),
-    );
   }
 
   /** 同一份许可覆盖导航至正文读取，超时预算不计入节流或排队时间。 */
@@ -262,11 +279,31 @@ export class LiepinBrowserNavigation {
   /** 区分主文档、目标列表和无关资源，遇到官网验证及登录立即停止。 */
   public accept(raw: unknown): void {
     const pending = this.#pending;
-    if (!pending) return;
+    if (this.#abort.signal.aborted || this.input.gateSignal?.aborted) return;
     const parsed = eventSchema.safeParse(raw);
     if (!parsed.success || parsed.data.sessionId !== this.input.sessionId) return;
     const { method, params } = parsed.data;
     const { frame, request, requestId, type, response, redirectResponse } = params;
+    // 1、列表或上一条详情返回后仍可能跳转。只接受本页的主框架，不跟踪子框架或资源。
+    let destination: string | undefined;
+    if (method === 'Page.frameNavigated' && frame && !frame.parentId) {
+      if (frame.id) this.#mainFrameId = frame.id;
+      destination = frame.url;
+    } else if (this.#mainFrameId && params.frameId === this.#mainFrameId) {
+      if (method === 'Page.navigatedWithinDocument') destination = params.url;
+      if (method === 'Network.requestWillBeSent' && type === 'Document') destination = request?.url;
+    }
+    if (destination) {
+      const url = URL.parse(destination);
+      const status = pending?.redirect?.error.evidence?.httpStatus ?? redirectResponse?.status;
+      const gate = url && pageGate(url, status ?? null);
+      if (gate) {
+        pending?.reject(gate);
+        this.input.onGate?.(gate);
+        return;
+      }
+    }
+    if (!pending) return;
     // 1、主文档以本次明确导航的初始 URL 关联，后续重定向沿用请求 ID。
     if (
       method === 'Network.requestWillBeSent' &&
@@ -276,7 +313,10 @@ export class LiepinBrowserNavigation {
       !pending.documentId
     ) {
       pending.documentId = requestId;
-      if (params.frameId) pending.frameId = params.frameId;
+      if (params.frameId) {
+        pending.frameId = params.frameId;
+        this.#mainFrameId = params.frameId;
+      }
       if (params.loaderId) pending.loaderId = params.loaderId;
     }
     if (method === 'Page.frameNavigated' && frame && !frame.parentId) {
@@ -401,7 +441,7 @@ export class LiepinBrowserNavigation {
 /** 未知站内跳转只保留第一次状态码，等待官网自然给出更具体的验证或登录信号。 */
 function observeDestination(pending: Navigation, destination: string, status?: number): void {
   const url = URL.parse(destination);
-  const code = pending.redirect?.error.businessCode ?? status;
+  const code = pending.redirect?.error.evidence?.httpStatus ?? status;
   const failure = url ? pageGate(url, code ?? null) : undefined;
   if (failure) {
     pending.reject(failure);
@@ -411,12 +451,12 @@ function observeDestination(pending: Navigation, destination: string, status?: n
   // 浏览器本地错误页不代表猎聘下发了站外跳转。
   if (url?.protocol === 'chrome-error:' && status === undefined) return;
   if (url?.protocol !== 'https:' || !url.hostname.endsWith('.liepin.com')) {
-    pending.reject(new PlatformError('access_blocked', code, 'redirect_external'));
+    pending.reject(platformHttpError('access_blocked', code, 'redirect_external'));
     return;
   }
   // 站内多次跳转不续期。拒绝保存地址和查询参数，也不读取中转页正文。
   if (!pending.redirect) {
-    const error = new PlatformError('access_blocked', code, 'redirect_internal_other');
+    const error = platformHttpError('access_blocked', code, 'redirect_internal_other');
     const timer = setTimeout(() => {
       pending.reject(error);
     }, redirectObservationMs);
@@ -433,7 +473,7 @@ function pageGate(url: URL, status: number | null): PlatformError | undefined {
     url.hostname === 'passport.liepin.com' ||
     /(?:^|\/)(?:login|signin)(?:\/|$)/i.test(url.pathname)
   )
-    return new PlatformError('access_blocked', status, 'redirect_login');
+    return platformHttpError('access_blocked', status, 'redirect_login');
   return undefined;
 }
 
@@ -445,7 +485,7 @@ export function classifyLiepinBrowserResponse(
   list: boolean,
 ): PlatformError | undefined {
   if (status !== 200) {
-    return new PlatformError(
+    return platformHttpError(
       status === 429
         ? 'rate_limited'
         : status === 401 || status === 403
@@ -459,7 +499,7 @@ export function classifyLiepinBrowserResponse(
     if (gate) return gate;
   }
   if (list ? !/^application\/json\b/i.test(mime) : !/^text\/html\b/i.test(mime))
-    return new PlatformError('parse_changed', status, 'content_type');
+    return platformHttpError('parse_changed', status, 'content_type');
   return undefined;
 }
 

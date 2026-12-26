@@ -136,12 +136,18 @@ export async function connectPlatformProfileSearch(
   signal: AbortSignal,
 ): Promise<PlatformSession> {
   const sessions: { keyword: string; session: PlatformSession }[] = [];
+  const roundGate = new AbortController();
   try {
     // 1、连接按资料词序串行建立，每个词固定自己的查询与分页状态。
     for (const keyword of plan.keywords) {
       signal.throwIfAborted();
-      const session = await provider.connect({ ...input, search: { keyword, city: '' } }, signal);
+      roundGate.signal.throwIfAborted();
+      const session = await provider.connect(
+        { ...input, roundGate, search: { keyword, city: '' } },
+        signal,
+      );
       sessions.push({ keyword, session });
+      roundGate.signal.throwIfAborted();
     }
     return new PlatformProfileSearchSession(sessions);
   } catch (error) {
