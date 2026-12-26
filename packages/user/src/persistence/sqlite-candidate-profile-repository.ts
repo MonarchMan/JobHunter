@@ -2,6 +2,7 @@ import type {
   AppendProfileVersionResult,
   CandidateProfileRecord,
   CandidateProfileRepository,
+  ProfileResumeSourceReader,
   ProfileVersionRecord,
 } from '../ports/profiles.js';
 import { profileColumns, readProfileColumns, writeProfileColumns } from './profile-columns.js';
@@ -70,7 +71,7 @@ function versionRecord(row: VersionRow): ProfileVersionRecord {
 
 /** 持久化候选人简历档案、版本及当前版本指针。 */
 export class SqliteCandidateProfileRepository
-  implements CandidateProfileRepository, TargetRoleReader
+  implements CandidateProfileRepository, TargetRoleReader, ProfileResumeSourceReader
 {
   readonly #client: Database.Database;
   readonly #targetRoles: Database.Statement<[], string>;
@@ -86,6 +87,25 @@ export class SqliteCandidateProfileRepository
        WHERE v.is_current=1`,
       )
       .pluck();
+  }
+
+  /** 优先使用导入位置，仅有原文件名时排除系统生成的占位名称和托管路径。 */
+  public resumeSources(profileId: CandidateProfileId): ReadonlyMap<string, string> {
+    const rows = this.#client
+      .prepare<[string], { id: string; location: string | null; name: string | null }>(
+        `SELECT v.id, json_extract(f.properties_json, '$.importLocation') AS location,
+                NULLIF(f.name, 'resume-' || f.id) AS name
+         FROM profile_versions v JOIN files f ON f.id = v.resume_file_id
+         WHERE v.profile_id = ? AND v.is_candidate = 0 AND f.kind = 'resume'`,
+      )
+      .all(profileId);
+    const sources = new Map<string, string>();
+    for (const { id, location, name } of rows) {
+      const source =
+        typeof location === 'string' && location ? location : name?.split(/[\\/]/u).at(-1);
+      if (source) sources.set(id, source);
+    }
+    return sources;
   }
 
   /** 逐条接收职位时只读目标岗位，画像变更在下一次判断时生效。 */

@@ -742,19 +742,48 @@ test.describe('校招实习管理台核心流程', () => {
     );
   });
 
-  test('updates and locks an internship candidate profile version', async ({ page }) => {
+  test('在线简历维护匹配词，保留已有技能证据和投递正文', async ({ page }) => {
     await page.goto('/profile');
-    const advancedTools = page.locator('summary').filter({
-      hasText: '高级维护：JSON 修正',
+    const professional = page.getByRole('textbox', { name: '专业技能', exact: true });
+    const original = await professional.inputValue();
+    const toggle = page.locator('#resume-skills summary');
+    const skills = page.getByRole('textbox', { name: '匹配技能', exact: true });
+    const domains = page.getByRole('textbox', { name: '行业领域', exact: true });
+    await expect(skills).toBeHidden();
+    await toggle.click();
+    await expect(skills).toHaveValue('TypeScript');
+    await expect(domains).toHaveValue('大模型应用、Agent');
+    await skills.fill('SQL，TypeScript、SQL');
+    await domains.fill('大模型应用\n搜索推荐');
+    await page.locator('#resume-skills').screenshot({
+      path: test.info().outputPath('profile-keywords.png'),
     });
-    await advancedTools.click();
-    await page.getByLabel('JSON Pointer').fill('/targetRoles');
-    await page.getByLabel('JSON 值').fill('["Agent 实习生"]');
-    await page.getByRole('button', { name: '创建修正版' }).click();
-    await expect(page.getByRole('heading', { name: '版本 2' })).toBeVisible();
-    await expect(page.locator('pre').filter({ hasText: 'Agent 实习生' })).toHaveCount(1);
-
-    await expect(page.getByRole('button', { name: '锁定字段' })).toHaveCount(0);
+    await expect(professional).toHaveValue(original);
+    await page.getByRole('button', { name: '保存简历' }).click();
+    await expect(page.getByRole('heading', { name: '当前版本 V2' })).toBeVisible();
+    await toggle.click();
+    await expect(skills).toHaveValue('SQL、TypeScript');
+    await expect(domains).toHaveValue('大模型应用、搜索推荐');
+    const saved = await page.request.get('/api/profile');
+    expect(await saved.json()).toMatchObject({
+      data: {
+        detail: {
+          current: {
+            effective: {
+              professionalSkills: original,
+              skills: [
+                { name: 'SQL', level: null, evidence: [] },
+                {
+                  name: 'TypeScript',
+                  level: 'proficient',
+                  evidence: [{ source: 'resume', quote: 'TypeScript Agent 项目' }],
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
   });
 
   test('keeps the resume section outline visible, current and responsive', async ({ page }) => {
@@ -843,9 +872,9 @@ test.describe('校招实习管理台核心流程', () => {
   test('edits, previews and saves every resume section as one version', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/profile');
-    const currentVersionHeading = page.getByRole('heading', { name: /^版本 \d+$/ });
+    const currentVersionHeading = page.getByRole('heading', { name: /^当前版本 V\d+$/ });
     const currentVersion = Number(
-      (await currentVersionHeading.textContent())?.replace('版本 ', ''),
+      (await currentVersionHeading.textContent())?.replace('当前版本 V', ''),
     );
     await expect(page.getByRole('heading', { name: '在线简历' })).toBeVisible();
     const outline = page.getByRole('navigation', { name: '在线简历章节' });
@@ -984,7 +1013,7 @@ test.describe('校招实习管理台核心流程', () => {
     const documentBeforeSave = await page.evaluate(() => performance.timeOrigin);
     await page.getByRole('button', { name: '保存简历' }).click();
     await expect(
-      page.getByRole('heading', { name: `版本 ${String(currentVersion + 1)}` }),
+      page.getByRole('heading', { name: `当前版本 V${String(currentVersion + 1)}` }),
     ).toBeVisible({ timeout: 20_000 });
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentBeforeSave);
     const savedToast = page
@@ -1000,18 +1029,14 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(page.getByRole('heading', { name: '项目经历' })).toBeVisible();
     // 按所选格式展示解析方式与扫描件处理建议。
     const upload = page.getByRole('region', { name: '导入简历' });
-    const file = upload.locator('input[type="file"]');
-    await expect(file).toHaveAttribute('accept', /image\/jpeg/);
-    await file.setInputFiles({
-      name: '简历.jpg',
-      mimeType: 'image/jpeg',
-      buffer: Buffer.from('fixture'),
+    const dropzone = upload.locator('[data-resume-dropzone]');
+    await expect(dropzone).toContainText('PDF、DOCX、JPG、PNG');
+    await dropzone.drop({
+      files: { name: '简历.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('fixture') },
     });
     await expect(upload.getByText(/后台 OCR 识别中英文/)).toBeVisible();
-    await file.setInputFiles({
-      name: '简历.pdf',
-      mimeType: 'application/pdf',
-      buffer: Buffer.from('fixture'),
+    await dropzone.drop({
+      files: { name: '简历.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fixture') },
     });
     await expect(upload.getByText(/扫描件请使用 JPG 或 PNG/)).toBeVisible();
   });
@@ -1020,9 +1045,9 @@ test.describe('校招实习管理台核心流程', () => {
     page,
   }) => {
     await page.goto('/profile');
-    const currentVersionHeading = page.getByRole('heading', { name: /^版本 \d+$/ });
+    const currentVersionHeading = page.getByRole('heading', { name: /^当前版本 V\d+$/ });
     const currentVersion = Number(
-      (await currentVersionHeading.textContent())?.replace('版本 ', ''),
+      (await currentVersionHeading.textContent())?.replace('当前版本 V', ''),
     );
 
     await page.getByRole('button', { name: '添加经历' }).click();
@@ -1037,7 +1062,7 @@ test.describe('校招实习管理台核心流程', () => {
 
     await page.getByRole('button', { name: '保存简历' }).click();
     await expect(
-      page.getByRole('heading', { name: `版本 ${String(currentVersion + 1)}` }),
+      page.getByRole('heading', { name: `当前版本 V${String(currentVersion + 1)}` }),
     ).toBeVisible({ timeout: 20_000 });
     await expect(page.getByLabel('职位').last()).toHaveValue('待填写职位', { timeout: 20_000 });
     await expect(page.getByLabel('项目名称').last()).toHaveValue('待填写项目');
@@ -1464,7 +1489,8 @@ test.describe('校招实习管理台核心流程', () => {
     await page.goto('/profile');
     await expect(page.locator('select:not([aria-hidden="true"])')).toHaveCount(0);
     // 1、类别下拉框保持原值；旧资料的新增意向为空，只在框内显示指定提示。
-    await expect(page.locator('[data-authored-select-trigger]')).toHaveCount(8);
+    const editor = page.locator('[data-resume-editor]');
+    await expect(editor.locator('[data-authored-select-trigger]')).toHaveCount(6);
     const category = page.getByRole('combobox', { name: '职位类别', exact: true });
     // 只检查可见选中标签，不把用于定宽的隐藏选项文本算进展示内容。
     await expect(category.locator(':scope > span').first()).toHaveText('研发 / 不限');
@@ -1521,7 +1547,8 @@ test.describe('校招实习管理台核心流程', () => {
       390,
     );
 
-    const remoteAccepted = page.getByRole('combobox', { name: '接受远程' }).first();
+    const remoteAccepted = page.getByRole('combobox', { name: '接受远程' });
+    await expect(remoteAccepted).toHaveCount(1);
     await remoteAccepted.click();
     await page.getByRole('option', { name: '接受', exact: true }).click();
     await expect(remoteAccepted).toHaveText(/接受/);
@@ -1531,12 +1558,6 @@ test.describe('校招实习管理台核心流程', () => {
     await managementExperience.click();
     await page.getByRole('option', { name: '有', exact: true }).click();
     await expect(page.locator('input[name="managementExperience"]')).toHaveValue('true');
-
-    await page.locator('summary').filter({ hasText: '高级维护：JSON 修正' }).click();
-    const maintenanceRemote = page.getByRole('combobox', { name: '接受远程' }).nth(1);
-    await maintenanceRemote.click();
-    await page.getByRole('option', { name: '是', exact: true }).click();
-    await expect(page.locator('input[name="preferencesRemoteAccepted"]')).toHaveValue('true');
 
     // 3、保存前拦截测试请求，核对类别和具体意向独立提交，不改写共享夹具。
     let submitted: { targetRoles: string[]; intendedRoles: string[] } | null = null;

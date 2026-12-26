@@ -4,27 +4,7 @@ import { useState, type ReactElement } from 'react';
 import { useRouter } from 'next/navigation.js';
 import type { WebProfileDetail } from '@jobhunter/user/contracts/web';
 import { mutationHeaders } from '../../src/client/csrf.js';
-
-const fieldLabels: Readonly<Record<string, string>> = {
-  matchingConstraints: '匹配条件',
-  basicInfo: '基本信息',
-  targetRoles: '岗位方向',
-  intendedRoles: '意向岗位',
-  preferences: '求职偏好',
-  education: '教育经历',
-  workExperience: '工作经历',
-  projects: '项目经历',
-  works: '作品',
-  competitions: '竞赛',
-  certificates: '证书',
-  languages: '语言',
-  professionalSkills: '专业技能',
-  selfEvaluation: '自我评价',
-  skills: '匹配技能',
-  domains: '行业领域',
-  yearsOfExperience: '工作年限',
-  managementExperience: '管理经验',
-};
+import { fieldLabels, versionDifferences } from './version-differences.js';
 
 /** 展示候选与当前值的差异，只有用户选中的字段可以成为新生效版本。 */
 export function ExtractionReview({
@@ -40,11 +20,7 @@ export function ExtractionReview({
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const differences = Object.entries(candidate.effective).filter(
-    ([key, value]) =>
-      JSON.stringify(value) !==
-      JSON.stringify(current.effective[key as keyof typeof candidate.effective]),
-  );
+  const differences = versionDifferences(candidate, current);
   return (
     <section className="panel-block" aria-label="提取结果确认">
       <h2>提取结果待确认</h2>

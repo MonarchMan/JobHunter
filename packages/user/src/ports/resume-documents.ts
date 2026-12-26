@@ -19,7 +19,7 @@ export interface ResumeDocumentRecord {
 export interface ResumeDocumentRepository {
   getById(id: string): ResumeDocumentRecord | null;
   findByContentHash(contentHash: ContentHash): ResumeDocumentRecord | null;
-  createOrGet(input: ResumeDocumentRecord): ResumeDocumentRecord;
+  createOrGet(input: ResumeDocumentRecord, importLocation?: string): ResumeDocumentRecord;
   completeOcr(input: {
     readonly id: string;
     readonly extractedText: string;

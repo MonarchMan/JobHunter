@@ -43,8 +43,12 @@ export class ResumeImportService {
     };
   }
 
-  /** 执行应用组件对外暴露的操作。 */
-  public async import(bytes: Uint8Array, signal: AbortSignal): Promise<ResumeImportResult> {
+  /** 仅在首次登记时保留来源。相同内容从其他位置再次导入不能改写旧版本。 */
+  public async import(
+    bytes: Uint8Array,
+    signal: AbortSignal,
+    importLocation?: string,
+  ): Promise<ResumeImportResult> {
     // 1、校验媒体类型并保存不可变文件实体，内容哈希用于幂等去重。
     if (signal.aborted) throw new DOMException('Resume import was aborted.', 'AbortError');
     const detected = detectResumeMediaType(bytes, this.#options.maximumFileBytes);
@@ -79,7 +83,7 @@ export class ResumeImportService {
       createdAt,
     };
     // 3、仅登记解析结果，不在导入请求内直接调用模型；画像由后续任务处理。
-    const document = this.#documents.createOrGet(candidate);
+    const document = this.#documents.createOrGet(candidate, importLocation);
     return { document, deduplicated: document.id !== candidate.id };
   }
 }

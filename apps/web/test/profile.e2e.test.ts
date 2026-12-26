@@ -1,10 +1,15 @@
+import { rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { parseCandidateProfile } from '@jobhunter/user/domain';
 import { ProfileVersionConflictError } from '@jobhunter/user/profile';
 import { resolveAppConfig, resolveBootstrapConfig } from '@jobhunter/common/config/index';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { parseId } from '@jobhunter/common/domain';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { POST } from '../app/api/profile/resume/route.js';
+import * as picker from '../src/server/project-folders.js';
+import * as runtime from '../src/server/container.js';
 import { createLocalWebContainer } from '../src/server/container.js';
 
 const initialProfile = parseCandidateProfile({
@@ -71,6 +76,104 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
 }
 
 describe('Web profile management', () => {
+  it('仅个人资料版本可见首次导入位置，移动、重复导入和手动修订不改变来源', async () => {
+    const root = await createTemporaryDataRoot('jobhunter-resume-source-');
+    const original = join(root.path, '原始文件.jpg');
+    const moved = join(root.path, '改名后.jpg');
+    const profileId = '018f0000-0000-7000-8000-000000000601';
+    const origin = 'http://127.0.0.1:3210';
+    const url = origin + '/api/profile/resume';
+    const headers = { origin, cookie: 'jobhunter_csrf=test', 'x-jobhunter-csrf': 'test' };
+    const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+    try {
+      seedProfile(root.path);
+      await writeFile(original, jpeg);
+      const bootstrap = resolveBootstrapConfig({
+        cli: { dataRoot: root.path },
+        environment: {},
+        cwd: root.path,
+      });
+      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }));
+      try {
+        const choose = vi.spyOn(picker, 'chooseResumePath').mockResolvedValue(original);
+        vi.spyOn(runtime, 'getWebMutationContainer').mockResolvedValue(container);
+        // 1、只替代系统对话框，验证实际选择、移动后确认及重复提交保护。
+        const pickUrl = url + '?pick=1';
+        expect((await POST(new Request(pickUrl, { method: 'POST' }))).status).toBe(403);
+        expect(choose).not.toHaveBeenCalled();
+        const pick = await POST(new Request(pickUrl, { method: 'POST', headers }));
+        expect(pick.headers.get('Cache-Control')).toBe('no-store');
+        const selected = (await pick.json()) as { data: { id: string; name: string } };
+        expect(selected.data.name).toBe('原始文件.jpg');
+        expect(JSON.stringify(selected)).not.toContain(root.path);
+        await rename(original, moved);
+        const body = new FormData();
+        body.set('selectionId', selected.data.id);
+        body.set('profileId', profileId);
+        const submit = (): Promise<Response> =>
+          POST(new Request(url, { method: 'POST', headers, body }));
+        const submission = await submit();
+        expect(submission.status).toBe(202);
+        expect(await submission.text()).not.toContain(original);
+        expect((await submit()).status).toBe(400);
+        const replay = await container.services.resumes.import({
+          path: moved,
+          profileId,
+          signal: new AbortController().signal,
+        });
+        expect(replay.deduplicated).toBe(true);
+        expect(JSON.stringify(replay)).not.toContain(root.path);
+
+        // 2、浏览器上传只取文件名。网页构造的路径字段不能决定读取或展示位置。
+        body.delete('selectionId');
+        const upload = new Blob([jpeg.slice(0, -2), 'second', jpeg.slice(-2)], {
+          type: 'image/jpeg',
+        });
+        body.set('file', upload, '上传简历.jpg');
+        body.set('importLocation', moved);
+        expect((await submit()).status).toBe(202);
+        const database = openSqliteDatabase({ dataRoot: root.path });
+        try {
+          expect(
+            database.client
+              .prepare(
+                "SELECT json_extract(properties_json, '$.importLocation') FROM files WHERE kind='resume'",
+              )
+              .pluck()
+              .all(),
+          ).toEqual(expect.arrayContaining([original, '上传简历.jpg']));
+          // 3、给合成画像关联已导入的简历，不启动 OCR 或模型。
+          database.client
+            .prepare('UPDATE profile_versions SET resume_file_id=? WHERE profile_id=?')
+            .run(replay.document.id, profileId);
+        } finally {
+          database.close();
+        }
+        const profiles = container.services.webProfiles;
+        const initial = profiles.get(profileId);
+        const edited = profiles.mutate({
+          kind: 'set',
+          profileId,
+          expectedVersionId: initial.current.id,
+          pointer: '/selfEvaluation',
+          value: '更新自我评价',
+        });
+        expect(profiles.resumeSources(profileId)).toEqual(
+          new Map([
+            [initial.current.id, original],
+            [edited.current.id, original],
+          ]),
+        );
+        expect(JSON.stringify(edited)).not.toContain(original);
+      } finally {
+        vi.restoreAllMocks();
+        container.close();
+      }
+    } finally {
+      await root.cleanup();
+    }
+  });
+
   it('keeps a profile without an extracted version visible in profile summaries', async () => {
     const root = await createTemporaryDataRoot('jobhunter-web-profile-pending-');
     try {

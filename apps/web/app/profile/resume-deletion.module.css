@@ -1,19 +1,76 @@
-.root {
-  margin-top: 1.5rem;
-  padding: 1.25rem;
-  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+.dialog {
+  width: min(31rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(1rem, 4vw, 1.5rem);
+  border: 1px solid var(--border);
   border-radius: var(--radius-panel);
-  background: var(--danger-soft);
-  color: var(--danger);
+  box-shadow: var(--shadow-dialog);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.875rem;
 }
 
-.preview {
+.dialog::backdrop {
+  background: var(--overlay-backdrop);
+}
+
+.dialog[open] {
   display: grid;
-  gap: 0.75rem;
+  gap: 1rem;
 }
 
-.preview label {
+.dialog header,
+.dialog footer,
+.counts div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.dialog h2,
+.dialog p,
+.counts,
+.counts dd {
+  margin: 0;
+}
+
+.dialog h2 {
+  font-size: 1.125rem;
+}
+
+.counts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: clamp(1rem, 5vw, 2rem);
+}
+
+.counts div {
+  padding: 0.625rem 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.counts dd {
+  color: var(--ink);
+  font-weight: var(--font-weight-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.warning {
+  color: var(--danger);
+  line-height: 1.6;
+}
+
+.dialog label {
   display: grid;
   gap: 0.4rem;
-  max-width: 24rem;
+}
+
+.dialog footer {
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }

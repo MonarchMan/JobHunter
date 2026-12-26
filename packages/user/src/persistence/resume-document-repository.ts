@@ -73,17 +73,18 @@ export class SqliteResumeDocumentRepository implements ResumeDocumentRepository 
     return row ? toRecord(row) : null;
   }
 
-  /** 执行数据库组件对外暴露的操作。 */
-  public createOrGet(input: ResumeDocumentRecord): ResumeDocumentRecord {
+  /** 逻辑文件与解析状态一并登记，重复导入只读取首次保存的文档。 */
+  public createOrGet(input: ResumeDocumentRecord, importLocation?: string): ResumeDocumentRecord {
     const existing = this.findByContentHash(input.contentHash);
     if (existing) return existing;
     this.#client.transaction(() => {
       const changed = this.#client
         .prepare(
-          `UPDATE files SET kind = 'resume', state = ?, updated_at = ?
+          `UPDATE files SET kind = 'resume', state = ?, updated_at = ?,
+             properties_json = json_insert(properties_json, '$.importLocation', ?)
            WHERE id = ?`,
         )
-        .run(input.parseStatus, input.createdAt, input.id).changes;
+        .run(input.parseStatus, input.createdAt, importLocation ?? null, input.id).changes;
       if (changed !== 1) throw new TypeError('Resume file was not registered.');
       this.#client
         .prepare(

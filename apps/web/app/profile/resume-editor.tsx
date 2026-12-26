@@ -38,6 +38,20 @@ const list = (value: string): string[] =>
     .split(/[，,\n]/)
     .map((item) => item.trim())
     .filter(Boolean);
+
+/** 仅处理用户改动的匹配字段，按输入顺序去重，允许从简历逐行粘贴。 */
+function keywords(value: string): string[] {
+  return [...new Set(list(value.replaceAll('、', '，')))];
+}
+
+/** 在原版本中按名称查找，保留未改名技能的等级和证据，新内容不沿用旧证据。 */
+function matchingSkills(value: string, saved: Draft['skills']): Draft['skills'] {
+  const original = new Map(saved.map((skill) => [skill.name, skill]));
+  return keywords(value).map(
+    (name) => original.get(name) ?? { name, level: null, evidence: emptyEvidence() },
+  );
+}
+
 const professionalSkillSentences = (value: string | null | undefined): string[] =>
   (value ?? '')
     .split(/\r?\n|(?<=[。；;])\s*/u)
@@ -183,7 +197,6 @@ function prepareDraft(profile: Draft): Draft {
       startDate: dateInputValue(item.startDate),
       endDate: dateInputValue(item.endDate),
     })),
-    professionalSkills: profile.professionalSkills ?? fallbackProfessionalSkills(profile),
   };
 }
 
@@ -459,6 +472,8 @@ function PreviewEntries({
 
 function ResumePreview({ draft: source }: Readonly<{ draft: Draft }>): ReactElement {
   const draft = cleanDraft(source);
+  // 与模板预览一致，旧资料缺失正文时才生成摘要，不将展示用的摘要写回草稿。
+  const professionalSkills = draft.professionalSkills ?? fallbackProfessionalSkills(draft);
   const basic = [
     draft.basicInfo.phone,
     draft.basicInfo.email,
@@ -566,10 +581,10 @@ function ResumePreview({ draft: source }: Readonly<{ draft: Draft }>): ReactElem
           </p>
         </PreviewSection>
       ) : null}
-      {filled(draft.professionalSkills) ? (
+      {filled(professionalSkills) ? (
         <PreviewSection title="专业技能">
           <ul className={styles['resume-preview-skills']}>
-            {professionalSkillSentences(draft.professionalSkills).map((skill) => (
+            {professionalSkillSentences(professionalSkills).map((skill) => (
               <li key={skill}>{skill}</li>
             ))}
           </ul>
@@ -1214,8 +1229,41 @@ export function ResumeEditor({
               onChange={(event) => {
                 updateArray('professionalSkills', text(event.currentTarget.value));
               }}
-              placeholder="例如：熟练使用 TypeScript 与 React，具备大模型应用、Agent 工作流和评测体系建设经验……"
+              placeholder={
+                fallbackProfessionalSkills(draft) ??
+                '例如：熟练使用 TypeScript 与 React，具备大模型应用、Agent 工作流和评测体系建设经验……'
+              }
             />
+            <details className={styles.matchingFields}>
+              <summary>职位匹配信息</summary>
+              <div className={styles['resume-field-grid']}>
+                <label>
+                  匹配技能
+                  <textarea
+                    rows={3}
+                    defaultValue={profile.skills.map((skill) => skill.name).join('、')}
+                    placeholder="多个技能用逗号或换行分隔"
+                    onChange={(event) => {
+                      updateArray(
+                        'skills',
+                        matchingSkills(event.currentTarget.value, profile.skills),
+                      );
+                    }}
+                  />
+                </label>
+                <label>
+                  行业领域
+                  <textarea
+                    rows={3}
+                    defaultValue={profile.domains.join('、')}
+                    placeholder="多个领域用逗号或换行分隔"
+                    onChange={(event) => {
+                      updateArray('domains', keywords(event.currentTarget.value));
+                    }}
+                  />
+                </label>
+              </div>
+            </details>
           </EditorSection>
           <EditorSection id="resume-evaluation" title="自我评价">
             <textarea

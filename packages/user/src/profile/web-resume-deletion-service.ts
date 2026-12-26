@@ -30,7 +30,7 @@ export class WebResumeDeletionService {
       impactHash: result.impactHash,
       counts: result.counts,
       warnings: [
-        '删除不可撤销；画像、模板草稿、头像、未过期导出、匹配结果和独占 Agent 运行可能一并删除。',
+        '删除不可撤销。关联资料的所有版本、头像和未过期的导出文件会一并清理，导入前的原文件会保留。',
       ],
     });
   }

@@ -13,21 +13,25 @@ import type {
   ProfileVersionInspection,
 } from '@jobhunter/user/profile/profile-inspection-service';
 import type { ProfileManagementService } from '@jobhunter/user/profile/resume-profile-workflow';
+import type { ProfileResumeSourceReader } from '../ports/profiles.js';
 
 /** 将候选人档案服务适配为 Web 查询与变更契约。 */
 export class WebProfileService {
   readonly #profiles: CandidateProfileService;
   readonly #inspection: ProfileInspectionService;
   readonly #management: ProfileManagementService;
+  readonly #sources: ProfileResumeSourceReader;
 
   public constructor(input: {
     readonly profiles: CandidateProfileService;
     readonly inspection: ProfileInspectionService;
     readonly management: ProfileManagementService;
+    readonly sources: ProfileResumeSourceReader;
   }) {
     this.#profiles = input.profiles;
     this.#inspection = input.inspection;
     this.#management = input.management;
+    this.#sources = input.sources;
   }
 
   /** 返回 Web 简历档案摘要列表。 */
@@ -41,6 +45,11 @@ export class WebProfileService {
         updatedAt: new Date(profile.updatedAt).toISOString(),
       });
     });
+  }
+
+  /** 只有个人资料页面主动查询来源，避免向其他使用画像的页面及 API 暴露路径。 */
+  public resumeSources(id: string): ReadonlyMap<string, string> {
+    return this.#sources.resumeSources(parseId(id, 'CandidateProfile'));
   }
 
   /** 返回指定档案的当前版本详情。 */

@@ -638,6 +638,19 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       .run('018f0000-0000-7000-8000-000000000620', '提取确认测试');
     candidate.profile_id = '018f0000-0000-7000-8000-000000000620';
     candidate.target_roles_json = '[]';
+    // 两次提取来自不同位置，长路径用于检查窄屏展示和候选确认后的来源切换。
+    const addResume = database.client.prepare(
+      `INSERT INTO files (id, kind, name, state, properties_json, created_at, updated_at)
+       VALUES (?, 'resume', ?, 'parsed', json_object('importLocation', ?), 1, 1)`,
+    );
+    addResume.run('018f0000-0000-7000-8000-000000000626', '第一份简历.pdf', null);
+    addResume.run(
+      '018f0000-0000-7000-8000-000000000627',
+      '研发岗位简历.pdf',
+      '/Users/fixture/Documents/求职/简历归档/very-long-folder-for-resume-import-without-spaces/研发岗位简历.pdf',
+    );
+    candidate.resume_file_id = '018f0000-0000-7000-8000-000000000626';
+    candidate.created_at = Date.now() - 86_400_000;
     candidate.id = '018f0000-0000-7000-8000-000000000621';
     database.client
       .prepare(
@@ -649,6 +662,8 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       )
       .run(...Object.values(candidate));
     candidate.id = '018f0000-0000-7000-8000-000000000629';
+    candidate.resume_file_id = '018f0000-0000-7000-8000-000000000627';
+    candidate.created_at = Date.now();
     candidate.version_no = 2;
     candidate.is_current = 0;
     candidate.is_candidate = 1;

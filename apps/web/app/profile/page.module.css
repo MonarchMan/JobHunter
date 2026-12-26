@@ -1,36 +1,105 @@
-.overview,
-.comparison {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem;
+.overview {
   margin-top: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  font-size: 0.9rem;
+}
+
+.current,
+.history {
+  padding: clamp(1rem, 2vw, 1.4rem);
+}
+
+.current {
+  background: color-mix(in srgb, var(--nav-selected-bg) 38%, var(--surface));
+  border-radius: inherit;
+}
+
+.current:not(:last-child) {
+  border-bottom: 1px solid var(--line);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.overview h2,
+.versionHeader {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0;
+}
+
+.overview h2 {
+  font-size: 1.05rem;
+}
+
+.versionHeader {
+  justify-content: space-between;
+}
+
+.versionMeta {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  gap: 0.5rem;
+}
+
+.versionNumber {
+  padding: 0.15rem 0.5rem;
+  border-radius: 0.35rem;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: var(--font-weight-strong);
+  line-height: 1.4;
+}
+
+.current .versionNumber {
+  background: var(--nav-selected-bg);
+  color: var(--nav-selected-ink);
+}
+
+.versionHeader time {
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.versionFacts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.35rem 0.85rem;
+  margin: 0.6rem 0 0;
+  line-height: 1.55;
+}
+
+.versionFacts dt {
+  color: var(--text-secondary);
+}
+
+.versionFacts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.versionFacts bdi {
+  white-space: pre-wrap;
+  user-select: text;
 }
 
 .versionList {
-  display: grid;
-  gap: 0.75rem;
-  margin-bottom: 0;
-  padding-left: 1.25rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
-.versionList time,
-.versionList span {
-  display: block;
-  color: var(--text-secondary);
-  font-size: 0.82rem;
+.versionList li {
+  padding-top: 0.9rem;
 }
 
-.comparison pre {
-  max-height: 36rem;
-  overflow: auto;
-  font-size: 0.78rem;
-  line-height: 1.55;
-  white-space: pre-wrap;
-}
-
-@media (max-width: 900px) {
-  .overview,
-  .comparison {
-    grid-template-columns: 1fr;
-  }
+.versionList li + li {
+  margin-top: 0.9rem;
+  border-top: 1px solid var(--line);
 }

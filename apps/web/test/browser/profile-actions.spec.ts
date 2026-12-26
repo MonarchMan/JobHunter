@@ -1,23 +1,44 @@
 import { expect, test, type Locator } from '@playwright/test';
 
-test('首次导入时显示生成资料按钮，选择简历后可开始解析', async ({ page }) => {
+const pickerUrl = '**/api/profile/resume?pick=1';
+const localFile = {
+  id: '018f0000-0000-7000-8000-000000000710',
+  name: '本机文件.pdf',
+  size: 1234,
+};
+
+// 所有用例在进入页面前拦截本机选择请求，避免打开真实的系统文件窗口。
+test.beforeEach(async ({ page }) => {
+  await page.route(pickerUrl, (route) => route.fulfill({ json: { data: localFile } }));
+});
+
+/** 模拟浏览器拖入一个 PDF，也允许传入空字符串验证空文件拦截。 */
+async function dropResume(dropzone: Locator, name: string, content: string): Promise<void> {
+  await dropzone.drop({
+    files: { name, mimeType: 'application/pdf', buffer: Buffer.from(content) },
+  });
+}
+
+test('首次导入时可用空格键从导入区选择简历并启用生成资料按钮', async ({ page }) => {
   await page.goto('/my?profile=018f0000-0000-7000-8000-000000000999');
   const card = page.getByRole('region', { name: '导入简历' });
   const submit = card.getByRole('button', { name: '导入并生成资料', exact: true });
   await expect(submit).toBeVisible();
   await expect(submit).toBeDisabled();
-  await card.getByLabel('选择简历文件').setInputFiles({
-    name: '首次导入.pdf',
-    mimeType: 'application/pdf',
-    buffer: Buffer.from('resume-fixture'),
-  });
+  const dropzone = card.locator('button[data-resume-dropzone]');
+  await expect(dropzone).toHaveAccessibleName('点击选择或拖入简历');
+  await expect(card.locator('input[type=file]')).toHaveCount(0);
+  await expect(card.getByText(/^(本机选择|浏览器上传)$/u)).toHaveCount(0);
+  await dropzone.press('Space');
+  await expect(dropzone).toContainText(localFile.name);
+  await expect(dropzone).toHaveAccessibleName(localFile.name);
   await expect(submit).toBeEnabled();
 });
 
-test('导入卡可用键盘选文件、拖放替换并在确认后上传', async ({ page }) => {
+test('导入区拒绝空文件，拖入简历可替换回车选中的本机文件并上传', async ({ page }) => {
   await page.goto('/my');
   const card = page.getByRole('region', { name: '导入简历' });
-  const file = card.locator('input[type=file]');
+  const dropzone = card.locator('button[data-resume-dropzone]');
   const submit = card.getByRole('button', { name: '解析覆盖', exact: true });
   // 1、已有资料时始终展示覆盖入口，未选择文件或文件无效时禁用。
   await expect(submit).toBeVisible();
@@ -28,7 +49,7 @@ test('导入卡可用键盘选文件、拖放替换并在确认后上传', async
     const [titleBox, buttonBox, dropzoneBox] = await Promise.all([
       controlBounds(card.getByRole('heading', { name: '导入简历' })),
       controlBounds(submit),
-      controlBounds(card.locator('[data-resume-dropzone]')),
+      controlBounds(dropzone),
     ]);
     expect(buttonBox.x).toBeGreaterThan(titleBox.x + titleBox.width);
     expect(
@@ -37,22 +58,16 @@ test('导入卡可用键盘选文件、拖放替换并在确认后上传', async
     expect(buttonBox.x + buttonBox.width).toBeCloseTo(dropzoneBox.x + dropzoneBox.width, 0);
     expect(dropzoneBox.y).toBeGreaterThan(buttonBox.y + buttonBox.height);
   }
-  await file.focus();
-  const fileChooser = page.waitForEvent('filechooser');
-  await file.press('Enter');
-  await (
-    await fileChooser
-  ).setFiles({ name: 'empty.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(0) });
+  await dropResume(dropzone, 'empty.pdf', '');
   await expect(card.getByRole('alert')).toContainText('文件为空');
   await expect(submit).toBeDisabled();
-  // 2、用拖放替换空文件，在窄屏验证长文件名及确认按钮均可见。
+  // 2、本机选择和拖入共用选择区，最后拖入的文件覆盖本机选择。
+  await dropzone.press('Enter');
+  await expect(dropzone).toContainText(localFile.name);
+  await expect(card.getByRole('alert')).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   const fileName = '求职简历-软件工程师-作品集与项目经历.pdf';
-  await card.locator('[data-resume-dropzone]').evaluate((dropzone, name) => {
-    const transfer = new DataTransfer();
-    transfer.items.add(new File(['resume-fixture'], name, { type: 'application/pdf' }));
-    dropzone.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
-  }, fileName);
+  await dropResume(dropzone, fileName, 'resume-fixture');
   await expect(card.getByText(fileName)).toBeVisible();
   await expect(card.getByRole('alert')).toHaveCount(0);
   await expect(submit).toBeEnabled();
@@ -61,14 +76,54 @@ test('导入卡可用键盘选文件、拖放替换并在确认后上传', async
   const profileId = await card.locator('input[name=profileId]').inputValue();
   await page.route('**/api/profile/resume', async (route) => {
     const body = route.request().postDataBuffer()?.toString('utf8');
+    expect(body).toContain('name="file"');
     expect(body).toContain('resume-fixture');
+    expect(body).toContain('name="profileId"');
     expect(body).toContain(profileId);
+    expect(body).not.toContain('selectionId');
+    expect(body).not.toContain(localFile.id);
     await route.fulfill({ json: { data: { document: { parseStatus: 'parsed' }, task: null } } });
   });
   await submit.click();
   await expect(submit).toBeVisible();
   await expect(submit).toBeDisabled();
-  await expect(card.getByLabel('选择简历文件')).toHaveValue('');
+  await expect(dropzone).toContainText('点击选择或拖入简历');
+});
+
+test('本机选择取消时保留原文件，确认后只提交本机选择标识', async ({ page }) => {
+  // 首次点击取消，后续点击使用默认的本机文件响应。
+  await page.route(pickerUrl, (route) => route.fulfill({ json: { data: null } }), { times: 1 });
+  await page.goto('/my');
+  const card = page.getByRole('region', { name: '导入简历' });
+  const dropzone = card.locator('button[data-resume-dropzone]');
+  const submit = card.getByRole('button', { name: '解析覆盖' });
+  await dropResume(dropzone, '原文件.pdf', 'previous-upload');
+  await Promise.all([
+    page.waitForResponse(pickerUrl),
+    dropzone.click({ position: { x: 8, y: 8 } }),
+  ]);
+  await expect(dropzone).toBeEnabled();
+  await expect(dropzone).toContainText('原文件.pdf');
+  await expect(submit).toBeEnabled();
+  await dropzone.click();
+  await expect(dropzone).toContainText(localFile.name);
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await card.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await card.screenshot({ path: test.info().outputPath(`import-${String(width)}.png`) });
+  }
+  await page.route('**/api/profile/resume', async (route) => {
+    const body = route.request().postDataBuffer()?.toString();
+    expect(body).toContain('name="selectionId"');
+    expect(body).toContain(localFile.id);
+    expect(body).not.toContain('name="file"');
+    expect(body).not.toContain('previous-upload');
+    expect(body).not.toContain(localFile.name);
+    await route.fulfill({ json: { data: { document: { parseStatus: 'parsed' }, task: null } } });
+  });
+  await submit.click();
+  await expect(dropzone).toContainText('点击选择或拖入简历');
+  await expect(submit).toBeDisabled();
 });
 
 test('我的页直接显示简历导入和当前简历，不重复显示画像切换区', async ({ page }) => {

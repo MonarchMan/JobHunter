@@ -94,6 +94,7 @@ function extendQueries(
     profiles: candidateProfiles,
     inspection,
     management: profiles,
+    sources: profileRepository,
   });
   const recruitmentMailRepository = new SqliteRecruitmentMailRepository(client);
   const services = {

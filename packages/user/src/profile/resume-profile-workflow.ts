@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { parseId, type CandidateProfileId } from '@jobhunter/common/domain';
 import { candidateProfileSchema, type CandidateProfileData } from '@jobhunter/user/domain';
 import { isResumeOcrMediaType } from '@jobhunter/user/media';
@@ -61,7 +62,7 @@ export class ResumeProfileWorkflow {
     this.#maximumFileBytes = input.maximumFileBytes ?? 10 * 1024 * 1024;
   }
 
-  /** 执行应用组件对外暴露的操作。 */
+  /** 在读文件前固定命令行相对路径的基准目录，不追踪文件后续移动。 */
   public async import(input: {
     readonly path: string;
     readonly profileId?: string;
@@ -69,17 +70,20 @@ export class ResumeProfileWorkflow {
     readonly signal: AbortSignal;
   }): Promise<ResumeWorkflowImportResult> {
     // 1、读取文件后统一转入字节入口，确保 CLI 和 Web 共享同一导入规则。
+    const importLocation = resolve(input.path);
     return this.importBytes({
-      bytes: await this.#files.read(input.path, this.#maximumFileBytes),
+      bytes: await this.#files.read(importLocation, this.#maximumFileBytes),
+      importLocation,
       ...(input.profileId ? { profileId: input.profileId } : {}),
       ...(input.profileName ? { profileName: input.profileName } : {}),
       signal: input.signal,
     });
   }
 
-  /** 执行应用组件对外暴露的操作。 */
+  /** 导入位置仅随简历登记，任务和业务响应均不携带本机文件信息。 */
   public async importBytes(input: {
     readonly bytes: Uint8Array;
+    readonly importLocation?: string;
     readonly profileId?: string;
     readonly profileName?: string;
     readonly signal: AbortSignal;
@@ -88,7 +92,7 @@ export class ResumeProfileWorkflow {
     if (input.bytes.byteLength > this.#maximumFileBytes) {
       throw new TypeError('Resume file exceeds the size limit.');
     }
-    const imported = await this.#imports.import(input.bytes, input.signal);
+    const imported = await this.#imports.import(input.bytes, input.signal, input.importLocation);
     const profile = input.profileId
       ? this.#requiredProfile(input.profileId)
       : (this.#profiles.listProfiles()[0] ??

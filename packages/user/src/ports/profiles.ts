@@ -29,6 +29,11 @@ export interface ProfileVersionRecord {
   readonly createdAt: UtcInstant;
 }
 
+/** 按已生效的画像版本批量读取导入来源，独立于匹配、模型和普通画像查询。 */
+export interface ProfileResumeSourceReader {
+  resumeSources(profileId: CandidateProfileId): ReadonlyMap<string, string>;
+}
+
 /** 应用层使用的类型约束。 */
 export type AppendProfileVersionResult =
   | { readonly kind: 'created'; readonly version: ProfileVersionRecord }

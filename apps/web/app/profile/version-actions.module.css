@@ -1,0 +1,69 @@
+.actions {
+  position: relative;
+}
+
+.trigger,
+.menu button {
+  display: flex;
+  align-items: center;
+  min-height: 0;
+  background: transparent;
+  color: var(--ink);
+  border-radius: var(--radius-control);
+}
+
+.trigger {
+  width: 2rem;
+  height: 2rem;
+  justify-content: center;
+  padding: 0;
+  color: var(--text-secondary);
+}
+
+.trigger:hover,
+.trigger[aria-expanded='true'],
+.menu button:is(:hover, :focus-visible) {
+  background: var(--nav-selected-bg);
+  color: var(--nav-selected-ink);
+}
+
+.menu {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 0.35rem);
+  right: 0;
+  padding: 0.3rem;
+  width: max-content;
+  max-width: calc(100vw - 4rem);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.menu[data-above='true'] {
+  top: auto;
+  bottom: calc(100% + 0.35rem);
+}
+
+.menu button {
+  width: 100%;
+  padding: 0.65rem 0.8rem;
+  gap: 0.55rem;
+  font-size: 0.875rem;
+  text-align: left;
+}
+
+.menu button:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: -2px;
+}
+
+.menu .remove {
+  color: var(--danger);
+}
+
+.menu .remove:is(:hover, :focus-visible) {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
