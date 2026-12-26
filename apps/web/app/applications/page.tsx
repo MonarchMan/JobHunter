@@ -87,7 +87,7 @@ export async function ApplicationsProgressContent({
           <h2 id="applications-empty-title">还没有应聘进展</h2>
           <p>同步招聘邮箱后，申请确认、测评、笔试和面试记录会自动汇总到这里。</p>
           <NavigationLink className="button-primary" href="/settings">
-            去配置邮箱
+            去设置邮箱
           </NavigationLink>
         </section>
       ) : (
