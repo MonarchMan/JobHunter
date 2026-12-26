@@ -18,7 +18,7 @@ import {
 import { WebBossService } from '@jobhunter/recruitment/platform-application/web-platforms';
 import { SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { SqlitePlatformRepository } from '@jobhunter/recruitment/persistence/platform-repository';
 import { SqliteTaskRepository } from '@jobhunter/common/persistence/tasks';
@@ -173,13 +173,15 @@ it('connects, reads and saves into permanent jobs without official synchronizati
         expect(result?.status).toBe('succeeded');
         liveGeneration = bossResultSchema.parse(result?.result).generation;
       }
-      expect(web.snapshot().batch?.candidates).toHaveLength(1);
-      expect(web.snapshot().saved.job1).toBe(first.jobId);
+      const history = vi.spyOn(tasks, 'list');
+      expect(web.snapshot().batch).toMatchObject({ status: 'available', savedCount: 1 });
+      expect(web.snapshot().batch).not.toHaveProperty('candidates');
+      expect(web.snapshot()).not.toHaveProperty('saved');
+      expect(history).not.toHaveBeenCalled();
       expect(JSON.stringify(web.snapshot())).not.toContain('/unused');
       service.initialize();
       expect(web.snapshot().connection?.status).toBe('disconnected');
       expect(web.snapshot().batch).toBeNull();
-      expect(web.snapshot().saved).toEqual({});
     } finally {
       await worker.shutdown();
     }

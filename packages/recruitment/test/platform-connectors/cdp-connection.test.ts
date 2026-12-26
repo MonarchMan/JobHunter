@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
 import { PlatformBrowsingService } from '@jobhunter/recruitment/platform-application/platforms';
 import { observePlatformWindows } from '../../src/platform/application/platform-requests.js';
+import { CdpOwnedPages } from '../../src/platform/connectors/browser/cdp-owned-pages.js';
 import { BossBrowserSession } from '../../src/platform/connectors/boss/boss-browser.js';
 import {
   CdpConnectionManager,
@@ -32,6 +33,8 @@ class MultiplexSocket extends EventTarget {
   readyState = 0;
   readonly commands: Command[] = [];
   readonly silent = new Set<string>();
+  readonly documents = new Map<string, string>();
+  missingLoader = false;
   failMethod: string | undefined;
   #targets = 0;
   #sessions = 0;
@@ -57,6 +60,21 @@ class MultiplexSocket extends EventTarget {
         break;
       case 'Target.attachToTarget':
         result = { sessionId: `session-${String(++this.#sessions)}` };
+        break;
+      case 'Page.navigate':
+        this.documents.set(required(command.sessionId), String(command.params.url));
+        result = this.missingLoader ? { frameId: 'main' } : { frameId: 'main', loaderId: 'load' };
+        break;
+      case 'Page.getFrameTree':
+        result = {
+          frameTree: {
+            frame: {
+              id: 'main',
+              loaderId: 'load',
+              url: this.documents.get(required(command.sessionId)),
+            },
+          },
+        };
         break;
       case 'Target.closeTarget':
         result = { success: true };
@@ -214,6 +232,51 @@ it('同端点四个并发租约只建立一个 Socket，命令乱序响应和页
     ),
   ).rejects.toMatchObject({ category: 'session_unavailable' });
 });
+
+assertExamples(['blank', 'verification', 'other', 'cancelled'], restartExampleFixture)(
+  '缺少导航回执时只关闭仍然空白的自建页 %s',
+  async (mode) => {
+    const pool = manager();
+    const lease = await acquire(pool);
+    const socket = required(MultiplexSocket.instances[0]);
+    const signal = new AbortController().signal;
+    const pages = new CdpOwnedPages(pool, lease);
+    pages.add('created');
+    const { sessionId } = (await pages.call(
+      'Target.attachToTarget',
+      { targetId: 'created', flatten: true },
+      undefined,
+      signal,
+    )) as { sessionId: string };
+    socket.missingLoader = true;
+    if (mode === 'cancelled') socket.silent.add('Page.navigate');
+    const operation = new AbortController();
+    const navigation = pages.call(
+      'Page.navigate',
+      { url: 'https://example.com/list' },
+      sessionId,
+      operation.signal,
+    );
+    if (mode === 'cancelled') {
+      operation.abort();
+      await expect(navigation).rejects.toThrow('session_unavailable');
+    } else await navigation;
+    socket.documents.set(
+      sessionId,
+      mode === 'blank'
+        ? 'about:blank'
+        : mode === 'verification'
+          ? 'https://example.com/security'
+          : 'https://example.com/other',
+    );
+    await pages.cleanup();
+    expect(socket.commands.some(({ method }) => method === 'Page.getFrameTree')).toBe(true);
+    expect(socket.commands.some(({ method }) => method === 'Target.closeTarget')).toBe(
+      mode === 'blank',
+    );
+    expect(lease.available).toBe(true);
+  },
+);
 
 it('跨平台和 BOSS 两个关键词共用连接，单页断开及初始化失败不影响其他页', async () => {
   const connections = manager();

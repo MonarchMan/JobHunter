@@ -131,7 +131,7 @@ export interface PlatformRepository {
     generation: number,
     taskId: string,
     now: number,
-  ): boolean;
+  ): boolean | { externalCompanyId: string };
   /** 单条强制读取前使上次证据失效。 */
   invalidateDetail?(externalJobId: string, generation: number, taskId: string, now: number): void;
   save(
@@ -646,14 +646,15 @@ export class PlatformBrowsingService {
           }
           // 2.a.ii、复用与真实保存都计入本轮观察，命中后释放页面候选才能继续翻页。
           const evidence = this.#session.detailEvidence?.(candidate.externalJobId) ?? {};
-          if (
+          const reused =
             !evidence.inline &&
             measurePlatformStorage(() =>
               this.repository.reuseDetail?.(candidate, evidence, generation, taskId, this.now()),
-            )
-          ) {
+            );
+          if (reused) {
             saved.set(candidate.externalJobId, {
-              company: candidate.externalCompanyId,
+              company:
+                typeof reused === 'object' ? reused.externalCompanyId : candidate.externalCompanyId,
               internalId: evidence.internalId,
             });
             progress.processed += 1;
@@ -791,8 +792,7 @@ export class PlatformBrowsingService {
           if (this.#connectionFailed() || this.repository.generation() !== generation)
             throw new PlatformError('session_unavailable');
           progress.stage = 'save';
-          report();
-          // 2.b、完整事实才入库；仓储短事务复核租约，不包裹任何网络请求。
+          // 2.b、同步事务已经推进本条计数，无需先写一次临时状态。异常路径仍报告保存阶段。
           measurePlatformStorage(() =>
             this.repository.save(detail, generation, taskId, this.now(), candidate, evidence),
           );

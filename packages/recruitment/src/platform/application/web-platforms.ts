@@ -16,9 +16,11 @@ import type { PlatformProfileSearchPlanProvider } from '../../contracts/profile-
 export interface WebPlatformSnapshot {
   extensionDisabled?: boolean;
   connection: { generation: number; status: string } | null;
-  batch: PlatformResult | null;
+  batch: Pick<
+    PlatformResult,
+    'generation' | 'status' | 'savedCount' | 'hasMore' | 'capacityReached' | 'resumedFromTaskId'
+  > | null;
   targets?: PlatformResult['targets'];
-  saved: Record<string, string>;
   /** 仅投影默认资料的搜索词及修正提示，不传递简历正文。 */
   profileSearch?: { keywords: readonly string[]; error: string | null };
   /** 重启后可独立展示的手动恢复入口，页面无需知道查询摘要和词级游标。 */
@@ -31,14 +33,25 @@ export interface WebPlatformSnapshot {
   task: {
     id: string;
     status: TaskStatus;
+    historical?: boolean;
     error: string | null;
     progress?: PlatformProgress | null;
   } | null;
 }
 
+/** 投影只在恢复资格校验时需要原操作，普通轮询不返回完整任务载荷。 */
+export interface PlatformPageTask {
+  id: string;
+  status: TaskStatus;
+  payload: unknown;
+  result: unknown;
+}
+
 /** 页面只读取非敏感状态；不触碰 Worker 持有的认证上下文。 */
 export interface PlatformConnectionReader {
   snapshot(): { generation: number; status: string } | null;
+  latestPageTask(): PlatformPageTask | null;
+  previousPageBatch(generation: number): unknown;
 }
 
 /** 幂等令牌避免提交响应丢失后重复发起上游动作。 */
@@ -66,39 +79,36 @@ export class WebPlatformService {
     });
   }
 
-  /** 从有限历史恢复最近一批；刷新页面不会执行网络采集。 */
+  /** 轮询只读取活动或最近一条任务，手动详情操作才需补读本代次的上一批。 */
   public snapshot(): WebPlatformSnapshot {
     // 1、仅投影当前代次结果，不返回原始 payload、调试路径或任务内部字段。
     const connection = this.repository.snapshot();
-    const recent = this.tasks.list({ taskType: `platform.${this.providerKey}`, limit: 100 });
-    let batch: PlatformResult | null = null;
-    const saved = new Map<string, string>();
-    for (const task of recent) {
-      if (task.status !== 'succeeded') continue;
-      const result = platformResultSchema.safeParse(task.result);
-      const command = platformCommandPayloadSchema.safeParse(task.payload);
-      if (!result.success || result.data.generation !== connection?.generation) continue;
-      if (batch === null && result.data.candidates) batch = result.data;
-      if (
-        command.success &&
-        command.data.action === 'detail' &&
-        result.data.jobId &&
-        !saved.has(command.data.externalJobId)
-      )
-        saved.set(command.data.externalJobId, result.data.jobId);
-    }
-    // 2、活动任务单独查询，不能因历史窗口截断而被隐藏。
-    const active = this.tasks.list({
-      taskType: `platform.${this.providerKey}`,
-      statuses: ['pending', 'running'],
-      limit: 1,
-    })[0];
-    const latest = active ?? recent[0];
+    const latest = this.repository.latestPageTask();
     const current = platformResultSchema.safeParse(latest?.result);
+    const same = current.success && current.data.generation === connection?.generation;
+    const interrupted = latest?.status === 'failed' || latest?.status === 'cancelled';
+    const historical = interrupted && current.success && !same;
     const progress =
-      current.success && current.data.generation === connection?.generation
-        ? (current.data.progress ?? null)
-        : null;
+      current.success && (same || historical) ? (current.data.progress ?? null) : null;
+    // 2、历史失败可以解释断点，但不能使当前连接变为可用，也不能带回旧批次。
+    let batch: WebPlatformSnapshot['batch'] = null;
+    if (same && latest?.status === 'succeeded') {
+      const result =
+        current.data.status === 'saved'
+          ? platformResultSchema.safeParse(
+              this.repository.previousPageBatch(current.data.generation),
+            )
+          : current;
+      if (
+        result.success &&
+        result.data.status === 'available' &&
+        result.data.generation === connection.generation
+      ) {
+        const { generation, status, savedCount, hasMore, capacityReached, resumedFromTaskId } =
+          result.data;
+        batch = { generation, status, savedCount, hasMore, capacityReached, resumedFromTaskId };
+      }
+    }
     // 3、只投影可搜索的意向词或固定修正说明，绝不传递原始简历正文。
     let profileSearch: WebPlatformSnapshot['profileSearch'];
     let resume: WebPlatformSnapshot['resume'];
@@ -116,8 +126,6 @@ export class WebPlatformService {
           checkpoint &&
           latest &&
           (latest.status === 'failed' || latest.status === 'cancelled') &&
-          !latest.parentTaskId &&
-          !latest.idempotencyKey.startsWith('schedule:') &&
           this.enabled() &&
           checkpointMatches(
             checkpoint,
@@ -131,7 +139,7 @@ export class WebPlatformService {
           const failure = current.success ? current.data.progress?.failure : null;
           if (source.success && source.data.action === 'acquire' && source.data.profileSearch)
             resume = {
-              taskId: String(latest.id),
+              taskId: latest.id,
               batchNumber: checkpoint.completedBatches + 1,
               batchLimit: checkpoint.batchLimit,
               restriction:
@@ -158,11 +166,11 @@ export class WebPlatformService {
         ? { targets: current.data.targets }
         : {}),
       batch,
-      saved: Object.fromEntries(saved),
       task: latest
         ? {
-            id: String(latest.id),
+            id: latest.id,
             status: latest.status,
+            ...(historical ? { historical: true } : {}),
             progress,
             error:
               latest.status === 'failed' || latest.status === 'cancelled'

@@ -130,7 +130,10 @@ it('isolates four providers with identical external IDs, task keys and generatio
       rows.push({ key, repository, service, jobId: saved.jobId, taskId, disconnect, web });
     }
     expect(new Set(rows.map((row) => row.jobId)).size).toBe(4);
-    for (const row of rows) expect(row.web.snapshot().saved).toEqual({ 'same-job': row.jobId });
+    for (const row of rows) {
+      expect(row.web.snapshot().task?.id).toBe(row.taskId);
+      expect(row.web.snapshot()).not.toHaveProperty('saved');
+    }
     expect(db.client.prepare('SELECT count(DISTINCT company_id) FROM jobs').pluck().get()).toBe(4);
     expect(
       db.client.prepare('SELECT count(DISTINCT concurrency_key) FROM tasks').pluck().get(),

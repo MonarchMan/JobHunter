@@ -192,7 +192,8 @@ assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
         'Agent开发工程师',
       ]);
       expect(web.snapshot().task?.progress?.replayedBatches).toBe(1);
-      expect(web.snapshot().batch?.searchBatches).toHaveLength(2);
+      expect(web.snapshot().batch).not.toHaveProperty('searchBatches');
+      expect(web.snapshot().batch).not.toHaveProperty('candidates');
       // 3、统一职位查询只显示本平台数据，官网同步和缺失计数完全不变。
       const query = new SqliteJobQueryRepository(db.client, new SqliteJobScoreReader(db.client));
       expect(query.query({ sourceKind: 'platform', providerKey: provider }).items).toHaveLength(5);

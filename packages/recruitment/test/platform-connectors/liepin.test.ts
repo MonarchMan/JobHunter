@@ -126,6 +126,7 @@ assertExamples([
     await expect(detail()).resolves.toMatchObject({
       externalCompanyId: '123',
       company: row.comp.compName,
+      companyVerifiedFromDetail: true,
     });
   } else {
     await expect(detail()).rejects.toMatchObject({ reason: 'detail_company_identity_unavailable' });

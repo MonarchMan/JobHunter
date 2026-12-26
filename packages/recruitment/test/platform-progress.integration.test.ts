@@ -30,6 +30,13 @@ it('BOSS 恢复观察进度持久化并通过 Web 白名单投影', async () => 
       new HandlerRegistry(),
     );
     const web = new WebPlatformService(repository, tasks, 'boss');
+    // 额外的已结束任务不得挤掉运行中任务，也不能将私有字段投影到页面。
+    db.client
+      .prepare(
+        `INSERT INTO tasks(id,task_type,private_state,status,idempotency_key,available_at,created_at)
+         VALUES (?,'platform.boss','{}','succeeded',?,0,1)`,
+      )
+      .run(ids.generate(), randomUUID());
     // 1、等待中的任务仍为 running；检查次数和恢复次数独立保存。
     repository.recordProgress(
       taskId,
@@ -55,6 +62,12 @@ it('BOSS 恢复观察进度持久化并通过 Web 白名单投影', async () => 
         recovery: { state: 'waiting_context', checks: 2 },
       },
     });
+    const progress = web.snapshot().task?.progress;
+    if (!progress) throw new Error('Missing progress');
+    repository.recordProgress(taskId, generation, progress, 1001);
+    expect(db.client.prepare('SELECT changes()').pluck().get()).toBe(0);
+    repository.recordProgress(taskId, generation, { ...progress, processed: 5 }, 1002);
+    expect(db.client.prepare('SELECT changes()').pluck().get()).toBe(1);
   } finally {
     db.close();
     await root.cleanup();
@@ -197,7 +210,7 @@ assertExamples(['succeeded', 'failed', 'cancelled'] as const)(
       expect(saved).toHaveBeenCalledTimes(1);
       const progress = snapshot.task?.progress;
       if (!progress) throw new Error('Missing progress');
-      // 2、过期代次及另一 provider 均不能覆盖当前统计；换代后旧进度不再投影。
+      // 2、过期代次及另一 provider 均不能覆盖统计；换代后只作历史诊断。
       new SqlitePlatformRepository(db.client, 'boss').recordProgress(
         taskId,
         1,
@@ -206,7 +219,11 @@ assertExamples(['succeeded', 'failed', 'cancelled'] as const)(
       );
       repository.reset(1001);
       repository.recordProgress(taskId, 1, { ...progress, saved: 99 }, 1001);
-      expect(web.snapshot().task?.progress).toBeNull();
+      expect(web.snapshot().task).toMatchObject({
+        historical: true,
+        progress: { saved: 1, processed: 1 },
+      });
+      expect(web.snapshot().batch).toBeNull();
       expect(
         JSON.parse(
           String(

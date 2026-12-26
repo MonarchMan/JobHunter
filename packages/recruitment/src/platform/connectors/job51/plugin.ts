@@ -44,10 +44,13 @@ export class Job51CdpSessionProvider extends CdpSessionProvider {
   protected override async open(context: PlatformPageContext): Promise<PlatformSession> {
     // 1、使用当前租约的页面和观察器，限制事件作用域。
     const { input, attached, ownedTarget, call, openOwnedPage, observation } = context;
+    const browserMode =
+      (input.acquisitionMode ?? platformDefinitions['51job'].modes[0]) === 'browser';
     // 2、按本站协议准备会话，交回统一的采集用例。
     // 3.a、仅自建页可在显式下一批时点击一次官网分页；借用页仍由用户操作。
     const session = new Job51HttpSession({
       network: this.pacer,
+      browserMode,
       ...(input.search ? { expectedKeyword: input.search.keyword } : {}),
       ...(ownedTarget
         ? {
@@ -91,7 +94,9 @@ export class Job51CdpSessionProvider extends CdpSessionProvider {
           ),
         );
       const bytes = Buffer.from(response.body, response.base64Encoded ? 'base64' : 'utf8');
-      return bytes.length <= 2 * 1024 * 1024 ? bytes.toString('utf8') : undefined;
+      if (bytes.length > 2 * 1024 * 1024)
+        throw new PlatformError('parse_changed', null, 'body_limit');
+      return bytes.toString('utf8');
     });
     observation.onEvent = (message) => {
       observer.accept(message);
@@ -100,8 +105,14 @@ export class Job51CdpSessionProvider extends CdpSessionProvider {
       observation.onEvent = undefined;
       observer.clear();
     };
-    await call('Network.enable', {}, attached.sessionId);
-    await openOwnedPage();
+    await call(
+      'Network.enable',
+      browserMode
+        ? { maxTotalBufferSize: 8 * 1024 * 1024, maxResourceBufferSize: 2 * 1024 * 1024 }
+        : {},
+      attached.sessionId,
+    );
+    await openOwnedPage(browserMode ? 'list' : 'navigation');
     return observation.session;
   }
 }

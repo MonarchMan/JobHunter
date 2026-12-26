@@ -261,6 +261,7 @@ it.each(['campus', 'search', '51job'] as const)(
               action,
               portFile: args[args.indexOf('--port-file') + 1],
               targetId: args[args.indexOf('--target-id') + 1],
+              ...(mode === '51job' ? { acquisitionMode: 'http' } : {}),
             }
           : { action, generation: Number(args[args.indexOf('--generation') + 1]) };
       return tasks.enqueue({
@@ -289,7 +290,7 @@ it.each(['campus', 'search', '51job'] as const)(
       ]);
       const batch = await run(['next', '--generation', String(generation)]);
       expect(batch.candidates).toHaveLength(1);
-      expect(web.snapshot().batch?.candidates).toHaveLength(1);
+      expect(web.snapshot().batch).not.toHaveProperty('candidates');
       expect(db.client.prepare('SELECT count(*) FROM jobs').pluck().get()).toBe(1);
       expect(batch.savedCount).toBe(1);
       // 2、无需单条详情命令，统一查询直接读取自动入库的职位。

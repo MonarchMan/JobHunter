@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, it, onTestFinished } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { SqlitePlatformRepository } from '@jobhunter/recruitment/persistence/platform-repository';
@@ -115,7 +115,10 @@ it('跨任务复用仅增加观察、保存与复用进度，发布时间不延�
 it('复用未命中仅记录固定原因，成功命中不产生额外诊断', async () => {
   const { client, repository, generation, task } = await fixture();
   const samples: PlatformMetric[] = [];
-  const reuse = (at: number, info: PlatformDetailEvidence = evidence): boolean =>
+  const reuse = (
+    at: number,
+    info: PlatformDetailEvidence = evidence,
+  ): ReturnType<SqlitePlatformRepository['reuseDetail']> =>
     repository.reuseDetail(candidate, info, generation, task(), at);
   await observePlatformMetrics(
     (sample) => samples.push(sample),
@@ -143,7 +146,10 @@ it('可靠修改时间未变可复用至 36 小时，修改时间变化、过期
   const { repository, generation, task, cache } = await fixture('boss');
   const updated = { updatedAt: now - hour };
   const save = (): string => repository.save(detail, generation, task(), now, candidate, updated);
-  const reuse = (at: number, info: PlatformDetailEvidence = updated): boolean =>
+  const reuse = (
+    at: number,
+    info: PlatformDetailEvidence = updated,
+  ): ReturnType<SqlitePlatformRepository['reuseDetail']> =>
     repository.reuseDetail(candidate, info, generation, task(), at);
   save();
   expect(reuse(now + 36 * hour - 1)).toBe(true);
@@ -178,6 +184,86 @@ it('猎聘逐项核对公开卡片和内部编号，未成功刷新前不能回�
     expect(cache()).toBeUndefined();
     expect(repository.reuseDetail(candidate, evidence, generation, task(), now)).toBe(false);
   }
+});
+
+it('猎聘缺公司编号的列表仅凭已核实的同一条详情复用，不延长 6 小时时效', async () => {
+  const { client, repository, generation, task, cache } = await fixture();
+  const card = { ...candidate, externalCompanyId: '' };
+  const verified = { ...detail, companyVerifiedFromDetail: true as const };
+  // 1、旧记录没有核验标记，不能只因为历史职位能找到公司就推定已核实。
+  repository.save(detail, generation, task(), now, card, evidence);
+  expect(repository.reuseDetail(card, evidence, generation, task(), now)).toBe(false);
+  repository.save(verified, generation, task(), now, card, evidence);
+  const revisionId = client.prepare('SELECT content_id FROM jobs').pluck().get();
+  const expected = {
+    detail_json: JSON.stringify({ externalCompanyId: '42', revisionId }),
+    fetched_at: now,
+  };
+  expect(cache()).toEqual(expected);
+  // 2、重建仓储后仍核对正式修订，并把核实过的公司编号交回应用层以便跨页去重。
+  const next = new SqlitePlatformRepository(client, 'liepin');
+  const id = task();
+  expect(next.reuseDetail(card, evidence, generation, id, now + 6 * hour - 1)).toEqual({
+    externalCompanyId: '42',
+  });
+  expect(next.verifyObservedBatch(id, 1)).toBe(true);
+  expect(cache()).toEqual(expected);
+  expect(next.reuseDetail(card, evidence, generation, task(), now + 6 * hour)).toBe(false);
+  expect(cache()).toBeUndefined();
+});
+
+it('猎聘缺公司编号时拒绝列表、内部编号、已核实公司映射或修订证据的变化', async () => {
+  const { client, repository, generation, task, cache } = await fixture();
+  const card = { ...candidate, externalCompanyId: '' };
+  const verified = { ...detail, companyVerifiedFromDetail: true as const };
+  repository.save(verified, generation, task(), now, card, evidence);
+  for (const [fields, info, sql] of [
+    [{ company: '同名分公司' }, evidence, ''],
+    [{ externalCompanyId: '42' }, evidence, ''],
+    [{ sourceUrl: 'https://www.liepin.com/a/123.shtml' }, evidence, ''],
+    [{}, { internalId: '12345' }, ''],
+    [{}, evidence, "UPDATE company_external_identities SET external_company_id='43'"],
+    [{}, evidence, "UPDATE source_job_details SET detail_json='{'"],
+    [
+      {},
+      evidence,
+      "UPDATE source_job_details SET detail_json=json_remove(detail_json,'$.externalCompanyId')",
+    ],
+    [
+      {},
+      evidence,
+      "UPDATE source_job_details SET detail_json=json_set(detail_json,'$.revisionId','other')",
+    ],
+  ] as const) {
+    client.exec('SAVEPOINT changed');
+    if (sql) client.exec(sql);
+    expect(repository.reuseDetail({ ...card, ...fields }, info, generation, task(), now)).toBe(
+      false,
+    );
+    expect(cache()).toBeUndefined();
+    client.exec('ROLLBACK TO changed; RELEASE changed');
+  }
+});
+
+it('保存和复用共用预编译语句，只有状态变化才改写平台连接', async () => {
+  const { client, repository, generation, task } = await fixture();
+  const prepare = vi.spyOn(client, 'prepare');
+  const updatedAt = (): unknown =>
+    client.prepare('SELECT updated_at FROM platform_connections').pluck().get();
+  repository.save(detail, generation, task(), now, candidate, evidence);
+  expect(repository.reuseDetail(candidate, evidence, generation, task(), now + 1)).toBe(true);
+  repository.save(detail, generation, task(), now + 2, candidate, evidence);
+  expect(updatedAt()).toBe(now);
+  repository.setStatus(generation, 'disconnected', now + 3);
+  expect(updatedAt()).toBe(now + 3);
+  repository.setStatus(generation - 1, 'connected', now + 4);
+  expect(updatedAt()).toBe(now + 3);
+  const statements = prepare.mock.calls.map(([sql]) => sql);
+  expect(statements.filter((sql) => sql.startsWith('UPDATE platform_connections'))).toHaveLength(1);
+  expect(statements.filter((sql) => sql.startsWith('UPDATE tasks SET public_state='))).toHaveLength(
+    2,
+  );
+  prepare.mockRestore();
 });
 
 it('正式职位失效、公司映射丢失、修订变化或正文缺失时不复用', async () => {

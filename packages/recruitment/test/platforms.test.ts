@@ -2,6 +2,12 @@ import { assertExamples } from '../../../scripts/test/examples.js';
 import { expect, it, vi, type Mock } from 'vitest';
 import { parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
 import {
+  createSafeLogger,
+  createThreadLogChannel,
+  createThreadLogger,
+  redactLogValue,
+} from '@jobhunter/common/logging';
+import {
   observePlatformWindows,
   platformWindowReporter,
   recordPlatformRequest,
@@ -787,20 +793,18 @@ it('每批仅上报本批增量，聚合并行任务时不串入搜索词或其�
       ['platform.sync.started', { taskId: id, mode: 'browser', batchLimit: 2 }],
       [
         'platform.batch.completed',
-        { received: 3, duplicates: 1, processed: 2, saved: 1, queueMs, parseSkipped: 1 },
+        { metrics: { received: 3, duplicates: 1, processed: 2, saved: 1, parseSkipped: 1 } },
       ],
       [
         'platform.batch.completed',
-        { received: 3, duplicates: 2, processed: 1, saved: 1, queueMs, parseSkipped: 0 },
+        { metrics: { received: 3, duplicates: 2, processed: 1, saved: 1, parseSkipped: 0 } },
       ],
       [
         'platform.sync.finished',
         {
           outcome: 'succeeded',
           requestNumber: 5,
-          saved: 2,
-          queueMs: queueMs * 2,
-          cacheMisses: { expired: 3 },
+          metrics: { saved: 2, timings: { queueMs: queueMs * 2 }, cacheMisses: { expired: 3 } },
         },
       ],
     ]);
@@ -810,6 +814,57 @@ it('每批仅上报本批增量，聚合并行任务时不串入搜索词或其�
     expect(JSON.stringify(logger.info.mock.calls)).not.toMatch(/秘密|private|zhipin/);
   };
   await Promise.all([run('first', 7), run('second', 59)]);
+});
+
+it('日志经过真实线程通道、宿主和查询脱敏后，批次耗时及终态仍完整', async () => {
+  const records: Record<string, unknown>[] = [];
+  const sink = createSafeLogger({
+    context: { component: 'task-thread', hostRunId: 'host' },
+    format: 'json',
+    stderr: { write: (line) => records.push(JSON.parse(line) as Record<string, unknown>) },
+  });
+  const channel = createThreadLogChannel(sink);
+  const worker = createThreadLogger(channel.port, 'info');
+  const logger = worker.child({ taskType: 'platform.boss', attempt: 1, parentTaskId: null });
+  const f = batchFixture();
+  const service = new BossPlatformService(
+    { connect: () => Promise.resolve(f.session) },
+    f.repository,
+  );
+  f.session.readNext.mockImplementation(() => {
+    recordPlatformRequest('list');
+    recordPlatformTiming('queueMs', 7);
+    recordPlatformTiming('networkMs', 52);
+    recordPlatformTiming('parseMs', 4);
+    recordPlatformCacheMiss('expired');
+    return Promise.resolve({ candidates: [f.detail('1')], hasMore: true });
+  });
+  try {
+    await service.execute(
+      { action: 'acquire', generation: 0 },
+      'task',
+      f.controller.signal,
+      logger,
+    );
+  } finally {
+    await worker.close();
+    channel.close();
+    await sink.close();
+  }
+  for (const event of ['platform.batch.completed', 'platform.sync.finished']) {
+    const written = redactLogValue(records.find((row) => row.event === event));
+    expect(written).not.toHaveProperty('truncated');
+    expect(written).toMatchObject({
+      taskId: 'task',
+      requestNumber: 1,
+      metrics: {
+        saved: 1,
+        timings: { queueMs: 7, networkMs: 52, parseMs: 4 },
+        cacheMisses: { expired: 1 },
+      },
+      ...(event === 'platform.batch.completed' ? { hasMore: true } : { outcome: 'succeeded' }),
+    });
+  }
 });
 
 const interruptions = ['verification', 'rate', 'cancel'] as const;

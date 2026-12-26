@@ -433,7 +433,13 @@ function parseDetail(
       companyLink ?? '',
     )?.[1];
     if (!externalCompanyId || !companyNameMatches) throw new PlatformCompanyIdentityUnavailable();
-    return { ...candidate, externalCompanyId, description: posting.description, ...publication };
+    return {
+      ...candidate,
+      externalCompanyId,
+      companyVerifiedFromDetail: true,
+      description: posting.description,
+      ...publication,
+    };
   }
   if (companyLink == null) throw new LiepinParseError('detail_posting_schema');
   const companyUrlMatches =

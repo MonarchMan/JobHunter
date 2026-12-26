@@ -1,11 +1,12 @@
 import {
+  associateBrowserFailure,
   clearPlatformResponse,
   discardPlatformResponse,
   platformResponseText,
 } from '../../application/response-diagnostics.js';
 import { recordPlatformRequest } from '../../application/platform-requests.js';
 import { measurePlatformParse } from '../../application/platform-metrics.js';
-import { setTimeout as delay } from 'node:timers/promises';
+import { createHash } from 'node:crypto';
 import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import { z } from 'zod';
 import {
@@ -78,7 +79,12 @@ type Job51ParseStage =
 /** 保持统一失败类别，同时让任务记录可区分具体校验阶段。 */
 class Job51ParseError extends PlatformError {
   public constructor(public readonly stage: Job51ParseStage) {
-    super('parse_changed', null, stage);
+    super(
+      'parse_changed',
+      null,
+      stage,
+      stage === 'request_template' || stage === 'query_changed' ? undefined : { httpStatus: 200 },
+    );
     this.message = `${this.message} [51job:${stage}]`;
   }
 }
@@ -178,12 +184,24 @@ function checkedTemplate(input: Job51RequestTemplate): {
       .filter(([k]) => !dynamicKeys.has(k))
       .sort(([a], [b]) => a.localeCompare(b)),
   );
-  return { template: { url: input.url, headers }, page, fingerprint };
+  return {
+    template: { url: input.url, headers },
+    page,
+    fingerprint: createHash('sha256').update(fingerprint).digest('hex'),
+  };
 }
 
-/** 前程无忧仅消费用户官网操作产生的批次，JSON 完整正文复用于详情。 */
+/** 每个已验证页只允许一种载荷。浏览器模式的队列不保留请求头、签名或原始地址。 */
+type Job51Page =
+  | { readonly page: number; readonly template: Job51RequestTemplate }
+  | { readonly page: number; readonly body: string };
+
+/** 两种模式共享官网列表协议、分页与详情校验。仅显式 HTTP 诊断重发请求。 */
 export class Job51HttpSession implements PlatformSession {
-  readonly #templates = new Map<number, ReturnType<typeof checkedTemplate>>();
+  readonly #pages = new Map<number, Job51Page>();
+  readonly #loading = new Set<number>();
+  #notify: (() => void) | undefined;
+  public readonly browserMode: boolean;
   #fingerprint: string | undefined;
   #page = 0;
   #count = 0;
@@ -201,15 +219,17 @@ export class Job51HttpSession implements PlatformSession {
   public constructor(
     input: {
       readonly fetch?: typeof fetch;
+      readonly browserMode?: boolean;
       readonly requestIntervalMs?: number;
       readonly network?: PlatformNetwork | undefined;
       /** 资料搜索连接须核对官网签名模板确实属于所选词。 */
       readonly expectedKeyword?: string;
-      /** 仅 Worker 自建页可通过官网正常分页产生下一批签名模板。 */
+      /** 只有 Worker 自建页可通过官网正常分页触发下一批加载。 */
       readonly loadNextPage?: (currentPage: number, signal: AbortSignal) => Promise<void>;
     } = {},
   ) {
     this.#fetch = input.fetch ?? fetch;
+    this.browserMode = input.browserMode ?? false;
     this.#pacer = new PlatformRequestPacer(input.requestIntervalMs, Date.now, input.network);
     this.#loadNextPage = input.loadNextPage;
     this.#expectedKeyword = input.expectedKeyword;
@@ -220,8 +240,39 @@ export class Job51HttpSession implements PlatformSession {
     return !this.#abort.signal.aborted;
   }
 
-  /** 自建页按页码缓存成功模板，乱序预取不覆盖尚未读取的前页。 */
+  /** 仅 HTTP 模式可接收模板，浏览器模式不得回退为独立 HTTP 请求。 */
   public offer(input: Job51RequestTemplate): void {
+    if (this.browserMode) return;
+    const next = this.#check(input);
+    if (next) this.#enqueue(next);
+  }
+
+  /** 浏览器模式在请求开始时只提取页码和查询摘要，预取期间禁止重复点击。 */
+  public beginBrowserPage(url: string): number | undefined {
+    if (!this.browserMode) return;
+    const next = this.#check({ url, headers: {} });
+    if (!next || this.#loading.has(next.page) || this.#pages.has(next.page)) return;
+    // 在途请求与已到达的预取页共享上限，避免单关键词缓存整轮原始正文。
+    if (this.#loading.size + this.#pages.size >= 5) {
+      this.fail(new PlatformError('parse_changed', null, 'pagination'));
+      return;
+    }
+    this.#loading.add(next.page);
+    return next.page;
+  }
+
+  /** 只消费对应请求完整结束后交付的一份有界 JSON。 */
+  public offerBrowserBody(page: number, body: string): void {
+    if (!this.#loading.delete(page) || !this.active || this.#ended || page <= this.#page) return;
+    if (Buffer.byteLength(body) > 2 * 1024 * 1024) {
+      this.fail(new Job51ParseError('body_limit'));
+      return;
+    }
+    this.#enqueue({ page, body });
+  }
+
+  /** 同一搜索由首个有效模板固定，后续每页均核对用户意向和分页参数。 */
+  #check(input: Job51RequestTemplate): ReturnType<typeof checkedTemplate> | undefined {
     if (this.#abort.signal.aborted || this.#ended) return;
     try {
       const next = checkedTemplate(input);
@@ -233,14 +284,24 @@ export class Job51HttpSession implements PlatformSession {
       if (this.#fingerprint !== undefined && this.#fingerprint !== next.fingerprint)
         throw new Job51ParseError('query_changed');
       if (next.page <= this.#page) return;
-      // 借用页由用户选页，可以直接从首页跳到末页。自建页仅保留本轮可消费的页码。
-      if (!this.#loadNextPage && this.#expectedKeyword === undefined) this.#templates.clear();
-      else if (next.page > platformSessionPageLimit) return;
+      if (
+        (this.#loadNextPage || this.#expectedKeyword !== undefined) &&
+        next.page > platformSessionPageLimit
+      )
+        return;
       this.#fingerprint = next.fingerprint;
-      this.#templates.set(next.page, next);
+      return next;
     } catch (error) {
       this.fail(error instanceof Job51ParseError ? error : new Job51ParseError('request_template'));
+      return undefined;
     }
+  }
+
+  /** 借用页允许用户自行选页，自建页预取有界排队，不覆盖尚未消费的前页。 */
+  #enqueue(next: Job51Page): void {
+    if (!this.#loadNextPage && this.#expectedKeyword === undefined) this.#pages.clear();
+    this.#pages.set(next.page, next);
+    this.#notify?.();
   }
 
   /** 页面失效或观察到访问失败时冻结，不替用户刷新或重连。 */
@@ -249,29 +310,32 @@ export class Job51HttpSession implements PlatformSession {
     this.disconnect();
   }
 
-  /** 用户显式读取；自建页可正常翻页一次，最多等待 90 秒官网新模板。 */
+  /** 用户显式读取；自建页可正常翻页一次，最多等待 90 秒官网列表。 */
   public async readNext(caller: AbortSignal): Promise<PlatformBatch> {
     if (this.#failure) throw this.#failure;
     if (this.#busy || this.#abort.signal.aborted || caller.aborted)
       throw new PlatformError('session_unavailable');
     this.#busy = true;
     const signal = AbortSignal.any([caller, this.#abort.signal]);
-    let waitingForTemplate = false;
+    let waitingForPage = false;
+    let browserBody: string | undefined;
     try {
       // 1、末页无需再请求；本地上限不能被当作完整来源覆盖。
       if (this.#ended) return { candidates: [], hasMore: false };
       if (this.#count >= platformSessionPageLimit) throw new PlatformError('session_unavailable');
-      const ready = this.#readyTemplate();
-      waitingForTemplate = !ready;
-      const selected = ready ?? (await this.#nextTemplate(signal));
-      this.#templates.delete(selected.page);
+      const ready = this.#readyPage();
+      waitingForPage = !ready;
+      const selected = ready ?? (await this.#nextPage(signal));
+      this.#pages.delete(selected.page);
       // 失败会直接冻结会话，在途请求的重复事件也不能再次入队。
       this.#page = selected.page;
-      waitingForTemplate = false;
-      // 2、原样发送已观察 URL，禁止跳转、自动重试或修改签名。
-      const responseText = await this.#pacer.run(signal, () =>
-        this.#readList(selected.template, signal),
-      );
+      waitingForPage = false;
+      // 2、默认消费浏览器已接收的正文。显式 HTTP 模式才使用已核验模板发送请求。
+      if ('body' in selected) browserBody = selected.body;
+      const responseText =
+        'body' in selected
+          ? selected.body
+          : await this.#pacer.run(signal, () => this.#readList(selected.template, signal));
       let raw: unknown;
       try {
         raw = measurePlatformParse((): unknown => JSON.parse(responseText));
@@ -282,7 +346,7 @@ export class Job51HttpSession implements PlatformSession {
         .object({ status: z.string(), resultbody: z.unknown().optional() })
         .safeParse(raw);
       if (!envelope.success) throw new Job51ParseError('envelope');
-      if (envelope.data.status !== '1') throw new PlatformError('upstream_error');
+      if (envelope.data.status !== '1') throw platformHttpError('upstream_error', 200);
       const parsed = measurePlatformParse(() => body.safeParse(envelope.data.resultbody));
       if (!parsed.success) throw new Job51ParseError('job_schema');
       const { items, totalCount } = parsed.data.job;
@@ -341,7 +405,7 @@ export class Job51HttpSession implements PlatformSession {
       signal.throwIfAborted();
       this.#count++;
       this.#ended = selected.page * 20 >= totalCount;
-      if (this.#ended) this.#templates.clear();
+      if (this.#ended) this.#pages.clear();
       return {
         candidates,
         hasMore: !this.#ended,
@@ -359,12 +423,15 @@ export class Job51HttpSession implements PlatformSession {
         (error instanceof PlatformError
           ? error
           : new PlatformError(
-              waitingForTemplate || signal.aborted ? 'session_unavailable' : 'network_error',
+              waitingForPage || signal.aborted ? 'session_unavailable' : 'network_error',
               null,
-              waitingForTemplate && !isAborted(caller) && !isAborted(this.#abort.signal)
-                ? 'template_required'
+              waitingForPage && !isAborted(caller) && !isAborted(this.#abort.signal)
+                ? this.browserMode
+                  ? 'browser_response_timeout'
+                  : 'template_required'
                 : null,
             ));
+      if (browserBody !== undefined) associateBrowserFailure(failure, 200, browserBody);
       this.fail(failure);
       throw failure;
     } finally {
@@ -373,33 +440,43 @@ export class Job51HttpSession implements PlatformSession {
   }
 
   /** 所有消费路径共用同一页码判据，首屏、预取和主动点击均不得越页。 */
-  #readyTemplate(): ReturnType<typeof checkedTemplate> | undefined {
+  #readyPage(): Job51Page | undefined {
     if (!this.#loadNextPage && this.#expectedKeyword === undefined)
-      return this.#templates.values().next().value;
-    return this.#templates.get(this.#page + 1);
+      return this.#pages.values().next().value;
+    return this.#pages.get(this.#page + 1);
   }
 
-  /** 首屏和借用页只观察。自建页主动翻页时，等到新模板到达再归还网络名额。 */
-  async #nextTemplate(signal: AbortSignal): Promise<ReturnType<typeof checkedTemplate>> {
-    const wait = async (active: AbortSignal): Promise<ReturnType<typeof checkedTemplate>> => {
-      for (;;) {
-        const ready = this.#readyTemplate();
-        if (ready) return ready;
-        await delay(100, undefined, { signal: active });
-      }
+  /** 首屏和借用页只观察。自建页主动翻页时，收到本页载荷或超时才归还网络名额。 */
+  async #nextPage(signal: AbortSignal): Promise<Job51Page> {
+    const wait = (active: AbortSignal): Promise<Job51Page> => {
+      const pending = Promise.withResolvers<Job51Page>();
+      const cancel = (): void => {
+        pending.reject(new Error('Page wait cancelled'));
+      };
+      this.#notify = () => {
+        const ready = this.#readyPage();
+        if (ready) pending.resolve(ready);
+      };
+      active.addEventListener('abort', cancel, { once: true });
+      if (active.aborted) cancel();
+      else this.#notify();
+      return pending.promise.finally(() => {
+        active.removeEventListener('abort', cancel);
+        this.#notify = undefined;
+      });
     };
     const load = this.#loadNextPage;
-    if (!load || !this.#page || this.#templates.size)
+    if (!load || !this.#page || this.#pages.size || this.#loading.size)
       return wait(AbortSignal.any([signal, AbortSignal.timeout(90_000)]));
     return this.#pacer.run(signal, async () => {
       // 排队期间可能已预取下一页，不能重复点击。
-      const ready = this.#readyTemplate();
+      const ready = this.#readyPage();
       if (ready) return ready;
       const active = AbortSignal.any([signal, AbortSignal.timeout(90_000)]);
-      if (this.#templates.size) return wait(active);
+      if (this.#pages.size || this.#loading.size) return wait(active);
       // 控件不可用时没有触发请求；确认点击后即计入，随后的响应失败不会撤销计数。
       await load(this.#page, active);
-      recordPlatformRequest('navigation');
+      recordPlatformRequest(this.browserMode ? 'list' : 'navigation');
       return wait(active);
     });
   }
@@ -473,7 +550,8 @@ export class Job51HttpSession implements PlatformSession {
   /** 清理凭据与候选，浏览器连接仍由外层拥有。 */
   public disconnect(): void {
     this.#abort.abort();
-    this.#templates.clear();
+    this.#pages.clear();
+    this.#loading.clear();
     this.#fingerprint = undefined;
     this.#details.clear();
     this.#seen.clear();

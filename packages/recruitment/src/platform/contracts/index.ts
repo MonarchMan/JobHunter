@@ -104,6 +104,8 @@ export interface PlatformDetailEvidence {
 /** 详情身份与列表核对后，才允许交给正式职位写入流程。 */
 export interface PlatformJobDetail extends PlatformCandidate {
   readonly description: string;
+  /** 列表未给出公司编号时，仅在同一结构化详情内已核对公司名称与规范链接后设置。 */
+  readonly companyVerifiedFromDetail?: true;
   /** 来源明确提供的发布时间，单位为 UTC 毫秒。 */
   readonly publishedAt?: number;
 }

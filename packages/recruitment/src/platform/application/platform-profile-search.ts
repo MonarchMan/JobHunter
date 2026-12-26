@@ -7,6 +7,7 @@ import {
   type PlatformSessionProvider,
 } from '@jobhunter/recruitment/platform-contracts';
 import type { PlatformProfileSearchPlan } from '../../contracts/profile-search.js';
+import { clearPlatformResponse } from './response-diagnostics.js';
 
 /** 页面租约提供异步收尾；纯协议会话只需释放内存。 */
 export async function releasePlatformSession(
@@ -52,6 +53,8 @@ class PlatformProfileSearchSession implements PlatformSession {
         continue;
       }
       // 2、各词游标独立推进；失败不跳过后续词或伪装整批完成。
+      // 后一个词可能在本地检查时失败，不能误记上一个词已经成功的响应。
+      clearPlatformResponse();
       const batch = await session.readNext(signal);
       // 任一关键词无法继续时整轮停止，不能只推进其他词使下一批丢失部分搜索范围。
       capacityReached ||= batch.capacityReached === true;
@@ -146,6 +149,7 @@ export async function connectPlatformProfileSearch(
     for (const keyword of plan.keywords) {
       signal.throwIfAborted();
       roundGate.signal.throwIfAborted();
+      clearPlatformResponse();
       const session = await provider.connect(
         { ...input, roundGate, search: { keyword, city: '' } },
         signal,

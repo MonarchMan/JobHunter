@@ -493,7 +493,7 @@ export function PlatformBrowser({
           {progress && <RequestStats progress={progress} />}
           {progress?.failure && (
             <details className={styles.details}>
-              <summary>失败诊断</summary>
+              <summary>{state.task?.historical ? '上次失败诊断' : '失败诊断'}</summary>
               <p>
                 停止阶段：{stageLabels[progress.stage]} · 类别：{progress.failure.category}
                 {progress.failure.evidence?.httpStatus &&

@@ -527,6 +527,104 @@ it('observes only the selected successful search request and clears on detachmen
 
 const verificationHtml = '<html><head><meta name="aliyun_waf_aa" content="fixture"></head></html>';
 
+assertExamples(
+  [
+    ['wrong-keyword', 'parse_changed', 'query_changed'],
+    ['wrong-page', 'parse_changed', 'query_changed'],
+    ['waf', 'access_blocked', 'verification_required'],
+    ['too-large', 'parse_changed', 'body_limit'],
+    ['missing', 'parse_changed', 'browser_response_unavailable'],
+    ['invalid-json', 'parse_changed', 'json'],
+    ['rate', 'rate_limited', null],
+  ] as const,
+  resetExampleFixture,
+)('前程无忧浏览器模式 %s 冻结后不切换 HTTP', async (kind, category, reason) => {
+  const fetcher = vi.fn<typeof fetch>();
+  const session = new Job51HttpSession({
+    browserMode: true,
+    expectedKeyword: 'Java',
+    fetch: fetcher,
+  });
+  const read = vi.fn(() =>
+    Promise.resolve(
+      kind === 'too-large'
+        ? 'x'.repeat(2 * 1024 * 1024 + 1)
+        : kind === 'missing'
+          ? undefined
+          : kind === 'waf'
+            ? verificationHtml
+            : 'invalid-json',
+    ),
+  );
+  const observer = new Job51RequestObserver('selected', session, read);
+  const url = kind === 'wrong-keyword' ? template().url.replace('Java', 'Python') : template().url;
+  const emit = (method: string, params: Record<string, unknown>): void => {
+    observer.accept({ method, sessionId: 'selected', params: { requestId: 'id', ...params } });
+  };
+  emit('Network.requestWillBeSent', { request: { url, method: 'GET' } });
+  emit('Network.responseReceived', {
+    response: {
+      status: kind === 'rate' ? 429 : 200,
+      url: kind === 'wrong-page' ? template(2).url : url,
+      mimeType: kind === 'waf' ? 'text/html' : 'application/json',
+    },
+  });
+  emit('Network.loadingFinished', {});
+  for (let attempt = 0; attempt < 2; attempt++)
+    await expect(session.readNext(AbortSignal.timeout(1000))).rejects.toMatchObject({
+      category,
+      reason,
+    });
+  expect(read).toHaveBeenCalledTimes(kind.startsWith('wrong') ? 0 : 1);
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('浏览器预取次页时按页交付，不访问请求头、重复点击或混用其他请求正文', async () => {
+  const loadNextPage = vi.fn(() => Promise.resolve());
+  const session = new Job51HttpSession({
+    browserMode: true,
+    expectedKeyword: 'Java',
+    loadNextPage,
+  });
+  const first = Array.from({ length: 20 }, (_, i) => row(String(100 + i)));
+  const read = vi.fn((id: string) =>
+    id === 'one' ? response(first, 21).text() : response([row('120')], 21).text(),
+  );
+  const observer = new Job51RequestObserver('selected', session, read);
+  const emit = (method: string, requestId: string, params = {}): void => {
+    observer.accept({ method, sessionId: 'selected', params: { requestId, ...params } });
+  };
+  for (const [id, n] of [
+    ['one', 1],
+    ['two', 2],
+  ] as const) {
+    emit('Network.requestWillBeSent', id, {
+      request: {
+        url: template(n).url,
+        method: 'GET',
+        get headers(): never {
+          throw new Error('Unexpected credential access');
+        },
+      },
+    });
+    emit('Network.responseReceived', id, {
+      response: { status: 200, mimeType: 'application/json', url: template(n).url },
+    });
+  }
+  emit('Network.loadingFinished', 'unknown');
+  emit('Network.loadingFinished', 'one');
+  const firstBatch = await session.readNext(AbortSignal.timeout(1000));
+  expect(firstBatch.candidates).toHaveLength(20);
+  const second = session.readNext(AbortSignal.timeout(1000));
+  emit('Network.loadingFinished', 'two');
+  await expect(second).resolves.toMatchObject({
+    hasMore: false,
+    candidates: [{ externalJobId: '120' }],
+  });
+  expect(read.mock.calls).toEqual([['one'], ['two']]);
+  expect(loadNextPage).not.toHaveBeenCalled();
+});
+
 it('CDP 附加头先到时按标签页及请求编号配对，不混用其他请求头', async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response());
   const session = new Job51HttpSession({ fetch: fetcher });

@@ -22,7 +22,9 @@ class BatchMetrics {
       received: this.received,
       duplicates: this.duplicates,
       durationMs: Math.round(performance.now() - this.start),
-      ...Object.fromEntries(Object.entries(this.times).map(([key, ms]) => [key, Math.round(ms)])),
+      timings: Object.fromEntries(
+        Object.entries(this.times).map(([key, ms]) => [key, Math.round(ms)]),
+      ),
       cacheMisses: { ...this.misses },
     };
   }
@@ -92,7 +94,7 @@ export class PlatformTelemetry {
   public completed(hasMore: boolean, capacityReached: boolean): void {
     this.#write('info', 'platform.batch.completed', {
       ...this.#position(),
-      ...this.#delta(),
+      metrics: this.#delta(),
       hasMore,
       capacityReached,
     });
@@ -115,7 +117,7 @@ export class PlatformTelemetry {
       const failure = platformFailure(error, signal.aborted);
       const fields = {
         ...this.#position(),
-        ...this.#delta(),
+        metrics: this.#delta(),
         stage: this.progress.stage,
         category: failure.category,
         reason: failure.reason,
@@ -137,8 +139,7 @@ export class PlatformTelemetry {
       throw error;
     } finally {
       this.#write('info', 'platform.sync.finished', {
-        ...counts(this.progress),
-        ...this.#total.summary(),
+        metrics: { ...counts(this.progress), ...this.#total.summary() },
         ...this.#position(),
         outcome,
       });
@@ -164,6 +165,7 @@ export class PlatformTelemetry {
 
   #write(level: 'info' | 'warn', event: string, fields: Record<string, unknown>): void {
     try {
+      // 线程转发和文件日志会补充宿主字段。每层最多 32 个键，指标放入独立对象。
       this.logger?.[level](event, { ...this.#fields, ...fields });
     } catch {
       // 诊断故障不应改变任务结果或掩盖原始异常。

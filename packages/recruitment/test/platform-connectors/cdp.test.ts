@@ -56,6 +56,8 @@ class FakeSocket extends EventTarget {
     params?: { targetId?: string; url?: string; expression?: string };
   }[] = [];
   ownedUrl: string | undefined;
+  readonly targets = new Map<string, string>();
+  readonly documents = new Map<string, string>();
   attachedCount = 0;
   constructor() {
     super();
@@ -72,6 +74,7 @@ class FakeSocket extends EventTarget {
     const request = JSON.parse(data) as {
       id: number;
       method: string;
+      sessionId?: string;
       params?: { expression?: string; targetId?: string; url?: string; requestId?: string };
     };
     this.methods.push(request.method);
@@ -104,8 +107,20 @@ class FakeSocket extends EventTarget {
             }),
           );
       });
-    if (request.method === 'Page.navigate') this.ownedUrl = request.params?.url;
     if (request.method === 'Target.attachToTarget') this.attachedCount += 1;
+    const sessionId =
+      this.attachedCount === 1 ? 'attached' : `attached-${String(this.attachedCount)}`;
+    if (request.method === 'Target.attachToTarget' && request.params?.targetId)
+      this.targets.set(sessionId, request.params.targetId);
+    const targetId = this.targets.get(request.sessionId ?? '') ?? request.params?.targetId;
+    // 正常导航按目标保存独立文档，避免猎聘详情页覆盖列表页。重连测试单独指定残留文档。
+    if (request.method === 'Page.navigate') {
+      this.ownedUrl = request.params?.url;
+      if (targetId && this.ownedUrl) this.documents.set(targetId, this.ownedUrl);
+    }
+    const documentUrl = FakeSocket.trackedDocument
+      ? FakeSocket.documentUrl
+      : (this.documents.get(targetId ?? '') ?? 'about:blank');
     const responses: Record<string, unknown> = {
       'Target.getTargets': {
         targetInfos: [
@@ -116,9 +131,7 @@ class FakeSocket extends EventTarget {
             : []),
         ],
       },
-      'Target.attachToTarget': {
-        sessionId: this.attachedCount === 1 ? 'attached' : `attached-${String(this.attachedCount)}`,
-      },
+      'Target.attachToTarget': { sessionId },
       'Target.createTarget': {
         targetId: this.ownedUrl?.startsWith('https://www.liepin.com/zhaopin/')
           ? 'worker-detail'
@@ -130,13 +143,13 @@ class FakeSocket extends EventTarget {
           targetId: request.params?.targetId,
           type: 'page',
           attached: false,
-          url: FakeSocket.documentUrl,
+          url: documentUrl,
         },
       },
-      'Page.navigate': FakeSocket.trackedDocument ? { frameId: 'main', loaderId: 'original' } : {},
+      'Page.navigate': { frameId: 'main', loaderId: 'original' },
       'Page.getFrameTree': {
         frameTree: {
-          frame: { id: 'main', loaderId: FakeSocket.loader, url: FakeSocket.documentUrl },
+          frame: { id: 'main', loaderId: FakeSocket.loader, url: documentUrl },
         },
       },
       'Network.getResponseBody': {
@@ -820,6 +833,87 @@ it('同一租约站内翻页改变地址仍正常清理，自建文档切换到�
   expect(events.mock.calls).toEqual([['closed'], ['skipped']]);
 });
 
+it('前程无忧自建页连续十批直接读取每页一次官网响应，不提取凭据或另发 HTTP', async () => {
+  const virtualDelay: typeof delay = (milliseconds, value) =>
+    new Promise((resolve) => setTimeout(resolve, milliseconds, value));
+  vi.mocked(delay).mockImplementation(virtualDelay);
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const sent: number[] = [];
+  const provider = new Job51CdpSessionProvider({
+    requestIntervalMs: 5000,
+    network: {
+      run(_signal, operation) {
+        sent.push(Date.now());
+        return operation();
+      },
+    },
+  });
+  const requests = vi.fn();
+  const signal = new AbortController().signal;
+  const pending = observePlatformRequests(requests, () =>
+    provider.connect({ search: { keyword: 'Java', city: '' } }, signal),
+  );
+  await vi.advanceTimersByTimeAsync(1);
+  const session = await pending;
+  const socket = FakeSocket.instances[0];
+  if (!socket) throw new Error('Missing socket');
+  for (let page = 1; page <= 10; page++) {
+    const next = observePlatformRequests(requests, () => session.readNext(signal));
+    if (page > 1) await vi.advanceTimersByTimeAsync(5000);
+    const requestId = `page-${String(page)}`;
+    const url = `https://we.51job.com/api/job/search-pc?api_key=51job&keyword=Java&pageSize=20&pageNum=${String(page)}`;
+    const items = Array.from({ length: 20 }, (_, i) => {
+      const jobId = String(page * 100 + i);
+      return {
+        jobId,
+        coId: '200',
+        jobName: '开发工程师',
+        companyName: '测试公司',
+        jobAreaString: '上海',
+        provideSalaryString: '面议',
+        workYearString: '1年',
+        degreeString: '本科',
+        jobHref: `https://jobs.51job.com/shanghai/${jobId}.html`,
+        jobDescribe: `完整职位描述 ${jobId}`,
+      };
+    });
+    FakeSocket.responseBodies.set(requestId, {
+      status: '1',
+      resultbody: { job: { items, totalCount: 200 } },
+    });
+    // 只有已完成的实际请求能提供正文。无需任何 Cookie、签名或附加请求头。
+    for (const [method, params] of [
+      ['Network.requestWillBeSent', { requestId, request: { url, method: 'GET' } }],
+      [
+        'Network.responseReceived',
+        { requestId, response: { status: 200, mimeType: 'application/json', url } },
+      ],
+      ['Network.loadingFinished', { requestId }],
+      ['Network.loadingFinished', { requestId }],
+    ] as const)
+      socket.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({ sessionId: 'attached', method, params }),
+        }),
+      );
+    const batch = await next;
+    expect(batch.candidates).toHaveLength(20);
+    expect(batch.hasMore).toBe(page < 10);
+    const first = String(page * 100);
+    expect((await session.readDetail(first, signal)).description).toBe(`完整职位描述 ${first}`);
+  }
+  expect(requests.mock.calls).toEqual(Array.from({ length: 10 }, () => ['list']));
+  expect(socket.methods.filter((method) => method === 'Network.getResponseBody')).toHaveLength(10);
+  expect(socket.methods).not.toContain('Network.getCookies');
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(sent).toHaveLength(10);
+  for (const [index, start] of sent.slice(1).entries())
+    expect(start - (sent[index] ?? start)).toBeGreaterThanOrEqual(5000);
+  await session.release?.();
+  vi.mocked(delay).mockReset();
+});
+
 it('前程无忧自建页只点击一次下一页，页面操作与 HTTP 读取共用间隔', async () => {
   const virtualDelay: typeof delay = (milliseconds, value) =>
     new Promise((resolve) => setTimeout(resolve, milliseconds, value));
@@ -867,7 +961,9 @@ it('前程无忧自建页只点击一次下一页，页面操作与 HTTP 读取�
   });
   const requests = vi.fn();
   const signal = new AbortController().signal;
-  const pending = observePlatformRequests(requests, () => provider.connect({}, signal));
+  const pending = observePlatformRequests(requests, () =>
+    provider.connect({ acquisitionMode: 'http' }, signal),
+  );
   await vi.advanceTimersByTimeAsync(1);
   const session = await pending;
   const socket = FakeSocket.instances[0];
@@ -1289,9 +1385,9 @@ it('BOSS 显式浏览器模式不读取凭据、不刷新且保持同一授权�
   expect(socket?.readyState).toBe(3);
 });
 
-it('不将 BOSS 新模式隐式应用于其他平台', async () => {
+it('不将浏览器模式隐式应用于不支持的智联协议', async () => {
   await expect(
-    new Job51CdpSessionProvider().connect(
+    new ZhilianCdpSessionProvider().connect(
       { portFile: '/fixture/DevToolsActivePort', targetId: 'valid', acquisitionMode: 'browser' },
       new AbortController().signal,
     ),
@@ -1336,7 +1432,7 @@ it('同一平台两个意向词共用间隔，另一个平台可以在等待时�
   expect(FakeSocket.instances[2]?.ownedUrl).toContain('www.zhipin.com');
   await vi.advanceTimersByTimeAsync(4000);
   const b = await second;
-  expect(job51Requests.mock.calls).toEqual([['navigation']]);
+  expect(job51Requests.mock.calls).toEqual([['list']]);
   expect(bossRequests.mock.calls).toEqual([['list']]);
   expect(FakeSocket.instances[1]?.ownedUrl).toContain(encodeURIComponent('研发'));
   a.disconnect();
@@ -1367,7 +1463,7 @@ it('retains the selected 51job observer beyond initialization without another au
     );
   vi.stubGlobal('fetch', fetcher);
   const pending = new Job51CdpSessionProvider().connect(
-    { portFile: '/fixture/DevToolsActivePort', targetId: 'valid' },
+    { portFile: '/fixture/DevToolsActivePort', targetId: 'valid', acquisitionMode: 'http' },
     new AbortController().signal,
   );
   await vi.advanceTimersByTimeAsync(1);

@@ -8,7 +8,6 @@ for (const provider of ['boss', 'zhilian', '51job', 'liepin']) {
     let state: WebBossSnapshot = {
       connection: null,
       batch: null,
-      saved: {},
       task: null,
       profileSearch: { keywords: ['后端开发工程师', '算法工程师'], error: null },
     };
@@ -65,14 +64,8 @@ for (const provider of ['boss', 'zhilian', '51job', 'liepin']) {
       batch: {
         status: 'available',
         generation: 2,
-        candidates: [],
         savedCount: 2,
         hasMore,
-        searchKeywords: ['后端开发工程师', '算法工程师'],
-        searchBatches: [
-          { keyword: '后端开发工程师', count: 2, hasMore },
-          { keyword: '算法工程师', count: 1, hasMore: false },
-        ],
       },
       task: {
         id: 'daily-1',
@@ -109,7 +102,7 @@ for (const provider of ['boss', 'zhilian', '51job', 'liepin']) {
 }
 
 test('连接失败可原地重试，不选择已有页面，窄屏键盘可操作', async ({ page }) => {
-  let state: WebBossSnapshot = { connection: null, batch: null, saved: {}, task: null };
+  let state: WebBossSnapshot = { connection: null, batch: null, task: null };
   const commands: unknown[] = [];
   await page.route('**/api/platforms/boss', async (route) => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { data: state } });
@@ -117,7 +110,6 @@ test('连接失败可原地重试，不选择已有页面，窄屏键盘可操�
     state = {
       connection: { generation: 3, status: 'unavailable' },
       batch: null,
-      saved: {},
       task: {
         id: 'missing-browser',
         status: 'failed',

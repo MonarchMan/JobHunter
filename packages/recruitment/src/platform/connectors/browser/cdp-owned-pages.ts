@@ -36,7 +36,8 @@ function digest(value: string): string {
 /** 管理单次租约的自建页面。借用页与已移交验证页不进入清理集合。 */
 export class CdpOwnedPages {
   readonly #report = platformWindowReporter();
-  readonly #pages = new Map<string, { sessionId?: string; document?: OwnedDocument }>();
+  // 未发起导航时是新建空白页，null 表示已经发出导航但缺少有效的文档回执。
+  readonly #pages = new Map<string, { sessionId?: string; document?: OwnedDocument | null }>();
 
   public constructor(
     private readonly manager: CdpConnectionManager,
@@ -85,7 +86,8 @@ export class CdpOwnedPages {
     if (method !== 'Page.navigate' || !sessionId) return command;
     const page = [...this.#pages.values()].find((item) => item.sessionId === sessionId);
     if (!page) return command;
-    delete page.document;
+    // 取消、超时或缺少加载标识均不能把已经跳转的页面当作初始空白页。
+    page.document = null;
     return command.then((result) => {
       const destination = z.object({ url: z.string() }).safeParse(params);
       const url = destination.success && URL.parse(destination.data.url);
@@ -205,14 +207,28 @@ export class CdpOwnedPages {
   /** Chrome 明确确认成功才记为已关闭，拒绝、断线和超时均留下失败结果。 */
   async #close(
     targetId: string,
-    document: OwnedDocument | undefined,
+    document: OwnedDocument | null | undefined,
     sessionId: string | undefined,
     recovery: boolean,
     signal: AbortSignal,
   ): Promise<void> {
     let temporary: string | undefined;
     try {
-      if (document) {
+      if (document === null) {
+        // 导航结果不确定时，只回收仍由当前租约附加、确认未离开空白文档的页面。
+        const tree =
+          sessionId && (await this.lease.call('Page.getFrameTree', {}, sessionId, signal));
+        const blank = z.object({
+          frameTree: z.object({
+            frame: z.object({ url: z.literal('about:blank') }),
+            childFrames: z.array(z.unknown()).max(0).optional(),
+          }),
+        });
+        if (!blank.safeParse(tree).success) {
+          this.#report('skipped');
+          return;
+        }
+      } else if (document) {
         if (!sessionId) temporary = await this.#inspect(targetId, document, recovery, signal);
         const active = sessionId ?? temporary;
         if (!active || !(await this.#matches(document, active, recovery, signal))) {
