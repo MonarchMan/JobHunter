@@ -1,5 +1,23 @@
 import { expect, test } from '@playwright/test';
 
+test('官网来源首屏脚本尚未加载时输入的公司名仍能生效', async ({ page }) => {
+  const release = Promise.withResolvers<undefined>();
+  await page.route('**/_next/static/chunks/*.js', async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  const search = page.getByRole('searchbox', { name: '搜索公司' });
+  try {
+    await page.goto('/sources?page=2&pageSize=9&pageRows=3', { waitUntil: 'commit' });
+    await search.fill('腾讯');
+  } finally {
+    release.resolve(undefined);
+  }
+  await expect(page).toHaveURL((url) => url.searchParams.get('q') === '腾讯');
+  await expect(search).toHaveValue('腾讯');
+  await expect(page.locator('[data-company-source-card]')).toHaveCount(2);
+});
+
 test('官网公司实时搜索覆盖全部分页，宽窄屏工具栏位于页签下方', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/sources?page=2&pageSize=9&pageRows=3');

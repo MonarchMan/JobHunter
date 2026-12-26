@@ -114,7 +114,7 @@ test('BOSS browsing preserves results on failure and exposes saved jobs at narro
   };
   await expect(page.getByRole('link', { name: '查看平台职位' })).toHaveAttribute(
     'href',
-    '/jobs?source=platform&provider=boss',
+    '/jobs?source=platform&provider=boss&returnTo=%2Fsources%3Fchannel%3Dplatform',
     { timeout: 10000 },
   );
   await expect(page.getByRole('button', { name: '重新连接', exact: true }).first()).toBeVisible();

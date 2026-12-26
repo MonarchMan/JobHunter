@@ -136,7 +136,7 @@ test('Job51 UI completes explicit browsing, preserves idempotency and separates 
   await expect(page.getByRole('button', { name: '读取详情并保存' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: '查看平台职位' })).toHaveAttribute(
     'href',
-    '/jobs?source=platform&provider=51job',
+    '/jobs?source=platform&provider=51job&returnTo=%2Fsources%3Fchannel%3Dplatform%26provider%3D51job',
     { timeout: 10000 },
   );
   expect(commands.map((x) => x.command.action)).toEqual(['connect', 'connect', 'acquire']);

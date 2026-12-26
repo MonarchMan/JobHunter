@@ -104,7 +104,7 @@ test('Liepin UI keeps explicit batches and uses unified jobs', async ({ page }) 
   await expect(next).toBeDisabled({ timeout: 10000 });
   await expect(page.getByRole('link', { name: '查看平台职位' })).toHaveAttribute(
     'href',
-    '/jobs?source=platform&provider=liepin',
+    '/jobs?source=platform&provider=liepin&returnTo=%2Fsources%3Fchannel%3Dplatform%26provider%3Dliepin',
   );
   await expect(page.getByRole('button', { name: '读取详情并保存' })).toHaveCount(0);
   expect(commands.map((c) => c.command.action)).toEqual(['connect', 'connect', 'acquire']);
@@ -119,5 +119,8 @@ test('Liepin UI keeps explicit batches and uses unified jobs', async ({ page }) 
   // 3、统一职位页的返回入口保留 provider，不跳回默认 BOSS。
   await page.getByRole('link', { name: '查看平台职位' }).click();
   await expect(page).toHaveURL(/source=platform&provider=liepin/);
-  await expect(page.locator('a[href="/sources?channel=platform&provider=liepin"]')).toBeVisible();
+  const back = page.getByRole('link', { name: '← 返回上一页' });
+  await expect(back).toHaveAttribute('href', '/sources?channel=platform&provider=liepin');
+  await back.click();
+  await expect(page.getByRole('heading', { name: '猎聘', exact: true })).toBeVisible();
 });

@@ -63,6 +63,8 @@ export function OfficialSources({
   const grid = useRef<HTMLDivElement>(null);
   const [layoutColumns, setLayoutColumns] = useState(0);
   const [draft, setDraft] = useState(keyword);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const previousKeyword = useRef(keyword);
   const [composing, setComposing] = useState(false);
   const requestedKeyword = useRef<string | null>(null);
   const nextKeyword = draft.trim();
@@ -74,6 +76,12 @@ export function OfficialSources({
     : sourcePageRowOptions.map((rows) => rows * pageColumns);
 
   useEffect(() => {
+    // 首屏脚本加载期间输入框已经可以键入，接管时保留浏览器里实际输入的内容。
+    if (previousKeyword.current === keyword) {
+      setDraft(searchInput.current?.value ?? keyword);
+      return;
+    }
+    previousKeyword.current = keyword;
     // 本次搜索提交时可能已有新的输入；历史导航则以目标 URL 恢复输入框。
     if (requestedKeyword.current === keyword) requestedKeyword.current = null;
     else setDraft(keyword);
@@ -169,6 +177,7 @@ export function OfficialSources({
           }}
         />
         <input
+          ref={searchInput}
           type="search"
           aria-label="搜索公司"
           placeholder="搜索公司"

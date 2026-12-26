@@ -149,7 +149,7 @@ test('Zhilian UI completes explicit browsing, preserves idempotency and separate
   await expect(page.getByRole('button', { name: '读取详情并保存' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: '查看平台职位' })).toHaveAttribute(
     'href',
-    '/jobs?source=platform&provider=zhilian',
+    '/jobs?source=platform&provider=zhilian&returnTo=%2Fsources%3Fchannel%3Dplatform%26provider%3Dzhilian',
     { timeout: 10000 },
   );
   expect(commands.map((x) => x.command.action)).toEqual(['connect', 'connect', 'acquire']);

@@ -1,9 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { AxeBuilder } from '@axe-core/playwright';
 
-/** 任务诊断入口和类型筛选共用四平台名称，不遗漏后接入的平台。 */
-test('任务类型筛选完整覆盖四个平台', async ({ page }) => {
-  // 1、检查真实下拉选项，再提交猎聘范围；该页面只查询本地队列。
+/** 平台任务归入职位来源，使用搜索词缩小到具体平台。 */
+test('职位来源分组支持与四个平台关键词联合筛选', async ({ page }) => {
   await page.goto('/tasks');
   await page.getByRole('combobox', { name: '类型', exact: true }).click();
   const viewport = page.getByRole('listbox').locator('[data-radix-select-viewport]');
@@ -15,17 +14,17 @@ test('任务类型筛选完整覆盖四个平台', async ({ page }) => {
   await viewport.hover();
   await page.mouse.wheel(0, 180);
   await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(start);
-  for (const name of ['BOSS 平台浏览', '智联平台浏览', '前程无忧', '猎聘平台浏览']) {
-    await expect(page.getByRole('option', { name, exact: true })).toBeVisible();
+  await page.getByRole('option', { name: '职位来源', exact: true }).click();
+  const search = page.getByRole('searchbox', { name: '搜索任务' });
+  for (const name of ['BOSS', '智联', '前程无忧', '猎聘']) {
+    await search.fill(name);
+    await page.getByRole('button', { name: '搜索', exact: true }).click();
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.get('type') === 'sourcing' && url.searchParams.get('q') === name,
+    );
+    await expect(page.getByRole('combobox', { name: '类型', exact: true })).toHaveText('职位来源');
+    await expect(search).toHaveValue(name);
   }
-  await expect(page.getByRole('option', { name: '智联校园浏览', exact: true })).toHaveCount(0);
-  await page.getByRole('option', { name: '猎聘平台浏览', exact: true }).click();
-  await page.getByRole('button', { name: '搜索', exact: true }).click();
-  await expect(page).toHaveURL(/type=platform.liepin/);
-  await expect(page.getByRole('combobox', { name: '类型', exact: true })).toHaveAttribute(
-    'title',
-    '猎聘平台浏览',
-  );
 });
 
 /** 合成本地状态覆盖批次进度、失败保留与断线，不访问任何招聘网站。 */
