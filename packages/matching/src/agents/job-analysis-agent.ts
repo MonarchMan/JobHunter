@@ -7,6 +7,13 @@ import { jobAnalysisPrompt } from '../prompts/job-analysis.js';
 
 const nullableText = z.string().trim().min(1).nullable();
 
+// 平台筛选只服务本地采集，模型输入和任务快照均不携带屏蔽公司等规则。
+const analysisPreferences = candidateProfileSchema
+  .unwrap()
+  .shape.preferences.unwrap()
+  .omit({ platformFilters: true })
+  .readonly();
+
 /** 画像侧只传匹配判断所需的最小事实，避免把联系方式等无关内容交给模型。 */
 export const profileSnapshotSchema = z
   .object({
@@ -16,7 +23,7 @@ export const profileSnapshotSchema = z
     skills: candidateProfileSchema.unwrap().shape.skills,
     professionalSkills: nullableText,
     education: candidateProfileSchema.unwrap().shape.education.optional(),
-    preferences: candidateProfileSchema.unwrap().shape.preferences.optional(),
+    preferences: analysisPreferences.optional(),
     matchingConstraints: candidateProfileSchema.unwrap().shape.matchingConstraints,
     ...candidateProfileSchema.unwrap().pick({
       workExperience: true,
@@ -41,7 +48,7 @@ export function buildProfileSnapshot(profile: CandidateProfileData): ProfileSnap
     skills: profile.skills,
     professionalSkills: profile.professionalSkills,
     education: profile.education,
-    preferences: profile.preferences,
+    preferences: analysisPreferences.parse(profile.preferences),
     ...(profile.matchingConstraints ? { matchingConstraints: profile.matchingConstraints } : {}),
     workExperience: profile.workExperience,
     projects: profile.projects.map(({ id, local_path, ...facts }) => {

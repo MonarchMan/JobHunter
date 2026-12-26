@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PlatformError } from '../contracts/index.js';
+import { platformFilterReasons } from './platform-list-filter.js';
 
 const evidenceSchema = z
   .object({
@@ -148,6 +149,10 @@ export const platformProgressSchema = z
     processed: z.number().int().nonnegative(),
     saved: z.number().int().nonnegative(),
     reused: z.number().int().nonnegative().optional(),
+    filtered: z.number().int().nonnegative().optional(),
+    filterCounts: z
+      .partialRecord(z.enum(platformFilterReasons), z.number().int().positive())
+      .optional(),
     skipped: z.number().int().nonnegative(),
     skippedPaused: z.number().int().nonnegative().optional(),
     skippedParse: z

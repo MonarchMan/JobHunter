@@ -9,14 +9,27 @@ import {
   type PlatformSessionProvider,
 } from '@jobhunter/recruitment/platform-contracts';
 import type { CandidateProfileRecord, ProfileVersionRecord } from '@jobhunter/user/ports/profiles';
+import { makeCandidateProfile } from '@jobhunter/user/testing';
 import { connectPlatformProfileSearch } from '@jobhunter/recruitment/platform-application/platform-profile-search';
 import {
   PlatformBrowsingService,
   type PlatformRepository,
 } from '@jobhunter/recruitment/platform-application/platforms';
 
-/** 测试身份只覆盖默认资料选择与实际搜索词，不构造真实简历内容。 */
-function profileFixture(roles?: string[]): Parameters<typeof platformProfileSearchPlan>[0] {
+/** 一般匹配偏好不应变成平台的硬性条件。 */
+const preferences = {
+  locations: ['上海'],
+  companySizes: [],
+  employmentTypes: ['全职'],
+  excludedTerms: ['评分排除词'],
+  remoteAccepted: null,
+};
+
+/** 测试身份只覆盖默认资料选择、搜索词和偏好，不构造真实简历内容。 */
+function profileFixture(
+  roles?: string[],
+  platformFilters?: ProfileVersionRecord['effective']['preferences']['platformFilters'],
+): Parameters<typeof platformProfileSearchPlan>[0] {
   return {
     listProfiles: () =>
       [
@@ -26,11 +39,19 @@ function profileFixture(roles?: string[]): Parameters<typeof platformProfileSear
     getCurrentVersion: (id) =>
       ({
         id: `${id}-version`,
-        effective: {
+        effective: makeCandidateProfile({
           targetRoles: ['研发'],
-          matchingConstraints: { targetSubfamily: '后端开发' },
+          matchingConstraints: {
+            targetSubfamily: '后端开发',
+            graduationYear: null,
+            studentStatus: null,
+            internshipDaysPerWeek: null,
+            internshipMonths: null,
+            availableFrom: null,
+          },
           intendedRoles: id === 'first' ? roles : ['不应使用的岗位'],
-        },
+          preferences: { ...preferences, platformFilters },
+        }),
       }) as ProfileVersionRecord,
   };
 }
@@ -76,6 +97,32 @@ it('只使用默认第一份资料的具体意向词并去重', () => {
       profileFixture(Array.from({ length: 11 }, (_, i) => `岗位${String(i)}`)),
     ),
   ).toThrow(PlatformError);
+});
+
+it('只投影明确设置的平台条件，全部清空后不再投影', () => {
+  const roles = ['算法工程师'];
+  const empty = {
+    blockedCompanies: [],
+    excludedTitleTerms: [],
+    recruitmentCategories: [],
+    minMonthlySalary: null,
+    maxMonthlySalary: null,
+  };
+  const plan = { profileVersionId: 'first-version', keywords: roles };
+  expect(platformProfileSearchPlan(profileFixture(roles, empty))).toStrictEqual(plan);
+  const filters = {
+    blockedCompanies: ['示例公司'],
+    excludedTitleTerms: ['外包'],
+    recruitmentCategories: ['internship' as const],
+    minMonthlySalary: 8000,
+    maxMonthlySalary: null,
+  };
+  expect(platformProfileSearchPlan(profileFixture(roles, filters))).toStrictEqual({
+    ...plan,
+    filters,
+  });
+  const salaryOnly = { ...empty, maxMonthlySalary: 0 };
+  expect(platformProfileSearchPlan(profileFixture(roles, salaryOnly)).filters).toEqual(salaryOnly);
 });
 
 it('每词独立读取一批，跨词重复职位只请求一次详情', async () => {
@@ -234,7 +281,11 @@ it('资料搜索按词合并后入库，资料版本变化不沿用旧游标', a
     getCurrentVersion: () =>
       ({
         id: versionId,
-        effective: { targetRoles: ['研发'], intendedRoles: ['算法工程师', 'Agent 工程师'] },
+        effective: makeCandidateProfile({
+          targetRoles: ['研发'],
+          intendedRoles: ['算法工程师', 'Agent 工程师'],
+          preferences,
+        }),
       }) as ProfileVersionRecord,
   };
   const service = new PlatformBrowsingService(

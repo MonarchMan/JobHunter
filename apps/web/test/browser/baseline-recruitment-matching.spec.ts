@@ -41,6 +41,22 @@ for (const width of [1280, 390]) {
     await expect(page.getByLabel('毕业届别（年份）', { exact: true })).toBeFocused();
     await expect(page.getByText('请输入 1900～2200 之间的整数年份。')).toBeVisible();
     await page.getByLabel('毕业届别（年份）', { exact: true }).fill('2027');
+    // 1.a、招聘平台规则和资格事实一起保存，校验薪资时须保留已输入的筛选词。
+    const filters = page.getByRole('group', { name: '招聘平台筛选' });
+    const companies = filters.getByLabel('屏蔽公司全名');
+    const terms = filters.getByLabel('职位标题排除词');
+    const internship = filters.getByRole('checkbox', { name: '实习' });
+    const min = filters.getByRole('spinbutton', { name: '最低月薪（元）' });
+    const max = filters.getByRole('spinbutton', { name: '最高月薪（元）' });
+    await companies.fill('甲公司，乙公司');
+    await terms.fill('外包,销售,外包');
+    await internship.check();
+    await min.fill('9000');
+    await max.fill('8000');
+    await save.click();
+    await expect(max).toBeFocused();
+    await expect(filters.getByText('月薪上限不能低于下限。')).toBeVisible();
+    await max.fill('');
     const saved = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/profile') && response.request().method() === 'PATCH',
@@ -48,6 +64,11 @@ for (const width of [1280, 390]) {
     await save.click();
     expect((await saved).ok()).toBe(true);
     await expect(page.getByText('结构化简历已保存为新版本。')).toBeVisible();
+    await expect(companies).toHaveValue('甲公司，乙公司');
+    await expect(terms).toHaveValue('外包，销售');
+    await expect(internship).toBeChecked();
+    await expect(min).toHaveValue('9000');
+    await expect(max).toHaveValue('');
     await expect(student).toContainText('在读（非应届）');
     await expect(days).toContainText('3 天');
     await expect(page.getByLabel('毕业届别（年份）', { exact: true })).toHaveValue('2027');
@@ -71,6 +92,10 @@ for (const width of [1280, 390]) {
     await dateInput.click();
     await calendar.getByRole('button', { name: '清除', exact: true }).click();
     await page.getByLabel('可持续实习月数', { exact: true }).fill('');
+    await companies.fill('');
+    await terms.fill('');
+    await internship.uncheck();
+    await min.fill('');
     const cleared = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/profile') && response.request().method() === 'PATCH',
@@ -78,6 +103,10 @@ for (const width of [1280, 390]) {
     await save.click();
     expect((await cleared).ok()).toBe(true);
     await expect(page.getByText('结构化简历已保存为新版本。')).toBeVisible();
+    await expect(companies).toHaveValue('');
+    await expect(terms).toHaveValue('');
+    await expect(internship).not.toBeChecked();
+    await expect(min).toHaveValue('');
     await expect(page.getByLabel('毕业届别（年份）', { exact: true })).toHaveValue('');
     await expect(page.getByRole('textbox', { name: '最早可到岗日期', exact: true })).toHaveValue(
       '',

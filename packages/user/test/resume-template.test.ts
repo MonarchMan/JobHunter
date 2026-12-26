@@ -213,6 +213,13 @@ describe('resume templates', () => {
         employmentTypes: ['全职'],
         excludedTerms: ['外包'],
         remoteAccepted: true,
+        platformFilters: {
+          blockedCompanies: ['屏蔽公司'],
+          excludedTitleTerms: ['招聘排除词'],
+          recruitmentCategories: ['campus'],
+          minMonthlySalary: 18000,
+          maxMonthlySalary: null,
+        },
       },
       education: [],
       workExperience: [],
@@ -230,6 +237,7 @@ describe('resume templates', () => {
     });
     expect(content.professionalSkills).toBe('技术技能：TypeScript。\n相关领域：大模型。');
     expect(JSON.stringify(content)).not.toContain('外包');
+    expect(JSON.stringify(content)).not.toMatch(/屏蔽公司|招聘排除词|campus|18000/u);
     const html = renderResumeHtml({ templateKey: 'technical-blueprint', content });
     expect(html).toContain('候选人');
     expect(html).toContain('class="template-one-page"');

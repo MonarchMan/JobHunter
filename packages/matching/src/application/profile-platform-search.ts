@@ -32,7 +32,16 @@ export function platformProfileSearchPlan(
     if (keywords.length > 10) throw new PlatformError('session_unavailable', null, 'query_invalid');
   }
   if (keywords.length === 0) throw new PlatformError('session_unavailable', null, 'query_required');
-  return { profileVersionId: version.id, keywords };
+  // 3、只投影用户为平台单独设置的条件。用工偏好、地点和评分排除词不得缩小搜索范围。
+  const filters = version.effective.preferences.platformFilters;
+  const active =
+    filters &&
+    (filters.blockedCompanies.length > 0 ||
+      filters.excludedTitleTerms.length > 0 ||
+      filters.recruitmentCategories.length > 0 ||
+      filters.minMonthlySalary !== null ||
+      filters.maxMonthlySalary !== null);
+  return { profileVersionId: version.id, keywords, ...(active ? { filters } : {}) };
 }
 
 /** 入口注入的资料搜索计划派生器，只有匹配侧读取用户快照。 */

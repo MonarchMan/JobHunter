@@ -326,6 +326,60 @@ function batchFixture(
   return { repository, session, save, controller, events, detail, connect, next, resume, acquire };
 }
 
+it('资料预筛先于详情和复用，全页排除仍释放候选并继续，下一页保留未知数据', async () => {
+  const f = batchFixture();
+  const discard = vi.fn();
+  const reuse = vi.fn(() => false);
+  f.session.discardDetail = discard;
+  f.repository.reuseDetail = reuse;
+  f.session.readNext
+    .mockResolvedValueOnce({
+      candidates: [
+        { ...f.detail('1'), company: '甲公司' },
+        { ...f.detail('2'), title: '销售' },
+        { ...f.detail('3'), title: '社招研发' },
+        { ...f.detail('4'), salary: '5-8K' },
+      ],
+      hasMore: true,
+    })
+    .mockResolvedValueOnce({ candidates: [{ ...f.detail('5'), city: '成都' }], hasMore: false });
+  const service = new BossPlatformService(
+    { connect: () => Promise.resolve(f.session) },
+    f.repository,
+    Date.now,
+    {
+      plan: () => ({
+        profileVersionId: 'profile',
+        keywords: ['工程师'],
+        filters: {
+          blockedCompanies: ['甲公司'],
+          excludedTitleTerms: ['销售'],
+          recruitmentCategories: ['campus'],
+          minMonthlySalary: 10_000,
+          maxMonthlySalary: null,
+        },
+      }),
+    },
+    2,
+  );
+  const result = await service.execute(
+    { action: 'acquire', generation: 0, profileSearch: true },
+    'task',
+    f.controller.signal,
+  );
+  expect(result.progress).toMatchObject({
+    processed: 5,
+    total: 5,
+    saved: 1,
+    filtered: 4,
+    filterCounts: { blocked_company: 1, excluded_title: 1, recruitment_category: 1, salary: 1 },
+  });
+  expect(discard.mock.calls).toEqual([['1'], ['2'], ['3'], ['4']]);
+  expect(reuse).toHaveBeenCalledTimes(1);
+  expect(f.events).toEqual(['detail:5', 'save:5']);
+  expect(JSON.stringify(result.progress)).not.toContain('甲公司');
+});
+
 it('跨任务有效详情计为本轮观察并释放候选，同轮重复不再取证或访问', async () => {
   const f = batchFixture(() => 1000, 2);
   f.session.readNext

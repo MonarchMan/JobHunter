@@ -321,6 +321,13 @@ describe('Web profile management', () => {
             ...original.current.effective.preferences,
             locations: ['上海', '杭州'],
             remoteAccepted: true,
+            platformFilters: {
+              blockedCompanies: ['已屏蔽企业'],
+              excludedTitleTerms: ['外包'],
+              recruitmentCategories: ['campus'],
+              minMonthlySalary: 8000,
+              maxMonthlySalary: null,
+            },
           },
         });
         expect(preferences.current).toMatchObject({
@@ -328,13 +335,24 @@ describe('Web profile management', () => {
           effective: { preferences: { locations: ['上海', '杭州'], remoteAccepted: true } },
         });
         expect(preferences.current).not.toHaveProperty('extracted');
+        const persisted = container.services.webProfiles.get(profileId).current.effective;
+        expect(persisted.preferences.platformFilters?.blockedCompanies).toEqual(['已屏蔽企业']);
 
+        // 编辑器清空时使用完整空值覆盖上一版本，不能把被清除的规则合并回来。
+        const cleared = {
+          blockedCompanies: [],
+          excludedTitleTerms: [],
+          recruitmentCategories: [],
+          minMonthlySalary: null,
+          maxMonthlySalary: null,
+        };
         const replaced = container.services.webProfiles.mutate({
           kind: 'replace',
           profileId,
           expectedVersionId: preferences.current.id,
           profile: {
             ...preferences.current.effective,
+            preferences: { ...persisted.preferences, platformFilters: cleared },
             basicInfo: {
               name: '候选人',
               phone: '13800000000',
@@ -379,6 +397,8 @@ describe('Web profile management', () => {
           value: ['大模型应用工程师'],
         });
         expect(corrected.current.effective.targetRoles).toEqual(['大模型应用工程师']);
+        expect(corrected.current.effective.preferences.platformFilters).toEqual(cleared);
+        expect(corrected.current.effective.preferences.locations).toEqual(['上海', '杭州']);
         expect(corrected.versions.map((version) => version.versionNumber)).toEqual([4, 3, 2, 1]);
       } finally {
         container.close();

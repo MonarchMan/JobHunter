@@ -50,7 +50,7 @@ assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
       externalJobId: id,
       externalCompanyId: 'company',
       title: '软件工程师',
-      company: '测试企业',
+      company: id === 'blocked' ? '已屏蔽企业' : '测试企业',
       city: '上海',
       salary: '',
       experience: '',
@@ -74,7 +74,7 @@ assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
               page++;
               const names =
                 page === 1
-                  ? ['shared', keyword === '算法工程师' ? 'first' : 'second']
+                  ? ['shared', 'blocked', keyword === '算法工程师' ? 'first' : 'second']
                   : [keyword === '算法工程师' ? 'next-first' : 'next-second'];
               const candidates = names.map((id) => {
                 const { description, ...candidate } = detail(id);
@@ -115,7 +115,20 @@ assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
         ['不应使用的第二份资料'],
       ].entries()) {
         const profileId = parseId(ids.generate(), 'CandidateProfile');
-        const profile = makeCandidateProfile({ targetRoles: ['研发'], intendedRoles: roles });
+        const profile = makeCandidateProfile({
+          targetRoles: ['研发'],
+          intendedRoles: roles,
+          preferences: {
+            ...makeCandidateProfile().preferences,
+            platformFilters: {
+              blockedCompanies: ['已屏蔽企业'],
+              excludedTitleTerms: [],
+              recruitmentCategories: [],
+              minMonthlySalary: null,
+              maxMonthlySalary: null,
+            },
+          },
+        });
         profiles.createProfile({
           id: profileId,
           name: '测试资料',
@@ -163,6 +176,7 @@ assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
           hasMore: round === 0,
         });
         expect(details).toHaveBeenCalledTimes(round === 0 ? 3 : 2);
+        expect(details.mock.calls.map(([id]) => id)).not.toContain('blocked');
         expect(repository.verifyObservedBatch(task.taskId, round === 0 ? 3 : 2)).toBe(true);
       }
       expect(keywordCalls).toEqual(['算法工程师', 'Agent开发工程师']);

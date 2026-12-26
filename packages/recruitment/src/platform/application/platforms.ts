@@ -18,7 +18,11 @@ import {
 } from '@jobhunter/recruitment/platform-contracts';
 import type { TaskHandler } from '@jobhunter/common/tasks';
 import { TaskExecutionError } from '@jobhunter/common/tasks';
-import type { PlatformProfileSearchPlanProvider } from '../../contracts/profile-search.js';
+import type {
+  PlatformListFilters,
+  PlatformProfileSearchPlanProvider,
+} from '../../contracts/profile-search.js';
+import { platformFilterReason } from './platform-list-filter.js';
 import { connectPlatformProfileSearch } from './platform-profile-search.js';
 import {
   clearPlatformResponse,
@@ -136,6 +140,7 @@ export class PlatformBrowsingService {
   #failed = false;
   #profileVersionId: string | null = null;
   #searchKeywords: readonly string[] = [];
+  #filters: PlatformListFilters | undefined;
   #unsubscribe: (() => void) | undefined;
   #pending: {
     taskId: string;
@@ -169,6 +174,7 @@ export class PlatformBrowsingService {
     this.#failed = false;
     this.#profileVersionId = null;
     this.#searchKeywords = [];
+    this.#filters = undefined;
     this.#pending = null;
   }
 
@@ -303,6 +309,7 @@ export class PlatformBrowsingService {
         this.#sessionEpoch = permit.epoch;
         this.#profileVersionId = plan?.profileVersionId ?? null;
         this.#searchKeywords = plan?.keywords ?? [];
+        this.#filters = plan?.filters;
         this.repository.setStatus(generation, 'connected', this.now());
         // 1.a、只响应当前会话的本地断线事件，不探活、不重连；订阅处理断线竞争。
         this.#unsubscribe = session.onDisconnected?.(() => {
@@ -459,7 +466,18 @@ export class PlatformBrowsingService {
           signal.throwIfAborted();
           if (this.#connectionFailed() || this.repository.generation() !== generation)
             throw new PlatformError('session_unavailable');
-          // 2.a.i、复用与真实保存都计入本轮观察，命中后释放页面候选才能继续翻页。
+          // 2.a.i、资料硬条件先于缓存和详情。排除只完成本条处理，不刷新历史职位。
+          const reason = platformFilterReason(candidate, this.#filters);
+          if (reason) {
+            progress.processed += 1;
+            progress.filtered = (progress.filtered ?? 0) + 1;
+            progress.filterCounts ??= {};
+            progress.filterCounts[reason] = (progress.filterCounts[reason] ?? 0) + 1;
+            if (this.#pending) this.#pending.processed = progress.processed - processedBeforeBatch;
+            this.#session.discardDetail?.(candidate.externalJobId);
+            continue;
+          }
+          // 2.a.ii、复用与真实保存都计入本轮观察，命中后释放页面候选才能继续翻页。
           const evidence = this.#session.detailEvidence?.(candidate.externalJobId) ?? {};
           if (
             !evidence.inline &&

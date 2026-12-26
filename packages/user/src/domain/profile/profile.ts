@@ -31,6 +31,25 @@ export const candidateProjectSchema = z
 /** 领域模型的类型约束。 */
 export type CandidateProject = z.infer<typeof candidateProjectSchema>;
 
+/** 招聘平台的显式预筛条件。月薪统一按元，单边留空时不约束该边。 */
+const platformFiltersSchema = z
+  .object({
+    blockedCompanies: z.array(normalizedText),
+    excludedTitleTerms: z.array(normalizedText),
+    recruitmentCategories: z.array(z.enum(['internship', 'campus', 'social'])),
+    minMonthlySalary: z.number().int().nonnegative().nullable(),
+    maxMonthlySalary: z.number().int().nonnegative().nullable(),
+  })
+  .strict()
+  .refine(
+    ({ minMonthlySalary, maxMonthlySalary }) =>
+      minMonthlySalary === null ||
+      maxMonthlySalary === null ||
+      minMonthlySalary <= maxMonthlySalary,
+    { path: ['maxMonthlySalary'], message: '月薪上限不能低于下限。' },
+  )
+  .readonly();
+
 /** 候选人求职偏好 Schema。 */
 export const candidatePreferencesSchema = z
   .object({
@@ -39,6 +58,7 @@ export const candidatePreferencesSchema = z
     employmentTypes: z.array(normalizedText),
     excludedTerms: z.array(normalizedText),
     remoteAccepted: z.boolean().nullable(),
+    platformFilters: platformFiltersSchema.optional(),
   })
   .readonly();
 

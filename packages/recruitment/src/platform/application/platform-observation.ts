@@ -48,6 +48,7 @@ export async function observePlatformRound(input: {
       typeof result.hasMore !== 'boolean' ||
       result.savedCount === undefined ||
       result.savedCount +
+        (result.progress?.filtered ?? 0) +
         (result.progress?.skippedParse?.count ?? 0) +
         (result.progress?.skippedPaused ?? 0) !==
         result.candidates.length
@@ -66,6 +67,7 @@ export async function observePlatformRound(input: {
     taskId: String(task.id),
     saved: result.savedCount ?? 0,
     skipped:
+      (result.progress?.filtered ?? 0) +
       (result.skippedMissingCompanyId ?? 0) +
       (result.progress?.skippedParse?.count ?? 0) +
       (result.progress?.skippedPaused ?? 0),

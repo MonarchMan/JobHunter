@@ -5,6 +5,7 @@ import {
   buildProfileSnapshot,
   jobAnalysisAgentDefinition,
   parseJobAnalysisOutput,
+  profileSnapshotSchema,
 } from '../src/agents/job-analysis-agent.js';
 
 const facts = {
@@ -16,6 +17,25 @@ const facts = {
 };
 /** 验证统一输出边界，不接受关闭块被偷偷生成或开启块缺失。 */
 describe('job analysis output sections', () => {
+  it('职位分析的任务快照和模型输入均去除平台预筛规则', () => {
+    const profile = makeCandidateProfile();
+    const preferences = {
+      ...profile.preferences,
+      platformFilters: {
+        blockedCompanies: ['仅本地可见的企业'],
+        excludedTitleTerms: ['本地排除词'],
+        recruitmentCategories: ['social' as const],
+        minMonthlySalary: 13000,
+        maxMonthlySalary: null,
+      },
+    };
+    const snapshot = buildProfileSnapshot({ ...profile, preferences });
+    expect(snapshot.preferences).toStrictEqual(profile.preferences);
+    expect(profileSnapshotSchema.parse({ ...snapshot, preferences }).preferences).toStrictEqual(
+      profile.preferences,
+    );
+  });
+
   it('accepts equivalent slash variants without accepting rewritten evidence', () => {
     const input = {
       title: '算法实习生',

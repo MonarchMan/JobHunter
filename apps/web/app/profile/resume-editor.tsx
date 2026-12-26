@@ -676,6 +676,126 @@ function PreviewDialog({
   );
 }
 
+/** 仅用于招聘平台列表预筛，空条件不限制采集。 */
+type PlatformFilters = NonNullable<Draft['preferences']['platformFilters']>;
+
+const emptyPlatformFilters: PlatformFilters = {
+  blockedCompanies: [],
+  excludedTitleTerms: [],
+  recruitmentCategories: [],
+  minMonthlySalary: null,
+  maxMonthlySalary: null,
+};
+
+/** 与普通求职偏好分开编辑，清空时也提交完整对象以覆盖上一版本。 */
+function PlatformFilterFields({
+  value = emptyPlatformFilters,
+  onChange,
+}: Readonly<{
+  value: PlatformFilters | undefined;
+  onChange: (next: PlatformFilters) => void;
+}>): ReactElement {
+  // 1、保留刚输入的分隔符，只有写入资料草稿时才拆分、去重。
+  const [raw, setRaw] = useState(() => ({
+    blockedCompanies: value.blockedCompanies.join('，'),
+    excludedTitleTerms: value.excludedTitleTerms.join('，'),
+  }));
+  // 2、允许单边月薪，两个边界均明确时才比较。
+  const { minMonthlySalary, maxMonthlySalary, recruitmentCategories } = value;
+  const inverted =
+    minMonthlySalary !== null && maxMonthlySalary !== null && minMonthlySalary > maxMonthlySalary;
+  return (
+    <fieldset className={styles.platformFilters}>
+      <legend>招聘平台筛选</legend>
+      <div className={styles['resume-field-grid']}>
+        {(
+          [
+            ['blockedCompanies', '屏蔽公司全名'],
+            ['excludedTitleTerms', '职位标题排除词'],
+          ] as const
+        ).map(([key, label]) => (
+          <label key={key}>
+            {label}
+            <input
+              value={raw[key]}
+              placeholder="多个用逗号分隔"
+              onChange={(event) => {
+                const input = event.currentTarget.value;
+                setRaw({ ...raw, [key]: input });
+                onChange({ ...value, [key]: keywords(input) });
+              }}
+            />
+          </label>
+        ))}
+        {(
+          [
+            ['minMonthlySalary', '最低月薪（元）'],
+            ['maxMonthlySalary', '最高月薪（元）'],
+          ] as const
+        ).map(([key, label]) => {
+          const salary = value[key];
+          const invalid = salary !== null && (!Number.isSafeInteger(salary) || salary < 0);
+          const error = invalid
+            ? '月薪应为非负整数。'
+            : key === 'maxMonthlySalary' && inverted
+              ? '月薪上限不能低于下限。'
+              : null;
+          return (
+            <label key={key}>
+              {label}
+              <NumberField
+                label={label}
+                min="0"
+                step="1"
+                value={salary ?? ''}
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? key : undefined}
+                onChange={(event) => {
+                  const input = event.currentTarget.value;
+                  onChange({ ...value, [key]: input ? Number(input) : null });
+                }}
+              />
+              {error ? (
+                <span className="risk" id={key}>
+                  {error}
+                </span>
+              ) : null}
+            </label>
+          );
+        })}
+        <fieldset
+          className={classNames(styles['resume-checkbox-group'], styles['resume-wide-field'])}
+        >
+          <legend>招聘类型</legend>
+          {(
+            [
+              ['internship', '实习'],
+              ['campus', '校招'],
+              ['social', '社招'],
+            ] as const
+          ).map(([category, label]) => (
+            <label key={category}>
+              <input
+                type="checkbox"
+                checked={recruitmentCategories.includes(category)}
+                onChange={(event) => {
+                  onChange({
+                    ...value,
+                    recruitmentCategories: event.currentTarget.checked
+                      ? [...recruitmentCategories, category]
+                      : recruitmentCategories.filter((item) => item !== category),
+                  });
+                }}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+      </div>
+    </fieldset>
+  );
+}
+
 /** “我的”切换到应聘进展或另一个档案时会卸载简历编辑器，目录和版本分页仍可直接使用。 */
 function leavesResume(destination: URL): boolean {
   const current = new URL(window.location.href);
@@ -735,10 +855,10 @@ export function ResumeEditor({
   const save = async (event: SyntheticEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (busy) return;
-    // 1. 资格字段的应用内校验先于请求，保留草稿并聚焦首个错误。
+    // 1、资格和平台筛选字段的应用内校验先于请求，保留草稿并聚焦首个错误。
     const invalid = event.currentTarget.querySelector<HTMLElement>('[aria-invalid="true"]');
     if (invalid) {
-      setFeedback({ kind: 'error', text: '请先修正标记的资格信息。' });
+      setFeedback({ kind: 'error', text: '请先修正标记的字段。' });
       invalid.focus();
       return;
     }
@@ -1070,6 +1190,12 @@ export function ResumeEditor({
                 ))}
               </fieldset>
             </div>
+            <PlatformFilterFields
+              value={draft.preferences.platformFilters}
+              onChange={(platformFilters) => {
+                updateArray('preferences', { ...draft.preferences, platformFilters });
+              }}
+            />
           </EditorSection>
 
           <EditorSection id="resume-education" title="教育经历">

@@ -33,6 +33,56 @@ function profile(overrides: Record<string, unknown> = {}): CandidateProfileData 
 }
 
 describe('profile version merge', () => {
+  it('校验平台条件的完整性和月薪边界，清空规则保留其他求职偏好', () => {
+    const previous = profile();
+    expect(previous.preferences).not.toHaveProperty('platformFilters');
+    const filters = {
+      blockedCompanies: ['甲公司', '乙公司'],
+      excludedTitleTerms: ['外包', '销售'],
+      recruitmentCategories: ['campus', 'internship'],
+      minMonthlySalary: 8000,
+      maxMonthlySalary: null,
+    };
+    const save = (platformFilters: unknown): ReturnType<typeof mergeProfileVersion> =>
+      mergeProfileVersion(null, previous, [], { preferences: { platformFilters } });
+    const saved = save(filters);
+    expect(saved.effective.preferences.platformFilters).toEqual(filters);
+    expect(
+      save({
+        ...filters,
+        blockedCompanies: ['乙公司', '甲公司'],
+        excludedTitleTerms: ['销售', '外包'],
+        recruitmentCategories: ['internship', 'campus'],
+      }).contentHash,
+    ).toBe(saved.contentHash);
+    for (const invalid of [
+      { blockedCompanies: ['甲公司'] },
+      { ...filters, blockedCompanies: [' '] },
+      { ...filters, recruitmentCategories: ['全职'] },
+      { ...filters, minMonthlySalary: -1 },
+      { ...filters, maxMonthlySalary: 9999.5 },
+      { ...filters, maxMonthlySalary: 7999 },
+    ]) {
+      expect(() => save(invalid)).toThrow();
+    }
+    expect(() => save({ ...filters, minMonthlySalary: 0, maxMonthlySalary: 0 })).not.toThrow();
+    const empty = {
+      blockedCompanies: [],
+      excludedTitleTerms: [],
+      recruitmentCategories: [],
+      minMonthlySalary: null,
+      maxMonthlySalary: null,
+    };
+    const cleared = mergeProfileVersion(null, saved.effective, [], {
+      preferences: { platformFilters: empty },
+    });
+    expect(cleared.effective.preferences).toEqual({
+      ...previous.preferences,
+      platformFilters: empty,
+    });
+    expect(cleared.contentHash).not.toBe(saved.contentHash);
+  });
+
   it('keeps intended roles optional and independent from job categories', () => {
     const legacy = profile({ targetRoles: ['研发'] });
     expect(legacy.intendedRoles).toBeUndefined();
