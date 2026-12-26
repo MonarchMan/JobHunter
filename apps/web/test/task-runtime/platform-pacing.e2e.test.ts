@@ -121,12 +121,8 @@ assertExamples(pacingCases)('生产统一间隔 %s 与平台覆盖分别传递',
     ['51job', Job51CdpSessionProvider],
     ['liepin', LiepinCdpSessionProvider],
   ] as const;
-  const received: unknown[] = [];
-  const connectionManagers: unknown[] = [];
   for (const [provider, Provider] of providers)
-    vi.spyOn(Provider.prototype, 'connect').mockImplementation(function (this: object) {
-      received.push(Reflect.get(this, 'requestIntervalMs'));
-      connectionManagers.push(Reflect.get(this, 'connections'));
+    vi.spyOn(Provider.prototype, 'connect').mockImplementation(() => {
       let page = 0;
       const candidate = (id: string): PlatformCandidate => ({
         externalJobId: id,
@@ -149,6 +145,15 @@ assertExamples(pacingCases)('生产统一间隔 %s 与平台覆盖分别传递',
         disconnect: () => undefined,
       });
     });
+  // 验证装配时传给实际构造器的参数，间隔由共享计时器持有，不能从会话字段反推。
+  type ProviderOptions = ConstructorParameters<typeof BossCdpSessionProvider>[0];
+  const constructors = providers.map(([key, Provider]) =>
+    vi.spyOn(builtinPlatformPlugins[key], 'Provider').mockImplementation(function (
+      options: ProviderOptions,
+    ) {
+      return new Provider(options);
+    }),
+  );
   const worker = createProductionTaskApplication({
     dataRoot: root,
     platformRequestIntervalMs: interval,
@@ -203,13 +208,15 @@ assertExamples(pacingCases)('生产统一间隔 %s 与平台覆盖分别传递',
           .get(run.task.id),
       ).toBe(2);
     }
-    expect(received).toEqual([
+    const options = constructors.map((constructor) => constructor.mock.calls[0]?.[0]);
+    expect(options.map((option) => option?.requestIntervalMs)).toEqual([
       overrides.boss ?? interval,
       overrides.zhilian ?? interval,
       overrides['51job'] ?? interval,
       overrides.liepin ?? interval,
     ]);
     // 2、四平台必须由生产装配注入同一个管理器，而不是只在诊断中共享 Socket。
+    const connectionManagers = options.map((option) => option?.connections);
     expect(connectionManagers[0]).toBeDefined();
     expect(new Set(connectionManagers).size).toBe(1);
   } finally {
