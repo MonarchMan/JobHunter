@@ -1502,6 +1502,48 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     ).toBe(1);
   });
 
+  it.each([6, 36])('延后详情满 %i 小时才重新入队，刷新期间保留上次成功正文', async (hours) => {
+    const f = await setup({ deferredDetails: true });
+    f.scenario.useListEvidence = true;
+    f.scenario.jobs = [
+      {
+        id: 'job-1',
+        title: '研发工程师',
+        description: '列表摘要',
+        ...(hours === 36 ? { token: 'unchanged' } : {}),
+      },
+    ];
+    await run(f);
+    const db = f.handle.client;
+    const registry = new AdapterRegistry();
+    registry.register(fixtureAdapter(f.scenario, true));
+    const service = new JobDetailService({
+      uow: f.uow,
+      registry,
+      http: unusedHttp,
+      clock: f.clock,
+      ids: f.ids,
+      normalizerVersion: 'normalize-v1',
+    });
+    // 1、完成首次详情任务，释放同一批次的并发键。
+    const payload = db
+      .prepare("SELECT private_state FROM tasks WHERE task_type='source.job-detail'")
+      .pluck()
+      .get();
+    const item = detailCommands(String(payload))[0];
+    if (!item) throw new Error('缺少初次详情任务');
+    await service.run(item, new AbortController().signal);
+    db.prepare(
+      "UPDATE tasks SET status='succeeded', finished_at=? WHERE task_type='source.job-detail'",
+    ).run(f.clock.now());
+    // 2、到期前一秒的观察不续期，下一轮准时派发，列表同步自身不抓取详情。
+    f.clock.advance(hours * 3_600_000 - 1000);
+    expect(await run(f)).toMatchObject({ stats: { followupEnqueued: 0 } });
+    expect(await run(f)).toMatchObject({ stats: { followupEnqueued: 1 } });
+    expect(f.scenario.detailFetches).toBe(1);
+    expect(db.prepare('SELECT description FROM jobs').pluck().get()).toBe('Detailed job-1.');
+  });
+
   it('replaces current content and preserves the last successful detail cache', async () => {
     const fixture = await setup({ deferredDetails: true });
     await run(fixture);

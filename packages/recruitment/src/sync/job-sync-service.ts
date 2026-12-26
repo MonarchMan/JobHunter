@@ -267,11 +267,11 @@ export class JobSyncService {
             ),
           )
         : null;
-    const detailCacheIsCurrent = cachedDetail?.listContentHash === listContentHash;
     // 修改时间随列表参与哈希，跨日复用仍以原始抓取时间为起点。
-    const requiredDetailIsCurrent =
-      detailCacheIsCurrent &&
+    const detailIsFresh =
+      cachedDetail?.listContentHash === listContentHash &&
       isJobDetailFresh(cachedDetail.fetchedAt, observedAt, evidence?.hasUpdateTime === true);
+    // 延后刷新仍保留同一列表和适配器下的成功正文，避免在任务完成前回退为列表摘要。
     let detail: unknown = cachedDetail?.detail ?? null;
 
     let normalized: NormalizedSourceJob | null = null;
@@ -282,7 +282,7 @@ export class JobSyncService {
       if (input.adapter.metadata.capabilities.detail === 'required') {
         if (!input.adapter.fetchDetail)
           throw new SourceError('invalid_config', 'Required-detail adapter lacks fetchDetail.');
-        if (!requiredDetailIsCurrent) {
+        if (!detailIsFresh) {
           fetchingDetail = true;
           detail = await input.adapter.fetchDetail(job, {
             sourceId: input.source.id,
@@ -365,7 +365,7 @@ export class JobSyncService {
       return;
     }
     // 3、只缓存经归一化及身份校验的必需详情；复用时不延长原有效期。
-    if (input.adapter.metadata.capabilities.detail === 'required' && !requiredDetailIsCurrent) {
+    if (input.adapter.metadata.capabilities.detail === 'required' && !detailIsFresh) {
       this.#uow.run(({ sync }) => {
         sync.recordJobDetailSuccess({
           sourceId: input.source.id,
@@ -455,7 +455,7 @@ export class JobSyncService {
     // 4、职位事务成功后收集待补全项，整轮结束再原子入队。
     if (
       input.adapter.metadata.capabilities.detail === 'deferred' &&
-      !detailCacheIsCurrent &&
+      !detailIsFresh &&
       !job.externalJobId.startsWith('-')
     ) {
       input.details.set(job.externalJobId, {
