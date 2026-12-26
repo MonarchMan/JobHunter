@@ -83,11 +83,23 @@ export function MailboxSettings({
   const [savedModelMode, setSavedModelMode] = useState(mailModelMode);
   const [editPassword, setEditPassword] = useState('');
   const [showEditPassword, setShowEditPassword] = useState(false);
-  const [savedPassword, setSavedPassword] = useState<string | null>(null);
-  const [savedPasswordKey, setSavedPasswordKey] = useState<string | null>(null);
-  const [showSavedPassword, setShowSavedPassword] = useState(false);
+  const credentialRead = useRef<AbortController | null>(null);
+  const [savedPassword, setSavedPassword] = useState<{
+    mailboxKey: string;
+    password: string;
+  } | null>(null);
   const [savedPasswordBusy, setSavedPasswordBusy] = useState(false);
   const { showToast } = useToast();
+
+  /** 隐藏时同时撤销读取意图，避免切换编辑状态后迟到的响应重新显示明文。 */
+  const hideSavedPassword = (): void => {
+    credentialRead.current?.abort();
+    credentialRead.current = null;
+    setSavedPassword(null);
+    setSavedPasswordBusy(false);
+  };
+
+  useEffect(() => () => credentialRead.current?.abort(), []);
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
@@ -211,6 +223,7 @@ export function MailboxSettings({
       });
       const body = (await response.json()) as ApiResponse<{ readonly disconnected: boolean }>;
       if (!response.ok) throw new Error(body.error?.message ?? '邮箱连接删除失败。');
+      hideSavedPassword();
       setMailboxes((current) => current.filter((item) => item.mailboxKey !== mailbox.mailboxKey));
       if (editingKey === mailbox.mailboxKey) {
         setEditingKey(null);
@@ -224,9 +237,7 @@ export function MailboxSettings({
   };
 
   const beginEditing = (mailbox: MailboxSettingsView): void => {
-    setShowSavedPassword(false);
-    setSavedPassword(null);
-    setSavedPasswordKey(null);
+    hideSavedPassword();
     setEditingKey(mailbox.mailboxKey);
     setEditFolders(mailbox.folders.join(', '));
     setEditLookback(String(mailbox.initialLookbackDays));
@@ -238,28 +249,32 @@ export function MailboxSettings({
 
   /** 只在用户点击眼睛时读取授权码，并在再次隐藏或切换邮箱时清理明文。 */
   const toggleSavedPassword = async (mailbox: MailboxSettingsView): Promise<void> => {
-    if (showSavedPassword && savedPasswordKey === mailbox.mailboxKey) {
-      setShowSavedPassword(false);
-      setSavedPassword(null);
-      setSavedPasswordKey(null);
-      return;
-    }
+    hideSavedPassword();
+    if (savedPassword?.mailboxKey === mailbox.mailboxKey) return;
+    const controller = new AbortController();
+    credentialRead.current = controller;
+    const { signal } = controller;
     setSavedPasswordBusy(true);
     try {
+      const headers = await mutationHeaders(false);
+      signal.throwIfAborted();
       const response = await fetch(
         `/api/mailboxes/${encodeURIComponent(mailbox.mailboxKey)}/credential`,
-        { method: 'POST', cache: 'no-store', headers: await mutationHeaders(false) },
+        { method: 'POST', cache: 'no-store', headers, signal },
       );
       const body = (await response.json()) as ApiResponse<{ readonly password: string }>;
+      signal.throwIfAborted();
       if (!response.ok || !body.data?.password)
         throw new Error(body.error?.message ?? '授权码读取失败。');
-      setSavedPassword(body.data.password);
-      setSavedPasswordKey(mailbox.mailboxKey);
-      setShowSavedPassword(true);
+      setSavedPassword({ mailboxKey: mailbox.mailboxKey, password: body.data.password });
     } catch (error) {
-      showToast(error instanceof Error ? error.message : '授权码读取失败。', 'error');
+      if (!signal.aborted)
+        showToast(error instanceof Error ? error.message : '授权码读取失败。', 'error');
     } finally {
-      setSavedPasswordBusy(false);
+      if (credentialRead.current === controller) {
+        credentialRead.current = null;
+        setSavedPasswordBusy(false);
+      }
     }
   };
 
@@ -295,6 +310,7 @@ export function MailboxSettings({
     setMailboxes((current) =>
       current.map((item) => (item.mailboxKey === editing.mailboxKey ? updated : item)),
     );
+    hideSavedPassword();
     setEditPassword('');
     setEditingKey(null);
   });
@@ -451,14 +467,10 @@ export function MailboxSettings({
                   <span className={styles.savedCredential}>
                     <input
                       aria-label={`已保存授权码 ${mailbox.maskedAddress}`}
-                      type={
-                        showSavedPassword && savedPasswordKey === mailbox.mailboxKey
-                          ? 'text'
-                          : 'password'
-                      }
+                      type={savedPassword?.mailboxKey === mailbox.mailboxKey ? 'text' : 'password'}
                       value={
-                        showSavedPassword && savedPasswordKey === mailbox.mailboxKey
-                          ? (savedPassword ?? '')
+                        savedPassword?.mailboxKey === mailbox.mailboxKey
+                          ? savedPassword.password
                           : '••••••••'
                       }
                       readOnly
@@ -468,22 +480,18 @@ export function MailboxSettings({
                       type="button"
                       className={styles.secretToggle}
                       aria-label={
-                        showSavedPassword && savedPasswordKey === mailbox.mailboxKey
+                        savedPassword?.mailboxKey === mailbox.mailboxKey
                           ? '隐藏已保存授权码'
                           : '显示已保存授权码'
                       }
-                      aria-pressed={showSavedPassword && savedPasswordKey === mailbox.mailboxKey}
+                      aria-pressed={savedPassword?.mailboxKey === mailbox.mailboxKey}
                       disabled={savedPasswordBusy}
                       onClick={() => {
                         void toggleSavedPassword(mailbox);
                       }}
                     >
                       <Icon
-                        name={
-                          showSavedPassword && savedPasswordKey === mailbox.mailboxKey
-                            ? 'eyeOff'
-                            : 'eye'
-                        }
+                        name={savedPassword?.mailboxKey === mailbox.mailboxKey ? 'eyeOff' : 'eye'}
                         size={18}
                       />
                     </button>
@@ -612,6 +620,7 @@ export function MailboxSettings({
                       type="button"
                       className="button-secondary"
                       onClick={() => {
+                        hideSavedPassword();
                         setEditingKey(null);
                         setEditPassword('');
                         setShowEditPassword(false);

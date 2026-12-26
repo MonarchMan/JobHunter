@@ -113,6 +113,63 @@ test('邮箱新增和编辑可撤销，空白新增表单不阻塞已有邮箱�
   await expect(page.getByLabel('完整邮箱地址')).toHaveValue('');
 });
 
+test('编辑邮箱撤销未完成的授权码读取，保存后清空旧授权码', async ({ page }) => {
+  const mailboxUrl = '**/api/mailboxes/browser-fixture-qq';
+  const credentialUrl = mailboxUrl + '/credential';
+  const release = Promise.withResolvers<undefined>();
+  let reads = 0;
+  await page.route(credentialUrl, async (route) => {
+    const first = ++reads === 1;
+    if (first) await release.promise;
+    await route.fulfill({ json: { data: { password: first ? 'late-code' : 'old-code' } } });
+  });
+  await page.route(mailboxUrl, async (route) => {
+    const { newPassword, ...fields } = route.request().postDataJSON() as { newPassword: string };
+    expect(newPassword).toBe('updated-code');
+    await route.fulfill({
+      json: {
+        data: {
+          ...fields,
+          mailboxKey: 'browser-fixture-qq',
+          providerKey: 'imap',
+          maskedAddress: 'f***@qq.com',
+          enabled: true,
+          syncStatus: 'not_synced',
+        },
+      },
+    });
+  });
+  await page.goto('/settings#settings-mailbox');
+  const mailbox = page.getByRole('article').filter({ hasText: 'f***@qq.com' });
+  const code = mailbox.getByLabel('已保存授权码 f***@qq.com', { exact: true });
+  const show = mailbox.getByRole('button', { name: '显示已保存授权码' });
+  const edit = mailbox.getByLabel('新授权码（不修改请留空）');
+
+  // 1、在旧读取完成前进入编辑，不能继续等待旧请求或自动显示其结果。
+  const started = page.waitForRequest(credentialUrl);
+  try {
+    await show.click();
+    await started;
+    await mailbox.getByRole('button', { name: /编辑邮箱连接/ }).click();
+    await expect(edit).toBeVisible();
+    await expect(show).toBeEnabled();
+  } finally {
+    release.resolve(undefined);
+  }
+  await expect(code).toHaveAttribute('type', 'password');
+  await expect(code).toHaveValue('••••••••');
+
+  // 2、编辑时仍可主动查看当前授权码；更新凭据后不能继续显示旧值。
+  await show.click();
+  await expect(code).toHaveValue('old-code');
+  await edit.fill('updated-code');
+  await page.getByRole('button', { name: '保存设置', exact: true }).click();
+  await expect(edit).toHaveCount(0);
+  await expect(code).toHaveAttribute('type', 'password');
+  await expect(code).toHaveValue('••••••••');
+  expect(reads).toBe(2);
+});
+
 test('离开设置页可以取消，分区跳转和改回原值后不再拦截', async ({ page }) => {
   await page.goto('/jobs');
   const nav = page.getByRole('navigation', { name: '主导航' });
