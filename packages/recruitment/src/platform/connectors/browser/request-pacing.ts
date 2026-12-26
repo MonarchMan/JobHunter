@@ -1,35 +1,46 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 
-/** 每会话独立的正常请求间隔；不承担重试、风控恢复或并发策略。 */
-export class PlatformRequestPacer {
+/** 宿主的在途网络额度，独立于会话、关键词与单个平台的等待时间。 */
+export interface PlatformNetwork {
+  run<T>(signal: AbortSignal, operation: () => Promise<T>): Promise<T>;
+}
+
+/** 按平台限制主动请求的开始时间，等待时不占宿主网络名额。 */
+export class PlatformRequestPacer implements PlatformNetwork {
   readonly #interval: number;
   #lastAt: number | null = null;
 
   public constructor(
     intervalMs = 0,
     private readonly now: () => number = Date.now,
+    private readonly network?: PlatformNetwork,
   ) {
     this.#interval = z.number().int().min(0).max(60_000).parse(intervalMs);
   }
 
-  /** 零间隔允许调用方保留原有同步起步语义，不插入额外异步边界。 */
-  public get enabled(): boolean {
-    return this.#interval > 0;
-  }
-
-  /** 原子分配请求开始时间，取消不占用下一次配额。 */
-  public async before(signal?: AbortSignal | null): Promise<void> {
-    // 1、零间隔不创建计时器；调用方原有互斥与并发限制仍有效。
-    signal?.throwIfAborted();
-    if (this.#interval === 0) return;
-    // 2、唤醒后复核最近请求；检查和更新时间之间无 await，避免同时穿透。
-    while (this.#lastAt !== null && this.now() - this.#lastAt < this.#interval) {
-      await delay(this.#interval - (this.now() - this.#lastAt), undefined, {
-        ...(signal ? { signal } : {}),
-      });
+  /** 等待间隔时不持有网络名额，排队后按实际发送时刻重新计时。 */
+  public async run<T>(signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
+    signal.throwIfAborted();
+    if (!this.#interval) return this.network ? this.network.run(signal, operation) : operation();
+    // 1、获取许可前等待，取消或取不到许可都不会提前扣除下次配额。
+    const deferred = Symbol();
+    const send = (): Promise<T | typeof deferred> => {
+      signal.throwIfAborted();
+      // 2、排队期间同平台可能已发送请求，先归还名额再重新等待。
+      const now = this.now();
+      if (this.#lastAt !== null && now - this.#lastAt < this.#interval)
+        return Promise.resolve(deferred);
+      this.#lastAt = now;
+      return operation();
+    };
+    for (;;) {
+      if (this.#lastAt !== null) {
+        const remaining = this.#interval - (this.now() - this.#lastAt);
+        if (remaining > 0) await delay(remaining, undefined, { signal });
+      }
+      const result = this.network ? await this.network.run(signal, send) : await send();
+      if (result !== deferred) return result;
     }
-    signal?.throwIfAborted();
-    this.#lastAt = this.now();
   }
 }

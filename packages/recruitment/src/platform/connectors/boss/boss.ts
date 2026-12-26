@@ -13,7 +13,7 @@ import {
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
-import { PlatformRequestPacer } from '../browser/request-pacing.js';
+import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import type { BrowserCookie } from '../browser/cookies.js';
 import { cookieHeaderForUrl } from './cookies.js';
 import type { BossPageLifecycle } from './boss-page-lifecycle.js';
@@ -213,6 +213,7 @@ export class BossHttpSession {
     readonly fetch?: typeof fetch;
     readonly now?: () => number;
     readonly requestIntervalMs?: number;
+    readonly network?: PlatformNetwork | undefined;
     readonly token?: string;
     readonly readContext?: (signal: AbortSignal) => Promise<BossRequestContext>;
     /** 仅 Worker 自有页可提供一次普通职位点击；浏览器响应不得作为职位事实。 */
@@ -252,7 +253,7 @@ export class BossHttpSession {
     this.#readContext = input.readContext;
     this.#renewContext = input.renewContext;
     this.#fetch = input.fetch ?? fetch;
-    this.#pacer = new PlatformRequestPacer(input.requestIntervalMs, input.now);
+    this.#pacer = new PlatformRequestPacer(input.requestIntervalMs, input.now, input.network);
     this.#now = input.now ?? Date.now;
     this.#browserResponse = input.browserResponse;
     this.#lifecycle = input.lifecycle;
@@ -582,24 +583,28 @@ export class BossHttpSession {
   /** 单次只读请求；不跟随重定向，不输出上游错误原文。 */
   async #requestAttempt(url: URL, callerSignal: AbortSignal, jobId?: string): Promise<unknown> {
     // 1、统一固定间隔不消耗网络超时，浏览器模式由主动点击边界控制。
-    if (!this.#browserResponse && this.#pacer.enabled) {
-      try {
-        await this.#pacer.before(
-          AbortSignal.any([
-            callerSignal,
-            this.#abort.signal,
-            ...(this.#lifecycle ? [this.#lifecycle.signal] : []),
-          ]),
-        );
-      } catch {
+    if (this.#browserResponse) return this.#send(url, callerSignal, jobId);
+    const active = AbortSignal.any([
+      callerSignal,
+      this.#abort.signal,
+      ...(this.#lifecycle ? [this.#lifecycle.signal] : []),
+    ]);
+    try {
+      return await this.#pacer.run(active, () => this.#send(url, active, jobId));
+    } catch (error) {
+      if (active.aborted && !(error instanceof PlatformError))
         throw new PlatformError('session_unavailable');
-      }
+      throw error;
     }
+  }
+
+  /** 发送预算覆盖响应读取。浏览器模式的名额只由页面操作持有，不能二次申请。 */
+  async #send(url: URL, callerSignal: AbortSignal, jobId?: string): Promise<unknown> {
     const signal = AbortSignal.any([
       callerSignal,
       this.#abort.signal,
       ...(this.#lifecycle ? [this.#lifecycle.signal] : []),
-      AbortSignal.timeout(20_000),
+      ...(this.#browserResponse ? [] : [AbortSignal.timeout(20_000)]),
     ]);
     signal.throwIfAborted();
     // 1.a、模式在连接时固定；浏览器响应复用相同解析，不经过 Cookie 或 HTTP。

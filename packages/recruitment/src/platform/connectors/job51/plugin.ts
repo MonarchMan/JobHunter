@@ -13,17 +13,18 @@ import {
 import type { CdpConnectionManager } from '../browser/cdp-connection.js';
 import { Job51HttpSession } from './job51.js';
 import { Job51RequestObserver } from './job51-observer.js';
-import { PlatformRequestPacer } from '../browser/request-pacing.js';
+import type { PlatformNetwork } from '../browser/request-pacing.js';
 
 /** 前程无忧内置插件，在独立租约中校验官网目标并建立协议会话。 */
 export class Job51CdpSessionProvider extends CdpSessionProvider {
   public constructor(
     options: {
       readonly requestIntervalMs?: number;
+      readonly network?: PlatformNetwork;
       readonly connections?: CdpConnectionManager;
     } = {},
   ) {
-    super('51job', true, options.requestIntervalMs, options.connections);
+    super('51job', true, options.requestIntervalMs, options.connections, options.network);
   }
   /** 固定前程无忧允许的搜索入口、页面范围及观察周期。 */
   protected override plan(input: PlatformConnectInput): PlatformPagePlan {
@@ -43,16 +44,14 @@ export class Job51CdpSessionProvider extends CdpSessionProvider {
   protected override async open(context: PlatformPageContext): Promise<PlatformSession> {
     // 1、使用当前租约的页面和观察器，限制事件作用域。
     const { input, attached, ownedTarget, call, openOwnedPage, observation } = context;
-    const browserPacer = new PlatformRequestPacer(this.requestIntervalMs);
     // 2、按本站协议准备会话，交回统一的采集用例。
     // 3.a、仅自建页可在显式下一批时点击一次官网分页；借用页仍由用户操作。
     const session = new Job51HttpSession({
-      requestIntervalMs: this.requestIntervalMs,
+      network: this.pacer,
       ...(input.search ? { expectedKeyword: input.search.keyword } : {}),
       ...(ownedTarget
         ? {
             loadNextPage: async (currentPage: number, operationSignal: AbortSignal) => {
-              await browserPacer.before(operationSignal);
               const expression = `(() => {
                       if (location.origin !== 'https://we.51job.com' || location.pathname !== '/pc/search') return false;
                       const pagers = document.querySelectorAll('.el-pagination');

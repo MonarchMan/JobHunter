@@ -16,9 +16,9 @@ import {
   liepinCookieHeader,
   liepinRequestHeaders,
 } from './liepin.js';
-import { liepinVerificationReason } from './liepin-verification.js';
+import { liepinVerificationError } from './liepin-verification.js';
 import { LiepinBrowserNavigation } from './liepin-browser.js';
-import { PlatformRequestPacer } from '../browser/request-pacing.js';
+import type { PlatformNetwork } from '../browser/request-pacing.js';
 import { cookieSchema } from '../browser/cookies.js';
 
 /** 猎聘内置插件，在独立租约中校验官网目标并建立协议会话。 */
@@ -28,9 +28,10 @@ export class LiepinCdpSessionProvider extends CdpSessionProvider {
     options: {
       readonly requestIntervalMs?: number;
       readonly connections?: CdpConnectionManager;
+      readonly network?: PlatformNetwork | undefined;
     } = {},
   ) {
-    super('liepin', true, options.requestIntervalMs, options.connections);
+    super('liepin', true, options.requestIntervalMs, options.connections, options.network);
   }
   /** 固定猎聘允许的搜索入口、页面范围及观察周期。 */
   protected override plan(input: PlatformConnectInput): PlatformPagePlan {
@@ -63,7 +64,6 @@ export class LiepinCdpSessionProvider extends CdpSessionProvider {
       createOwnedPage,
       observation,
     } = context;
-    const browserPacer = new PlatformRequestPacer(this.requestIntervalMs);
     const liepinBrowserMode =
       (input.acquisitionMode ?? platformDefinitions.liepin.modes[0]) === 'browser';
     // 2、按本站协议准备会话，交回统一的采集用例。
@@ -82,7 +82,7 @@ export class LiepinCdpSessionProvider extends CdpSessionProvider {
         );
         return new LiepinBrowserNavigation({
           sessionId,
-          pacer: browserPacer,
+          pacer: this.pacer,
           call: (method, params, operationSignal) =>
             call(method, params, sessionId, operationSignal),
         });
@@ -163,8 +163,8 @@ export class LiepinCdpSessionProvider extends CdpSessionProvider {
           const { frame } = event.data.params;
           if (event.data.method === 'Page.frameNavigated' && frame && !frame.parentId) {
             const url = URL.parse(frame.url);
-            const reason = url && liepinVerificationReason(url);
-            if (reason) reject(new PlatformError('access_blocked', null, reason));
+            const failure = url && liepinVerificationError(url, null);
+            if (failure) reject(failure);
           }
           if (event.data.method !== 'Network.requestWillBeSent') return;
           const request = event.data.params.request;
@@ -180,7 +180,7 @@ export class LiepinCdpSessionProvider extends CdpSessionProvider {
           try {
             const headers = liepinRequestHeaders(request.headers);
             const session = new LiepinRecommendationHttpSession({
-              requestIntervalMs: this.requestIntervalMs,
+              network: this.pacer,
               ...(input.search ? { expectedKeyword: input.search.keyword } : {}),
               template: { url: request.url, body: request.postData },
               readHeaders: async (url, operationSignal) => {
@@ -191,12 +191,13 @@ export class LiepinCdpSessionProvider extends CdpSessionProvider {
                   })
                   .parse(await call('Target.getTargets', {}, undefined, operationSignal));
                 const page = current.targetInfos.find((item) => item.targetId === target.targetId);
+                const currentUrl = page && URL.parse(page.url);
+                const gate = currentUrl && liepinVerificationError(currentUrl, null);
+                if (gate) throw gate;
                 if (
-                  !page ||
-                  new URL(page.url).origin !== targetUrl.origin ||
-                  new URL(page.url).pathname !== targetUrl.pathname ||
-                  (input.search &&
-                    new URL(page.url).searchParams.get('key') !== input.search.keyword)
+                  currentUrl?.origin !== targetUrl.origin ||
+                  currentUrl.pathname !== targetUrl.pathname ||
+                  (input.search && currentUrl.searchParams.get('key') !== input.search.keyword)
                 )
                   throw new PlatformError('session_unavailable');
                 const temporary = z

@@ -8,6 +8,7 @@ import {
 import {
   PlatformCompanyIdentityUnavailable,
   PlatformError,
+  PlatformJobParseError,
   PlatformJobPaused,
   PlatformTargetSelectionRequired,
   type PlatformJobDetail,
@@ -21,6 +22,10 @@ import {
   type PlatformResult,
   type PlatformRepository,
 } from '@jobhunter/recruitment/platform-application/platforms';
+import {
+  platformResponseText,
+  withPlatformResponseDiagnostics,
+} from '../src/platform/application/response-diagnostics.js';
 
 const search = { keyword: '工程师', city: '' };
 assertExamples([
@@ -117,6 +122,9 @@ assertExamples([
   ['access_blocked', 'redirect_job'],
   ['parse_changed', 'list_main'],
   ['parse_changed', 'list_empty'],
+  ['parse_changed', 'detail_schema_invalid'],
+  ['parse_changed', 'detail_identity_mismatch'],
+  ['parse_changed', 'detail_description_format'],
   ['session_unavailable', 'template_required'],
 ] as const)('固定平台诊断 %s／%s 不在任务进度中丢失', (category, reason) => {
   expect(platformFailure(new PlatformError(category, null, reason), false)).toMatchObject({
@@ -139,6 +147,15 @@ it('动态上游重定向目标不进入任务进度', () => {
       false,
     ),
   ).toEqual({ category: 'access_blocked', businessCode: 302, reason: null });
+});
+
+assertExamples([
+  ['detail_schema_invalid', '必要字段'],
+  ['detail_identity_mismatch', '与列表不一致'],
+  ['detail_description_format', '正文'],
+] as const)('智联详情 %s 投影对应的固定诊断', (reason, message) => {
+  const failure = platformFailure(new PlatformError('parse_changed', null, reason), false);
+  expect(platformFailureMessage(failure)).toContain(message);
 });
 
 it('原始分页和身份对照通过白名单后可持久化，私有字段被拒绝', () => {
@@ -164,6 +181,15 @@ it('原始分页和身份对照通过白名单后可持久化，私有字段被�
 });
 
 it('验证页与非 JSON 响应类型给出明确且不猜测正文的恢复提示', () => {
+  const sms = platformFailure(
+    new PlatformError('access_blocked', 302, 'verification_required', {
+      verificationMethod: 'sms',
+    }),
+    false,
+  );
+  expect(platformProgressSchema.shape.failure.parse(sms)).toEqual(sms);
+  expect(platformFailureMessage(sms)).toContain('短信验证');
+  expect(platformFailureMessage({ ...sms, evidence: {} })).not.toContain('短信');
   expect(
     platformFailureMessage({
       category: 'access_blocked',
@@ -375,6 +401,64 @@ assertExamples([
   });
   expect(f.events).toEqual(['save:1', 'save:3']);
   expect(f.session.disconnect).not.toHaveBeenCalled();
+});
+
+it('隔离单条正文异常后继续翻页，单独记录失败响应及最近的稳定身份', async () => {
+  const f = batchFixture(Date.now, 3);
+  const write = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+  f.session.readNext
+    .mockResolvedValueOnce({ candidates: ['1', '2', '3'].map(f.detail), hasMore: true })
+    .mockResolvedValueOnce({ candidates: ['4', '5'].map(f.detail), hasMore: false });
+  f.session.readDetail.mockImplementation((id) => {
+    if (id === '2' || id === '4') {
+      platformResponseText(new Response(), [Buffer.from('fixture-' + id)]);
+      return Promise.reject(new PlatformJobParseError('detail_description_format'));
+    }
+    return Promise.resolve(f.detail(id));
+  });
+  const result = await withPlatformResponseDiagnostics(() => f.acquire(), write);
+  expect(result.progress).toMatchObject({
+    stage: 'complete',
+    batchNumber: 2,
+    processed: 5,
+    total: 5,
+    saved: 3,
+    skipped: 0,
+    skippedParse: { count: 2, externalJobId: '4', reason: 'detail_description_format' },
+    failure: null,
+  });
+  expect(result.progress).not.toHaveProperty('currentExternalJobId');
+  expect(result.progress).not.toHaveProperty('skippedPaused');
+  expect(JSON.stringify(result.progress)).not.toContain('fixture-');
+  expect(platformProgressSchema.parse(result.progress)).toEqual(result.progress);
+  expect(f.events).toEqual(['save:1', 'save:3', 'save:5']);
+  expect(write.mock.calls).toEqual([
+    [{ status: 200, body: 'fixture-2' }],
+    [{ status: 200, body: 'fixture-4' }],
+  ]);
+});
+
+it('隔离过正文异常后仍须停止身份冲突，不能误用上一条的响应', async () => {
+  const f = batchFixture();
+  const write = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+  f.session.readDetail
+    .mockImplementationOnce(() => {
+      platformResponseText(new Response(), [Buffer.from('invalid description')]);
+      return Promise.reject(new PlatformJobParseError('detail_description_format'));
+    })
+    .mockRejectedValueOnce(new PlatformError('parse_changed', null, 'detail_identity_mismatch'));
+  await expect(withPlatformResponseDiagnostics(() => f.acquire(), write)).rejects.toMatchObject({
+    reason: 'detail_identity_mismatch',
+  });
+  expect(f.repository.recordProgress.mock.lastCall?.[2]).toMatchObject({
+    currentExternalJobId: '2',
+    processed: 1,
+    skippedParse: { count: 1, externalJobId: '1' },
+    failure: { category: 'parse_changed', reason: 'detail_identity_mismatch' },
+  });
+  expect(write).toHaveBeenCalledOnce();
+  expect(f.session.readDetail).toHaveBeenCalledTimes(2);
+  expect(f.save).not.toHaveBeenCalled();
 });
 
 it('旧失败任务手动重试不能关闭后续健康代次', async () => {

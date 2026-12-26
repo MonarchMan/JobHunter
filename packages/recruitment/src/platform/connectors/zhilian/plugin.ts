@@ -11,6 +11,7 @@ import {
   type PlatformConnectInput,
 } from '../browser/cdp.js';
 import type { CdpConnectionManager } from '../browser/cdp-connection.js';
+import type { PlatformNetwork } from '../browser/request-pacing.js';
 import { ZhilianCampusHttpSession } from './zhilian-recommend.js';
 import { ZhilianSearchHttpSession } from './zhilian-search.js';
 import { zhilianSessionFromHome, zhilianHomeSearchSchema } from './zhilian-home.js';
@@ -21,9 +22,10 @@ export class ZhilianCdpSessionProvider extends CdpSessionProvider {
     options: {
       readonly requestIntervalMs?: number;
       readonly connections?: CdpConnectionManager;
+      readonly network?: PlatformNetwork | undefined;
     } = {},
   ) {
-    super('zhilian', true, options.requestIntervalMs, options.connections);
+    super('zhilian', true, options.requestIntervalMs, options.connections, options.network);
   }
   /** 固定智联招聘允许的搜索入口、页面范围及观察周期。 */
   protected override plan(input: PlatformConnectInput): PlatformPagePlan {
@@ -92,7 +94,7 @@ export class ZhilianCdpSessionProvider extends CdpSessionProvider {
           if (homeSearch && input.search) {
             // 3.a、首页请求提供认证，不等待浏览器搜索和详情，不读取响应正文。
             try {
-              const session = zhilianSessionFromHome(request, input.search, this.requestIntervalMs);
+              const session = zhilianSessionFromHome(request, input.search, 0, this.pacer);
               if (session) {
                 observation.onEvent = undefined;
                 resolve(session);
@@ -122,7 +124,7 @@ export class ZhilianCdpSessionProvider extends CdpSessionProvider {
             } else return;
             if (listTemplate && detailTemplate) {
               const session = new ZhilianSearchHttpSession({
-                requestIntervalMs: this.requestIntervalMs,
+                network: this.pacer,
                 templates: { list: listTemplate, detail: detailTemplate },
               });
               observation.onEvent = undefined;
@@ -145,7 +147,7 @@ export class ZhilianCdpSessionProvider extends CdpSessionProvider {
           const body: unknown = JSON.parse(request.postData);
           if (!z.object({ pageIndex: z.literal(1) }).safeParse(body).success) return;
           const session = new ZhilianCampusHttpSession({
-            requestIntervalMs: this.requestIntervalMs,
+            network: this.pacer,
             template: {
               url: request.url,
               headers: request.headers,

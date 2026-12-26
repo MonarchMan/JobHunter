@@ -3,9 +3,10 @@ import {
   discardPlatformResponse,
   platformResponseText,
 } from '../../application/response-diagnostics.js';
-import { PlatformRequestPacer } from '../browser/request-pacing.js';
+import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import {
   PlatformError,
+  PlatformJobParseError,
   type PlatformSession,
   type PlatformBatch,
   type PlatformCandidate,
@@ -88,7 +89,7 @@ export interface ZhilianCampusRequestTemplate {
   readonly body: string;
 }
 
-/** 推荐与详情均实时 HTTP；列表不是来源完整快照，失败立即冻结。 */
+/** 推荐与详情均实时 HTTP，只有已核对身份的单条正文格式异常不会冻结会话。 */
 export class ZhilianCampusHttpSession implements PlatformSession {
   #body: z.infer<typeof bodySchema> | null;
   #headers: Record<string, string> = {};
@@ -107,6 +108,7 @@ export class ZhilianCampusHttpSession implements PlatformSession {
     readonly fetch?: typeof fetch;
     readonly now?: () => number;
     readonly requestIntervalMs?: number;
+    readonly network?: PlatformNetwork | undefined;
   }) {
     // 1、观察模板也视为外部输入；不得注入任意代理端点或未审核请求字段。
     try {
@@ -154,10 +156,10 @@ export class ZhilianCampusHttpSession implements PlatformSession {
       this.#headers.referer = 'https://xiaoyuan.zhaopin.com/';
       this.#headers['content-type'] = 'application/json';
     } catch {
-      throw new PlatformError('parse_changed');
+      throw new PlatformError('parse_changed', null, 'request_template');
     }
     this.#fetch = input.fetch ?? fetch;
-    this.#pacer = new PlatformRequestPacer(input.requestIntervalMs, input.now);
+    this.#pacer = new PlatformRequestPacer(input.requestIntervalMs, input.now, input.network);
   }
 
   /** 一次一页；不自动翻页，不把重复页或矛盾空页当作末页。 */
@@ -167,23 +169,24 @@ export class ZhilianCampusHttpSession implements PlatformSession {
         throw new PlatformError('session_unavailable');
       if (!this.#hasMore) return { candidates: [], hasMore: false };
       // 1、保持已观察筛选与重复 URL 参数，仅推进页码。
-      const raw = await this.#list({ ...this.#body, pageIndex: this.#page + 1 }, activeSignal);
+      const body = { ...this.#body, pageIndex: this.#page + 1 };
+      const raw = await this.#pacer.run(activeSignal, () => this.#list(body, activeSignal));
       const outer = envelope.safeParse(raw);
-      if (!outer.success) throw new PlatformError('parse_changed');
+      if (!outer.success) throw new PlatformError('parse_changed', null, 'list_envelope');
       if (outer.data.statusCode !== 200)
         throw new PlatformError(
           outer.data.statusCode === 2024 ? 'access_blocked' : 'upstream_error',
           outer.data.statusCode,
         );
       const parsed = batchSchema.safeParse(outer.data.data);
-      if (!parsed.success) throw new PlatformError('parse_changed');
+      if (!parsed.success) throw new PlatformError('parse_changed', null, 'list_schema');
       const rows = parsed.data.list;
       if (
         new Set(rows.map((r) => r.number)).size !== rows.length ||
         (rows.length === 0 && parsed.data.isEndPage === 0) ||
         (rows.length > 0 && rows.every((r) => this.#seen.has(r.number)))
       )
-        throw new PlatformError('parse_changed');
+        throw new PlatformError('parse_changed', null, 'list_pagination');
       // 2、公司编号缺失的已知条目排除计数；展示名称优先校园子公司，但编号必须一致。
       const candidates: PlatformCandidate[] = [];
       let skippedMissingCompanyId = 0;
@@ -195,7 +198,7 @@ export class ZhilianCampusHttpSession implements PlatformSession {
         }
         const campus = row.campusJobDetail;
         if (campus?.companyNumber && campus.companyNumber !== row.companyNumber)
-          throw new PlatformError('parse_changed');
+          throw new PlatformError('parse_changed', null, 'list_identity_conflict');
         const candidate: PlatformCandidate = {
           externalJobId: row.number,
           externalCompanyId: row.companyNumber,
@@ -216,7 +219,7 @@ export class ZhilianCampusHttpSession implements PlatformSession {
     });
   }
 
-  /** 只读取当前推荐工作集中的详情，真实 HTTP 成功后再核对公司编号。 */
+  /** 只读取当前推荐工作集中的详情，将公司编号一并交给详情解析器核对。 */
   public readDetail(externalJobId: string, signal: AbortSignal): Promise<PlatformJobDetail> {
     return this.#run(signal, async (activeSignal) => {
       const candidate = this.#candidates.get(externalJobId);
@@ -224,16 +227,19 @@ export class ZhilianCampusHttpSession implements PlatformSession {
       // 1、复用已验证的详情协议，不消费列表摘要或预先重放的响应。
       const { at, rt, d } = this.#body;
       const detailSession = new ZhilianCampusSelectionSession({
-        selection: { externalJobId, title: candidate.title, company: candidate.company },
+        selection: {
+          externalJobId,
+          externalCompanyId: candidate.externalCompanyId,
+          title: candidate.title,
+          company: candidate.company,
+        },
         auth: { at, rt, d },
         fetch: this.#fetch,
       });
       try {
-        await detailSession.readNext(activeSignal);
-        const detail = await detailSession.readDetail(externalJobId, activeSignal);
-        if (detail.externalCompanyId !== candidate.externalCompanyId)
-          throw new PlatformError('parse_changed');
-        return detail;
+        // 2、选中会话只在 readNext 实际发起详情请求，读取已解析结果不重复获取额度。
+        await this.#pacer.run(activeSignal, () => detailSession.readNext(activeSignal));
+        return await detailSession.readDetail(externalJobId, activeSignal);
       } finally {
         detailSession.disconnect();
       }
@@ -257,13 +263,13 @@ export class ZhilianCampusHttpSession implements PlatformSession {
     this.#busy = true;
     const signal = AbortSignal.any([caller, this.#abort.signal]);
     try {
-      // 1、正常节流在网络超时之前，取消等待不发送请求。
-      await this.#pacer.before(signal);
-      signal.throwIfAborted();
+      // 1、仅实际请求在发送处节流，本地末页和无效候选不占用网络名额。
       const result = await work(signal);
       signal.throwIfAborted();
       return result;
     } catch (error) {
+      // 2、单条正文无效只释放本次详情会话；取消与其他错误仍冻结推荐会话。
+      if (!signal.aborted && error instanceof PlatformJobParseError) throw error;
       this.disconnect();
       throw error instanceof PlatformError ? error : new PlatformError('network_error');
     } finally {
@@ -294,7 +300,7 @@ export class ZhilianCampusHttpSession implements PlatformSession {
       );
     }
     const reader = response.body?.getReader();
-    if (!reader) throw new PlatformError('parse_changed');
+    if (!reader) throw new PlatformError('parse_changed', null, 'missing_body');
     const chunks: Uint8Array[] = [];
     let size = 0;
     try {
@@ -303,7 +309,7 @@ export class ZhilianCampusHttpSession implements PlatformSession {
         const { value, done } = await reader.read();
         if (done) break;
         size += value.length;
-        if (size > 2 * 1024 * 1024) throw new PlatformError('parse_changed');
+        if (size > 2 * 1024 * 1024) throw new PlatformError('parse_changed', null, 'body_limit');
         chunks.push(value);
       }
     } finally {
@@ -313,7 +319,7 @@ export class ZhilianCampusHttpSession implements PlatformSession {
     try {
       return JSON.parse(platformResponseText(response, chunks)) as unknown;
     } catch {
-      throw new PlatformError('parse_changed');
+      throw new PlatformError('parse_changed', null, 'json');
     }
   }
 }

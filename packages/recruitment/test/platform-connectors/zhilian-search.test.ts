@@ -125,6 +125,69 @@ it('preserves the observed unordered-list description in a main-site detail', as
   );
 });
 
+it('decodes main-site arrows once and keeps encoded line breaks as literal text', async () => {
+  const detail = detailFixture();
+  detail.data.detailedPosition.jobDesc =
+    '<div>解析 -&gt; 检索 -&#62; 生成<br>示例 &lt;br&gt; &amp;gt; &amp; &#x1F680;</div>';
+  const { session } = setup([batch(), detail]);
+  await session.readNext(signal);
+  expect((await session.readDetail('TEST_JOB', signal)).description).toBe(
+    '解析 -> 检索 -> 生成\n示例 <br> &gt; & 🚀',
+  );
+});
+
+assertExamples(['', '   ', '<p>&nbsp;</p>', '&unknown;', '<div>未闭合'], resetExampleFixture)(
+  'keeps the next job and page available after an isolated description failure: %s',
+  async (jobDesc) => {
+    // 1、只隔离首条正文，当前页第二条与下一页仍使用原始会话和游标。
+    const invalid = detailFixture();
+    invalid.data.detailedPosition.jobDesc = jobDesc;
+    const valid = detailFixture();
+    valid.data.detailedPosition.positionNumber = 'SECOND';
+    const { session, fetcher } = setup([
+      batch([fixture.row, { ...fixture.row, number: 'SECOND' }], 0),
+      invalid,
+      valid,
+      batch([{ ...fixture.row, number: 'THIRD' }]),
+    ]);
+    await session.readNext(signal);
+    await expect(session.readDetail('TEST_JOB', signal)).rejects.toMatchObject({
+      category: 'parse_changed',
+      reason: 'detail_description_format',
+    });
+    expect((await session.readDetail('SECOND', signal)).externalJobId).toBe('SECOND');
+    expect((await session.readNext(signal)).candidates[0]?.externalJobId).toBe('THIRD');
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  },
+);
+
+it('freezes on detail identity and schema failures even if the description is also invalid', async () => {
+  for (const reason of ['detail_identity_mismatch', 'detail_schema_invalid']) {
+    const detail = detailFixture();
+    detail.data.detailedPosition.jobDesc = '&unknown;';
+    detail.data.detailedCompany.companyNumber =
+      reason === 'detail_identity_mismatch' ? 'OTHER' : '';
+    const { session, fetcher } = setup([batch(), detail]);
+    await session.readNext(signal);
+    await expect(session.readDetail('TEST_JOB', signal)).rejects.toMatchObject({
+      category: 'parse_changed',
+      reason,
+    });
+    await expect(session.readNext(signal)).rejects.toThrow('session_unavailable');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  }
+});
+
+it('官网仅返回验证标记也立即停止，不能归为列表结构变化', async () => {
+  const { session, fetcher } = setup([{ code: 200, apiCode: 200, data: { isVerification: 1 } }]);
+  await expect(session.readNext(signal)).rejects.toMatchObject({
+    category: 'access_blocked',
+    reason: 'verification_required',
+  });
+  await expect(session.readNext(signal)).rejects.toThrow('session_unavailable');
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
 it('rejects malformed unordered-list structure in a main-site detail', async () => {
   const detail = detailFixture();
   detail.data.detailedPosition.jobDesc = '<ul><li>正文</ul>';
@@ -168,9 +231,16 @@ assertExamples(
   );
 });
 assertExamples(
-  ['duplicate', 'empty', 'verification', 'business', 'malformed', 'count'] as const,
+  [
+    ['duplicate', 'parse_changed', 'list_pagination'],
+    ['empty', 'parse_changed', 'list_pagination'],
+    ['verification', 'access_blocked', 'verification_required'],
+    ['business', 'upstream_error', null],
+    ['malformed', 'parse_changed', 'list_schema'],
+    ['count', 'parse_changed', 'list_pagination'],
+  ] as const,
   resetExampleFixture,
-)('freezes on %s list', async (kind) => {
+)('freezes on %s list', async (kind, category, reason) => {
   const raw = batch();
   if (kind === 'duplicate') raw.data.list = [fixture.row, fixture.row];
   if (kind === 'empty') {
@@ -182,7 +252,7 @@ assertExamples(
   if (kind === 'malformed') raw.data.list = [{ ...fixture.row, number: '' }];
   if (kind === 'count') raw.data.count = 0;
   const { session, fetcher } = setup([raw]);
-  await expect(session.readNext(signal)).rejects.toThrow();
+  await expect(session.readNext(signal)).rejects.toMatchObject({ category, reason });
   await expect(session.readNext(signal)).rejects.toThrow('session_unavailable');
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
@@ -219,6 +289,34 @@ assertExamples(
   await session.readNext(signal);
   await expect(session.readDetail('TEST_JOB', signal)).rejects.toThrow('parse_changed');
 });
+assertExamples(
+  [
+    [Response.json({ unexpected: true }), 'parse_changed', 'envelope'],
+    [Response.json({ code: 200, apiCode: 2024, data: null }), 'access_blocked', null],
+    [Response.json({ code: 2024 }), 'access_blocked', null],
+    [
+      Response.json({ code: 200, apiCode: 200, data: { isVerification: 1 } }),
+      'access_blocked',
+      'verification_required',
+    ],
+    [new Response('', { status: 429 }), 'rate_limited', null],
+  ] as const,
+  resetExampleFixture,
+)(
+  'stops on a detail response failure before inspecting the job: %s',
+  async (response, category, reason) => {
+    const { session, fetcher } = setup([batch()]);
+    await session.readNext(signal);
+    fetcher.mockResolvedValueOnce(response);
+    await expect(session.readDetail('TEST_JOB', signal)).rejects.toMatchObject({
+      category,
+      reason,
+    });
+    await expect(session.readNext(signal)).rejects.toThrow('session_unavailable');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  },
+);
+
 it('rejects undiscovered detail without upstream IO', async () => {
   const { session, fetcher } = setup([]);
   await expect(session.readDetail('unknown', signal)).rejects.toThrow('session_unavailable');
@@ -236,35 +334,83 @@ assertExamples([302, 403, 429, 500], resetExampleFixture)(
     await expect(session.readNext(signal)).rejects.toThrow('session_unavailable');
   },
 );
-assertExamples(['html', 'oversized', 'broken-json'], resetExampleFixture)(
-  'rejects %s without fallback',
-  async (mode) => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(mode === 'oversized' ? 'x'.repeat(2 * 1024 * 1024 + 1) : '<html>', {
-        headers: { 'content-type': mode === 'html' ? 'text/html' : 'application/json' },
-      }),
-    );
-    const session = new ZhilianSearchHttpSession({ templates: fixture.templates, fetch: fetcher });
-    await expect(session.readNext(signal)).rejects.toThrow('parse_changed');
-  },
-);
+assertExamples(
+  [
+    ['html', 'content_type'],
+    ['oversized', 'body_limit'],
+    ['broken-json', 'json'],
+  ] as const,
+  resetExampleFixture,
+)('rejects %s without fallback', async (mode, reason) => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+    new Response(mode === 'oversized' ? 'x'.repeat(2 * 1024 * 1024 + 1) : '<html>', {
+      headers: { 'content-type': mode === 'html' ? 'text/html' : 'application/json' },
+    }),
+  );
+  const session = new ZhilianSearchHttpSession({ templates: fixture.templates, fetch: fetcher });
+  await expect(session.readNext(signal)).rejects.toMatchObject({
+    category: 'parse_changed',
+    reason,
+  });
+});
 it('honors configured five seconds and cancels queued work without extra request', async () => {
   vi.useFakeTimers();
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(batch([fixture.row], 0)));
+  const permits = vi.fn();
   const session = new ZhilianSearchHttpSession({
     templates: fixture.templates,
     fetch: fetcher,
     requestIntervalMs: 5000,
+    network: {
+      run(signal, operation) {
+        permits(signal);
+        return operation();
+      },
+    },
   });
   await session.readNext(signal);
   const controller = new AbortController();
   const pending = session.readDetail('TEST_JOB', controller.signal);
   const rejected = expect(pending).rejects.toThrow('session_unavailable');
   await vi.advanceTimersByTimeAsync(4999);
+  expect(permits).toHaveBeenCalledTimes(1);
   expect(fetcher).toHaveBeenCalledTimes(1);
   controller.abort();
   await rejected;
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the network permit until the response body is consumed, releasing it on failure', async () => {
+  // 1、响应头先返回，正文在第二次读取时保持未完成，模拟网络仍在传输。
+  const stream = new TransformStream<Uint8Array, Uint8Array>();
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      new Response(stream.readable, { headers: { 'content-type': 'application/json' } }),
+    );
+  let active = 0;
+  const session = new ZhilianSearchHttpSession({
+    templates: fixture.templates,
+    fetch: fetcher,
+    network: {
+      async run(_signal, operation) {
+        active++;
+        try {
+          return await operation();
+        } finally {
+          active--;
+        }
+      },
+    },
+  });
+  const result = session.readNext(signal);
+  const writer = stream.writable.getWriter();
+  await writer.write(new TextEncoder().encode('{'));
+  expect(active).toBe(1);
+  // 2、截断 JSON 触发协议错误，不得泄漏网络名额。
+  await writer.close();
+  await expect(result).rejects.toMatchObject({ reason: 'json' });
+  expect(active).toBe(0);
 });
 it('distinguishes twenty-page cap from a true end', async () => {
   const { session, fetcher } = setup(

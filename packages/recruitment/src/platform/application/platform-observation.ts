@@ -36,7 +36,7 @@ export async function observePlatformRound(input: {
       if (found || rows.length < 100) return found;
     }
   };
-  /** 只承认本平台同代次整批保存，旧单详情结果不能作为观察成功。 */
+  /** 单批只认可已提交或明确隔离的候选，缺公司身份的列表排除不重复计入。 */
   const validate = (task: TaskRecord): PlatformResult => {
     const result = platformResultSchema.parse(task.result);
     if (
@@ -46,7 +46,11 @@ export async function observePlatformRound(input: {
       result.status !== 'available' ||
       !result.candidates ||
       typeof result.hasMore !== 'boolean' ||
-      result.savedCount !== result.candidates.length
+      result.savedCount === undefined ||
+      result.savedCount +
+        (result.progress?.skippedParse?.count ?? 0) +
+        (result.progress?.skippedPaused ?? 0) !==
+        result.candidates.length
     )
       throw new Error('Observation batch did not complete.');
     input.verifySaved(result, task);
@@ -61,7 +65,10 @@ export async function observePlatformRound(input: {
     status: result.hasMore === false ? 'exhausted' : 'passed',
     taskId: String(task.id),
     saved: result.savedCount ?? 0,
-    skipped: result.skippedMissingCompanyId ?? 0,
+    skipped:
+      (result.skippedMissingCompanyId ?? 0) +
+      (result.progress?.skippedParse?.count ?? 0) +
+      (result.progress?.skippedPaused ?? 0),
     detailVerified: (result.savedCount ?? 0) > 0,
   });
   // 1、只检查本平台此前轮次；末批正常结束，另一平台失败不参与判断。

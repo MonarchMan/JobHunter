@@ -15,7 +15,7 @@ import { BossHttpSession } from './boss.js';
 import { BossBrowserSession } from './boss-browser.js';
 import { bossPageStateExpression, bossPageStateSchema } from './boss-page-state.js';
 import { BossPageLifecycle } from './boss-page-lifecycle.js';
-import { PlatformRequestPacer } from '../browser/request-pacing.js';
+import type { PlatformNetwork } from '../browser/request-pacing.js';
 import { cookieSchema } from '../browser/cookies.js';
 
 /** BOSS 直聘内置插件，在独立租约中校验官网目标并建立协议会话。 */
@@ -25,10 +25,17 @@ export class BossCdpSessionProvider extends CdpSessionProvider {
     options: {
       readonly backgroundWindow?: boolean;
       readonly requestIntervalMs?: number;
+      readonly network?: PlatformNetwork;
       readonly connections?: CdpConnectionManager;
     } = {},
   ) {
-    super('boss', options.backgroundWindow ?? true, options.requestIntervalMs, options.connections);
+    super(
+      'boss',
+      options.backgroundWindow ?? true,
+      options.requestIntervalMs,
+      options.connections,
+      options.network,
+    );
   }
   /** 固定BOSS 直聘允许的搜索入口、页面范围及观察周期。 */
   protected override plan(input: PlatformConnectInput): PlatformPagePlan {
@@ -58,7 +65,6 @@ export class BossCdpSessionProvider extends CdpSessionProvider {
       openOwnedPage,
       observation,
     } = context;
-    const browserPacer = new PlatformRequestPacer(this.requestIntervalMs);
     const browserMode = (input.acquisitionMode ?? platformDefinitions.boss.modes[0]) === 'browser';
     // 2、按本站协议准备会话，交回统一的采集用例。
     // 3、BOSS 两种传输共用只读页面探针，生命周期不接触凭据或正文。
@@ -83,6 +89,7 @@ export class BossCdpSessionProvider extends CdpSessionProvider {
       // 3.a、BOSS 默认浏览器模式不读 Cookie；仅观察当前页固定端点。
       const browser = new BossBrowserSession({
         sessionId: attached.sessionId,
+        pacer: this.pacer,
         ...(input.search ? { searchKeyword: input.search.keyword } : {}),
         activateForNext: !(ownedTarget && this.backgroundWindow),
         ...(ownedTarget ? { initialNavigationUrl: ownedEntryUrl } : {}),
@@ -92,7 +99,6 @@ export class BossCdpSessionProvider extends CdpSessionProvider {
         loadNext: async (lastJobId, operationSignal) => {
           // 3.a.i、后台页可能推迟原生滚动事件；仅对当前列表执行一次正常滚动并显式派发事件。
           if (!/^[\w~-]{1,512}$/.test(lastJobId)) throw new PlatformError('session_unavailable');
-          await browserPacer.before(operationSignal);
           const result = await call(
             'Runtime.evaluate',
             {
@@ -107,7 +113,6 @@ export class BossCdpSessionProvider extends CdpSessionProvider {
         },
         clickJob: async (jobId, operationSignal) => {
           if (!/^[\w~-]{1,512}$/.test(jobId)) throw new PlatformError('session_unavailable');
-          await browserPacer.before(operationSignal);
           // 3.a.i、只触发本批职位链接的普通点击，不执行官网私有方法或安全脚本。
           const result = z.object({ result: z.object({ value: z.literal(true) }) });
           result.parse(
@@ -202,7 +207,7 @@ export class BossCdpSessionProvider extends CdpSessionProvider {
       lifecycle.assertCurrent(epoch);
       lifecycle.lock();
       observation.session = new BossHttpSession({
-        requestIntervalMs: this.requestIntervalMs,
+        network: this.pacer,
         cookies: cookieResult.cookies,
         observedListUrl: url,
         lifecycle,
@@ -215,21 +220,22 @@ export class BossCdpSessionProvider extends CdpSessionProvider {
                 const contextEpoch = await lifecycle.waitReady(operationSignal, {
                   timeoutMs: 20_000,
                 });
-                await browserPacer.before(operationSignal);
-                lifecycle.assertCurrent(contextEpoch);
-                const result = z.object({ result: z.object({ value: z.boolean() }) }).parse(
-                  await call(
-                    'Runtime.evaluate',
-                    {
-                      expression: `(() => { if (location.origin !== "https://www.zhipin.com" || location.pathname !== "/web/geek/jobs") return false; const path = ${JSON.stringify(`/job_detail/${jobId}.html`)}; const link = [...document.querySelectorAll('a[href]')].find(a => { const u = new URL(a.href, location.href); return u.origin === location.origin && u.pathname === path && a.getClientRects().length > 0; }); if (!link) return false; link.click(); return true; })()`,
-                      returnByValue: true,
-                    },
-                    attached.sessionId,
-                    operationSignal,
-                  ),
-                );
-                if (!result.result.value)
-                  throw new PlatformError('session_unavailable', null, 'job_link_unavailable');
+                await this.pacer.run(operationSignal, async () => {
+                  lifecycle.assertCurrent(contextEpoch);
+                  const result = z.object({ result: z.object({ value: z.boolean() }) }).parse(
+                    await call(
+                      'Runtime.evaluate',
+                      {
+                        expression: `(() => { if (location.origin !== "https://www.zhipin.com" || location.pathname !== "/web/geek/jobs") return false; const path = ${JSON.stringify(`/job_detail/${jobId}.html`)}; const link = [...document.querySelectorAll('a[href]')].find(a => { const u = new URL(a.href, location.href); return u.origin === location.origin && u.pathname === path && a.getClientRects().length > 0; }); if (!link) return false; link.click(); return true; })()`,
+                        returnByValue: true,
+                      },
+                      attached.sessionId,
+                      operationSignal,
+                    ),
+                  );
+                  if (!result.result.value)
+                    throw new PlatformError('session_unavailable', null, 'job_link_unavailable');
+                });
                 // 允许官网自行经过一次检查页并返回，绝不点击验证控件。
                 await lifecycle.waitReady(operationSignal, { timeoutMs: 20_000 });
                 lifecycle.assertCurrent();

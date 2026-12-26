@@ -3,6 +3,7 @@ import { PlatformError } from '../contracts/index.js';
 
 const evidenceSchema = z
   .object({
+    verificationMethod: z.literal('sms').optional(),
     httpStatus: z.number().int().min(100).max(599).optional(),
     pageIndex: z.number().int().nonnegative().optional(),
     rowCount: z.number().int().min(0).max(200).optional(),
@@ -83,6 +84,9 @@ const reasonSchema = z.enum([
   'pagination',
   'detail_url',
   'detail_identity',
+  'detail_schema_invalid',
+  'detail_identity_mismatch',
+  'detail_description_format',
   'detail_job_id',
   'detail_title',
   'detail_company',
@@ -127,6 +131,13 @@ const reasonSchema = z.enum([
   'body',
 ]);
 
+// 猎聘身份带资源命名空间，只开放已知前缀，不能放行 URL 或任意冒号载荷。
+const externalJobId = z
+  .string()
+  .min(1)
+  .max(512)
+  .regex(/^(?:[\w~-]+|(?:job|a|lptjob):[1-9]\d*)$/);
+
 /** 当前动作阶段与固定错误；仅允许稳定职位 ID，不记录私有访问参数。 */
 export const platformProgressSchema = z
   .object({
@@ -138,6 +149,14 @@ export const platformProgressSchema = z
     saved: z.number().int().nonnegative(),
     skipped: z.number().int().nonnegative(),
     skippedPaused: z.number().int().nonnegative().optional(),
+    skippedParse: z
+      .object({
+        count: z.number().int().positive(),
+        externalJobId,
+        reason: z.literal('detail_description_format'),
+      })
+      .strict()
+      .optional(),
     resumeCount: z.number().int().min(0).max(5).optional(),
     recovery: z
       .object({
@@ -146,13 +165,7 @@ export const platformProgressSchema = z
       })
       .strict()
       .optional(),
-    currentExternalJobId: z
-      .string()
-      .min(1)
-      .max(512)
-      // 猎聘身份带资源命名空间，只开放已知前缀，不能放行 URL 或任意冒号载荷。
-      .regex(/^(?:[\w~-]+|(?:job|a|lptjob):[1-9]\d*)$/)
-      .optional(),
+    currentExternalJobId: externalJobId.optional(),
     detailStartedAt: z.number().int().nonnegative().optional(),
     failure: z
       .object({
@@ -267,11 +280,24 @@ const failureByReason: Partial<
   },
   verification_required: verificationDiagnostic,
   security_check: verificationDiagnostic,
+  redirect_challenge: verificationDiagnostic,
   redirect_login: loginDiagnostic,
   login_required: loginDiagnostic,
   job_paused: {
     title: '职位已暂停招聘',
     message: '官网显示该职位已暂停招聘，未保存详情。',
+  },
+  detail_schema_invalid: {
+    title: '职位详情结构异常',
+    message: '平台返回的职位详情缺少必要字段或字段格式异常，已停止读取。',
+  },
+  detail_identity_mismatch: {
+    title: '职位详情与列表不一致',
+    message: '职位编号、标题或公司信息与列表不一致，已停止读取。',
+  },
+  detail_description_format: {
+    title: '职位正文解析失败',
+    message: '职位正文为空或包含无法识别的格式，该职位未入库。',
   },
   content_type: {
     title: '职位接口返回格式异常',
@@ -318,6 +344,15 @@ const failureByCategory: Record<PlatformFailure['category'], PlatformFailureDiag
 
 /** 从固定原因码查找诊断，未配置专属文案时使用错误分类。 */
 export function describePlatformFailure(failure: PlatformFailure): PlatformFailureDiagnostic {
+  if (
+    failure.category === 'access_blocked' &&
+    failure.reason === 'verification_required' &&
+    failure.evidence?.verificationMethod === 'sms'
+  )
+    return {
+      title: '招聘平台要求短信验证',
+      message: '本轮获取已停止，已入库职位保留。请在官网完成短信验证后重新连接。',
+    };
   return (
     (failure.reason ? failureByReason[failure.reason] : undefined) ??
     failureByCategory[failure.category]

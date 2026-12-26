@@ -45,6 +45,12 @@ for (const [name, create] of [
         'platform.liepin',
         'platform.zhilian',
       ]);
+      for (const [handler] of registration.mock.calls) {
+        if (handler.queueKey === 'platform.acquisition') {
+          expect(handler.defaultQueueConcurrency).toBe(4);
+          expect(handler.executionAffinity).toBe(handler.taskType.replace('.', ':'));
+        }
+      }
       expect(groups.get('file.io')?.sort()).toEqual([
         'maintenance.backup',
         'maintenance.cleanup',

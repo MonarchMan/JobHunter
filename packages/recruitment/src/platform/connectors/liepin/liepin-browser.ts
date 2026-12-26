@@ -3,9 +3,11 @@ import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
 import { z } from 'zod';
 import { associateBrowserFailure } from '../../application/response-diagnostics.js';
 import type { PlatformRequestPacer } from '../browser/request-pacing.js';
-import { liepinVerificationReason } from './liepin-verification.js';
+import { liepinTitleError, liepinVerificationError } from './liepin-verification.js';
 
 const bodyLimit = 2 * 1024 * 1024;
+// 官网中转页可能在文档载入后再跳转。只旁听这一小段时间，不刷新或主动访问跳转目标。
+const redirectObservationMs = 3_000;
 const frameTreeSchema = z.object({
   frameTree: z.object({ frame: z.object({ loaderId: z.string().min(1) }) }),
 });
@@ -14,9 +16,13 @@ const eventSchema = z.object({
   method: z.string(),
   params: z.object({
     requestId: z.string().optional(),
+    frameId: z.string().optional(),
+    url: z.string().optional(),
     loaderId: z.string().optional(),
     type: z.string().optional(),
-    frame: z.object({ url: z.string(), parentId: z.string().optional() }).optional(),
+    frame: z
+      .object({ id: z.string().optional(), url: z.string(), parentId: z.string().optional() })
+      .optional(),
     request: z
       .object({
         url: z.string(),
@@ -43,6 +49,8 @@ interface Navigation {
   readonly resolve: (result: PageResponse) => void;
   readonly reject: (error: PlatformError) => void;
   documentId?: string;
+  frameId?: string;
+  redirect?: { error: PlatformError; timer: ReturnType<typeof setTimeout> };
   loaderId?: string;
   readonly scrollLoaderId?: string | undefined;
   sawDifferentPage?: boolean;
@@ -70,6 +78,12 @@ export class LiepinBrowserNavigation {
   public disconnect(): void {
     this.#abort.abort();
     this.#pending?.reject(new PlatformError('session_unavailable'));
+    this.#clearPending();
+  }
+
+  /** 正常结束、取消及断线都要释放当前中转观察，不能影响下一次导航。 */
+  #clearPending(): void {
+    clearTimeout(this.#pending?.redirect?.timer);
     this.#pending = undefined;
   }
 
@@ -87,8 +101,18 @@ export class LiepinBrowserNavigation {
       const waitMs = minimum + Math.floor(Math.random() * (maximum - minimum + 1));
       await delay(waitMs, undefined, { signal: navigationSignal });
     }
-    await this.input.pacer.before(navigationSignal);
-    // 2、正文读取预算独立于主动等待。
+    // 2、随机等待及配置间隔均不占宿主网络许可，获准后才操作页面。
+    return this.input.pacer.run(navigationSignal, () =>
+      this.#navigate(url, navigationSignal, list),
+    );
+  }
+
+  /** 同一份许可覆盖导航至正文读取，超时预算不计入节流或排队时间。 */
+  async #navigate(
+    url: string,
+    navigationSignal: AbortSignal,
+    list: Navigation['list'],
+  ): Promise<PageResponse> {
     const operation = AbortSignal.any([navigationSignal, AbortSignal.timeout(18_000)]);
     let onAbort: () => void = () => undefined;
     try {
@@ -116,7 +140,12 @@ export class LiepinBrowserNavigation {
         };
         this.#pending = pending;
         onAbort = () => {
-          // 2.b、若官网仅发出错误页码，不允许把首页当作续批结果。
+          // 2.b、观察不能延长本次导航预算；超时仍报告已收到的重定向，主动取消优先。
+          if (pending.redirect && !navigationSignal.aborted) {
+            reject(pending.redirect.error);
+            return;
+          }
+          // 2.c、若官网仅发出错误页码，不允许把首页当作续批结果。
           let reason = 'browser_response_timeout';
           if (pending.scrollLoaderId && !pending.requestId) {
             if (pending.sawDifferentPage) {
@@ -134,14 +163,15 @@ export class LiepinBrowserNavigation {
           ? this.#paginationControl(list, control, operation)
           : this.input.call('Page.navigate', { url }, operation).then((raw) => {
               const result = z.object({ errorText: z.string().optional() }).parse(raw);
-              if (result.errorText)
+              // 中转页主动替换文档时，旧导航的 ERR_ABORTED 不能覆盖后续验证信号。
+              if (result.errorText && !this.#pending?.redirect)
                 throw new PlatformError('network_error', null, 'browser_request_failed');
             });
       const [result] = await Promise.all([response, navigate]);
       return result;
     } finally {
       operation.removeEventListener('abort', onAbort);
-      this.#pending = undefined;
+      this.#clearPending();
     }
   }
 
@@ -196,35 +226,44 @@ export class LiepinBrowserNavigation {
     if (!parsed.success || parsed.data.sessionId !== this.input.sessionId) return;
     const { method, params } = parsed.data;
     const { frame, request, requestId, type, response, redirectResponse } = params;
-    if (method === 'Page.frameNavigated' && frame && !frame.parentId) {
-      const url = URL.parse(frame.url);
-      const reason = url && pageGate(url);
-      if (reason) pending.reject(new PlatformError('access_blocked', null, reason));
+    // 1、主文档以本次明确导航的初始 URL 关联，后续重定向沿用请求 ID。
+    if (
+      method === 'Network.requestWillBeSent' &&
+      type === 'Document' &&
+      request?.url === pending.url &&
+      requestId &&
+      !pending.documentId
+    ) {
+      pending.documentId = requestId;
+      if (params.frameId) pending.frameId = params.frameId;
+      if (params.loaderId) pending.loaderId = params.loaderId;
     }
+    if (method === 'Page.frameNavigated' && frame && !frame.parentId) {
+      if (pending.frameId && frame.id && pending.frameId !== frame.id) return;
+      observeDestination(pending, frame.url);
+    }
+    // 1.a、站内中转可由原请求继续 30x，也可由同一主框架发起新导航或更新页面地址。
+    if (method === 'Network.requestWillBeSent' && request && requestId) {
+      const sameDocument = requestId === pending.documentId;
+      const sameFrame =
+        pending.redirect &&
+        type === 'Document' &&
+        pending.frameId &&
+        pending.frameId === params.frameId;
+      if ((sameDocument && redirectResponse) || sameFrame)
+        observeDestination(pending, request.url, redirectResponse?.status);
+    }
+    if (
+      method === 'Page.navigatedWithinDocument' &&
+      pending.frameId &&
+      params.frameId === pending.frameId &&
+      params.url
+    )
+      observeDestination(pending, params.url);
+    // 1.b、开始中转后只接收导航信号。中转页的正文、旧请求失败或列表均不能作为当前结果。
+    if (pending.redirect) return;
     if (!requestId) return;
     if (method === 'Network.requestWillBeSent' && request) {
-      // 1、主文档以本次明确导航的初始 URL 关联，随后按同一 ID 识别跳转。
-      if (type === 'Document' && request.url === pending.url && !pending.documentId) {
-        pending.documentId = requestId;
-        if (params.loaderId) pending.loaderId = params.loaderId;
-      }
-      if (requestId === pending.documentId && redirectResponse) {
-        const target = URL.parse(request.url);
-        const reason = target ? pageGate(target) : undefined;
-        if (reason || target?.href !== pending.url) {
-          pending.reject(
-            new PlatformError(
-              'access_blocked',
-              redirectResponse.status,
-              reason ??
-                (target?.protocol === 'https:' && target.hostname.endsWith('.liepin.com')
-                  ? 'redirect_internal_other'
-                  : 'redirect_external'),
-            ),
-          );
-          return;
-        }
-      }
       // 2、列表必须由网页发出且关键词和零基页码均匹配本次导航。
       if (pending.list) {
         if (
@@ -290,6 +329,7 @@ export class LiepinBrowserNavigation {
           base64Encoded: z.boolean(),
         })
         .parse(await this.input.call('Network.getResponseBody', { requestId }, pending.signal));
+      if (pending.redirect) return;
       const bytes = Buffer.from(result.body, result.base64Encoded ? 'base64' : 'utf8');
       if (bytes.length > bodyLimit) throw new Error('body limit');
       const body = bytes.toString('utf8');
@@ -308,7 +348,7 @@ export class LiepinBrowserNavigation {
       }
     } catch {
       // 搜索页外壳不可读时仍等待实际列表；不能用该外壳替代列表。
-      if (!documentMime)
+      if (!documentMime && !pending.redirect)
         pending.reject(
           classifyLiepinBrowserResponse(status, mime, '', list) ??
             new PlatformError('parse_changed', null, 'browser_response_unavailable'),
@@ -317,16 +357,42 @@ export class LiepinBrowserNavigation {
   }
 }
 
+/** 未知站内跳转只保留第一次状态码，等待官网自然给出更具体的验证或登录信号。 */
+function observeDestination(pending: Navigation, destination: string, status?: number): void {
+  const url = URL.parse(destination);
+  const code = pending.redirect?.error.businessCode ?? status;
+  const failure = url ? pageGate(url, code ?? null) : undefined;
+  if (failure) {
+    pending.reject(failure);
+    return;
+  }
+  if (code === undefined || url?.href === pending.url) return;
+  // 浏览器本地错误页不代表猎聘下发了站外跳转。
+  if (url?.protocol === 'chrome-error:' && status === undefined) return;
+  if (url?.protocol !== 'https:' || !url.hostname.endsWith('.liepin.com')) {
+    pending.reject(new PlatformError('access_blocked', code, 'redirect_external'));
+    return;
+  }
+  // 站内多次跳转不续期。拒绝保存地址和查询参数，也不读取中转页正文。
+  if (!pending.redirect) {
+    const error = new PlatformError('access_blocked', code, 'redirect_internal_other');
+    const timer = setTimeout(() => {
+      pending.reject(error);
+    }, redirectObservationMs);
+    pending.redirect = { error, timer };
+  }
+}
+
 /** 只在官方猎聘域识别登录和验证路径，不将原始地址写入错误。 */
-function pageGate(url: URL): string | undefined {
-  const verification = liepinVerificationReason(url);
+function pageGate(url: URL, status: number | null): PlatformError | undefined {
+  const verification = liepinVerificationError(url, status);
   if (verification) return verification;
   if (url.protocol !== 'https:' || !url.hostname.endsWith('.liepin.com')) return undefined;
   if (
     url.hostname === 'passport.liepin.com' ||
     /(?:^|\/)(?:login|signin)(?:\/|$)/i.test(url.pathname)
   )
-    return 'redirect_login';
+    return new PlatformError('access_blocked', status, 'redirect_login');
   return undefined;
 }
 
@@ -348,11 +414,8 @@ export function classifyLiepinBrowserResponse(
     );
   }
   if (/^(?:text\/html|application\/xhtml\+xml)\b/i.test(mime)) {
-    const title = /<title\b[^>]*>([^<]{0,150})<\/title\s*>/i.exec(body)?.[1] ?? '';
-    if (/安全中心|安全验证|短信验证|人机验证/.test(title))
-      return new PlatformError('access_blocked', status, 'verification_required');
-    if (/登录猎聘|猎聘登录|用户登录|账号登录/.test(title))
-      return new PlatformError('access_blocked', status, 'redirect_login');
+    const gate = liepinTitleError(body);
+    if (gate) return gate;
   }
   if (list ? !/^application\/json\b/i.test(mime) : !/^text\/html\b/i.test(mime))
     return new PlatformError('parse_changed', status, 'content_type');

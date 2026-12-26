@@ -375,16 +375,19 @@ export function PlatformBrowser({
                 </div>
               </dl>
             )}
-            {progress && (progress.skipped > 0 || !!progress.skippedPaused) && (
-              <p>
-                {[
-                  progress.skipped > 0 && `缺少公司身份 ${String(progress.skipped)} 条`,
-                  !!progress.skippedPaused && `暂停招聘 ${String(progress.skippedPaused)} 条`,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
-            )}
+            {progress &&
+              (progress.skipped > 0 || !!progress.skippedPaused || progress.skippedParse) && (
+                <p>
+                  {[
+                    progress.skipped > 0 && `缺少公司身份 ${String(progress.skipped)} 条`,
+                    !!progress.skippedPaused && `暂停招聘 ${String(progress.skippedPaused)} 条`,
+                    progress.skippedParse &&
+                      `正文解析失败 ${String(progress.skippedParse.count)} 条（最近职位 ${progress.skippedParse.externalJobId}）`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
             {!active && state.batch?.hasMore === false && <p>已到末页</p>}
           </div>
           {progress?.failure && (

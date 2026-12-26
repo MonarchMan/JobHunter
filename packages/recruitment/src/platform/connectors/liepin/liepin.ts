@@ -3,7 +3,7 @@ import {
   discardPlatformResponse,
   platformResponseText,
 } from '../../application/response-diagnostics.js';
-import { PlatformRequestPacer } from '../browser/request-pacing.js';
+import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import {
@@ -17,7 +17,7 @@ import {
   type PlatformErrorEvidence,
 } from '@jobhunter/recruitment/platform-contracts';
 import type { BrowserCookie } from '../browser/cookies.js';
-import { liepinVerificationReason } from './liepin-verification.js';
+import { liepinTitleError, liepinVerificationError } from './liepin-verification.js';
 
 const endpoint = 'https://api-c.liepin.com/api/com.liepin.csearch.home-recommend-job-new';
 const searchEndpoint = 'https://api-c.liepin.com/api/com.liepin.searchfront4c.pc-search-job';
@@ -133,6 +133,31 @@ const headerNames = new Set(
 /** 异步期间 AbortSignal 可变化，每次读取当前状态。 */
 function isAborted(signal: AbortSignal): boolean {
   return signal.aborted;
+}
+
+/** 同一次 HTTP 请求的认证、发送、正文读取和重试共享 20 秒，节流和等待网络名额不计时。 */
+class LiepinHttpBudget {
+  #remainingMs = 20_000;
+
+  public get exhausted(): boolean {
+    return this.#remainingMs <= 0;
+  }
+
+  /** 只在实际 I/O 期间叠加超时，调用方的取消信号始终有效。 */
+  public async run<T>(signal: AbortSignal, work: (active: AbortSignal) => Promise<T>): Promise<T> {
+    signal.throwIfAborted();
+    if (this.exhausted) throw new DOMException('HTTP request timeout', 'TimeoutError');
+    const start = performance.now();
+    const timeout = AbortSignal.timeout(Math.ceil(this.#remainingMs));
+    const active = AbortSignal.any([signal, timeout]);
+    try {
+      const result = await work(active);
+      active.throwIfAborted();
+      return result;
+    } finally {
+      this.#remainingMs = timeout.aborted ? 0 : this.#remainingMs - (performance.now() - start);
+    }
+  }
 }
 
 /** 只从有限 cause 链读取已知传输码；异常原文可能含 URL、Cookie，不能进入日志。 */
@@ -348,11 +373,8 @@ function parseDetail(
   candidate: PlatformCandidate,
   internalId: string,
 ): PlatformJobDetail {
-  // 1、验证中心也可能返回 200，先检查官网已观察到的固定页面标题。
-  if (/<title\b[^>]*>\s*安全中心\s*-\s*风险提示\s*<\/title\s*>/i.test(html))
-    throw new PlatformError('access_blocked', 200, 'verification_required');
   const postings: unknown[] = [];
-  // 2、只读取 JSON-LD 数据块；普通脚本、账号信息与推荐职位不参与正文解析。
+  // 1、只读取 JSON-LD 数据块；普通脚本、账号信息与推荐职位不参与正文解析。
   for (const match of html.matchAll(
     /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script\s*>/gi,
   )) {
@@ -383,7 +405,7 @@ function parseDetail(
   const parsed = postingSchema.safeParse(postings[0]);
   if (!parsed.success) throw new LiepinParseError('detail_posting_schema');
   const posting = parsed.data;
-  // 日期是可选元数据，格式变化不应阻断已验证职位正文的入库。
+  // 2、日期是可选元数据，格式变化不应阻断已验证职位正文的入库。
   const postedDate = z.iso.datetime({ offset: true }).safeParse(posting.datePosted);
   const postedAt = postedDate.success ? Date.parse(postedDate.data) : NaN;
   const publication =
@@ -427,27 +449,26 @@ function parseDetail(
 }
 
 /** 仅把重定向目标映射为固定原因码，绝不把 Location 或查询参数带入任务日志。 */
-function redirectReason(location: string | null, sourceUrl: string): string {
-  if (!location) return 'redirect_missing_location';
-  let target: URL;
-  try {
-    target = new URL(location, sourceUrl);
-  } catch {
-    return 'redirect_invalid_location';
-  }
+function redirectError(location: string | null, sourceUrl: string, status: number): PlatformError {
+  const blocked = (reason: string): PlatformError =>
+    new PlatformError('access_blocked', status, reason);
+  if (!location) return blocked('redirect_missing_location');
+  const target = URL.parse(location, sourceUrl);
+  if (!target) return blocked('redirect_invalid_location');
   if (
     target.protocol !== 'https:' ||
     (target.hostname !== 'liepin.com' && !target.hostname.endsWith('.liepin.com'))
   )
-    return 'redirect_external';
+    return blocked('redirect_external');
   const path = target.pathname.toLowerCase();
-  const verification = liepinVerificationReason(target);
+  const verification = liepinVerificationError(target, status);
   if (verification) return verification;
-  if (/(^|\/)(login|passport|signin|register)(\/|$)/.test(path)) return 'redirect_login';
+  if (/(^|\/)(login|passport|signin|register)(\/|$)/.test(path)) return blocked('redirect_login');
   if (/(^|\/)(verify|verification|security|captcha|risk|safe)(\/|$)/.test(path))
-    return 'redirect_challenge';
-  if (/^\/(?:(job|a)\/[1-9]\d*\.shtml|lptjob\/[1-9]\d*)$/.test(path)) return 'redirect_job';
-  return 'redirect_internal_other';
+    return blocked('redirect_challenge');
+  if (/^\/(?:(job|a)\/[1-9]\d*\.shtml|lptjob\/[1-9]\d*)$/.test(path))
+    return blocked('redirect_job');
+  return blocked('redirect_internal_other');
 }
 
 /** 猎聘固定条件的协议会话；输入来自官网浏览器响应或显式 HTTP。 */
@@ -477,6 +498,7 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
     fetch?: typeof fetch;
     now?: () => number;
     requestIntervalMs?: number;
+    network?: PlatformNetwork | undefined;
     /** 必须与浏览器实际搜索模板一致，不接受推荐流冒充关键词搜索。 */
     expectedKeyword?: string;
   }) {
@@ -503,7 +525,7 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
     this.#browserResponse = input.browserResponse;
     this.#fetch = input.fetch ?? fetch;
     // 1、间隔下限由 Worker 配置合成；连接器只执行传入值，不隐含平台常量。
-    this.#pacer = new PlatformRequestPacer(input.requestIntervalMs, input.now);
+    this.#pacer = new PlatformRequestPacer(input.requestIntervalMs, input.now, input.network);
   }
 
   /** 查询固定；搜索只推进普通页码并承接服务端上下文，推荐只修改续批类型。 */
@@ -651,12 +673,8 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
       throw new PlatformError('session_unavailable');
     this.#busy = true;
     try {
-      // 1、HTTP 截止时间覆盖传输重试。网页导航在节流后启动自己的响应截止时间。
-      const combined = AbortSignal.any([
-        signal,
-        this.#abort.signal,
-        ...(this.#browserResponse ? [] : [AbortSignal.timeout(20_000)]),
-      ]);
+      // 1、排队和节流期间仅处理取消或断开，传输超时由协议层在实际操作时计时。
+      const combined = AbortSignal.any([signal, this.#abort.signal]);
       const result = await action(combined);
       combined.throwIfAborted();
       return result;
@@ -688,13 +706,14 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
       );
     }
     // 1、每次失败重新读取适用认证头，不跨请求保留上下文。
+    const budget = new LiepinHttpBudget();
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await this.#requestAttempt(url, body, signal);
+        return await this.#requestAttempt(url, body, signal, budget);
       } catch (error) {
         if (error instanceof PlatformError || signal.aborted) throw error;
         const diagnostic = networkDiagnostic(error);
-        if (body === null && diagnostic.reason !== null && attempt < 3) {
+        if (body === null && diagnostic.reason !== null && attempt < 3 && !budget.exhausted) {
           // 2、仅幂等 GET 做最多两次可取消退避，正常请求间隔仍由配置控制。
           await delay(attempt * 1000, undefined, { signal });
           continue;
@@ -705,11 +724,16 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
   }
 
   /** 固定目标、统一节流、有界正文；禁止自动重定向转发认证信息。 */
-  async #requestAttempt(url: string, body: string | null, signal: AbortSignal): Promise<string> {
+  async #requestAttempt(
+    url: string,
+    body: string | null,
+    signal: AbortSignal,
+    budget: LiepinHttpBudget,
+  ): Promise<string> {
     // 1、只读当前目标适用上下文，实际 HTTP 由统一发送边界节流。
-    if (!this.#readHeaders)
-      throw new PlatformError('session_unavailable', null, 'auth_context_missing');
-    const supplied = await this.#readHeaders(url, signal);
+    const readHeaders = this.#readHeaders;
+    if (!readHeaders) throw new PlatformError('session_unavailable', null, 'auth_context_missing');
+    const supplied = await budget.run(signal, (active) => readHeaders(url, active));
     const headers: Record<string, string> = {};
     for (const [key, value] of Object.entries(supplied)) {
       const name = key.toLowerCase();
@@ -720,16 +744,20 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
     headers.accept = body === null ? 'text/html' : 'application/json, text/plain, */*';
     if (body !== null) headers['content-type'] = 'application/json';
     signal.throwIfAborted();
-    await this.#pacer.before(signal);
-    clearPlatformResponse();
-    const response = await this.#fetch(url, {
-      method: body === null ? 'GET' : 'POST',
-      headers,
-      ...(body === null ? {} : { body }),
-      redirect: 'manual',
-      signal,
-    });
-    return this.#readResponse(response, url, body, signal);
+    // 2、每次尝试独立持有发送和读取正文所需的许可，失败后先释放再退避。
+    return this.#pacer.run(signal, () =>
+      budget.run(signal, async (active) => {
+        clearPlatformResponse();
+        const response = await this.#fetch(url, {
+          method: body === null ? 'GET' : 'POST',
+          headers,
+          ...(body === null ? {} : { body }),
+          redirect: 'manual',
+          signal: active,
+        });
+        return this.#readResponse(response, url, body, active);
+      }),
+    );
   }
 
   /** 两种传输共享状态码、正文边界和原始响应诊断。 */
@@ -741,25 +769,22 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
   ): Promise<string> {
     // 2、重定向／认证墙不当作正文；状态码与业务码分别分类。
     if (response.status !== 200) {
-      const reason = [301, 302, 303, 307, 308].includes(response.status)
-        ? redirectReason(response.headers.get('location'), url)
-        : null;
       await discardPlatformResponse(response, signal);
+      if ([301, 302, 303, 307, 308].includes(response.status))
+        throw redirectError(response.headers.get('location'), url, response.status);
       throw new PlatformError(
         response.status === 429
           ? 'rate_limited'
-          : [301, 302, 303, 307, 308, 401, 403].includes(response.status)
+          : [401, 403].includes(response.status)
             ? 'access_blocked'
             : 'upstream_error',
         response.status,
-        reason,
       );
     }
     const contentType = response.headers.get('content-type') ?? '';
-    if (
-      !(body === null ? /text\/html/i : /application\/json/i).test(contentType) ||
-      !response.body
-    ) {
+    const html = /^(?:text\/html|application\/xhtml\+xml)\b/i.test(contentType);
+    const jsonList = body !== null && /^application\/json\b/i.test(contentType);
+    if ((!html && !jsonList) || !response.body) {
       await discardPlatformResponse(response, signal);
       throw new LiepinParseError('body');
     }
@@ -776,7 +801,15 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
         if (size > 2 * 1024 * 1024) throw new LiepinParseError('body');
         chunks.push(value);
       }
-      return platformResponseText(response, chunks);
+      const text = platformResponseText(response, chunks);
+      // 4、列表和详情均可能收到 200 验证页。未知 HTML 仍不能作为 JSON 列表处理。
+      if (html) {
+        const gate = liepinTitleError(text);
+        if (gate) throw gate;
+        if (body !== null || !/^text\/html\b/i.test(contentType))
+          throw new LiepinParseError('body');
+      }
+      return text;
     } finally {
       await reader.cancel().catch(() => undefined);
     }

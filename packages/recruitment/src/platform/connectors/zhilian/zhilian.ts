@@ -5,6 +5,7 @@ import {
 } from '../../application/response-diagnostics.js';
 import {
   PlatformError,
+  PlatformJobParseError,
   type PlatformJobDetail,
   type PlatformSession,
   type PlatformBatch,
@@ -18,7 +19,12 @@ const identifier = z
   .regex(/^[A-Za-z0-9_-]+$/);
 const text = z.string().trim().min(1).max(2_000);
 const selectionSchema = z
-  .object({ externalJobId: identifier, title: text, company: text })
+  .object({
+    externalJobId: identifier,
+    externalCompanyId: identifier.optional(),
+    title: text,
+    company: text,
+  })
   .strict();
 const authSchema = z
   .object({
@@ -32,7 +38,7 @@ const detailSchema = z.object({
   positionDetail: z.object({
     positionNumber: identifier,
     positionName: text,
-    jobDesc: z.string().trim().min(1).max(200_000),
+    jobDesc: z.string().trim().max(200_000),
     positionWorkCity: text,
     positionWorkingExp: z.string().max(500),
     salary60: z.string().max(500),
@@ -44,17 +50,49 @@ const detailSchema = z.object({
 /** 浏览器已展示且由用户选择的卡片；不以展示名称推测公司 ID。 */
 export type ZhilianCampusSelection = z.infer<typeof selectionSchema>;
 
+const textEntities = new Map([
+  ['amp', '&'],
+  ['gt', '>'],
+  ['lt', '<'],
+  ['quot', '"'],
+  ['apos', "'"],
+  ['nbsp', ' '],
+]);
+
+/** 仅在文本片段中解码一次；未知实体、非法码点和不可见控制字符不能混入职位正文。 */
+function decodeDescriptionText(value: string): string {
+  return value.replace(/&(#[^&;<>\s]*|\w+);/g, (_, entity: string) => {
+    // 1、使用有限命名表，避免多次替换把转义后的文本再解释为实体。
+    const named = textEntities.get(entity.toLowerCase());
+    if (named !== undefined) return named;
+    if (!/^#(?:\d+|x[\da-f]+)$/i.test(entity))
+      throw new PlatformJobParseError('detail_description_format');
+    // 2、数字实体必须完整匹配，排除超出 Unicode 范围的值与孤立代理项。
+    const code = /^#x/i.test(entity)
+      ? Number.parseInt(entity.slice(2), 16)
+      : Number(entity.slice(1));
+    if (
+      (code < 32 && code !== 9 && code !== 10 && code !== 13) ||
+      (code >= 127 && code <= 159) ||
+      (code >= 0xd800 && code <= 0xdfff) ||
+      code > 0x10ffff
+    )
+      throw new PlatformJobParseError('detail_description_format');
+    return String.fromCodePoint(code);
+  });
+}
+
 /** 解析已观察的无属性排版为纯文本；主站额外允许 div 与无序列表，校园边界保持不变。 */
 export function campusDescription(html: string, allowMainSiteFormatting = false): string {
-  // 1、未知实体和标签不能静默丢弃；有限标签栈同时验证成对闭合。
-  if (/&(?:#\w+|\w+);/.test(html)) throw new PlatformError('parse_changed');
+  // 1、先分开标签与文本，实体还原出的尖括号只作为文字输出，不重新参与标签解析。
   const stack: { tag: 'p' | 'ol' | 'ul' | 'li' | 'div'; count: number }[] = [];
   let output = '';
   let hasText = false;
   for (const token of html.split(/(<[^>]*>)/g)) {
     if (!token.startsWith('<')) {
-      hasText ||= token.trim().length > 0;
-      output += token;
+      const decoded = decodeDescriptionText(token);
+      hasText ||= decoded.trim().length > 0;
+      output += decoded;
       continue;
     }
     // 2、br 不入栈；段落与列表之间明确换行，避免相邻文字粘连。
@@ -71,26 +109,27 @@ export function campusDescription(html: string, allowMainSiteFormatting = false)
         tag !== 'li' &&
         !(allowMainSiteFormatting && (tag === 'div' || tag === 'ul')))
     )
-      throw new PlatformError('parse_changed');
+      throw new PlatformJobParseError('detail_description_format');
     if (match[1] === '/') {
-      if (stack.pop()?.tag !== tag) throw new PlatformError('parse_changed');
+      if (stack.pop()?.tag !== tag) throw new PlatformJobParseError('detail_description_format');
       output += '\n';
       continue;
     }
     // 3、li 必须直属列表；有序列表编号，无序列表加项目符号，禁止隐式闭合。
     const parent = stack.at(-1);
     if (tag === 'li') {
-      if (parent?.tag !== 'ol' && parent?.tag !== 'ul') throw new PlatformError('parse_changed');
+      if (parent?.tag !== 'ol' && parent?.tag !== 'ul')
+        throw new PlatformJobParseError('detail_description_format');
       parent.count += 1;
       output += parent.tag === 'ol' ? `\n${String(parent.count)}. ` : '\n- ';
     } else {
       if (parent?.tag === 'p' || parent?.tag === 'ol' || parent?.tag === 'ul')
-        throw new PlatformError('parse_changed');
+        throw new PlatformJobParseError('detail_description_format');
       output += '\n';
     }
     stack.push({ tag, count: 0 });
   }
-  if (stack.length || !hasText) throw new PlatformError('parse_changed');
+  if (stack.length || !hasText) throw new PlatformJobParseError('detail_description_format');
   return output
     .split('\n')
     .map((line) => line.trim())
@@ -106,22 +145,24 @@ export function parseZhilianCampusDetail(
   // 1、边界校验只报告分类，绝不输出 Zod 原始输入或平台响应。
   const selected = selectionSchema.safeParse(selection);
   const envelope = envelopeSchema.safeParse(raw);
-  if (!selected.success || !envelope.success) throw new PlatformError('parse_changed');
+  if (!selected.success || !envelope.success)
+    throw new PlatformError('parse_changed', null, 'detail_schema_invalid');
   if (envelope.data.statusCode !== 200)
     throw new PlatformError(
       envelope.data.statusCode === 2024 ? 'access_blocked' : 'upstream_error',
       envelope.data.statusCode,
     );
   const parsed = detailSchema.safeParse(envelope.data.data);
-  if (!parsed.success) throw new PlatformError('parse_changed');
+  if (!parsed.success) throw new PlatformError('parse_changed', null, 'detail_schema_invalid');
   const { positionDetail: job, companyDetail: company } = parsed.data;
-  // 2、公司编号来自详情，名称与卡片一致才接受；不兼容的别名必须另行核实。
+  // 2、推荐列表已给出的公司编号必须在解析正文前核对，防止格式异常掩盖身份冲突。
   if (
     job.positionNumber !== selected.data.externalJobId ||
     job.positionName !== selected.data.title ||
-    company.companyName !== selected.data.company
+    company.companyName !== selected.data.company ||
+    (selected.data.externalCompanyId && company.companyNumber !== selected.data.externalCompanyId)
   )
-    throw new PlatformError('parse_changed');
+    throw new PlatformError('parse_changed', null, 'detail_identity_mismatch');
   // 3、已观察的段落／列表转换为纯文本，未知格式继续拒绝，不放宽身份校验。
   const description = campusDescription(job.jobDesc);
   return {
@@ -213,7 +254,7 @@ export class ZhilianCampusSelectionSession implements PlatformSession {
         );
       }
       const reader = response.body?.getReader();
-      if (!reader) throw new PlatformError('parse_changed');
+      if (!reader) throw new PlatformError('parse_changed', null, 'missing_body');
       const chunks: Uint8Array[] = [];
       let size = 0;
       try {
@@ -222,7 +263,8 @@ export class ZhilianCampusSelectionSession implements PlatformSession {
           const { value, done } = await reader.read();
           if (done) break;
           size += value.length;
-          if (size > 2 * 1_024 * 1_024) throw new PlatformError('parse_changed');
+          if (size > 2 * 1_024 * 1_024)
+            throw new PlatformError('parse_changed', null, 'body_limit');
           chunks.push(value);
         }
       } finally {
@@ -233,7 +275,7 @@ export class ZhilianCampusSelectionSession implements PlatformSession {
       try {
         raw = JSON.parse(platformResponseText(response, chunks)) as unknown;
       } catch {
-        throw new PlatformError('parse_changed');
+        throw new PlatformError('parse_changed', null, 'json');
       }
       // 3、只保留已校验事实，成功后立即释放认证字段；详情动作不再发请求。
       this.#detail = parseZhilianCampusDetail(this.#selection, raw);

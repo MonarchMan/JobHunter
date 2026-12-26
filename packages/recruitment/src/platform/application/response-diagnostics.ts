@@ -6,26 +6,38 @@ export interface PlatformResponseDiagnostic {
   readonly body: string;
 }
 
-const scope = new AsyncLocalStorage<{ response?: PlatformResponseDiagnostic }>();
+/** 将当前请求的有界正文交给调用任务的本地日志。 */
+type ResponseWriter = (response: PlatformResponseDiagnostic) => Promise<void>;
+const scope = new AsyncLocalStorage<{
+  response?: PlatformResponseDiagnostic;
+  write: ResponseWriter;
+}>();
 const browserFailures = new WeakMap<Error, PlatformResponseDiagnostic>();
 const bodyLimit = 2 * 1024 * 1024;
 
 /** 每次任务只保留最近一个完整响应；写日志失败时保留任务原错误。 */
 export function withPlatformResponseDiagnostics<T>(
   action: () => Promise<T>,
-  write: (response: PlatformResponseDiagnostic) => Promise<void>,
+  write: ResponseWriter,
 ): Promise<T> {
-  const state: { response?: PlatformResponseDiagnostic } = {};
-  return scope.run(state, async () => {
+  return scope.run({ write }, async () => {
     try {
       return await action();
     } catch (error) {
-      const response =
-        (error instanceof Error ? browserFailures.get(error) : undefined) ?? state.response;
-      if (response) await write(response).catch(() => undefined);
+      await logFailedPlatformResponse(error);
       throw error;
     }
   });
+}
+
+/** 单条被隔离时也记录原始失败响应，消费后不再关联到下一次失败。 */
+export async function logFailedPlatformResponse(error: unknown): Promise<void> {
+  const state = scope.getStore();
+  if (!state) return;
+  const response =
+    (error instanceof Error ? browserFailures.get(error) : undefined) ?? state.response;
+  delete state.response;
+  if (response) await state.write(response).catch(() => undefined);
 }
 
 /** 新 HTTP 请求或详情操作开始时丢弃旧正文，避免关联到无响应的失败。 */

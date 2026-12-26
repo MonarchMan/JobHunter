@@ -623,7 +623,11 @@ it('前程无忧专用页先安装监听再导航，重复断开只清理一次'
   expect(socket.methods.filter((method) => method === 'Target.closeTarget')).toHaveLength(1);
 });
 
-it('前程无忧自建页续批只点击一次普通下一页，借用页不自动操作', async () => {
+it('前程无忧自建页只点击一次下一页，页面操作与 HTTP 读取共用间隔', async () => {
+  const virtualDelay: typeof delay = (milliseconds, value) =>
+    new Promise((resolve) => setTimeout(resolve, milliseconds, value));
+  vi.mocked(delay).mockImplementation(virtualDelay);
+  const sent: number[] = [];
   const rows = Array.from({ length: 20 }, (_, i) => ({
     jobId: String(100 + i),
     coId: '200',
@@ -655,7 +659,15 @@ it('前程无忧自建页续批只点击一次普通下一页，借用页不自�
       }),
     );
   vi.stubGlobal('fetch', fetcher);
-  const pending = new Job51CdpSessionProvider().connect({}, new AbortController().signal);
+  const pending = new Job51CdpSessionProvider({
+    requestIntervalMs: 5000,
+    network: {
+      run(_signal, operation) {
+        sent.push(Date.now());
+        return operation();
+      },
+    },
+  }).connect({}, new AbortController().signal);
   await vi.advanceTimersByTimeAsync(1);
   const session = await pending;
   const socket = FakeSocket.instances[0];
@@ -678,9 +690,11 @@ it('前程无忧自建页续批只点击一次普通下一页，借用页不自�
       );
   };
   offer(1);
-  expect((await session.readNext(new AbortController().signal)).hasMore).toBe(true);
+  const first = session.readNext(new AbortController().signal);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect((await first).hasMore).toBe(true);
   const next = session.readNext(new AbortController().signal);
-  await vi.advanceTimersByTimeAsync(1);
+  await vi.advanceTimersByTimeAsync(5000);
   const clicks = socket.commands.filter(
     (command) =>
       command.method === 'Runtime.evaluate' && command.params?.expression?.includes('next.click()'),
@@ -690,10 +704,15 @@ it('前程无忧自建页续批只点击一次普通下一页，借用页不自�
   expect(socket.methods).not.toContain('Page.bringToFront');
   expect(socket.methods).not.toContain('Page.reload');
   offer(2);
-  await vi.advanceTimersByTimeAsync(100);
+  await vi.advanceTimersByTimeAsync(5000);
   expect((await next).hasMore).toBe(false);
   expect(fetcher).toHaveBeenCalledTimes(2);
+  // 首屏、第一次 HTTP、点击续页、第二次 HTTP 分别占一次额度。
+  expect(sent).toHaveLength(4);
+  for (const [index, start] of sent.slice(1).entries())
+    expect(start - (sent[index] ?? start)).toBeGreaterThanOrEqual(5000);
   session.disconnect();
+  vi.mocked(delay).mockReset();
 });
 
 it('新页自然加载前只等待本地资源时间线，不重复导航', async () => {
@@ -1090,6 +1109,28 @@ it.each([new BossCdpSessionProvider()])(
     expect(FakeSocket.instances).toHaveLength(0);
   },
 );
+
+it('同一平台两个意向词共用间隔，另一个平台可以在等待时导航', async () => {
+  const virtualDelay: typeof delay = (milliseconds, value) =>
+    new Promise((resolve) => setTimeout(resolve, milliseconds, value));
+  vi.mocked(delay).mockImplementationOnce(virtualDelay);
+  const provider = new Job51CdpSessionProvider({ requestIntervalMs: 5000 });
+  const signal = new AbortController().signal;
+  const first = provider.connect({ search: { keyword: '算法', city: '' } }, signal);
+  await vi.advanceTimersByTimeAsync(1);
+  const a = await first;
+  const second = provider.connect({ search: { keyword: '研发', city: '' } }, signal);
+  const other = new BossCdpSessionProvider({ requestIntervalMs: 5000 }).connect({}, signal);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(FakeSocket.instances[1]?.ownedUrl).toBeUndefined();
+  expect(FakeSocket.instances[2]?.ownedUrl).toContain('www.zhipin.com');
+  await vi.advanceTimersByTimeAsync(4000);
+  const b = await second;
+  expect(FakeSocket.instances[1]?.ownedUrl).toContain(encodeURIComponent('研发'));
+  a.disconnect();
+  b.disconnect();
+  (await other).disconnect();
+});
 
 it('前程无忧资料搜索在专用页打开指定关键词', async () => {
   const pending = new Job51CdpSessionProvider().connect(

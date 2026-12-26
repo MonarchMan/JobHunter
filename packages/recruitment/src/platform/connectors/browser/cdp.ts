@@ -9,6 +9,7 @@ import {
 import { z } from 'zod';
 import { browserPortFile } from './browser-discovery.js';
 import { CdpConnectionManager, type CdpConnectionLease } from './cdp-connection.js';
+import { PlatformRequestPacer, type PlatformNetwork } from './request-pacing.js';
 
 /** 调用方可指定已授权的调试目标和搜索条件；协议校验由平台负责。 */
 export type PlatformConnectInput = Parameters<PlatformSessionProvider['connect']>[0];
@@ -50,12 +51,18 @@ export interface PlatformPageContext {
 
 /** 共享宿主只分配浏览器连接和页面租约，站点协议由子类提供。 */
 export abstract class CdpSessionProvider implements PlatformSessionProvider {
+  /** 同一平台所有词级页面和 HTTP 请求共享间隔，不随关键词切换重置。 */
+  protected readonly pacer: PlatformRequestPacer;
+
   public constructor(
     private readonly providerKey: PlatformProviderKey,
     protected readonly backgroundWindow = true,
-    protected readonly requestIntervalMs = 0,
+    requestIntervalMs = 0,
     private readonly connections?: CdpConnectionManager,
-  ) {}
+    network?: PlatformNetwork,
+  ) {
+    this.pacer = new PlatformRequestPacer(requestIntervalMs, Date.now, network);
+  }
   /** 在获取连接之前验证平台输入并固定目标范围。 */
   protected abstract plan(input: PlatformConnectInput): PlatformPagePlan;
   /** 初始化当前租约上的协议会话；建立过程中登记观察器以便取消。 */
@@ -189,12 +196,15 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
           .object({ sessionId: z.string() })
           .parse(await call('Target.attachToTarget', { targetId: target.targetId, flatten: true }));
         /** 监听就绪后仅打开一次新页；借用调试页不导航，后续获取不调用此入口。 */
-        const openOwnedPage = async (): Promise<void> => {
-          if (!ownedTarget) return;
+        const navigate = async (): Promise<void> => {
           const result = z
             .object({ errorText: z.string().optional() })
             .parse(await call('Page.navigate', { url: ownedEntryUrl }, attached.sessionId));
           if (result.errorText) throw new PlatformError('session_unavailable');
+        };
+        const openOwnedPage = async (): Promise<void> => {
+          if (!ownedTarget) return;
+          return this.pacer.run(signal, navigate);
         };
         // 3、插件仅在明确连接动作中创建本站会话。
         const session = await this.open({

@@ -32,9 +32,10 @@ test('平台进度与错误可读，断线禁用采集，窄屏和键盘保留�
   const progress = {
     stage: 'detail',
     total: 24,
-    processed: 1,
+    processed: 2,
     saved: 1,
     skipped: 3,
+    skippedParse: { count: 1, externalJobId: 'job:123', reason: 'detail_description_format' },
     failure: null as object | null,
   };
   const state = {
@@ -61,6 +62,9 @@ test('平台进度与错误可读，断线禁用采集，窄屏和键盘保留�
       .locator('dd'),
   ).toContainText('/ 24');
   await expect(page.getByText('校验详情')).toBeVisible();
+  await expect(
+    page.getByText(/缺少公司身份 3 条 · 正文解析失败 1 条（最近职位 job:123）/),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: '获取职位' })).toBeDisabled();
   state.task.status = 'failed';
   state.task.error =

@@ -12,6 +12,7 @@ export type PlatformErrorCategory =
 
 /** 解析失败可携带原响应中允许持久化的列表位置和身份对照。 */
 export interface PlatformErrorEvidence {
+  readonly verificationMethod?: 'sms';
   readonly httpStatus?: number;
   readonly pageIndex?: number;
   readonly rowCount?: number;
@@ -44,6 +45,14 @@ export class PlatformError extends Error {
 export class PlatformJobPaused extends PlatformError {
   public constructor() {
     super('upstream_error', 200, 'job_paused');
+  }
+}
+
+/** 仅插件已核对身份且能继续使用当前会话时，才可隔离单条正文异常。 */
+export class PlatformJobParseError extends PlatformError {
+  declare readonly reason: 'detail_description_format';
+  public constructor(reason: 'detail_description_format') {
+    super('parse_changed', null, reason);
   }
 }
 

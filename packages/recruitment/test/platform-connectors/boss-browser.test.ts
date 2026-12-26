@@ -1,5 +1,7 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, expect, it, vi, type Mock } from 'vitest';
+import { AsyncSemaphore } from '@jobhunter/common/tasks';
+import { PlatformRequestPacer } from '../../src/platform/connectors/browser/request-pacing.js';
 import type { PlatformJobDetail } from '@jobhunter/recruitment/platform-contracts';
 import { BossBrowserSession } from '../../src/platform/connectors/boss/boss-browser.js';
 import type { BossPageState } from '../../src/platform/connectors/boss/boss-page-state.js';
@@ -49,6 +51,35 @@ it('专用页首次跳往非预期页面仍冻结，不操作登录或验证', a
   expect(f.clickJob).not.toHaveBeenCalled();
 });
 
+it('详情排队不计入页面超时，取得名额后才点击并等待真实响应', async () => {
+  const network = new AsyncSemaphore(1);
+  const pacer = new PlatformRequestPacer(0, Date.now, network);
+  const f = fixture(detail, undefined, undefined, undefined, false, undefined, pacer);
+  await f.emit(listUrl, list);
+  await f.session.readNext(signal());
+  const hold = Promise.withResolvers<undefined>();
+  const active = network.run(signal(), () => hold.promise);
+  const timeout = vi.spyOn(AbortSignal, 'timeout');
+  const pending = f.session.readDetail('a', signal());
+  try {
+    await vi.waitFor(() => {
+      expect(network.queuedCount).toBe(1);
+    });
+    expect(f.clickJob).not.toHaveBeenCalled();
+    expect(timeout).not.toHaveBeenCalledWith(20_000);
+    hold.resolve(undefined);
+    await active;
+    await expect(pending).resolves.toMatchObject({ externalJobId: 'a' });
+    expect(timeout).toHaveBeenCalledWith(20_000);
+    expect(f.clickJob).toHaveBeenCalledOnce();
+    expect(network.activeCount).toBe(0);
+  } finally {
+    hold.resolve(undefined);
+    timeout.mockRestore();
+    f.session.disconnect();
+  }
+});
+
 /** 合成所选页面网络事件，不连接真实站点；仅正文读取可调用 CDP。 */
 function fixture(
   detailBody: unknown = detail,
@@ -57,6 +88,7 @@ function fixture(
   loadNext?: (lastJobId: string, signal: AbortSignal) => Promise<void>,
   activateForNext = true,
   searchKeyword?: string,
+  pacer?: PlatformRequestPacer,
 ): {
   session: BossBrowserSession;
   emit: (
@@ -90,6 +122,7 @@ function fixture(
     sessionId: 'selected',
     call,
     clickJob,
+    ...(pacer ? { pacer } : {}),
     ...(initialNavigationUrl ? { initialNavigationUrl } : {}),
     ...(inspectPage ? { inspectPage } : {}),
     ...(loadNext ? { loadNext } : {}),

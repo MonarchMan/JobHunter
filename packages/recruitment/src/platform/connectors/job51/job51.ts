@@ -4,7 +4,7 @@ import {
   platformResponseText,
 } from '../../application/response-diagnostics.js';
 import { setTimeout as delay } from 'node:timers/promises';
-import { PlatformRequestPacer } from '../browser/request-pacing.js';
+import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import { z } from 'zod';
 import {
   PlatformError,
@@ -198,6 +198,7 @@ export class Job51HttpSession implements PlatformSession {
     input: {
       readonly fetch?: typeof fetch;
       readonly requestIntervalMs?: number;
+      readonly network?: PlatformNetwork | undefined;
       /** 资料搜索连接须核对官网签名模板确实属于所选词。 */
       readonly expectedKeyword?: string;
       /** 仅 Worker 自建页可通过官网正常分页产生下一批签名模板。 */
@@ -205,7 +206,7 @@ export class Job51HttpSession implements PlatformSession {
     } = {},
   ) {
     this.#fetch = input.fetch ?? fetch;
-    this.#pacer = new PlatformRequestPacer(input.requestIntervalMs);
+    this.#pacer = new PlatformRequestPacer(input.requestIntervalMs, Date.now, input.network);
     this.#loadNextPage = input.loadNextPage;
     this.#expectedKeyword = input.expectedKeyword;
   }
@@ -247,66 +248,20 @@ export class Job51HttpSession implements PlatformSession {
     if (this.#busy || this.#abort.signal.aborted || caller.aborted)
       throw new PlatformError('session_unavailable');
     this.#busy = true;
-    const signal = AbortSignal.any([caller, this.#abort.signal, AbortSignal.timeout(90_000)]);
+    const signal = AbortSignal.any([caller, this.#abort.signal]);
     let waitingForTemplate = false;
     try {
       // 1、末页无需再请求；本地上限不能被当作完整来源覆盖。
       if (this.#ended) return { candidates: [], hasMore: false };
       if (this.#count >= 20) throw new PlatformError('session_unavailable');
       waitingForTemplate = !this.#template;
-      let requestedNextPage = false;
-      // 1.a、只有已消费上一批、又没有预取模板时才让自建页点击一次；借用页仍由用户翻页。
-      if (!this.#template && this.#page > 0 && this.#loadNextPage) {
-        requestedNextPage = true;
-        await this.#loadNextPage(this.#page, signal);
-      }
-      while (!this.#template) await delay(100, undefined, { signal });
-      const selected = this.#template;
+      const selected = this.#template ?? (await this.#nextTemplate(signal));
       this.#template = undefined;
       waitingForTemplate = false;
-      if (requestedNextPage && selected.page !== this.#page + 1)
-        throw new Job51ParseError('pagination');
-      await this.#pacer.before(signal);
-      signal.throwIfAborted();
       // 2、原样发送已观察 URL，禁止跳转、自动重试或修改签名。
-      const active = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
-      clearPlatformResponse();
-      const response = await this.#fetch(selected.template.url, {
-        headers: selected.template.headers,
-        signal: active,
-        redirect: 'manual',
-      });
-      if (response.status !== 200) {
-        await discardPlatformResponse(response, active);
-        throw new PlatformError(
-          response.status === 429
-            ? 'rate_limited'
-            : response.status === 403
-              ? 'access_blocked'
-              : 'upstream_error',
-        );
-      }
-      const isJson = response.headers.get('content-type')?.includes('json');
-      const reader = response.body?.getReader();
-      if (!reader && !isJson) throw new Job51ParseError('content_type');
-      if (!reader) throw new Job51ParseError('missing_body');
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      try {
-        for (;;) {
-          active.throwIfAborted();
-          const { done, value } = await reader.read();
-          if (done) break;
-          size += value.length;
-          if (size > 2 * 1024 * 1024) throw new Job51ParseError('body_limit');
-          chunks.push(value);
-        }
-      } finally {
-        await reader.cancel();
-        reader.releaseLock();
-      }
-      const responseText = platformResponseText(response, chunks);
-      if (!isJson) throw job51ContentTypeError(responseText);
+      const responseText = await this.#pacer.run(signal, () =>
+        this.#readList(selected.template, signal),
+      );
       let raw: unknown;
       try {
         raw = JSON.parse(responseText);
@@ -395,6 +350,68 @@ export class Job51HttpSession implements PlatformSession {
     } finally {
       this.#busy = false;
     }
+  }
+
+  /** 首屏和借用页只观察。自建页主动翻页时，等到新模板到达再归还网络名额。 */
+  async #nextTemplate(signal: AbortSignal): Promise<ReturnType<typeof checkedTemplate>> {
+    const wait = async (active: AbortSignal): Promise<ReturnType<typeof checkedTemplate>> => {
+      while (!this.#template) await delay(100, undefined, { signal: active });
+      return this.#template;
+    };
+    const load = this.#loadNextPage;
+    if (!load || !this.#page) return wait(AbortSignal.any([signal, AbortSignal.timeout(90_000)]));
+    return this.#pacer.run(signal, async () => {
+      // 排队期间可能已预取下一页，不能重复点击。
+      if (this.#template) return this.#template;
+      const active = AbortSignal.any([signal, AbortSignal.timeout(90_000)]);
+      await load(this.#page, active);
+      const selected = await wait(active);
+      if (selected.page !== this.#page + 1) throw new Job51ParseError('pagination');
+      return selected;
+    });
+  }
+
+  /** 请求预算覆盖正文读取及异常响应回收，等待请求间隔时不占名额。 */
+  async #readList(template: Job51RequestTemplate, signal: AbortSignal): Promise<string> {
+    const active = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
+    clearPlatformResponse();
+    const response = await this.#fetch(template.url, {
+      headers: template.headers,
+      signal: active,
+      redirect: 'manual',
+    });
+    if (response.status !== 200) {
+      await discardPlatformResponse(response, active);
+      throw new PlatformError(
+        response.status === 429
+          ? 'rate_limited'
+          : response.status === 403
+            ? 'access_blocked'
+            : 'upstream_error',
+      );
+    }
+    const isJson = response.headers.get('content-type')?.includes('json');
+    const reader = response.body?.getReader();
+    if (!reader && !isJson) throw new Job51ParseError('content_type');
+    if (!reader) throw new Job51ParseError('missing_body');
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      for (;;) {
+        active.throwIfAborted();
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > 2 * 1024 * 1024) throw new Job51ParseError('body_limit');
+        chunks.push(value);
+      }
+    } finally {
+      await reader.cancel();
+      reader.releaseLock();
+    }
+    const responseText = platformResponseText(response, chunks);
+    if (!isJson) throw job51ContentTypeError(responseText);
+    return responseText;
   }
 
   /** 只消费本次实时列表已校验的完整正文，不伪称重新读取详情接口。 */

@@ -22,6 +22,71 @@ beforeAll(async () => {
   return () => browser.close();
 }, 120_000);
 
+it('离线 Chromium 在详情 302 后由中转文档发起短信验证导航，采集器只导航一次', async () => {
+  const context = await browser.newContext({ offline: true, serviceWorkers: 'block' });
+  const detail = 'https://www.liepin.com/job/1980000001.shtml';
+  const intermediary = 'https://www.liepin.com/other';
+  const sms = 'https://safe.liepin.com/v/intercept/verifysms';
+  try {
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    const commands: string[] = [];
+    const navigation = new LiepinBrowserNavigation({
+      sessionId,
+      pacer: new PlatformRequestPacer(),
+      call(method, params) {
+        commands.push(method);
+        if (method !== 'Page.navigate') throw new Error('不应读取中转页正文或主动检查页面');
+        return cdp.send(method, z.object({ url: z.literal(detail) }).parse(params));
+      },
+    });
+    // 1、让浏览器自行处理服务器 302 和中转页脚本，所有文档均由离线拦截器提供。
+    const requests: string[] = [];
+    cdp.on('Fetch.requestPaused', ({ requestId, request }) => {
+      requests.push(request.url);
+      const html =
+        request.url === intermediary
+          ? `<script>location.replace(${JSON.stringify(sms)})</script>`
+          : '<title>安全中心-风险提示</title>';
+      void cdp.send('Fetch.fulfillRequest', {
+        requestId,
+        responseCode: request.url === detail ? 302 : 200,
+        responseHeaders: [
+          request.url === detail
+            ? { name: 'Location', value: intermediary }
+            : { name: 'Content-Type', value: 'text/html; charset=utf-8' },
+        ],
+        body: request.url === detail ? '' : Buffer.from(html).toString('base64'),
+      });
+    });
+    // 2、转发真实 CDP 事件，确保加载完成事件不会让中转文档被当作职位。
+    for (const method of [
+      'Network.requestWillBeSent',
+      'Network.responseReceived',
+      'Network.loadingFinished',
+      'Network.loadingFailed',
+      'Page.frameNavigated',
+    ] as const)
+      cdp.on(method, (params: unknown) => {
+        navigation.accept({ sessionId, method, params });
+      });
+    await cdp.send('Network.enable');
+    await cdp.send('Page.enable');
+    await cdp.send('Fetch.enable', { patterns: [{ resourceType: 'Document' }] });
+    await expect(navigation.read(detail, new AbortController().signal)).rejects.toMatchObject({
+      category: 'access_blocked',
+      businessCode: 302,
+      reason: 'verification_required',
+      evidence: { verificationMethod: 'sms' },
+    });
+    await page.waitForURL(sms, { timeout: 5_000 });
+    expect(requests).toEqual([detail, intermediary, sms]);
+    expect(commands).toEqual(['Page.navigate']);
+  } finally {
+    await context.close();
+  }
+});
+
 /** 旧布局以当前页码和按钮可用性控制翻页。 */
 function pager(disabled: boolean): string {
   return `<div class="list-pagination-box"><div class="ant-pagination">

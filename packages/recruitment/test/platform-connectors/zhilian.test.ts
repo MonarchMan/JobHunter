@@ -48,6 +48,15 @@ it('keeps comparison symbols in ordinary text', () => {
   expect(parseZhilianCampusDetail(selection, raw).description).toBe('性能 > 100，延迟 < 5。');
 });
 
+it('decodes named and numeric campus entities after validating formatting', () => {
+  const raw = result();
+  raw.data.positionDetail.jobDesc =
+    '<p>设计&nbsp;&amp; 实现</p>延迟 &lt; 10，吞吐 &#x3E; 100<br>&quot;需求&quot; &#39;测试&apos;';
+  expect(parseZhilianCampusDetail(selection, raw).description).toBe(
+    '设计 & 实现\n延迟 < 10，吞吐 > 100\n"需求" \'测试\'',
+  );
+});
+
 assertExamples([
   '<p onclick="run()">正文</p>',
   '<ol><li>正文</ol>',
@@ -55,6 +64,12 @@ assertExamples([
   '<ul><li>正文</li></ul>',
   '<p>未闭合',
   '<p>&unknown;</p>',
+  '<p>&nbsp;</p>',
+  '&#0;',
+  '&#xD800;',
+  '&#x110000;',
+  '&#-1;',
+  '&#x1fg;',
   '<p><br></p>',
 ])('rejects unsupported or malformed markup: %s', (description) => {
   const raw = result();

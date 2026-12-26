@@ -86,6 +86,64 @@ assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
   },
 );
 
+it('单条正文解析异常可计入已处理候选，未说明的缺失仍判定为未完成', async () => {
+  const current = task('zhilian', 'succeeded');
+  const result = {
+    generation: 1,
+    status: 'available',
+    savedCount: 0,
+    hasMore: true,
+    candidates: [
+      {
+        externalJobId: 'a',
+        externalCompanyId: 'c',
+        title: '研发',
+        company: '测试公司',
+        city: '深圳',
+        salary: '面议',
+        experience: '不限',
+        education: '本科',
+        sourceUrl: 'https://example.org/job/a',
+      },
+    ],
+  };
+  const progress = {
+    stage: 'complete',
+    total: 1,
+    processed: 1,
+    saved: 0,
+    skipped: 0,
+    failure: null,
+    skippedParse: { count: 1, externalJobId: 'a', reason: 'detail_description_format' },
+  };
+  const input = {
+    provider: 'zhilian' as const,
+    generation: 1,
+    round: 0,
+    deadline: 10,
+    tasks: {
+      enqueue: vi.fn(),
+      cancel: vi.fn(),
+      list: () => [current],
+      get: () => ({ ...current, result: { ...result, progress } }),
+    },
+    connection: () => ({ generation: 1, status: 'available' }),
+    verifySaved: vi.fn(),
+  };
+  await expect(observePlatformRound(input)).resolves.toMatchObject({
+    status: 'passed',
+    saved: 0,
+    skipped: 1,
+    detailVerified: false,
+  });
+  await expect(
+    observePlatformRound({
+      ...input,
+      tasks: { ...input.tasks, get: () => ({ ...current, result }) },
+    }),
+  ).rejects.toThrow('Observation batch did not complete');
+});
+
 it('截止只取消本平台任务，失败前轮只阻止本平台', async () => {
   const current = task('boss', 'running');
   const cancel = vi.fn();

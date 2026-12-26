@@ -1,5 +1,6 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, expect, it, vi } from 'vitest';
+import { AsyncSemaphore } from '@jobhunter/common/tasks';
 import {
   Job51HttpSession,
   type Job51RequestTemplate,
@@ -179,6 +180,35 @@ it('自建页仅在缺少下一批模板时触发一次官网正常分页，职�
   expect((await session.readNext(new AbortController().signal)).hasMore).toBe(false);
   expect(loadNextPage).toHaveBeenCalledTimes(1);
   expect(fetcher.mock.calls.map((call) => call[0])).toEqual([template().url, template(2).url]);
+});
+
+it('前程无忧主动翻页等到新模板才归还名额，后续 HTTP 读取独立申请', async () => {
+  const network = new AsyncSemaphore(1);
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      response(
+        Array.from({ length: 20 }, (_, i) => row(String(100 + i))),
+        21,
+      ),
+    )
+    .mockResolvedValueOnce(response([row('120')], 21));
+  const loadNextPage = vi.fn(() => Promise.resolve());
+  const session = new Job51HttpSession({ fetch: fetcher, loadNextPage, network });
+  const signal = new AbortController().signal;
+  session.offer(template());
+  await session.readNext(signal);
+  expect(network.activeCount).toBe(0);
+  const second = session.readNext(signal);
+  await vi.waitFor(() => {
+    expect(loadNextPage).toHaveBeenCalledOnce();
+  });
+  expect(network.activeCount).toBe(1);
+  expect(fetcher).toHaveBeenCalledOnce();
+  session.offer(template(2));
+  await expect(second).resolves.toMatchObject({ hasMore: false });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(network.activeCount).toBe(0);
 });
 
 it('已预取下一页时不重复操作官网分页', async () => {

@@ -61,14 +61,27 @@ const detail = {
 function setup(responses: unknown[]): {
   session: ZhilianCampusHttpSession;
   fetcher: ReturnType<typeof vi.fn<typeof fetch>>;
+  permits: ReturnType<typeof vi.fn>;
 } {
   let now = 0;
+  const permits = vi.fn();
   const fetcher = vi
     .fn<typeof fetch>()
     .mockImplementation(() => Promise.resolve(new Response(JSON.stringify(responses.shift()))));
   return {
-    session: new ZhilianCampusHttpSession({ template, fetch: fetcher, now: () => (now += 30_001) }),
+    session: new ZhilianCampusHttpSession({
+      template,
+      fetch: fetcher,
+      now: () => (now += 30_001),
+      network: {
+        run(signal, operation) {
+          permits(signal);
+          return operation();
+        },
+      },
+    }),
     fetcher,
+    permits,
   };
 }
 it('gets recommendation then requests live detail without replay or prefetch', async () => {
@@ -136,18 +149,45 @@ it('counts anonymous companies and rejects a repeated anonymous page', async () 
   });
   await expect(session.readNext(new AbortController().signal)).rejects.toThrow('parse_changed');
 });
-it('rejects detail company mismatch', async () => {
-  const { session } = setup([
-    { statusCode: 200, data: { list: [row], isEndPage: 1 } },
-    {
-      ...detail,
-      data: { ...detail.data, companyDetail: { companyNumber: 'other', companyName: '测试公司' } },
-    },
+it('continues after a malformed campus description without replaying the candidate', async () => {
+  const invalid = structuredClone(detail);
+  invalid.data.positionDetail.jobDesc = '<p>未闭合';
+  const valid = structuredClone(detail);
+  valid.data.positionDetail.positionNumber = 'SECOND';
+  const { session, fetcher, permits } = setup([
+    { statusCode: 200, data: { list: [row, { ...row, number: 'SECOND' }], isEndPage: 1 } },
+    invalid,
+    valid,
   ]);
-  await session.readNext(new AbortController().signal);
-  await expect(session.readDetail('CC_TEST', new AbortController().signal)).rejects.toThrow(
-    'parse_changed',
-  );
+  const signal = new AbortController().signal;
+  await session.readNext(signal);
+  await expect(session.readDetail('CC_TEST', signal)).rejects.toMatchObject({
+    category: 'parse_changed',
+    reason: 'detail_description_format',
+  });
+  expect((await session.readDetail('SECOND', signal)).externalJobId).toBe('SECOND');
+  // 末页检查与读取内存详情均不再申请网络名额。
+  expect((await session.readNext(signal)).candidates).toEqual([]);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(permits).toHaveBeenCalledTimes(3);
+});
+
+it('freezes on a company mismatch before parsing an invalid campus description', async () => {
+  const invalid = structuredClone(detail);
+  invalid.data.positionDetail.jobDesc = '&unknown;';
+  invalid.data.companyDetail.companyNumber = 'other';
+  const { session, fetcher } = setup([
+    { statusCode: 200, data: { list: [row], isEndPage: 1 } },
+    invalid,
+  ]);
+  const signal = new AbortController().signal;
+  await session.readNext(signal);
+  await expect(session.readDetail('CC_TEST', signal)).rejects.toMatchObject({
+    category: 'parse_changed',
+    reason: 'detail_identity_mismatch',
+  });
+  await expect(session.readNext(signal)).rejects.toThrow('session_unavailable');
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });
 it('does not request undiscovered IDs', async () => {
   const { session, fetcher } = setup([]);

@@ -162,7 +162,7 @@ export function createRecruitmentTasks(
     const requestIntervalMs =
       input.platformRequestIntervalMsByProvider?.[key] ?? input.platformRequestIntervalMs ?? 0;
     const service = new PlatformBrowsingService(
-      new Provider({ connections: cdpConnections, requestIntervalMs }),
+      new Provider({ connections: cdpConnections, requestIntervalMs, network: networkSemaphore }),
       new SqlitePlatformRepository(database.client, key),
       Date.now,
       input.searchProvider,

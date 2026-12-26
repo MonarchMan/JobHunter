@@ -4,8 +4,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import {
   PlatformCompanyIdentityUnavailable,
   PlatformError,
+  PlatformJobParseError,
   PlatformJobPaused,
   PlatformTargetSelectionRequired,
+  platformProviderKeys,
   type PlatformJobDetail,
   type PlatformBatch,
   type PlatformSession,
@@ -18,6 +20,7 @@ import type { PlatformProfileSearchPlanProvider } from '../../contracts/profile-
 import { connectPlatformProfileSearch } from './platform-profile-search.js';
 import {
   clearPlatformResponse,
+  logFailedPlatformResponse,
   withPlatformResponseDiagnostics,
   type PlatformResponseDiagnostic,
 } from './response-diagnostics.js';
@@ -449,14 +452,23 @@ export class PlatformBrowsingService {
               break;
             } catch (error) {
               if (
+                error instanceof PlatformJobParseError ||
                 error instanceof PlatformJobPaused ||
                 error instanceof PlatformCompanyIdentityUnavailable
               ) {
+                // 2.a.ii、仅隔离插件明确标记且会话可继续的异常，访问限制和身份冲突仍终止本轮。
+                if (error instanceof PlatformJobParseError) await logFailedPlatformResponse(error);
                 signal.throwIfAborted();
                 if (this.#connectionFailed() || this.repository.generation() !== generation)
                   throw new PlatformError('session_unavailable');
                 progress.processed += 1;
-                if (error instanceof PlatformJobPaused)
+                if (error instanceof PlatformJobParseError) {
+                  progress.skippedParse = {
+                    count: (progress.skippedParse?.count ?? 0) + 1,
+                    externalJobId: candidate.externalJobId,
+                    reason: error.reason,
+                  };
+                } else if (error instanceof PlatformJobPaused)
                   progress.skippedPaused = (progress.skippedPaused ?? 0) + 1;
                 else progress.skipped += 1;
                 delete progress.currentExternalJobId;
@@ -466,7 +478,7 @@ export class PlatformBrowsingService {
                 report();
                 continue candidates;
               }
-              // 2.a.ii、仅插件明确保留了恢复上下文的详情可继续原批次。
+              // 2.a.iii、仅插件明确保留了恢复上下文的详情可继续原批次。
               const pending = this.#pending;
               if (
                 !(error instanceof PlatformError) ||
@@ -489,7 +501,7 @@ export class PlatformBrowsingService {
                 await this.#session.resume(signal, {
                   waitForChange: true,
                   onContextCheck: (state) => {
-                    // 2.a.iii、观察状态与恢复次数分开；换代后不能继续更新或发送请求。
+                    // 2.a.iv、观察状态与恢复次数分开；换代后不能继续更新或发送请求。
                     signal.throwIfAborted();
                     if (
                       this.#connectionFailed() ||
@@ -505,7 +517,7 @@ export class PlatformBrowsingService {
                   },
                 });
               } catch (recoveryError) {
-                // 2.a.iv、保留原请求的脱敏摘要，恢复原因单独追加，不吞掉诊断现场。
+                // 2.a.v、保留原请求的脱敏摘要，恢复原因单独追加，不吞掉诊断现场。
                 if (
                   recoveryError instanceof PlatformError &&
                   recoveryError.reason === 'context_unchanged'
@@ -533,7 +545,7 @@ export class PlatformBrowsingService {
                 throw new PlatformError('session_unavailable');
               if (this.now() >= pending.expiresAt)
                 throw new PlatformError('session_unavailable', null, 'resume_expired');
-              // 2.a.v、自动和显式恢复共用预算；不重置期限、不重抓已提交详情。
+              // 2.a.vi、自动和显式恢复共用预算；不重置期限、不重抓已提交详情。
               pending.resumes += 1;
               progress.resumeCount = pending.resumes;
               progress.recovery = { state: 'resumed', checks: progress.recovery.checks };
@@ -668,6 +680,8 @@ export function createPlatformTaskHandler(
       output.status === 'disconnected' || output.status === 'selection_required',
     taskType: `platform.${providerKey}`,
     queueKey: 'platform.acquisition',
+    // 每个平台独立推进。等待本平台的请求间隔时，其他平台仍能领取任务。
+    defaultQueueConcurrency: platformProviderKeys.length,
     payloadSchema,
     outputSchema: platformResultSchema,
     defaultMaxAttempts: 1,

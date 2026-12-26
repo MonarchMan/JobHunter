@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
+import type { PlatformNetwork } from '../browser/request-pacing.js';
 import { ZhilianSearchHttpSession } from './zhilian-search.js';
 
 /** 首页单次请求的认证字段，禁止把不同请求的令牌拼成一个会话。 */
@@ -22,6 +23,7 @@ export function zhilianSessionFromHome(
   request: { method: string; url: string; postData?: string | undefined },
   search: z.infer<typeof zhilianHomeSearchSchema>,
   requestIntervalMs = 0,
+  network?: PlatformNetwork,
 ): ZhilianSearchHttpSession | undefined {
   // 1、只读取预览请求的认证元数据，绝不请求或读取简历正文。
   const url = URL.parse(request.url);
@@ -80,6 +82,7 @@ export function zhilianSessionFromHome(
     };
     return new ZhilianSearchHttpSession({
       requestIntervalMs,
+      network,
       templates: {
         list: { url: list.href, headers, body: JSON.stringify(body) },
         detail: { url: detail.href, headers },

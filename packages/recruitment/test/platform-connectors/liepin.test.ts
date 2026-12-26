@@ -9,6 +9,7 @@ import { classifyLiepinBrowserResponse } from '../../src/platform/connectors/lie
 
 assertExamples([
   [200, 'text/html', '<title>短信验证</title>', 'access_blocked', 'verification_required'],
+  [200, 'text/html', '<title>安全验证</title>', 'access_blocked', 'verification_required'],
   [200, 'text/html', '<title>用户登录</title>', 'access_blocked', 'redirect_login'],
   [200, 'text/html', '<title>猎聘</title>', 'parse_changed', 'content_type'],
   [429, 'text/html', '', 'rate_limited', null],
@@ -347,6 +348,110 @@ function fixture(
   });
   return { session, fetcher, readHeaders };
 }
+
+it('猎聘 HTTP 在读取认证上下文后按请求申请许可，正文读取结束或重定向时释放', async () => {
+  const steps: string[] = [];
+  const session = new LiepinRecommendationHttpSession({
+    template,
+    readHeaders() {
+      steps.push('headers');
+      return Promise.resolve({});
+    },
+    network: {
+      async run(_signal, operation) {
+        steps.push('acquire');
+        try {
+          return await operation();
+        } finally {
+          steps.push('release');
+        }
+      },
+    },
+    fetch(target) {
+      steps.push('fetch');
+      if (target === url) return Promise.resolve(new Response(null, { status: 302 }));
+      const payload = { flag: 1, data: { data: [row], addData: [], hasNextPage: false } };
+      // 禁止提前预取，只有连接器确实读取正文才触发 pull。
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            steps.push('body');
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(payload)));
+            controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      return Promise.resolve(
+        new Response(stream, { headers: { 'content-type': 'application/json' } }),
+      );
+    },
+  });
+  await session.readNext(signal);
+  expect(steps.splice(0)).toEqual(['headers', 'acquire', 'fetch', 'body', 'release']);
+  await expect(session.readDetail('job:1980000001', signal)).rejects.toMatchObject({
+    category: 'access_blocked',
+  });
+  expect(steps).toEqual(['headers', 'acquire', 'fetch', 'release']);
+});
+
+it('猎聘 HTTP 排队不消耗请求预算，认证和传输共享 20 秒，耗尽后不重试', async () => {
+  vi.useFakeTimers();
+  try {
+    // 1、Node 原生超时不受虚拟时钟控制，使用相同的取消语义推进时间。
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const deadline = new AbortController();
+      setTimeout(() => {
+        deadline.abort(new DOMException('timeout', 'TimeoutError'));
+      }, ms);
+      return deadline.signal;
+    });
+    const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+    const sent: number[] = [];
+    const session = new LiepinRecommendationHttpSession({
+      template,
+      async readHeaders() {
+        await wait(1_000);
+        return {};
+      },
+      network: {
+        async run(caller, operation) {
+          await wait(25_000);
+          caller.throwIfAborted();
+          return operation();
+        },
+      },
+      fetch(target, init) {
+        sent.push(performance.now());
+        if (target === template.url)
+          return Promise.resolve(
+            Response.json({ flag: 1, data: { data: [row], addData: [], hasNextPage: false } }),
+          );
+        return new Promise<Response>((_resolve, reject) => {
+          const active = init?.signal;
+          active?.addEventListener('abort', () => {
+            reject(active.reason instanceof Error ? active.reason : new Error('unexpected abort'));
+          });
+        });
+      },
+    });
+    const list = session.readNext(signal);
+    await vi.advanceTimersByTimeAsync(26_000);
+    await list;
+    // 2、读取认证头 1 秒，申请名额等待 25 秒，留给详情传输的时间仍为 19 秒。
+    const detail = session.readDetail('job:1980000001', signal);
+    const timeout = expect(detail).rejects.toMatchObject({
+      category: 'network_error',
+      reason: 'request_timeout',
+    });
+    await vi.advanceTimersByTimeAsync(45_000);
+    await timeout;
+    expect(sent).toEqual([26_000, 52_000]);
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
 
 it('合并补充推荐并核验 JSON-LD，详情不携带 API 专用头', async () => {
   const { session, fetcher, readHeaders } = fixture();
@@ -753,6 +858,36 @@ assertExamples([
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
+assertExamples([
+  ['<title>短信验证</title>', true],
+  ['<title> 猎聘安全中心 - 手机短信验证 </title>', true],
+  ['<title>安全中心-风险提示</title><body>短信验证</body>', false],
+  ['<script>const title = "<title>短信验证</title>"</script><title>人机验证</title>', false],
+] as const)('浏览器和 HTTP 对列表与详情仅在官网标题明确时标记短信验证 %s', async (html, sms) => {
+  const expected = {
+    category: 'access_blocked',
+    reason: 'verification_required',
+    businessCode: 200,
+    evidence: sms ? { verificationMethod: 'sms' } : undefined,
+  };
+  for (const list of [true, false]) {
+    expect(classifyLiepinBrowserResponse(200, 'text/html', html, list)).toMatchObject(expected);
+    const { session, fetcher } = fixture();
+    if (!list) await session.readNext(signal);
+    fetcher
+      .mockReset()
+      .mockResolvedValue(new Response(html, { headers: { 'content-type': 'text/html' } }));
+    const result = list ? session.readNext(signal) : session.readDetail('job:1980000001', signal);
+    await expect(result).rejects.toMatchObject(expected);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  }
+});
+
+it('职位名和正文中的短信验证关键词不触发拦截', () => {
+  const html = '<title>短信验证开发工程师</title><body>短信验证</body>';
+  expect(classifyLiepinBrowserResponse(200, 'text/html', html, false)).toBeUndefined();
+});
+
 it('暂停招聘的详情不冻结连接，后续有效职位仍可读取', async () => {
   const nextUrl = 'https://www.liepin.com/job/1980000002.shtml';
   const next = { ...row, job: { ...row.job, jobId: 80000002, link: nextUrl } };
@@ -788,6 +923,9 @@ assertExamples([
   ['https://www.liepin.com/security/verify?token=secret', 'redirect_challenge'],
   ['https://safe.liepin.com/v/intercept/verifysms?token=secret', 'verification_required'],
   ['https://safe.liepin.com/v/intercept/verifySms/?token=secret', 'verification_required'],
+  ['https://safe.liepin.com/v/intercept/verifySms/other', 'redirect_challenge'],
+  ['https://safe.liepin.com.evil.test/v/intercept/verifysms', 'redirect_external'],
+  ['https://www.liepin.com/other?target=/v/intercept/verifysms', 'redirect_internal_other'],
   ['https://safe.liepin.com/v/intercept/other?token=secret', 'redirect_challenge'],
   ['https://www.liepin.com/other?token=secret', 'redirect_internal_other'],
   ['https://evil.test/steal?token=secret', 'redirect_external'],
@@ -803,6 +941,7 @@ assertExamples([
     category: 'access_blocked',
     businessCode: 302,
     reason,
+    evidence: reason === 'verification_required' ? { verificationMethod: 'sms' } : undefined,
   });
   expect(fetcher).toHaveBeenCalledTimes(1);
 });

@@ -36,7 +36,13 @@ it('首页认证足以构造独立 HTTP 搜索与详情，不复制 Cookie 或�
     )
     .mockResolvedValueOnce(Response.json(fixture.detail));
   vi.stubGlobal('fetch', fetcher);
-  const session = zhilianSessionFromHome(request, search);
+  const permits = vi.fn();
+  const session = zhilianSessionFromHome(request, search, 5000, {
+    run(signal, operation) {
+      permits(signal);
+      return operation();
+    },
+  });
   if (!session) throw new Error('Missing session');
   const signal = new AbortController().signal;
   expect((await session.readNext(signal)).candidates).toHaveLength(1);
@@ -45,6 +51,7 @@ it('首页认证足以构造独立 HTTP 搜索与详情，不复制 Cookie 或�
   const detail = session.readDetail('TEST_JOB', signal);
   expect((await detail).description).toContain('负责示例研发');
   expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(permits).toHaveBeenCalledTimes(2);
   const body = fetcher.mock.calls[0]?.[1]?.body;
   expect(typeof body).toBe('string');
   expect(JSON.parse(body as string)).toMatchObject({
