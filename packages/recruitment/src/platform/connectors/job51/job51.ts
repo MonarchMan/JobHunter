@@ -3,6 +3,7 @@ import {
   discardPlatformResponse,
   platformResponseText,
 } from '../../application/response-diagnostics.js';
+import { recordPlatformRequest } from '../../application/platform-requests.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import { z } from 'zod';
@@ -364,6 +365,8 @@ export class Job51HttpSession implements PlatformSession {
       // 排队期间可能已预取下一页，不能重复点击。
       if (this.#template) return this.#template;
       const active = AbortSignal.any([signal, AbortSignal.timeout(90_000)]);
+      // 页面翻页仅用于取得下一页模板，实际列表由随后的独立 HTTP 请求读取。
+      recordPlatformRequest('navigation');
       await load(this.#page, active);
       const selected = await wait(active);
       if (selected.page !== this.#page + 1) throw new Job51ParseError('pagination');
@@ -375,6 +378,7 @@ export class Job51HttpSession implements PlatformSession {
   async #readList(template: Job51RequestTemplate, signal: AbortSignal): Promise<string> {
     const active = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
     clearPlatformResponse();
+    recordPlatformRequest('list');
     const response = await this.#fetch(template.url, {
       headers: template.headers,
       signal: active,

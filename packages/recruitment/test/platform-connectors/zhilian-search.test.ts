@@ -1,5 +1,6 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, expect, it, vi } from 'vitest';
+import { observePlatformRequests } from '../../src/platform/application/platform-requests.js';
 import { ZhilianSearchHttpSession } from '../../src/platform/connectors/index.js';
 import { zhilianSearchFixture as fixture } from './fixtures/zhilian-search-fixture.js';
 
@@ -368,9 +369,12 @@ it('honors configured five seconds and cancels queued work without extra request
       },
     },
   });
-  await session.readNext(signal);
+  const sent = vi.fn();
+  await observePlatformRequests(sent, () => session.readNext(signal));
   const controller = new AbortController();
-  const pending = session.readDetail('TEST_JOB', controller.signal);
+  const pending = observePlatformRequests(sent, () =>
+    session.readDetail('TEST_JOB', controller.signal),
+  );
   const rejected = expect(pending).rejects.toThrow('session_unavailable');
   await vi.advanceTimersByTimeAsync(4999);
   expect(permits).toHaveBeenCalledTimes(1);
@@ -378,6 +382,7 @@ it('honors configured five seconds and cancels queued work without extra request
   controller.abort();
   await rejected;
   expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(sent.mock.calls).toEqual([['list']]);
 });
 
 it('keeps the network permit until the response body is consumed, releasing it on failure', async () => {

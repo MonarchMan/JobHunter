@@ -3,6 +3,7 @@ import {
   discardPlatformResponse,
   platformResponseText,
 } from '../../application/response-diagnostics.js';
+import { recordPlatformRequest } from '../../application/platform-requests.js';
 import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import {
   PlatformError,
@@ -429,6 +430,7 @@ export class ZhilianSearchHttpSession implements PlatformSession {
   ): Promise<unknown> {
     // 1、固定端点执行一次请求，流式读取仍受同一取消信号和大小上限约束。
     clearPlatformResponse();
+    recordPlatformRequest(body === undefined ? 'detail' : 'list');
     const response = await this.#fetch(url.href, {
       method: body === undefined ? 'GET' : 'POST',
       headers,

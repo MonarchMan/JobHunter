@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
 import { z } from 'zod';
 import { associateBrowserFailure } from '../../application/response-diagnostics.js';
+import { recordPlatformRequest } from '../../application/platform-requests.js';
 import type { PlatformRequestPacer } from '../browser/request-pacing.js';
 import { liepinTitleError, liepinVerificationError } from './liepin-verification.js';
 
@@ -158,6 +159,8 @@ export class LiepinBrowserNavigation {
         };
         operation.addEventListener('abort', onAbort, { once: true });
       });
+      // 2.d、布局探测仅检查现有页面，只有这一次翻页或导航会请求新内容。
+      recordPlatformRequest(list ? 'list' : 'detail');
       const navigate =
         control && list
           ? this.#paginationControl(list, control, operation)

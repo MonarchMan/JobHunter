@@ -7,6 +7,7 @@ import {
   type PlatformSessionProvider,
 } from '@jobhunter/recruitment/platform-contracts';
 import { z } from 'zod';
+import { recordPlatformRequest } from '../../application/platform-requests.js';
 import { browserPortFile } from './browser-discovery.js';
 import { CdpConnectionManager, type CdpConnectionLease } from './cdp-connection.js';
 import { PlatformRequestPacer, type PlatformNetwork } from './request-pacing.js';
@@ -45,7 +46,7 @@ export interface PlatformPageContext {
     sessionId?: string,
     signal?: AbortSignal,
   ) => Promise<unknown>;
-  readonly openOwnedPage: () => Promise<void>;
+  readonly openOwnedPage: (kind?: 'list' | 'navigation') => Promise<void>;
   readonly createOwnedPage: () => Promise<string>;
 }
 
@@ -196,15 +197,16 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
           .object({ sessionId: z.string() })
           .parse(await call('Target.attachToTarget', { targetId: target.targetId, flatten: true }));
         /** 监听就绪后仅打开一次新页；借用调试页不导航，后续获取不调用此入口。 */
-        const navigate = async (): Promise<void> => {
+        const navigate = async (kind: 'list' | 'navigation'): Promise<void> => {
+          recordPlatformRequest(kind);
           const result = z
             .object({ errorText: z.string().optional() })
             .parse(await call('Page.navigate', { url: ownedEntryUrl }, attached.sessionId));
           if (result.errorText) throw new PlatformError('session_unavailable');
         };
-        const openOwnedPage = async (): Promise<void> => {
+        const openOwnedPage = async (kind: 'list' | 'navigation' = 'navigation'): Promise<void> => {
           if (!ownedTarget) return;
-          return this.pacer.run(signal, navigate);
+          return this.pacer.run(signal, () => navigate(kind));
         };
         // 3、插件仅在明确连接动作中创建本站会话。
         const session = await this.open({

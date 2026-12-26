@@ -1,4 +1,5 @@
 import { associateBrowserFailure } from '../../application/response-diagnostics.js';
+import { recordPlatformRequest } from '../../application/platform-requests.js';
 import {
   PlatformError,
   type PlatformBatch,
@@ -353,7 +354,10 @@ export class BossBrowserSession implements PlatformSession {
     const fetchNext = async (): Promise<number> => {
       this.#lifecycle.assertCurrent(epoch);
       const active = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
-      if (!this.#hasObservedList()) await load(lastJobId, active);
+      if (!this.#hasObservedList()) {
+        recordPlatformRequest('list');
+        await load(lastJobId, active);
+      }
       return ready(active);
     };
     return this.input.pacer ? this.input.pacer.run(signal, fetchNext) : fetchNext();
@@ -439,6 +443,7 @@ export class BossBrowserSession implements PlatformSession {
     };
     signal.addEventListener('abort', cancel, { once: true });
     try {
+      recordPlatformRequest('detail');
       await this.input.clickJob(jobId, signal);
       signal.throwIfAborted();
       return await response;

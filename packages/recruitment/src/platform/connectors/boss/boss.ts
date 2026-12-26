@@ -3,6 +3,7 @@ import {
   discardPlatformResponse,
   platformResponseText,
 } from '../../application/response-diagnostics.js';
+import { recordPlatformRequest } from '../../application/platform-requests.js';
 import {
   PlatformError,
   type PlatformBatch,
@@ -652,6 +653,7 @@ export class BossHttpSession {
       url.searchParams.set('_', String(this.#now()));
       this.#requestCount += 1;
       clearPlatformResponse();
+      recordPlatformRequest(jobId ? 'detail' : 'list');
       response = await this.#fetch(url, {
         method: 'GET',
         redirect: 'manual',

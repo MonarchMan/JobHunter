@@ -2,11 +2,31 @@ import { assertExamples } from '../../../../scripts/test/examples.js';
 import { AsyncSemaphore } from '@jobhunter/common/tasks';
 import { expect, it, vi } from 'vitest';
 import { PlatformRequestPacer } from '../../src/platform/connectors/browser/request-pacing.js';
+import {
+  observePlatformRequests,
+  recordPlatformRequest,
+} from '../../src/platform/application/platform-requests.js';
 
 /** 空操作使用与真实请求一致的发送许可，不访问外网。 */
 function send(pacer: PlatformRequestPacer, signal = new AbortController().signal): Promise<void> {
   return pacer.run(signal, () => Promise.resolve());
 }
+
+it('任务异常结束后，原会话的迟到回调不能再写入请求统计', async () => {
+  const sent = vi.fn();
+  const late = Promise.withResolvers<undefined>();
+  const failed = observePlatformRequests(sent, () => {
+    recordPlatformRequest('list');
+    void late.promise.then(() => {
+      recordPlatformRequest('detail');
+    });
+    return Promise.reject(new Error('failed'));
+  });
+  await expect(failed).rejects.toThrow('failed');
+  late.resolve(undefined);
+  await late.promise;
+  expect(sent.mock.calls).toEqual([['list']]);
+});
 
 it('默认零间隔无需推进时钟即可连续执行', async () => {
   const pacer = new PlatformRequestPacer(0, () => 0);

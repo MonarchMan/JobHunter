@@ -3,6 +3,7 @@ import {
   discardPlatformResponse,
   platformResponseText,
 } from '../../application/response-diagnostics.js';
+import { recordPlatformRequest } from '../../application/platform-requests.js';
 import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
@@ -755,6 +756,7 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
     return this.#pacer.run(signal, () =>
       budget.run(signal, async (active) => {
         clearPlatformResponse();
+        recordPlatformRequest(body === null ? 'detail' : 'list');
         const response = await this.#fetch(url, {
           method: body === null ? 'GET' : 'POST',
           headers,

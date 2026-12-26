@@ -1,6 +1,7 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, expect, it, vi, type Mock } from 'vitest';
 import { AsyncSemaphore } from '@jobhunter/common/tasks';
+import { observePlatformRequests } from '../../src/platform/application/platform-requests.js';
 import { PlatformRequestPacer } from '../../src/platform/connectors/browser/request-pacing.js';
 import type { PlatformJobDetail } from '@jobhunter/recruitment/platform-contracts';
 import { BossBrowserSession } from '../../src/platform/connectors/boss/boss-browser.js';
@@ -60,18 +61,21 @@ it('详情排队不计入页面超时，取得名额后才点击并等待真实�
   const hold = Promise.withResolvers<undefined>();
   const active = network.run(signal(), () => hold.promise);
   const timeout = vi.spyOn(AbortSignal, 'timeout');
-  const pending = f.session.readDetail('a', signal());
+  const sent = vi.fn();
+  const pending = observePlatformRequests(sent, () => f.session.readDetail('a', signal()));
   try {
     await vi.waitFor(() => {
       expect(network.queuedCount).toBe(1);
     });
     expect(f.clickJob).not.toHaveBeenCalled();
+    expect(sent).not.toHaveBeenCalled();
     expect(timeout).not.toHaveBeenCalledWith(20_000);
     hold.resolve(undefined);
     await active;
     await expect(pending).resolves.toMatchObject({ externalJobId: 'a' });
     expect(timeout).toHaveBeenCalledWith(20_000);
     expect(f.clickJob).toHaveBeenCalledOnce();
+    expect(sent.mock.calls).toEqual([['detail']]);
     expect(network.activeCount).toBe(0);
   } finally {
     hold.resolve(undefined);
@@ -249,6 +253,24 @@ assertExamples([true, false], resetExampleFixture)(
   },
 );
 
+it('官网已经返回首条正文时直接复用，不点击且不计为主动请求', async () => {
+  const f = fixture();
+  const sent = vi.fn();
+  try {
+    await f.emit(listUrl, list);
+    await f.emit(detailUrl, detail);
+    const result = await observePlatformRequests(sent, async () => {
+      await f.session.readNext(signal());
+      return f.session.readDetail('a', signal());
+    });
+    expect(result.description).toBe('负责开发与维护。');
+    expect(f.clickJob).not.toHaveBeenCalled();
+    expect(sent).not.toHaveBeenCalled();
+  } finally {
+    f.session.disconnect();
+  }
+});
+
 it('列表响应后立即串行点击详情，不等待固定五秒', async () => {
   // 1、固定时钟，任何残留的五秒门槛都会阻止本测试完成。
   vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
@@ -283,10 +305,14 @@ it('激活期间到达的下一批直接消费，不再次滚动', async () => {
     });
     return { body: '{}', base64Encoded: false };
   });
-  // 2、已有数据不得再触发额外一批。
-  await expect(f.session.readNext(signal())).resolves.toMatchObject({
+  // 2、已有数据不得再触发或计入额外一批。
+  const sent = vi.fn();
+  await expect(
+    observePlatformRequests(sent, () => f.session.readNext(signal())),
+  ).resolves.toMatchObject({
     candidates: [{ externalJobId: 'b' }],
   });
+  expect(sent).not.toHaveBeenCalled();
   expect(loadNext).not.toHaveBeenCalled();
   f.session.disconnect();
 });

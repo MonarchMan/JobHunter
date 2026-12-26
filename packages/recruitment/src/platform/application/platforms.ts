@@ -23,6 +23,7 @@ import type {
   PlatformProfileSearchPlanProvider,
 } from '../../contracts/profile-search.js';
 import { platformFilterReason } from './platform-list-filter.js';
+import { observePlatformRequests } from './platform-requests.js';
 import { connectPlatformProfileSearch } from './platform-profile-search.js';
 import {
   clearPlatformResponse,
@@ -195,6 +196,39 @@ export class PlatformBrowsingService {
     taskId: string,
     signal: AbortSignal,
   ): Promise<PlatformResult> {
+    const progress: PlatformProgress = {
+      stage: 'list',
+      total: null,
+      processed: 0,
+      saved: 0,
+      skipped: 0,
+      failure: null,
+    };
+    let lastSentAt: number | undefined;
+    // 1、只计入本动作实际发起的请求，等待和重用不产生事件。失败前也应保留当次计数。
+    return observePlatformRequests(
+      (kind) => {
+        const now = this.now();
+        progress.requests ??= { list: 0, detail: 0, navigation: 0 };
+        progress.requests[kind] += 1;
+        if (lastSentAt !== undefined && now >= lastSentAt)
+          progress.requests.lastIntervalMs = now - lastSentAt;
+        else delete progress.requests.lastIntervalMs;
+        lastSentAt = now;
+        if (this.#generation !== null)
+          this.repository.recordProgress(taskId, this.#generation, progress, now);
+      },
+      () => this.#execute(command, taskId, signal, progress),
+    );
+  }
+
+  /** 在当前动作的请求统计范围内检查连接，串行处理完整批次。 */
+  async #execute(
+    command: PlatformCommand,
+    taskId: string,
+    signal: AbortSignal,
+    progress: PlatformProgress,
+  ): Promise<PlatformResult> {
     if (this.#busy) throw new PlatformError('session_unavailable');
     const permit = this.activation();
     if (this.#session && this.#sessionEpoch !== permit.epoch) this.close();
@@ -254,25 +288,8 @@ export class PlatformBrowsingService {
     )
       throw new PlatformError('session_unavailable');
     this.#busy = true;
-    let stage: PlatformProgress['stage'];
-    switch (command.action) {
-      case 'connect':
-        stage = 'connect';
-        break;
-      case 'detail':
-        stage = 'detail';
-        break;
-      default:
-        stage = 'list';
-    }
-    const progress: PlatformProgress = {
-      stage,
-      total: null,
-      processed: 0,
-      saved: 0,
-      skipped: 0,
-      failure: null,
-    };
+    if (command.action === 'connect' || command.action === 'detail')
+      progress.stage = command.action;
     /** 每次快照只写当前任务；正式职位保存与已入库计数由仓储共同提交。 */
     const report = (): void => {
       if (this.#generation !== null)
@@ -328,6 +345,7 @@ export class PlatformBrowsingService {
           return {
             generation,
             status: 'connected',
+            ...(progress.requests ? { progress: { ...progress, stage: 'complete' as const } } : {}),
             ...(plan ? { searchKeywords: [...plan.keywords] } : {}),
           };
         // 1.b、连接和获取属于同一显式任务；不依赖页面轮询追加 next。
@@ -366,7 +384,18 @@ export class PlatformBrowsingService {
         if (this.#connectionFailed() || this.repository.generation() !== generation)
           throw new PlatformError('session_unavailable');
         const jobId = this.repository.save(detail, generation, taskId, this.now());
-        return { generation, status: 'saved', jobId };
+        progress.stage = 'complete';
+        progress.total = 1;
+        progress.saved = 1;
+        progress.processed = 1;
+        delete progress.currentExternalJobId;
+        delete progress.detailStartedAt;
+        return {
+          generation,
+          status: 'saved',
+          jobId,
+          ...(progress.requests ? { progress } : {}),
+        };
       }
       const savedCompanies = new Map<string, string>();
       const keywordTotals = new Map<string, NonNullable<PlatformResult['searchBatches']>[number]>();
@@ -453,6 +482,7 @@ export class PlatformBrowsingService {
           throw new PlatformError('session_unavailable');
         progress.total = processedBeforeBatch + result.candidates.length;
         progress.skipped += result.skippedMissingCompanyId ?? 0;
+        if (result.skippedMissingCompanyId) progress.lastSkipReason = 'missing_company';
         if (this.#pending) progress.resumeCount = this.#pending.resumes;
         for (const part of result.searchBatches ?? []) {
           keywordTotals.set(part.keyword, {
@@ -473,6 +503,7 @@ export class PlatformBrowsingService {
             progress.filtered = (progress.filtered ?? 0) + 1;
             progress.filterCounts ??= {};
             progress.filterCounts[reason] = (progress.filterCounts[reason] ?? 0) + 1;
+            progress.lastSkipReason = reason;
             if (this.#pending) this.#pending.processed = progress.processed - processedBeforeBatch;
             this.#session.discardDetail?.(candidate.externalJobId);
             continue;
@@ -515,14 +546,19 @@ export class PlatformBrowsingService {
                   throw new PlatformError('session_unavailable');
                 progress.processed += 1;
                 if (error instanceof PlatformJobParseError) {
+                  progress.lastSkipReason = error.reason;
                   progress.skippedParse = {
                     count: (progress.skippedParse?.count ?? 0) + 1,
                     externalJobId: candidate.externalJobId,
                     reason: error.reason,
                   };
-                } else if (error instanceof PlatformJobPaused)
+                } else if (error instanceof PlatformJobPaused) {
                   progress.skippedPaused = (progress.skippedPaused ?? 0) + 1;
-                else progress.skipped += 1;
+                  progress.lastSkipReason = 'job_paused';
+                } else {
+                  progress.skipped += 1;
+                  progress.lastSkipReason = 'missing_company';
+                }
                 delete progress.currentExternalJobId;
                 delete progress.detailStartedAt;
                 if (this.#pending)

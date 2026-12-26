@@ -2,6 +2,7 @@ import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setTimeout as delay } from 'node:timers/promises';
 import type * as timers from 'node:timers/promises';
+import { observePlatformRequests } from '../../src/platform/application/platform-requests.js';
 import {
   BossCdpSessionProvider,
   ZhilianCdpSessionProvider,
@@ -226,7 +227,10 @@ it('猎聘使用独立后台窗口读取详情，并在原搜索页点击下一�
   vi.stubGlobal('fetch', fetcher);
   const signal = new AbortController().signal;
   const keyword = '算法工程师';
-  const pending = new LiepinCdpSessionProvider().connect({ search: { keyword, city: '' } }, signal);
+  const sent = vi.fn();
+  const pending = observePlatformRequests(sent, () =>
+    new LiepinCdpSessionProvider().connect({ search: { keyword, city: '' } }, signal),
+  );
   await vi.advanceTimersByTimeAsync(1);
   const socket = FakeSocket.instances[0];
   if (!socket) throw new Error('Missing socket');
@@ -288,12 +292,15 @@ it('猎聘使用独立后台窗口读取详情，并在原搜索页点击下一�
   };
   list(0);
   const session = await pending;
-  await expect(session.readNext(signal)).resolves.toMatchObject({
+  await expect(
+    observePlatformRequests(sent, () => session.readNext(signal)),
+  ).resolves.toMatchObject({
     hasMore: true,
     candidates: [{ externalJobId: 'job:1980000001' }],
   });
-  const detail = session.readDetail('job:1980000001', signal);
+  const detail = observePlatformRequests(sent, () => session.readDetail('job:1980000001', signal));
   await vi.advanceTimersByTimeAsync(9_999);
+  expect(sent.mock.calls).toEqual([['list']]);
   expect(socket.ownedUrl).not.toBe(jobUrl(0));
   await vi.advanceTimersByTimeAsync(1);
   expect(socket.ownedUrl).toBe(jobUrl(0));
@@ -321,8 +328,9 @@ it('猎聘使用独立后台窗口读取详情，并在原搜索页点击下一�
     'attached-2',
   );
   await expect(detail).resolves.toMatchObject({ description: posting.description });
-  const next = session.readNext(signal);
+  const next = observePlatformRequests(sent, () => session.readNext(signal));
   await vi.advanceTimersByTimeAsync(34_999);
+  expect(sent.mock.calls).toEqual([['list'], ['detail']]);
   expect(socket.methods).not.toContain('Runtime.evaluate');
   await vi.advanceTimersByTimeAsync(1);
   // 按钮布局先只读识别控件，再由已安装响应观察器的第二次求值点击一次。
@@ -348,7 +356,9 @@ it('猎聘使用独立后台窗口读取详情，并在原搜索页点击下一�
   expect(socket.methods).not.toContain('Target.detachFromTarget');
   expect(fetcher).not.toHaveBeenCalled();
   expect(FakeSocket.instances).toHaveLength(1);
-  const blocked = expect(session.readDetail('job:1980000002', signal)).rejects.toMatchObject({
+  const blocked = expect(
+    observePlatformRequests(sent, () => session.readDetail('job:1980000002', signal)),
+  ).rejects.toMatchObject({
     category: 'access_blocked',
     businessCode: 302,
     reason: 'verification_required',
@@ -374,6 +384,8 @@ it('猎聘使用独立后台窗口读取详情，并在原搜索页点击下一�
     'attached-2',
   );
   await blocked;
+  // 首屏缓存、布局探测和短信验证跳转均不能二次计数，最后一次失败导航要计入。
+  expect(sent.mock.calls).toEqual([['list'], ['detail'], ['list'], ['detail']]);
   await expect(session.readNext(signal)).rejects.toMatchObject({ category: 'session_unavailable' });
   session.disconnect();
 });
@@ -659,7 +671,7 @@ it('前程无忧自建页只点击一次下一页，页面操作与 HTTP 读取�
       }),
     );
   vi.stubGlobal('fetch', fetcher);
-  const pending = new Job51CdpSessionProvider({
+  const provider = new Job51CdpSessionProvider({
     requestIntervalMs: 5000,
     network: {
       run(_signal, operation) {
@@ -667,7 +679,10 @@ it('前程无忧自建页只点击一次下一页，页面操作与 HTTP 读取�
         return operation();
       },
     },
-  }).connect({}, new AbortController().signal);
+  });
+  const requests = vi.fn();
+  const signal = new AbortController().signal;
+  const pending = observePlatformRequests(requests, () => provider.connect({}, signal));
   await vi.advanceTimersByTimeAsync(1);
   const session = await pending;
   const socket = FakeSocket.instances[0];
@@ -690,10 +705,11 @@ it('前程无忧自建页只点击一次下一页，页面操作与 HTTP 读取�
       );
   };
   offer(1);
-  const first = session.readNext(new AbortController().signal);
+  const first = observePlatformRequests(requests, () => session.readNext(signal));
   await vi.advanceTimersByTimeAsync(5000);
   expect((await first).hasMore).toBe(true);
-  const next = session.readNext(new AbortController().signal);
+  await observePlatformRequests(requests, () => session.readDetail('100', signal));
+  const next = observePlatformRequests(requests, () => session.readNext(signal));
   await vi.advanceTimersByTimeAsync(5000);
   const clicks = socket.commands.filter(
     (command) =>
@@ -709,6 +725,7 @@ it('前程无忧自建页只点击一次下一页，页面操作与 HTTP 读取�
   expect(fetcher).toHaveBeenCalledTimes(2);
   // 首屏、第一次 HTTP、点击续页、第二次 HTTP 分别占一次额度。
   expect(sent).toHaveLength(4);
+  expect(requests.mock.calls).toEqual([['navigation'], ['list'], ['navigation'], ['list']]);
   for (const [index, start] of sent.slice(1).entries())
     expect(start - (sent[index] ?? start)).toBeGreaterThanOrEqual(5000);
   session.disconnect();
@@ -1119,13 +1136,23 @@ it('同一平台两个意向词共用间隔，另一个平台可以在等待时�
   const first = provider.connect({ search: { keyword: '算法', city: '' } }, signal);
   await vi.advanceTimersByTimeAsync(1);
   const a = await first;
-  const second = provider.connect({ search: { keyword: '研发', city: '' } }, signal);
-  const other = new BossCdpSessionProvider({ requestIntervalMs: 5000 }).connect({}, signal);
+  const job51Requests = vi.fn();
+  const bossRequests = vi.fn();
+  const second = observePlatformRequests(job51Requests, () =>
+    provider.connect({ search: { keyword: '研发', city: '' } }, signal),
+  );
+  const other = observePlatformRequests(bossRequests, () =>
+    new BossCdpSessionProvider({ requestIntervalMs: 5000 }).connect({}, signal),
+  );
   await vi.advanceTimersByTimeAsync(1000);
+  expect(job51Requests).not.toHaveBeenCalled();
+  expect(bossRequests.mock.calls).toEqual([['list']]);
   expect(FakeSocket.instances[1]?.ownedUrl).toBeUndefined();
   expect(FakeSocket.instances[2]?.ownedUrl).toContain('www.zhipin.com');
   await vi.advanceTimersByTimeAsync(4000);
   const b = await second;
+  expect(job51Requests.mock.calls).toEqual([['navigation']]);
+  expect(bossRequests.mock.calls).toEqual([['list']]);
   expect(FakeSocket.instances[1]?.ownedUrl).toContain(encodeURIComponent('研发'));
   a.disconnect();
   b.disconnect();

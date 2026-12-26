@@ -35,6 +35,11 @@ test('平台进度与错误可读，断线禁用采集，窄屏和键盘保留�
     processed: 2,
     saved: 1,
     skipped: 3,
+    requests: { list: 1, detail: 2, navigation: 0, lastIntervalMs: 12500 },
+    reused: 1,
+    filtered: 2,
+    filterCounts: { salary: 2 },
+    lastSkipReason: 'salary',
     skippedParse: { count: 1, externalJobId: 'job:123', reason: 'detail_description_format' },
     failure: null as object | null,
   };
@@ -62,6 +67,14 @@ test('平台进度与错误可读，断线禁用采集，窄屏和键盘保留�
       .locator('dd'),
   ).toContainText('/ 24');
   await expect(page.getByText('校验详情')).toBeVisible();
+  await page.getByText('采集统计', { exact: true }).click();
+  await expect(
+    page.getByText('列表请求 1 · 详情请求 2 · 辅助导航 0 · 最近请求间隔 12.5 秒'),
+  ).toBeVisible();
+  await expect(
+    page.getByText('复用详情 1 条 · 列表筛除 2 条 · 最近跳过原因为月薪范围'),
+  ).toBeVisible();
+  await expect(page.getByText('月薪范围 2 条', { exact: true })).toBeVisible();
   await expect(
     page.getByText(/缺少公司身份 3 条 · 正文解析失败 1 条（最近职位 job:123）/),
   ).toBeVisible();

@@ -3,6 +3,7 @@ import {
   discardPlatformResponse,
   platformResponseText,
 } from '../../application/response-diagnostics.js';
+import { recordPlatformRequest } from '../../application/platform-requests.js';
 import {
   PlatformError,
   PlatformJobParseError,
@@ -215,6 +216,7 @@ export class ZhilianCampusSelectionSession implements PlatformSession {
       signal.throwIfAborted();
       const { at, rt, d } = this.#auth;
       clearPlatformResponse();
+      recordPlatformRequest('detail');
       const response = await this.#fetch(
         'https://cgate.zhaopin.com/positionbusiness/exposure/getPositionDetail',
         {

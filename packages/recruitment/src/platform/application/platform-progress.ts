@@ -149,6 +149,23 @@ export const platformProgressSchema = z
     processed: z.number().int().nonnegative(),
     saved: z.number().int().nonnegative(),
     reused: z.number().int().nonnegative().optional(),
+    requests: z
+      .object({
+        list: z.number().int().nonnegative(),
+        detail: z.number().int().nonnegative(),
+        navigation: z.number().int().nonnegative(),
+        lastIntervalMs: z.number().int().nonnegative().optional(),
+      })
+      .strict()
+      .optional(),
+    lastSkipReason: z
+      .enum([
+        ...platformFilterReasons,
+        'missing_company',
+        'job_paused',
+        'detail_description_format',
+      ])
+      .optional(),
     filtered: z.number().int().nonnegative().optional(),
     filterCounts: z
       .partialRecord(z.enum(platformFilterReasons), z.number().int().positive())

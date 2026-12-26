@@ -1,6 +1,7 @@
 import { assertExamples } from '../../../scripts/test/examples.js';
 import { expect, it, vi, type Mock } from 'vitest';
 import { parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
+import { recordPlatformRequest } from '../src/platform/application/platform-requests.js';
 import {
   platformCommandSchema,
   platformProviderKeys,
@@ -326,6 +327,31 @@ function batchFixture(
   return { repository, session, save, controller, events, detail, connect, next, resume, acquire };
 }
 
+it('请求统计按任务重置，包含失败发送和实际间隔，复用不虚增详情次数', async () => {
+  let now = 10_000;
+  const f = batchFixture(() => now);
+  f.repository.reuseDetail = (candidate) => candidate.externalJobId === '1';
+  f.session.readNext.mockImplementation(() => {
+    recordPlatformRequest('list');
+    return Promise.resolve({ candidates: [f.detail('1'), f.detail('2')], hasMore: true });
+  });
+  await f.connect();
+  const first = await f.next();
+  expect(first.progress?.requests).toEqual({ list: 1, detail: 0, navigation: 0 });
+  f.session.readDetail.mockImplementationOnce(() => {
+    now += 5100;
+    recordPlatformRequest('detail');
+    return Promise.reject(new PlatformError('access_blocked', null, 'verification_required'));
+  });
+  await expect(f.next()).rejects.toMatchObject({ reason: 'verification_required' });
+  expect(f.repository.recordProgress.mock.calls.at(-1)?.[2]).toMatchObject({
+    requests: { list: 1, detail: 1, navigation: 0, lastIntervalMs: 5100 },
+    reused: 1,
+    failure: { category: 'access_blocked', reason: 'verification_required' },
+  });
+  expect(f.session.readNext).toHaveBeenCalledTimes(2);
+});
+
 it('资料预筛先于详情和复用，全页排除仍释放候选并继续，下一页保留未知数据', async () => {
   const f = batchFixture();
   const discard = vi.fn();
@@ -372,6 +398,7 @@ it('资料预筛先于详情和复用，全页排除仍释放候选并继续，�
     total: 5,
     saved: 1,
     filtered: 4,
+    lastSkipReason: 'salary',
     filterCounts: { blocked_company: 1, excluded_title: 1, recruitment_category: 1, salary: 1 },
   });
   expect(discard.mock.calls).toEqual([['1'], ['2'], ['3'], ['4']]);

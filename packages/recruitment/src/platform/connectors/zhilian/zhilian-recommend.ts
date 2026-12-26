@@ -3,6 +3,7 @@ import {
   discardPlatformResponse,
   platformResponseText,
 } from '../../application/response-diagnostics.js';
+import { recordPlatformRequest } from '../../application/platform-requests.js';
 import { PlatformRequestPacer, type PlatformNetwork } from '../browser/request-pacing.js';
 import {
   PlatformError,
@@ -282,6 +283,7 @@ export class ZhilianCampusHttpSession implements PlatformSession {
     const signal = AbortSignal.any([caller, this.#abort.signal, AbortSignal.timeout(20_000)]);
     if (!this.#url) throw new PlatformError('session_unavailable');
     clearPlatformResponse();
+    recordPlatformRequest('list');
     const response = await this.#fetch(this.#url, {
       method: 'POST',
       redirect: 'manual',

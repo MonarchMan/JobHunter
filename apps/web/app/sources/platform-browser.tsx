@@ -8,6 +8,7 @@ import { platformDefinitions, pluginMediaUrl } from '@jobhunter/recruitment/cont
 
 import { useEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react';
 import type { WebPlatformSnapshot } from '@jobhunter/recruitment/platform-application/web-platforms';
+import type { PlatformProgress } from '@jobhunter/recruitment/platform-application/platform-progress';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { ContextLink } from '../components/layout/context-navigation.js';
 import { taskDetailHref } from '../../src/shared/context-navigation.js';
@@ -26,6 +27,48 @@ const statusLabels: Record<string, string> = {
   access_blocked: '平台限制访问',
   rate_limited: '请求受限',
 };
+
+const skipLabels: Record<NonNullable<PlatformProgress['lastSkipReason']>, string> = {
+  blocked_company: '屏蔽公司',
+  excluded_title: '标题排除词',
+  recruitment_category: '招聘类型',
+  salary: '月薪范围',
+  missing_company: '缺少公司身份',
+  job_paused: '暂停招聘',
+  detail_description_format: '正文解析失败',
+};
+
+/** 展示本轮主动发起的请求和本地处理量，不显示个人筛选内容。 */
+function RequestStats({ progress }: { progress: PlatformProgress }): ReactElement | null {
+  const { requests, reused, filtered, filterCounts, lastSkipReason } = progress;
+  if (!requests && !reused && !filtered && !lastSkipReason) return null;
+  return (
+    <details className={styles.details}>
+      <summary>采集统计</summary>
+      {requests && (
+        <p>
+          列表请求 {requests.list} · 详情请求 {requests.detail} · 辅助导航 {requests.navigation}
+          {requests.lastIntervalMs !== undefined &&
+            ` · 最近请求间隔 ${String(requests.lastIntervalMs / 1000)} 秒`}
+        </p>
+      )}
+      <p>
+        复用详情 {reused ?? 0} 条 · 列表筛除 {filtered ?? 0} 条
+        {lastSkipReason && ` · 最近跳过原因为${skipLabels[lastSkipReason]}`}
+      </p>
+      {filterCounts && (
+        <p>
+          {Object.entries(filterCounts)
+            .map(
+              ([reason, count]) =>
+                `${skipLabels[reason as keyof typeof filterCounts]} ${String(count)} 条`,
+            )
+            .join(' · ')}
+        </p>
+      )}
+    </details>
+  );
+}
 
 /** 平台工作区：页面只轮询本地状态，所有上游请求由显式操作驱动。 */
 export function PlatformBrowser({
@@ -390,6 +433,7 @@ export function PlatformBrowser({
               )}
             {!active && state.batch?.hasMore === false && <p>已到末页</p>}
           </div>
+          {progress && <RequestStats progress={progress} />}
           {progress?.failure && (
             <details className={styles.details}>
               <summary>失败诊断</summary>

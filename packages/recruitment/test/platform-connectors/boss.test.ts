@@ -1,6 +1,7 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import { describe, expect, it, vi } from 'vitest';
 import * as timers from 'node:timers/promises';
+import { observePlatformRequests } from '../../src/platform/application/platform-requests.js';
 import {
   BossHttpSession,
   cookieHeaderForUrl,
@@ -788,9 +789,12 @@ describe('BOSS HTTP 会话', () => {
     const signal = new AbortController().signal;
     try {
       await client.readNext(signal);
-      await expect(client.readNext(signal)).resolves.toMatchObject({
+      const sent = vi.fn();
+      const retried = observePlatformRequests(sent, () => client.readNext(signal));
+      await expect(retried).resolves.toMatchObject({
         candidates: [{ externalJobId: 'b' }],
       });
+      expect(sent.mock.calls).toEqual([['list'], ['list']]);
       await client.readNext(signal);
       expect(wait).toHaveBeenCalledExactlyOnceWith(5_000, undefined, expect.anything());
       expect(requests.map((r) => r.url.searchParams.get('page'))).toEqual(['1', '2', '2', '3']);

@@ -4,6 +4,7 @@ import {
   type PlatformSession,
 } from '@jobhunter/recruitment/platform-contracts';
 import { z } from 'zod';
+import { recordPlatformRequest } from '../../application/platform-requests.js';
 import {
   CdpSessionProvider,
   type PlatformPagePlan,
@@ -146,7 +147,7 @@ export class BossCdpSessionProvider extends CdpSessionProvider {
         },
         attached.sessionId,
       );
-      await openOwnedPage();
+      await openOwnedPage('list');
     } else {
       // 3.b、HTTP 只保留文档导航观察，不监听职位正文；先监听再打开专用页。
       observation.onEvent = (raw) => {
@@ -222,6 +223,7 @@ export class BossCdpSessionProvider extends CdpSessionProvider {
                 });
                 await this.pacer.run(operationSignal, async () => {
                   lifecycle.assertCurrent(contextEpoch);
+                  recordPlatformRequest('detail');
                   const result = z.object({ result: z.object({ value: z.boolean() }) }).parse(
                     await call(
                       'Runtime.evaluate',
