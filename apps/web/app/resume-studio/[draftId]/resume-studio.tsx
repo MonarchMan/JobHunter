@@ -59,65 +59,66 @@ const onePageDefault: ResumeTextStyle = { fontSize: 12, letterSpacing: 0, lineHe
 const standardDefault: ResumeTextStyle = { fontSize: 14, letterSpacing: 0, lineHeight: 1.55 };
 const rounded = (value: number): number => Math.round(value * 100) / 100;
 
+/** 重新生成会覆盖当前草稿，使用原生模态框隔离画布并就地显示更新失败原因。 */
 function ConfirmRefresh({
   onCancel,
   onConfirm,
   busy,
-}: Readonly<{ onCancel: () => void; onConfirm: () => void; busy: boolean }>): ReactElement {
-  const cancel = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
+  error,
+}: Readonly<{
+  onCancel: () => void;
+  onConfirm: () => void;
+  busy: boolean;
+  error: string | null;
+}>): ReactElement {
+  const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    cancel.current?.focus();
-    const keydown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !busy) onCancel();
-      if (event.key !== 'Tab') return;
-      const controls = [
-        ...(panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? []),
-      ];
-      const first = controls[0];
-      const last = controls.at(-1);
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first?.focus();
-      }
-    };
-    document.addEventListener('keydown', keydown);
+    const opener = document.activeElement;
+    const panel = dialog.current;
+    panel?.showModal();
     return () => {
-      document.removeEventListener('keydown', keydown);
+      panel?.close();
+      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true });
     };
-  }, [busy, onCancel]);
+  }, []);
 
   return (
-    <div className={styles.backdrop}>
-      <div
-        ref={panel}
-        className={styles.dialog}
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="refresh-title"
-      >
-        <h2 id="refresh-title">使用最新在线简历重新生成？</h2>
-        <p>当前模板中的文字修改会被替换，已经上传的头像会保留。此操作无法撤销。</p>
-        <div>
-          <button
-            ref={cancel}
-            type="button"
-            className="button-secondary"
-            onClick={onCancel}
-            disabled={busy}
-          >
-            继续编辑
-          </button>
-          <button type="button" onClick={onConfirm} disabled={busy} aria-busy={busy}>
-            {busy ? '正在更新…' : '重新生成'}
-          </button>
-        </div>
+    <dialog
+      ref={dialog}
+      className={styles.dialog}
+      role="alertdialog"
+      aria-labelledby="refresh-title"
+      aria-describedby="refresh-description"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onCancel();
+      }}
+    >
+      <h2 id="refresh-title">使用最新在线简历重新生成？</h2>
+      <p id="refresh-description">
+        当前模板中的文字修改会被替换，已经上传的头像会保留。此操作无法撤销。
+      </p>
+      {error ? (
+        <p className="form-feedback error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <div>
+        <button
+          type="button"
+          className="button-secondary"
+          autoFocus
+          onClick={onCancel}
+          disabled={busy}
+        >
+          继续编辑
+        </button>
+        <button type="button" onClick={onConfirm} disabled={busy} aria-busy={busy}>
+          {busy ? '正在更新…' : '重新生成'}
+        </button>
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -143,7 +144,7 @@ function ConfirmSectionDelete({
   return (
     <dialog
       ref={dialog}
-      className={[styles.dialog, styles.deleteDialog].join(' ')}
+      className={styles.dialog}
       aria-labelledby="delete-section-title"
       aria-describedby="delete-section-description"
       onCancel={(event) => {
@@ -320,6 +321,9 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
   const [previewContent, setPreviewContent] = useState<ResumeDocumentContent | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState<'pdf' | 'html' | null>(null);
+  const [zoomed, setZoomed] = useState(false);
+  const scrollBeforeZoom = useRef(0);
+  const canvas = useRef<HTMLElement>(null);
   const iframe = useRef<HTMLIFrameElement>(null);
   const previewButton = useRef<HTMLButtonElement>(null);
   const pendingFocus = useRef<string | null>(null);
@@ -327,6 +331,11 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
   const savedJson = useRef(JSON.stringify(initial.draft.content));
   const revisionRef = useRef(initial.draft.revision);
   const saveQueue = useRef(Promise.resolve(true));
+
+  // 放大后将画布和还原按钮一起移入视口，保留原编辑文档及撤销历史。
+  useEffect(() => {
+    if (zoomed) canvas.current?.scrollIntoView({ block: 'nearest' });
+  }, [zoomed]);
 
   const html = useMemo(
     () =>
@@ -619,6 +628,8 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
   const refresh = async (): Promise<void> => {
     setRefreshing(true);
     try {
+      // 从画布点击重新生成会触发失焦保存，必须等排队的保存更新版本号后再覆盖。
+      await saveQueue.current;
       const response = await fetch(`/api/resume-drafts/${initial.draft.id}/refresh`, {
         method: 'POST',
         headers: await mutationHeaders(),
@@ -1051,10 +1062,26 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
             })}
           </nav>
         </aside>
-        <section className={styles.canvas} aria-label="可直接编辑的简历画布">
-          <p className={styles.canvasHint}>点击任意文字块即可输入；移开焦点后自动保存。</p>
-          <div className={styles.paperFrame}>
+        <section ref={canvas} className={styles.canvas} aria-label="可直接编辑的简历画布">
+          <div className={styles.canvasHint}>
+            <span>点击文字编辑，移开焦点后自动保存</span>
+            <button
+              className={['button-secondary', styles.zoom].join(' ')}
+              type="button"
+              aria-controls="resume-editing-canvas"
+              onClick={() => {
+                // 适应宽度时回到原浏览位置，便于继续操作章节和顶部返回入口。
+                if (zoomed) window.scrollTo({ top: scrollBeforeZoom.current });
+                else scrollBeforeZoom.current = window.scrollY;
+                setZoomed(!zoomed);
+              }}
+            >
+              {zoomed ? '适应宽度' : '放大编辑'}
+            </button>
+          </div>
+          <div className={styles.paperFrame} data-zoomed={zoomed}>
             <iframe
+              id="resume-editing-canvas"
               ref={iframe}
               title={`${initial.template.name}可编辑简历`}
               srcDoc={html}
@@ -1067,6 +1094,9 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
       {showRefresh ? (
         <ConfirmRefresh
           busy={refreshing}
+          error={
+            !refreshing && saveState === 'failed' && retryAction === 'refresh' ? message : null
+          }
           onCancel={() => {
             setShowRefresh(false);
           }}

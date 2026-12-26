@@ -202,6 +202,7 @@ test.describe('多模板简历制作', () => {
     ]);
     await expect(page.locator('[data-resume-studio]')).toBeVisible();
     await expect(page.getByText('简洁单页', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '放大编辑' })).toHaveCount(0);
     await expect(page.getByRole('navigation', { name: '简历章节' })).toBeVisible();
     const saveStatus = page.locator('[data-resume-save-state]');
     const backButton = page.getByRole('button', { name: /返回个人资料/u });
@@ -294,5 +295,134 @@ test.describe('多模板简历制作', () => {
       'contenteditable',
       'true',
     );
+  });
+
+  test('窄屏和横屏预览按可用宽度显示整张纸，排版按钮互不遮挡', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto(`/profile?profile=${profileId}`);
+    await page.getByRole('button', { name: '导出', exact: true }).click();
+    await page.waitForURL(/\/resume-studio\//u);
+    const preview = page.getByRole('button', { name: '预览', exact: true });
+    const dialog = page.getByRole('dialog', { name: /导出效果预览/u });
+    for (const [width, height] of [
+      [320, 568],
+      [375, 740],
+      [568, 320],
+      [915, 655],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await preview.click();
+      await expect(dialog).toBeVisible();
+      await expect(dialog.locator('iframe')).toBeVisible();
+      // 1、只有纸张容器允许纵向滚动，标题、底部按钮不受裁切。
+      const viewport = dialog.locator('iframe').locator('../..');
+      expect(await viewport.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      expect(await dialog.evaluate((node) => node.scrollHeight <= node.clientHeight)).toBe(true);
+      await dialog.getByRole('button', { name: '返回编辑' }).click();
+      await expect(preview).toBeFocused();
+    }
+
+    // 2、可添加条目的章节需要同时容纳恢复默认和新增操作。
+    await page.getByRole('button', { name: '教育经历', exact: true }).click();
+    const reset = page.getByRole('button', { name: '恢复默认' });
+    const add = page.getByRole('button', { name: '添加一项' });
+    await expect(add).toBeVisible();
+    expect(await reset.evaluate((node) => node.getBoundingClientRect().right)).toBeLessThan(
+      await add.evaluate((node) => node.getBoundingClientRect().left),
+    );
+    await page.setViewportSize({ width: 568, height: 320 });
+    await page.getByRole('region', { name: '简历排版工具' }).evaluate((node) => {
+      node.scrollIntoView({ block: 'start' });
+    });
+    await page.getByRole('button', { name: '增大字号' }).click({ trial: true });
+  });
+
+  test('手机放大画布可双向滚动编辑，预览独立缩放并可还原返回', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto(`/profile?profile=${profileId}`);
+    await page.getByRole('button', { name: '导出', exact: true }).click();
+    await page.waitForURL(/\/resume-studio\//u);
+    const editor = page.getByRole('region', { name: '可直接编辑的简历画布' }).locator('iframe');
+    const paper = editor.contentFrame().locator('html');
+    const endDate = editor.contentFrame().locator('[data-field="education.0.endDate"]');
+    const zoom = page.getByRole('button', { name: '放大编辑' });
+    const fit = page.getByRole('button', { name: '适应宽度' });
+
+    // 1、滚动到 A4 纸张的右下角，窗口本身没有被纸张撑宽。
+    await expect(endDate).toBeVisible();
+    await zoom.click();
+    await expect(fit).toBeInViewport();
+    await editor.hover();
+    await page.mouse.wheel(1100, 1300);
+    await expect
+      .poll(() => paper.evaluate((node) => node.scrollLeft > 0 && node.scrollTop > 0))
+      .toBe(true);
+    await expect(fit).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      320,
+    );
+
+    // 2、修改纸张右侧日期，适应宽度后恢复原浏览位置，保留内容和自动保存。
+    await endDate.fill('2026-06');
+    await fit.click();
+    await expect(page.getByRole('button', { name: /返回个人资料/u })).toBeInViewport();
+    await expect(endDate).toHaveText('2026-06');
+    await expect(page.locator('[data-resume-save-state]')).toHaveText('已保存');
+    expect(await paper.evaluate((node) => node.scrollLeft)).toBe(0);
+
+    // 3、放大编辑时，预览仍显示完整纸宽；关闭预览不改变画布模式。
+    await page.setViewportSize({ width: 375, height: 740 });
+    await zoom.click();
+    await page.getByRole('button', { name: '预览', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: /导出效果预览/u });
+    const preview = dialog.locator('iframe');
+    await expect(preview.contentFrame().locator('body')).toContainText('2026-06');
+    expect(await preview.evaluate((node) => node.getBoundingClientRect().width)).toBeLessThan(375);
+    await dialog.getByRole('button', { name: '返回编辑' }).click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: '导出 HTML' }).click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(/\.html$/u);
+    await fit.click();
+    await page.getByRole('button', { name: /返回个人资料/u }).click();
+    await expect(page).toHaveURL(`/profile?profile=${profileId}#resume-basic`);
+  });
+
+  test('重新生成等待画布失焦保存，失败时窗口内提示并保留编辑入口', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 600 });
+    await page.goto(`/profile?profile=${profileId}`);
+    await page.getByRole('button', { name: '导出', exact: true }).click();
+    await page.waitForURL(/\/resume-studio\//u);
+    await restoreStudioTargetRoles(page);
+    await page.reload();
+    // 1、延迟画布失焦保存，确保重新生成请求使用的是保存后的版本。
+    const pending = Promise.withResolvers<undefined>();
+    const revision = 100;
+    await page.route('**/api/resume-drafts/*', async (route) => {
+      if (route.request().method() !== 'PATCH') return route.continue();
+      await pending.promise;
+      await route.fulfill({ json: { data: { draft: { revision } } } });
+    });
+    await page.route('**/api/resume-drafts/*/refresh', async (route) => {
+      expect(route.request().postDataJSON()).toEqual({ expectedRevision: revision });
+      await route.fulfill({ status: 503, json: { error: { message: '更新暂不可用' } } });
+    });
+    const opener = page.getByRole('button', { name: '使用最新在线简历' });
+    const dialog = page.getByRole('alertdialog');
+    const name = page.locator('iframe').contentFrame().locator('[data-field="basicInfo.name"]');
+    try {
+      await name.fill('待保存候选人');
+      await opener.click();
+      await expect(page.locator('html')).toHaveCSS('overflow', 'hidden');
+      await dialog.getByRole('button', { name: '重新生成' }).click();
+    } finally {
+      pending.resolve(undefined);
+    }
+    // 2、错误必须留在可见窗口内，退出后仍可继续编辑当前草稿。
+    await expect(dialog.getByRole('alert')).toHaveText('更新暂不可用');
+    await page.keyboard.press('Escape');
+    await expect(opener).toBeFocused();
+    await expect(name).toHaveText('待保存候选人');
   });
 });
