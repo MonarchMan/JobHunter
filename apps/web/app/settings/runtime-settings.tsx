@@ -1,6 +1,14 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import type {
   EditableSettings,
   RuntimeSettingChange,
@@ -28,9 +36,14 @@ const browsers = [
 ];
 
 /** 设置写操作共用同源令牌和服务端错误摘要。 */
-async function changeSettings<T>(method: 'PATCH' | 'POST', payload: unknown): Promise<T> {
+async function changeSettings<T>(
+  method: 'PATCH' | 'POST',
+  payload: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   const response = await fetch(endpoint, {
     method,
+    ...(signal ? { signal } : {}),
     headers: await mutationHeaders(),
     body: JSON.stringify(payload),
   });
@@ -332,7 +345,7 @@ function RuntimePreferences({ initial }: { initial: EditableSettings }): ReactEl
   );
 }
 
-/** 提交维护任务并等待结果，页面离开时停止轮询。 */
+/** 预览直接读取本次请求结果，仅轮询后台维护任务，离开页面时停止等待。 */
 async function runMaintenance(
   command:
     | { action: 'preview'; days: number }
@@ -348,6 +361,15 @@ async function runMaintenance(
   | { deleted: number; bytes: number }
 > {
   signal.throwIfAborted();
+  if (command.action === 'preview' || command.action === 'cleanupPreview') {
+    const preview = await changeSettings<PlatformRetentionResult | SystemCleanupPreview>(
+      'POST',
+      command,
+      signal,
+    );
+    signal.throwIfAborted();
+    return preview;
+  }
   const { taskId } = await changeSettings<{ taskId: string }>('POST', {
     ...command,
     requestId: crypto.randomUUID(),
@@ -361,7 +383,6 @@ async function runMaintenance(
         result:
           | PlatformRetentionResult
           | { createdAt: string; directory?: string }
-          | SystemCleanupPreview
           | { deleted: number; bytes: number }
           | null;
       };
@@ -373,6 +394,15 @@ async function runMaintenance(
     await new Promise<void>((resolve) => setTimeout(resolve, 1000));
   }
 }
+
+/** 等待结果时区分预览、实际清理和备份。 */
+const maintenanceProgress = {
+  cleanupPreview: '正在预览清理范围…',
+  cleanupConfirm: '正在清理…',
+  preview: '正在预览保留范围…',
+  create: '正在备份…',
+  verify: '正在校验备份…',
+};
 
 /** 预览与备份独立执行；清理开关和天数随统一保存生效。 */
 function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
@@ -394,10 +424,22 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
   const [cleanupPreview, setCleanupPreview] = useState<SystemCleanupPreview | null>(null);
   const [backups, setBackups] = useState(initial.backups);
   const [restoreBackup, setRestoreBackup] = useState<BackupListView | null>(null);
-  const [busy, setBusy] = useState(false);
+  const restoreTrigger = useRef<HTMLButtonElement>(null);
+  const restoreGuide = useRef<HTMLDivElement>(null);
+  const [pending, setPending] = useState<keyof typeof maintenanceProgress | null>(null);
+  const busy = pending !== null;
   const { showToast } = useToast();
   const lifetime = useRef<AbortController | null>(null);
   const independentTask = useRef<Promise<void> | null>(null);
+
+  // 恢复操作只展示预检指引，长列表下应将焦点移至对应命令。
+  useLayoutEffect(() => {
+    if (restoreBackup) restoreGuide.current?.focus();
+  }, [restoreBackup]);
+  const closeRestoreGuide = (): void => {
+    setRestoreBackup(null);
+    restoreTrigger.current?.focus();
+  };
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
@@ -458,7 +500,7 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
   const submit = (action: 'create' | 'verify' | 'preview' | 'cleanupPreview'): void => {
     const signal = lifetime.current?.signal;
     if (!signal || independentTask.current) return;
-    setBusy(true);
+    setPending(action);
     if (action === 'preview') setPreview(null);
     if (action === 'cleanupPreview') setCleanupPreview(null);
     independentTask.current = runMaintenance(
@@ -496,13 +538,13 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
       })
       .finally(() => {
         independentTask.current = null;
-        if (!signal.aborted) setBusy(false);
+        if (!signal.aborted) setPending(null);
       });
   };
   const confirmCleanup = (): void => {
     const signal = lifetime.current?.signal;
     if (!signal || !cleanupPreview || independentTask.current) return;
-    setBusy(true);
+    setPending('cleanupConfirm');
     independentTask.current = runMaintenance(
       { action: 'cleanupConfirm', confirmationToken: cleanupPreview.confirmationToken },
       signal,
@@ -519,9 +561,12 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
       })
       .finally(() => {
         independentTask.current = null;
-        if (!signal.aborted) setBusy(false);
+        if (!signal.aborted) setPending(null);
       });
   };
+  const cleanupCount = cleanupPreview
+    ? Object.values(cleanupPreview.counts).reduce((sum, count) => sum + count, 0)
+    : 0;
   return (
     <section
       id="settings-maintenance"
@@ -532,6 +577,9 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
         <h2 className={layout.panelTitle} id="maintenance-title">
           数据管理
         </h2>
+        <span role="status" className="sr-only">
+          {pending && maintenanceProgress[pending]}
+        </span>
       </div>
       <div className={[styles.groupList, workflowStyles.settingsForm].join(' ')}>
         <Group title="系统数据清理" disabled={busy || cleanupForm.inert}>
@@ -602,12 +650,13 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
                 if (cleanupForm.ref.current?.reportValidity()) submit('cleanupPreview');
               }}
             >
-              预览系统清理
+              {pending === 'cleanupPreview' ? maintenanceProgress.cleanupPreview : '预览系统清理'}
             </button>
             {cleanupPreview && (
               <button className="button-secondary" type="button" onClick={confirmCleanup}>
-                确认清理{' '}
-                {Object.values(cleanupPreview.counts).reduce((sum, count) => sum + count, 0)} 项
+                {pending === 'cleanupConfirm'
+                  ? maintenanceProgress.cleanupConfirm
+                  : `确认清理 ${String(cleanupCount)} 项`}
               </button>
             )}
           </div>
@@ -666,7 +715,7 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
                       if (form.ref.current?.reportValidity()) submit('preview');
                     }}
                   >
-                    预览清理范围
+                    {pending === 'preview' ? maintenanceProgress.preview : '预览清理范围'}
                   </button>
                 </div>
               </>
@@ -705,7 +754,7 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
                 submit('create');
               }}
             >
-              立即备份
+              {pending === 'create' ? maintenanceProgress.create : '立即备份'}
             </button>
             <button
               className="button-secondary"
@@ -715,10 +764,14 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
                 submit('verify');
               }}
             >
-              校验最近备份
+              {pending === 'verify' ? maintenanceProgress.verify : '校验最近备份'}
             </button>
           </div>
-          <details>
+          <details
+            onToggle={(event) => {
+              if (!event.currentTarget.open) setRestoreBackup(null);
+            }}
+          >
             <summary>备份列表（{backups.length}）</summary>
             {backups.length ? (
               <ul className={styles.backupList}>
@@ -736,7 +789,8 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
                       type="button"
                       className="button-secondary"
                       disabled={!backup.manifestValid}
-                      onClick={() => {
+                      onClick={(event) => {
+                        restoreTrigger.current = event.currentTarget;
                         setRestoreBackup(backup);
                       }}
                     >
@@ -748,26 +802,29 @@ function Maintenance({ initial }: { initial: SettingsOverview }): ReactElement {
             ) : (
               <p>暂无备份</p>
             )}
-          </details>
-          {restoreBackup && (
-            <div className={styles.retentionPreview} role="status">
-              <p>关闭 Web、Worker 和其他 CLI 后，运行以下预检命令，再按输出令牌追加确认参数。</p>
-              <code>
-                node apps/cli/dist/main.js backup restore {JSON.stringify(restoreBackup.directory)}
-              </code>
-              <div className="inline-actions">
-                <button
-                  type="button"
-                  className="button-secondary"
-                  onClick={() => {
-                    setRestoreBackup(null);
-                  }}
-                >
-                  收起
-                </button>
+            {restoreBackup && (
+              <div
+                ref={restoreGuide}
+                className={styles.retentionPreview}
+                role="status"
+                tabIndex={-1}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') closeRestoreGuide();
+                }}
+              >
+                <p>关闭 Web、Worker 和其他 CLI 后，运行以下预检命令，再按输出令牌追加确认参数。</p>
+                <code>
+                  node apps/cli/dist/main.js backup restore{' '}
+                  {JSON.stringify(restoreBackup.directory)}
+                </code>
+                <div className="inline-actions">
+                  <button type="button" className="button-secondary" onClick={closeRestoreGuide}>
+                    收起
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </details>
         </Group>
       </div>
     </section>

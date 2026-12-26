@@ -151,20 +151,20 @@ it('四平台 CLI 观察分别识别末批且不会创建详情或干扰另一�
   }
 }, 600_000);
 
-it('publishes preview, confirms and disables retention through real CLI and production Worker', async () => {
+it('CLI 直接预览平台职位保留范围，不创建任务，确认启用与停用仍由 Worker 执行', async () => {
   const root = await createTemporaryDataRoot('platform-cli-');
   const worker = createProductionTaskApplication({ dataRoot: root.path });
   const db = openSqliteDatabase({ dataRoot: root.path });
+  const cli = [
+    path.resolve(import.meta.dirname, '../dist/platform-main.js'),
+    '--data-root',
+    root.path,
+  ];
   /** CLI 宿主发布任务、在线程中执行并等待结束；策略操作不接触浏览器。 */
   const run = async (
     args: string[],
   ): Promise<ReturnType<typeof platformRetentionResultSchema.parse>> => {
-    const result = await execute(process.execPath, [
-      path.resolve(import.meta.dirname, '../dist/platform-main.js'),
-      '--data-root',
-      root.path,
-      ...args,
-    ]);
+    const result = await execute(process.execPath, [...cli, ...args]);
     const submitted = JSON.parse(result.stdout) as { task: { id: string } };
     // CLI 自己拥有线程池并等待，不再由另一个执行宿主补领任务。
     expect(await worker.engine.runOnce('platform.retention')).toBe(false);
@@ -173,8 +173,27 @@ it('publishes preview, confirms and disables retention through real CLI and prod
     return platformRetentionResultSchema.parse(task?.result);
   };
   try {
-    expect((await run(['retention-status'])).enabled).toBe(false);
-    const preview = await run(['retention-preview', '--days', '45', '--interval-hours', '12']);
+    // 1、预览直接返回候选摘要和令牌，既不入队，也不更改生效策略。
+    const { stdout } = await execute(process.execPath, [
+      ...cli,
+      'retention-preview',
+      '--days',
+      '45',
+      '--interval-hours',
+      '12',
+    ]);
+    expect(db.client.prepare('SELECT count(*) FROM tasks').pluck().get()).toBe(0);
+    const preview = platformRetentionResultSchema.parse(JSON.parse(stdout));
+    expect(preview).toMatchObject({
+      enabled: false,
+      policy: { retentionDays: 45, intervalHours: 12 },
+      deleted: 0,
+    });
+    expect(await run(['retention-status'])).toMatchObject({
+      enabled: false,
+      policy: { retentionDays: 30, intervalHours: 6 },
+    });
+    // 2、独立进程中的 Worker 能消费直接预览签发的令牌。
     if (!preview.confirmationToken) throw new Error('Missing preview');
     expect(
       await run(['retention-enable', '--confirmation-token', preview.confirmationToken]),

@@ -5,8 +5,9 @@ import type {
   MailboxSettingsView,
 } from '@jobhunter/recruitment/mail-application';
 import type { ReactElement } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { mutationHeaders } from '../../src/client/csrf.js';
+import { ConfirmDialog } from '../components/confirm-dialog.js';
 import { Icon } from '../components/ui-icon.js';
 import { NumberField } from '../components/forms/number-field.js';
 import { SelectField } from '../components/forms/select-field.js';
@@ -63,6 +64,13 @@ export function MailboxSettings({
   const [mailboxes, setMailboxes] = useState<readonly MailboxRow[]>(initial.mailboxes);
   const [showProviderPicker, setShowProviderPicker] = useState(false);
   const menuTrigger = useRef<HTMLButtonElement>(null);
+  const providerMenu = useRef<HTMLDivElement>(null);
+  const editTrigger = useRef<HTMLButtonElement>(null);
+  const [deletion, setDeletion] = useState<{
+    mailbox: MailboxSettingsView;
+    trigger: HTMLButtonElement;
+  } | null>(null);
+  const focusAfterDeletion = useRef(false);
   const [showImapForm, setShowImapForm] = useState(false);
   const [oauthBusy, setOAuthBusy] = useState(false);
   const oauthWindow = useRef<{ popup: Window; channel: BroadcastChannel } | null>(null);
@@ -90,6 +98,14 @@ export function MailboxSettings({
   } | null>(null);
   const [savedPasswordBusy, setSavedPasswordBusy] = useState(false);
   const { showToast } = useToast();
+
+  // 菜单可能位于窄屏下沿，打开后让全部选项可见并接续键盘操作。
+  useLayoutEffect(() => {
+    const menu = providerMenu.current;
+    if (!showProviderPicker || !menu) return;
+    menu.querySelector('button')?.focus({ preventScroll: true });
+    menu.scrollIntoView({ block: 'nearest' });
+  }, [showProviderPicker]);
 
   /** 隐藏时同时撤销读取意图，避免切换编辑状态后迟到的响应重新显示明文。 */
   const hideSavedPassword = (): void => {
@@ -275,32 +291,35 @@ export function MailboxSettings({
     }
   };
 
+  /** 确认时才请求断开指定邮箱，服务器确认成功前保留列表和编辑草稿。 */
   const deleteMailboxConnection = async (mailbox: MailboxSettingsView): Promise<void> => {
-    if (
-      !window.confirm(
-        `确定删除 ${mailbox.maskedAddress} 的邮箱连接吗？系统会删除本地配置、撤销本机凭据并清理同步游标；已经生成的申请记录和时间线会保留。`,
-      )
-    )
-      return;
-    try {
-      const response = await fetch(`/api/mailboxes/${encodeURIComponent(mailbox.mailboxKey)}`, {
-        method: 'DELETE',
-        headers: await mutationHeaders(),
-      });
-      const body = (await response.json()) as ApiResponse<{ readonly disconnected: boolean }>;
-      if (!response.ok) throw new Error(body.error?.message ?? '邮箱连接删除失败。');
-      hideSavedPassword();
-      setMailboxes((current) => current.filter((item) => item.mailboxKey !== mailbox.mailboxKey));
-      if (editingKey === mailbox.mailboxKey) {
-        setEditingKey(null);
-        setEditPassword('');
-        setShowEditPassword(false);
-      }
-      showToast('邮箱连接已删除，既有申请记录和时间线已保留。');
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : '邮箱连接删除失败。', 'error');
+    const response = await fetch(`/api/mailboxes/${encodeURIComponent(mailbox.mailboxKey)}`, {
+      method: 'DELETE',
+      headers: await mutationHeaders(),
+    });
+    const body = (await response.json()) as ApiResponse<{ readonly disconnected: boolean }>;
+    if (!response.ok || !body.data?.disconnected)
+      throw new Error(body.error?.message ?? '邮箱连接删除失败。');
+    hideSavedPassword();
+    setMailboxes((current) => current.filter((item) => item.mailboxKey !== mailbox.mailboxKey));
+    if (editingKey === mailbox.mailboxKey) {
+      setEditingKey(null);
+      setEditPassword('');
+      setShowEditPassword(false);
     }
+    focusAfterDeletion.current = true;
+    showToast('邮箱连接已删除，既有申请记录和时间线已保留。');
   };
+
+  // 成功后原行不再存在，等模态层卸载、背景可交互后再聚焦邮箱操作。
+  useLayoutEffect(() => {
+    if (deletion || !focusAfterDeletion.current) return;
+    focusAfterDeletion.current = false;
+    const add = menuTrigger.current;
+    if (add?.disabled)
+      addForm.ref.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+    else add?.focus();
+  }, [deletion, addForm.ref]);
 
   const beginEditing = (mailbox: MailboxSettingsView): void => {
     hideSavedPassword();
@@ -396,6 +415,14 @@ export function MailboxSettings({
     true,
   );
 
+  // 新增表单位于所有连接之后，不能让焦点留在已卸载的菜单上。
+  useLayoutEffect(() => {
+    if (showImapForm) addForm.ref.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+  }, [showImapForm, addForm.ref]);
+  useLayoutEffect(() => {
+    if (editingKey) editForm.ref.current?.focus();
+  }, [editingKey, editForm.ref]);
+
   return (
     <div className={styles.mailboxSettings} inert={addForm.inert}>
       <form {...aiForm}>
@@ -422,9 +449,22 @@ export function MailboxSettings({
             if (!event.currentTarget.contains(event.relatedTarget)) setShowProviderPicker(false);
           }}
           onKeyDown={(event) => {
-            if (event.key === 'Escape' && showProviderPicker) {
+            if (showProviderPicker && (event.key === 'Escape' || event.key === 'Tab')) {
+              if (event.key === 'Escape') event.preventDefault();
               setShowProviderPicker(false);
               menuTrigger.current?.focus();
+            } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault();
+              if (!showProviderPicker) {
+                setShowImapForm(false);
+                setShowProviderPicker(true);
+                return;
+              }
+              const items = Array.from(event.currentTarget.querySelectorAll('[role="menuitem"]'));
+              const index = items.indexOf(event.target as Element);
+              const offset = event.key === 'ArrowDown' ? 1 : -1;
+              const next = items[(index + offset + items.length) % items.length];
+              if (next instanceof HTMLElement) next.focus();
             }
           }}
         >
@@ -444,11 +484,17 @@ export function MailboxSettings({
             <Icon name="plus" size={16} /> 添加邮箱
           </button>
           {showProviderPicker ? (
-            <div className={styles.mailboxProviderPicker} role="menu" aria-label="选择邮箱类型">
+            <div
+              ref={providerMenu}
+              className={styles.mailboxProviderPicker}
+              role="menu"
+              aria-label="选择邮箱类型"
+            >
               <button
                 type="button"
                 className={styles.mailboxProviderOption}
                 role="menuitem"
+                tabIndex={-1}
                 onClick={() => {
                   void startOAuth('gmail');
                 }}
@@ -463,6 +509,7 @@ export function MailboxSettings({
                 type="button"
                 className={styles.mailboxProviderOption}
                 role="menuitem"
+                tabIndex={-1}
                 onClick={() => {
                   void startOAuth('microsoft-graph');
                 }}
@@ -477,6 +524,7 @@ export function MailboxSettings({
                 type="button"
                 className={styles.mailboxProviderOption}
                 role="menuitem"
+                tabIndex={-1}
                 onClick={() => {
                   setShowImapForm(true);
                   setShowProviderPicker(false);
@@ -580,7 +628,8 @@ export function MailboxSettings({
                   aria-label={`编辑邮箱连接 ${mailbox.maskedAddress}`}
                   title="编辑邮箱连接"
                   disabled={editDirty || mailbox.toggling}
-                  onClick={() => {
+                  onClick={(event) => {
+                    editTrigger.current = event.currentTarget;
                     beginEditing(mailbox);
                   }}
                 >
@@ -594,15 +643,21 @@ export function MailboxSettings({
                   aria-label={`删除邮箱连接 ${mailbox.maskedAddress}`}
                   title="删除邮箱连接"
                   disabled={mailbox.toggling}
-                  onClick={() => {
-                    void deleteMailboxConnection(mailbox);
+                  aria-haspopup="dialog"
+                  onClick={(event) => {
+                    setDeletion({ mailbox, trigger: event.currentTarget });
                   }}
                 >
                   <Icon name="trash" size={18} />
                 </button>
               </div>
               {editingKey === mailbox.mailboxKey ? (
-                <form {...editForm} className={styles.mailboxEditForm}>
+                <form
+                  {...editForm}
+                  className={styles.mailboxEditForm}
+                  aria-label={`编辑邮箱连接 ${mailbox.maskedAddress}`}
+                  tabIndex={-1}
+                >
                   <p className={styles.fieldHelp}>
                     邮箱账号与服务器身份不可原地替换；如需更换账号，请删除连接后重新添加。
                   </p>
@@ -689,6 +744,8 @@ export function MailboxSettings({
                         setEditingKey(null);
                         setEditPassword('');
                         setShowEditPassword(false);
+                        // 草稿清空、触发按钮恢复启用后再还原焦点。
+                        requestAnimationFrame(() => editTrigger.current?.focus());
                       }}
                     >
                       取消
@@ -704,14 +761,23 @@ export function MailboxSettings({
         <form {...addForm} className={styles.mailboxForm}>
           <div className={styles.mailboxFormHeader}>
             <h3>添加 IMAP 邮箱</h3>
-            <button type="button" className="button-secondary" onClick={resetMailbox}>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => {
+                resetMailbox();
+                requestAnimationFrame(() => menuTrigger.current?.focus());
+              }}
+            >
               取消
             </button>
           </div>
-          <p className={styles.fieldHelp}>
-            QQ 邮箱请先在邮箱网页版开启 IMAP，并填写 16 位授权码，不要填写 QQ
-            登录密码。授权码不会写入配置文件。
-          </p>
+          {preset === 'qq' && (
+            <p className={styles.fieldHelp}>
+              QQ 邮箱请先在邮箱网页版开启 IMAP，并填写 16 位授权码，不要填写 QQ
+              登录密码。授权码不会写入配置文件。
+            </p>
+          )}
           <label>
             邮箱类型
             <SelectField
@@ -819,6 +885,22 @@ export function MailboxSettings({
         <summary>配置文件位置</summary>
         <code>{initial.configurationPath ?? '使用默认数据目录'}</code>
       </details>
+      {deletion && (
+        <ConfirmDialog
+          title="删除邮箱连接"
+          confirmLabel="删除连接"
+          busyLabel="正在删除…"
+          danger
+          returnFocusTo={deletion.trigger}
+          onConfirm={() => deleteMailboxConnection(deletion.mailbox)}
+          onClose={() => {
+            setDeletion(null);
+          }}
+        >
+          将停止同步 <strong>{deletion.mailbox.maskedAddress}</strong>
+          ，删除本地配置、撤销本机凭据并清除同步进度。已有申请记录和时间线会保留。
+        </ConfirmDialog>
+      )}
     </div>
   );
 }

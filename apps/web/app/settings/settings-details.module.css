@@ -378,6 +378,17 @@
 }
 
 @media (max-width: 760px) {
+  /* 二级操作不能被吸顶分区目录或底部导航遮住。 */
+  .mailboxProviderPicker,
+  .mailboxAddButton,
+  .mailboxAction,
+  .mailboxEditForm,
+  .mailboxForm [role='combobox'],
+  .retentionPreview,
+  .backupList button {
+    scroll-margin-block: var(--section-offset) var(--mobile-nav-height);
+  }
+
   .mailboxCard {
     grid-template-columns: minmax(0, 1fr) auto;
   }

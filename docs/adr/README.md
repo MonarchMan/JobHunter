@@ -42,6 +42,7 @@
 | 0079 | [日志诊断与跨进程保留](./0079-log-diagnostics.md) |
 | 0080 | [Web 直接执行 AI 会话与瞬时流式草稿](./0080-direct-ai-conversation-streaming.md) |
 | 0081 | [AI 对话项目与本地角色](./0081-ai-projects-and-prompts.md) |
+| 0082 | [直接返回清理预览](./0082-direct-cleanup-preview.md) |
 
 ## 历史编号
 

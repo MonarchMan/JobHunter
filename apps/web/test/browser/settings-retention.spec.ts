@@ -14,7 +14,8 @@ test('平台职位清理通过统一保存启用、更新与停用', async ({ pa
   const confirmationToken = '018f0000-0000-7000-8000-000000000705';
   const taskId = '018f0000-0000-7000-8000-000000000706';
   let retentionDays = 30;
-  // 浏览器夹具没有维护执行器，只模拟提交与轮询结果；实际策略由集成测试验证。
+  const polls: string[] = [];
+  // 预览直接返回令牌，仅启用与停用需要等待后台执行结果。
   await page.route('**/api/settings/runtime', async (route) => {
     if (route.request().method() !== 'POST') return route.continue();
     const { action, days, token } = route.request().postDataJSON() as (typeof commands)[number];
@@ -24,10 +25,25 @@ test('平台职位清理通过统一保存启用、更新与停用', async ({ pa
       ...(token === undefined ? {} : { token }),
     });
     if (days !== undefined) retentionDays = days;
+    if (action === 'preview') {
+      return route.fulfill({
+        json: {
+          data: {
+            enabled: false,
+            policy: { retentionDays, intervalHours: 6 },
+            eligible: 1,
+            protected: 0,
+            deleted: 0,
+            confirmationToken,
+          },
+        },
+      });
+    }
     await route.fulfill({ status: 202, json: { data: { taskId } } });
   });
   await page.route(`**/api/settings/runtime?task=${taskId}`, async (route) => {
     const action = commands.at(-1)?.action;
+    polls.push(action ?? '');
     await route.fulfill({
       json: {
         data: {
@@ -38,7 +54,6 @@ test('平台职位清理通过统一保存启用、更新与停用', async ({ pa
             eligible: 1,
             protected: 0,
             deleted: 0,
-            ...(action === 'preview' ? { confirmationToken } : {}),
           },
         },
       },
@@ -68,6 +83,7 @@ test('平台职位清理通过统一保存启用、更新与停用', async ({ pa
   await expect(scope).toBeVisible();
   await expect(confirm).toBeHidden();
   expect(commands).toEqual([{ action: 'preview', days: 42 }]);
+  expect(polls).toEqual([]);
   await days.fill('50');
   await expect(scope).toBeHidden();
   await save.click();
@@ -98,6 +114,7 @@ test('平台职位清理通过统一保存启用、更新与停用', async ({ pa
   await expect(save).toBeDisabled();
   await expect(toggle).not.toBeChecked();
   expect(commands.at(-1)).toEqual({ action: 'disable' });
+  expect(polls).toEqual(['enable', 'enable', 'disable']);
   await toggle.check();
   await expect(days).toHaveValue('30');
 });

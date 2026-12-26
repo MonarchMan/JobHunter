@@ -19,7 +19,7 @@ export const defaultCleanupPolicy: CleanupTaskPolicy = {
   failedAgentRunsDays: 30,
 };
 
-/** 旧计划不含 action 时仍执行清理；预览与确认仅供设置页显式发布。 */
+/** 计划默认执行清理。保留已发布的预览任务格式，新预览直接调用清理用例。 */
 export const cleanupTaskPayloadSchema = z.union([
   cleanupPolicySchema.extend({ action: z.literal('run').default('run') }).strict(),
   cleanupPolicySchema.extend({ action: z.literal('preview') }).strict(),

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { z } from 'zod';
 
 test('邮件 AI 与每邮箱同步计划通过统一保存生效', async ({ page }) => {
   await page.goto('/settings#settings-mailbox');
@@ -25,50 +26,77 @@ test('邮件 AI 与每邮箱同步计划通过统一保存生效', async ({ page
   await expect(mailbox.getByText('每周一 08:15 同步')).toBeVisible();
 });
 
-test('系统清理预览确认与备份恢复指引复用维护任务结果', async ({ page }) => {
+test('两种清理预览在本次请求返回汇总和确认令牌，不需要任务编号', async ({ request, baseURL }) => {
+  if (!baseURL) throw new Error('Missing fixture URL');
+  const csrf = z
+    .object({ data: z.object({ token: z.string() }) })
+    .parse(await (await request.get('/api/csrf')).json());
+  const headers = { origin: baseURL, 'x-jobhunter-csrf': csrf.data.token };
+  const policy = { sourceDetailsDays: 30, observationsDays: 90, failedAgentRunsDays: 30 };
+  for (const data of [
+    { action: 'cleanupPreview', policy },
+    { action: 'preview', days: 42 },
+  ]) {
+    const response = await request.post('/api/settings/runtime', { headers, data });
+    expect(response.status(), await response.text()).toBe(200);
+    expect(response.headers()['cache-control']).toContain('no-store');
+    const result = z
+      .object({ data: z.record(z.string(), z.unknown()) })
+      .parse(await response.json()).data;
+    expect(result).not.toHaveProperty('taskId');
+    expect(result).not.toHaveProperty('candidates');
+    expect(result.confirmationToken).toBeTruthy();
+    if (data.action === 'cleanupPreview')
+      expect(result).toMatchObject({ kind: 'cleanup', counts: {} });
+    else expect(result).toMatchObject({ policy: { retentionDays: 42 }, deleted: 0 });
+  }
+});
+
+test('系统清理预览不轮询，确认清理和备份仍由后台执行', async ({ page }) => {
   const tasks = {
-    preview: '018f0000-0000-7000-8000-000000000901',
     confirm: '018f0000-0000-7000-8000-000000000902',
     backup: '018f0000-0000-7000-8000-000000000903',
   };
   const commands: string[] = [];
-  const hostError = '任务宿主配置已变化，请关闭并重新启动 Web 后重试。';
+  const polls: (string | null)[] = [];
+  const previewError = '无法读取清理范围，请稍后重试。';
   let rejectPreview = true;
   await page.route('**/api/settings/runtime', async (route) => {
     const request = route.request();
     if (request.method() !== 'POST') return route.continue();
-    const payload = request.postDataJSON() as { action: string };
+    const payload = request.postDataJSON() as { action: string; confirmationToken?: string };
     if (payload.action === 'cleanupPreview' && rejectPreview) {
       rejectPreview = false;
-      await route.fulfill({ status: 409, json: { error: { message: hostError } } });
+      await route.fulfill({ status: 500, json: { error: { message: previewError } } });
       return;
     }
     commands.push(payload.action);
-    const taskId =
-      payload.action === 'cleanupPreview'
-        ? tasks.preview
-        : payload.action === 'cleanupConfirm'
-          ? tasks.confirm
-          : tasks.backup;
-    await route.fulfill({ status: 202, json: { data: { taskId } } });
-  });
-  await page.route('**/api/settings/runtime?task=*', async (route) => {
-    const id = new URL(route.request().url()).searchParams.get('task');
-    const result =
-      id === tasks.preview
-        ? {
+    if (payload.action === 'cleanupPreview') {
+      return route.fulfill({
+        json: {
+          data: {
             kind: 'cleanup',
-            candidates: [],
             counts: { source_detail: 1, observation: 2, agent_run: 3, orphan_file: 4 },
             bytes: 1048576,
             warnings: [],
             plannedAt: 1,
             expiresAt: 2,
             confirmationToken: 'token',
-          }
-        : id === tasks.confirm
-          ? { deleted: 10, bytes: 1048576 }
-          : { createdAt: '2026-12-21T08:00:00.000Z', directory: 'C:/fixture-backup' };
+          },
+        },
+      });
+    }
+    if (payload.action === 'cleanupConfirm') expect(payload.confirmationToken).toBe('token');
+    const taskId = payload.action === 'cleanupConfirm' ? tasks.confirm : tasks.backup;
+    await route.fulfill({ status: 202, json: { data: { taskId } } });
+  });
+  await page.route('**/api/settings/runtime?task=*', async (route) => {
+    const id = new URL(route.request().url()).searchParams.get('task');
+    polls.push(id);
+    const result =
+      id === tasks.confirm
+        ? { deleted: 10, bytes: 1048576 }
+        : { createdAt: '2026-12-21T08:00:00.000Z', directory: 'C:/fixture-backup' };
     await route.fulfill({ json: { data: { status: 'succeeded', result } } });
   });
   await page.setViewportSize({ width: 1280, height: 1400 });
@@ -96,11 +124,12 @@ test('系统清理预览确认与备份恢复指引复用维护任务结果', as
     )
     .toBeLessThan(2);
   await preview.click();
-  await expect(notices.getByRole('alert')).toContainText(hostError);
-  await expect(panel).not.toContainText(hostError);
+  await expect(notices.getByRole('alert')).toContainText(previewError);
+  await expect(panel).not.toContainText(previewError);
   await expect(maintenanceLink).toHaveAttribute('aria-current', 'location');
   await preview.click();
   await expect(page.getByRole('button', { name: '确认清理 10 项' })).toBeVisible();
+  expect(polls).toEqual([]);
   await page.getByRole('button', { name: '确认清理 10 项' }).click();
   await expect(notices.getByText('系统数据清理完成，共删除 10 项。')).toBeVisible();
   await page.getByRole('button', { name: '立即备份' }).click();
@@ -111,4 +140,5 @@ test('系统清理预览确认与备份恢复指引复用维护任务结果', as
     'C:/fixture-backup',
   );
   expect(commands).toEqual(['cleanupPreview', 'cleanupConfirm', 'create']);
+  expect(polls).toEqual([tasks.confirm, tasks.backup]);
 });

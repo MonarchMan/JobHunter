@@ -16,8 +16,13 @@ import { HandlerRegistry, TaskService } from '@jobhunter/common/tasks';
 import {
   platformRetentionCommandSchema,
   createPlatformRetentionTaskHandler,
+  previewPlatformRetention,
 } from '@jobhunter/recruitment/platform-application/platform-retention';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
+import { SqliteRuntimeReferenceReader } from '@jobhunter/common/persistence/runtime-reference-reader';
+import { SqliteMatchingResourceReferenceReader } from '@jobhunter/matching/persistence/resource-reference-reader';
+import { SqlitePlatformRetentionRepository } from '@jobhunter/recruitment/persistence/platform-retention-repository';
+import { SqliteUserResourceReferenceReader } from '@jobhunter/user/persistence/resource-reference-reader';
 import { SqliteTaskRepository } from '@jobhunter/common/persistence/tasks';
 import { SystemIdGenerator, utcInstant, parseId } from '@jobhunter/common/domain';
 import { loadRuntimeConfig } from './runtime-config.js';
@@ -28,7 +33,7 @@ import {
   withTaskServiceOwnership,
 } from '@jobhunter/common/task-host-runtime';
 
-/** CLI 仅提交动作或读取脱敏结果；凭据读取与网络执行始终由 Worker 完成。 */
+/** 本地预览直接返回影响范围；实际清理、凭据读取与网络执行始终由 Worker 完成。 */
 async function run(): Promise<void> {
   const program = new Command()
     .name('platform')
@@ -41,7 +46,10 @@ async function run(): Promise<void> {
   /** Commander 白名单校验后的平台键；默认兼容旧 BOSS 命令。 */
   const provider = (): PlatformProviderKey =>
     program.opts<{ provider: PlatformProviderKey }>().provider;
-  const submit = async (payload: unknown, taskType = `platform.${provider()}`): Promise<void> => {
+  const runCommand = async (
+    payload: unknown,
+    taskType = `platform.${provider()}`,
+  ): Promise<void> => {
     // 1、先校验输入，再使用统一配置打开数据库。
     const parsed =
       taskType === 'platform.retention'
@@ -53,6 +61,18 @@ async function run(): Promise<void> {
     });
     const database = openSqliteDatabase({ dataRoot: config.bootstrap.dataRoot.value });
     try {
+      // 1.a、预览与 Worker 复核相同的保护引用，只保存确认令牌，不启动任务宿主。
+      if (parsed.action === 'preview') {
+        const { client } = database;
+        const repository = new SqlitePlatformRetentionRepository(client, [
+          new SqliteRuntimeReferenceReader(client),
+          new SqliteUserResourceReferenceReader(client),
+          new SqliteMatchingResourceReferenceReader(client),
+        ]);
+        const result = previewPlatformRetention(repository, parsed.policy, Date.now());
+        console.log(JSON.stringify(result));
+        return;
+      }
       if (
         taskType !== 'platform.retention' &&
         parsed.action !== 'disconnect' &&
@@ -129,7 +149,7 @@ async function run(): Promise<void> {
           (keyword === undefined || !platformDefinitions[provider()].supportsCity)
         )
           throw new Error('--city requires --keyword and a platform with city support');
-        await submit({
+        await runCommand({
           action: 'connect',
           ...connection,
           ...(keyword !== undefined
@@ -145,7 +165,7 @@ async function run(): Promise<void> {
     .option('--days <number>', '保留天数', '30')
     .option('--interval-hours <number>', '清理间隔小时', '6')
     .action(async (options: { days: string; intervalHours: string }) => {
-      await submit(
+      await runCommand(
         {
           action: 'preview',
           policy: {
@@ -160,33 +180,33 @@ async function run(): Promise<void> {
     .command('retention-enable')
     .requiredOption('--confirmation-token <token>', '预览返回的确认令牌；启用不可撤销的自动删除')
     .action(async (options: { confirmationToken: string }) => {
-      await submit(
+      await runCommand(
         { action: 'enable', confirmationToken: options.confirmationToken },
         'platform.retention',
       );
     });
   for (const action of ['disable', 'status'] as const)
     program.command(`retention-${action}`).action(async () => {
-      await submit({ action }, 'platform.retention');
+      await runCommand({ action }, 'platform.retention');
     });
   program
     .command('touch <jobId>')
     .description('明确标记用户交互，延长平台职位保留时间')
     .action(async (jobId: string) => {
-      await submit({ action: 'touch', jobId }, 'platform.retention');
+      await runCommand({ action: 'touch', jobId }, 'platform.retention');
     });
   for (const action of ['next', 'disconnect'] as const)
     program
       .command(action)
       .requiredOption('--generation <number>')
       .action(async (options: { generation: string }) => {
-        await submit({ action, generation: Number(options.generation) });
+        await runCommand({ action, generation: Number(options.generation) });
       });
   program
     .command('detail <externalJobId>')
     .requiredOption('--generation <number>')
     .action(async (externalJobId: string, options: { generation: string }) => {
-      await submit({ action: 'detail', externalJobId, generation: Number(options.generation) });
+      await runCommand({ action: 'detail', externalJobId, generation: Number(options.generation) });
     });
   program
     .command('resume')
@@ -196,7 +216,7 @@ async function run(): Promise<void> {
     .requiredOption('--browser-recovered', '明确确认官网已经恢复正常')
     .action(
       async (options: { generation: string; sourceTaskId: string; browserRecovered: boolean }) => {
-        await submit({
+        await runCommand({
           action: 'resume',
           generation: Number(options.generation),
           sourceTaskId: options.sourceTaskId,

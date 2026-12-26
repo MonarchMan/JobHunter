@@ -8,22 +8,18 @@ import {
   type TaskApplication,
 } from '@jobhunter/common/task-runtime';
 import { createCleanupTasks } from '@jobhunter/common/task-cleanup';
-import { SqliteRuntimeReferenceReader } from '@jobhunter/common/persistence/runtime-reference-reader';
 import { createRecruitmentTasks } from '@jobhunter/recruitment/tasks';
 import { mailOAuthClients } from '@jobhunter/recruitment/mail-oauth';
 import { createFirstPartySourceComposition } from '@jobhunter/recruitment/source-runtime';
-import { SqliteRecruitmentCleanupParticipant } from '@jobhunter/recruitment/persistence/cleanup-participant';
 import { SqliteMatchingJobReader } from '@jobhunter/recruitment/persistence/matching-job-reader';
 import { createUserTasks } from '@jobhunter/user/tasks';
 import { SqliteCandidateProfileRepository } from '@jobhunter/user/persistence';
 import { SqliteProfileIdentityReader } from '@jobhunter/user/persistence/profile-identity-reader';
-import { SqliteUserResourceReferenceReader } from '@jobhunter/user/persistence/resource-reference-reader';
-import { SqliteUserAgentReferenceReader } from '@jobhunter/user/persistence/agent-reference-reader';
 import { createMatchingTasks } from '@jobhunter/matching/tasks';
 import { ProfileJobIntakePolicy } from '@jobhunter/matching/profile-job-intake-policy';
 import { ProfilePlatformSearchProvider } from '@jobhunter/matching/profile-platform-search';
 import { SqliteProfileDerivedDataManager } from '@jobhunter/matching/persistence/profile-derived-data-manager';
-import { SqliteMatchingResourceReferenceReader } from '@jobhunter/matching/persistence/resource-reference-reader';
+import { cleanupParticipants, platformRetentionReferences } from './maintenance-participants.js';
 import { SystemSettingsService } from '@jobhunter/recruitment/settings';
 import { SqliteSettingsStore } from '@jobhunter/recruitment/persistence/settings';
 
@@ -80,11 +76,7 @@ export function createProductionTaskApplication(
           sourceComposition: input.sourceComposition ?? createFirstPartySourceComposition(),
           jobIntakePolicy: new ProfileJobIntakePolicy(profiles),
           searchProvider: new ProfilePlatformSearchProvider(profiles),
-          references: [
-            new SqliteRuntimeReferenceReader(client),
-            new SqliteUserResourceReferenceReader(client),
-            new SqliteMatchingResourceReferenceReader(client),
-          ],
+          references: platformRetentionReferences(client),
           syncScoringStage: matching.syncScoringStage,
         });
         // 两个能力共用同一运行时；以组合能力对外释放，保持与原有逐一登记一致的关闭顺序。
@@ -103,16 +95,7 @@ export function createProductionTaskApplication(
         createUserTasks(context, {
           derivedData: new SqliteProfileDerivedDataManager(context.database.client),
         }),
-      (context) => {
-        const client = context.database.client;
-        return createCleanupTasks(context, {
-          participants: [new SqliteRecruitmentCleanupParticipant(client)],
-          references: [
-            new SqliteUserAgentReferenceReader(client),
-            new SqliteProfileDerivedDataManager(client),
-          ],
-        });
-      },
+      (context) => createCleanupTasks(context, cleanupParticipants(context.database.client)),
     ],
   );
 }

@@ -342,7 +342,11 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     activeChannel: () => settings.get().sourceSync.channel,
   });
   const schedules = new ScheduleService({ queue, clock, ids }, registry);
-  const maintenance = createMaintenanceSettingsService(database.client, schedules);
+  const maintenance = createMaintenanceSettingsService(
+    database.client,
+    schedules,
+    config.bootstrap.dataRoot.value,
+  );
   const sourceSchedules = new SourceScheduleReconciliationService({
     sources: sourceRepository,
     schedules,

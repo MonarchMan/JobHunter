@@ -47,6 +47,20 @@ export type PlatformRetentionResult = z.infer<typeof platformRetentionResultSche
 export interface PlatformRetentionRepository {
   execute(command: PlatformRetentionCommand, now: number): PlatformRetentionResult;
 }
+
+/** 只预览给定策略的范围并签发短期确认令牌，不启用策略、不发布任务。 */
+export function previewPlatformRetention(
+  repository: PlatformRetentionRepository,
+  policy: Extract<PlatformRetentionCommand, { action: 'preview' }>['policy'],
+  now: number,
+): PlatformRetentionResult {
+  const command = {
+    action: 'preview',
+    policy: platformRetentionPolicySchema.parse(policy),
+  } as const;
+  return platformRetentionResultSchema.parse(repository.execute(command, now));
+}
+
 /** 维护复用现有任务调度，不做网络或物理 VACUUM。 */
 export function createPlatformRetentionTaskHandler(
   repository: PlatformRetentionRepository,

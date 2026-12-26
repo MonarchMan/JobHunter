@@ -34,7 +34,7 @@ const operation = z.discriminatedUnion('action', [
     .object({
       action: z.literal('preview'),
       days: z.number().int().min(1).max(3650),
-      requestId: z.uuid(),
+      requestId: z.uuid().optional(),
     })
     .strict(),
   z.object({ action: z.literal('enable'), token: z.uuid(), requestId: z.uuid() }).strict(),
@@ -42,7 +42,7 @@ const operation = z.discriminatedUnion('action', [
     .object({
       action: z.literal('cleanupPreview'),
       policy: cleanupPolicySchema,
-      requestId: z.uuid(),
+      requestId: z.uuid().optional(),
     })
     .strict(),
   z
@@ -53,6 +53,16 @@ const operation = z.discriminatedUnion('action', [
     })
     .strict(),
 ]);
+
+/** 新预览和历史任务都只展示汇总，避免将候选文件路径和记录标识发给浏览器。 */
+function cleanupResult(
+  cleanup: z.infer<typeof cleanupTaskOutputSchema>,
+): Readonly<Record<string, unknown>> {
+  if (!('kind' in cleanup)) return cleanup;
+  const { candidates: _candidates, ...preview } = cleanup;
+  void _candidates;
+  return preview;
+}
 
 /** 只投影此页面发布的维护任务；模型密钥及任意任务载荷均不能通过此处读取。 */
 export async function GET(request: Request): Promise<Response> {
@@ -74,13 +84,7 @@ export async function GET(request: Request): Promise<Response> {
         : task.taskType === 'platform.retention'
           ? platformRetentionResultSchema.parse(task.result)
           : task.taskType === 'maintenance.cleanup'
-            ? (() => {
-                const cleanup = cleanupTaskOutputSchema.parse(task.result);
-                if (!('kind' in cleanup)) return cleanup;
-                const { candidates: _candidates, ...preview } = cleanup;
-                void _candidates;
-                return preview;
-              })()
+            ? cleanupResult(cleanupTaskOutputSchema.parse(task.result))
             : z
                 .object({ createdAt: z.string(), directory: z.string().optional() })
                 .parse(task.result);
@@ -127,25 +131,26 @@ export async function POST(request: Request): Promise<Response> {
       await testModelConnection(op, request.signal);
       return dataResponse({ connected: true });
     }
+    // 预览在本次请求内返回，只有实际执行的维护操作需要启动任务宿主。
+    if (op.action === 'cleanupPreview' || op.action === 'preview') {
+      const { services } = await getWebContainer();
+      const result =
+        op.action === 'cleanupPreview'
+          ? cleanupResult(await services.maintenance.previewCleanup(op.policy))
+          : services.maintenance.previewRetention({
+              retentionDays: op.days,
+              intervalHours: services.platformActivity.retentionSummary().policy.intervalHours,
+            });
+      return dataResponse(result, { headers: { 'Cache-Control': 'no-store' } });
+    }
     const { services } = await getWebMutationContainer();
     const backup = op.action === 'create' || op.action === 'verify';
-    const cleanup = op.action === 'cleanupPreview' || op.action === 'cleanupConfirm';
-    const payload =
-      op.action === 'cleanupPreview'
-        ? { action: 'preview', ...op.policy }
-        : op.action === 'cleanupConfirm'
-          ? { action: 'confirm', confirmationToken: op.confirmationToken }
-          : op.action === 'preview'
-            ? {
-                action: 'preview',
-                policy: {
-                  retentionDays: op.days,
-                  intervalHours: services.platformActivity.retentionSummary().policy.intervalHours,
-                },
-              }
-            : op.action === 'enable'
-              ? { action: 'enable', confirmationToken: op.token }
-              : { action: op.action };
+    const cleanup = op.action === 'cleanupConfirm';
+    const payload = cleanup
+      ? { action: 'confirm', confirmationToken: op.confirmationToken }
+      : op.action === 'enable'
+        ? { action: 'enable', confirmationToken: op.token }
+        : { action: op.action };
     const task = services.tasks.enqueue({
       taskType: backup
         ? 'maintenance.backup'
