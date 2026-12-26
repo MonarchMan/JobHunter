@@ -64,6 +64,48 @@ test('搜索扩展时按名称筛选并显示对应详情', async ({ page }) => 
   await expect(rows).toHaveText(initialRows);
 });
 
+/** 逐个检查内置插件的可读正文，避免切换到较长介绍时停留在上一篇的末尾。 */
+test('平台和行业介绍分节展示，切换插件后从顶部阅读', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 540 });
+  await page.goto('/extensions');
+  const detail = page.locator('#extension-detail');
+  const list = page.getByRole('list', { name: '已安装扩展' });
+  const names = [
+    'BOSS 直聘',
+    '智联招聘',
+    '前程无忧',
+    '猎聘',
+    '互联网/科技',
+    '半导体',
+    '新能源',
+    '智能汽车',
+    '智能制造',
+    '人工智能',
+    '具身智能',
+    '金融科技',
+    '通信',
+    '游戏',
+    '银行',
+    '量化与证券',
+  ];
+  for (const name of names) {
+    await list.getByText(name, { exact: true }).click();
+    await expect(detail.locator('h2')).toHaveText(name);
+    // 第一节用法之前，应有独立的背景介绍，避免正文只剩操作指南。
+    await expect(detail.locator('p + p + h3:first-of-type')).toBeVisible();
+    await expect(detail.getByRole('heading', { level: 3 }).nth(1)).toBeVisible();
+    await expect(detail.getByRole('listitem').first()).toBeVisible();
+    await expect(detail).not.toContainText('## ');
+    expect(await detail.evaluate((element) => element.scrollTop)).toBe(0);
+    await detail.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(detail.getByRole('heading', { name: '量化与证券' })).toBeVisible();
+  expect(await detail.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
 /** 在较矮的桌面视口验证滚轮可以浏览到列表末尾，并保持详情位置。 */
 test('扩展列表溢出时可独立滚动', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 360 });
@@ -101,7 +143,8 @@ test('扩展展示 Logo、属性与介绍，并持久化独立启停开关', asy
   const paragraphs = detail.locator('p');
   const body = paragraphs.first();
   await expect(body).toContainText('猎聘面向中高端人才招聘');
-  await expect(paragraphs.last()).toContainText('翻页位置');
+  await expect(detail.getByRole('heading', { name: '跟进新发布的职位' })).toBeVisible();
+  await expect(paragraphs.last()).toContainText('短信验证');
   expect(await facts.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
     await body.evaluate((el) => el.getBoundingClientRect().top),
   );

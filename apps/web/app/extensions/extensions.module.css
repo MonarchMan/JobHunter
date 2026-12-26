@@ -163,6 +163,26 @@
   color: var(--text-primary);
   font-size: 1rem;
   line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.description h3 {
+  margin: 1.45rem 0 0.55rem;
+  font-size: 1.1rem;
+  line-height: 1.5;
+}
+.description p,
+.description ul {
+  margin: 0 0 0.8rem;
+}
+.description ul {
+  padding-inline-start: 1.35em;
+  list-style: disc;
+}
+.description li + li {
+  margin-top: 0.35rem;
+}
+.description li::marker {
+  color: var(--muted-ink);
 }
 .error {
   color: var(--danger);

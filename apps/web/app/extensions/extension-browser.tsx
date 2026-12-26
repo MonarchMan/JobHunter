@@ -50,6 +50,29 @@ function ExtensionTags({
   );
 }
 
+/** 插件正文只识别小节、列表和段落，内容始终作为纯文本呈现。 */
+function ExtensionDescription({ text }: { readonly text: string }): ReactElement {
+  return (
+    <div className={styles.description}>
+      {text.split('\n\n').map((block) => {
+        if (!block.trim()) return null;
+        if (block.startsWith('## ')) return <h3 key={block}>{block.slice(3)}</h3>;
+        const lines = block.split('\n');
+        if (lines.every((line) => line.startsWith('- '))) {
+          return (
+            <ul key={block}>
+              {lines.map((line) => (
+                <li key={line}>{line.slice(2)}</li>
+              ))}
+            </ul>
+          );
+        }
+        return <p key={block}>{block}</p>;
+      })}
+    </div>
+  );
+}
+
 /** 从平台与行业插件的同一份清单派生详情、属性和操作入口。 */
 function Details({ item }: { readonly item: ExtensionItem }): ReactElement {
   const platform = item.kind === 'platform';
@@ -58,7 +81,7 @@ function Details({ item }: { readonly item: ExtensionItem }): ReactElement {
   return (
     <>
       <div className={styles.heading}>
-        <ExtensionIcon key={item.id} item={item} />
+        <ExtensionIcon item={item} />
         <div>
           <h2 id="extension-name">{item.name}</h2>
           <ExtensionTags kind={item.kind} version={item.version} />
@@ -97,14 +120,7 @@ function Details({ item }: { readonly item: ExtensionItem }): ReactElement {
           </dd>
         </div>
       </dl>
-      {item.presentation.description
-        .split('\n\n')
-        .filter(Boolean)
-        .map((paragraph) => (
-          <p key={paragraph} className={styles.description}>
-            {paragraph}
-          </p>
-        ))}
+      <ExtensionDescription text={item.presentation.description} />
     </>
   );
 }
@@ -249,7 +265,12 @@ export function ExtensionBrowser({
           {visibleItems.length === 0 && <p role="status">没有匹配的扩展</p>}
         </div>
         {current && (
-          <section className={styles.detail} id="extension-detail" aria-labelledby="extension-name">
+          <section
+            key={current.id}
+            className={styles.detail}
+            id="extension-detail"
+            aria-labelledby="extension-name"
+          >
             <button
               ref={back}
               className={styles.back}
