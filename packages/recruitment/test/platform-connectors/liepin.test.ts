@@ -113,6 +113,8 @@ assertExamples([
     fetch: fetcher,
   });
   const batch = await session.readNext(signal);
+  expect(session.detailEvidence('job:1980000001')).toEqual({ internalId: '80000001' });
+  expect(batch.candidates[0]).not.toHaveProperty('internalId');
   expect(batch).toMatchObject({
     candidates: [{ externalCompanyId: '' }],
     skippedMissingCompanyId: 0,

@@ -8,6 +8,8 @@ import {
   PlatformJobPaused,
   PlatformTargetSelectionRequired,
   platformProviderKeys,
+  type PlatformCandidate,
+  type PlatformDetailEvidence,
   type PlatformJobDetail,
   type PlatformBatch,
   type PlatformSession,
@@ -105,7 +107,24 @@ export interface PlatformRepository {
       | 'rate_limited',
     now: number,
   ): void;
-  save(detail: PlatformJobDetail, generation: number, taskId: string, now: number): string;
+  /** 命中时在同一事务内记录观察和任务计数，失效证据不能再次命中。 */
+  reuseDetail?(
+    candidate: PlatformCandidate,
+    evidence: PlatformDetailEvidence,
+    generation: number,
+    taskId: string,
+    now: number,
+  ): boolean;
+  /** 单条强制读取前使上次证据失效。 */
+  invalidateDetail?(externalJobId: string, generation: number, taskId: string, now: number): void;
+  save(
+    detail: PlatformJobDetail,
+    generation: number,
+    taskId: string,
+    now: number,
+    candidate?: PlatformCandidate,
+    evidence?: PlatformDetailEvidence,
+  ): string;
 }
 
 /** 单平台浏览服务；每实例独占会话，私有上下文从不进入持久任务。 */
@@ -334,6 +353,7 @@ export class PlatformBrowsingService {
         progress.detailStartedAt = this.now();
         report();
         clearPlatformResponse();
+        this.repository.invalidateDetail?.(command.externalJobId, generation, taskId, this.now());
         const detail = await this.#session.readDetail(command.externalJobId, signal);
         signal.throwIfAborted();
         if (this.#connectionFailed() || this.repository.generation() !== generation)
@@ -439,6 +459,20 @@ export class PlatformBrowsingService {
           signal.throwIfAborted();
           if (this.#connectionFailed() || this.repository.generation() !== generation)
             throw new PlatformError('session_unavailable');
+          // 2.a.i、复用与真实保存都计入本轮观察，命中后释放页面候选才能继续翻页。
+          const evidence = this.#session.detailEvidence?.(candidate.externalJobId) ?? {};
+          if (
+            !evidence.inline &&
+            this.repository.reuseDetail?.(candidate, evidence, generation, taskId, this.now())
+          ) {
+            savedCompanies.set(candidate.externalJobId, candidate.externalCompanyId);
+            progress.processed += 1;
+            progress.saved += 1;
+            progress.reused = (progress.reused ?? 0) + 1;
+            if (this.#pending) this.#pending.processed = progress.processed - processedBeforeBatch;
+            this.#session.discardDetail?.(candidate.externalJobId);
+            continue;
+          }
           progress.stage = 'detail';
           // 2.a.i、外部请求前保存稳定身份，失败后可准确定位，不持久化私有访问参数。
           progress.currentExternalJobId = candidate.externalJobId;
@@ -558,7 +592,7 @@ export class PlatformBrowsingService {
           progress.stage = 'save';
           report();
           // 2.b、完整事实才入库；仓储短事务复核租约，不包裹任何网络请求。
-          this.repository.save(detail, generation, taskId, this.now());
+          this.repository.save(detail, generation, taskId, this.now(), candidate, evidence);
           savedCompanies.set(detail.externalJobId, detail.externalCompanyId);
           progress.processed += 1;
           progress.saved += 1;

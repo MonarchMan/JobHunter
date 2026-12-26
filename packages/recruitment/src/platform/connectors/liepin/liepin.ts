@@ -640,6 +640,13 @@ export class LiepinRecommendationHttpSession implements PlatformSession {
     });
   }
 
+  /** 公开职位链接可能指向不同的内部职位，复用时必须与原始列表双重核对。 */
+  public detailEvidence(externalJobId: string): { internalId: string } {
+    const internalId = this.#ids.get(externalJobId);
+    if (!internalId) throw new PlatformError('session_unavailable');
+    return { internalId };
+  }
+
   /** 仅当前批次已校验候选可以请求详情，不接收任意 URL。 */
   public async readDetail(externalJobId: string, signal: AbortSignal): Promise<PlatformJobDetail> {
     return this.#operation(signal, async (combined) => {

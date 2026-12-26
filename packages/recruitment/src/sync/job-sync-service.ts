@@ -12,6 +12,7 @@ import {
   decideJobMerge,
   decideMissingTransition,
   decideObservedTransition,
+  isJobDetailFresh,
 } from '@jobhunter/recruitment/domain';
 import {
   canonicalizeOfficialUrl,
@@ -268,11 +269,9 @@ export class JobSyncService {
         : null;
     const detailCacheIsCurrent = cachedDetail?.listContentHash === listContentHash;
     // 修改时间随列表参与哈希，跨日复用仍以原始抓取时间为起点。
-    const cacheHours = evidence?.hasUpdateTime ? 36 : 6;
     const requiredDetailIsCurrent =
       detailCacheIsCurrent &&
-      observedAt >= cachedDetail.fetchedAt &&
-      observedAt - cachedDetail.fetchedAt < cacheHours * 60 * 60_000;
+      isJobDetailFresh(cachedDetail.fetchedAt, observedAt, evidence?.hasUpdateTime === true);
     let detail: unknown = cachedDetail?.detail ?? null;
 
     let normalized: NormalizedSourceJob | null = null;

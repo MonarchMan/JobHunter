@@ -69,7 +69,7 @@ export async function observePlatformRound(input: {
       (result.skippedMissingCompanyId ?? 0) +
       (result.progress?.skippedParse?.count ?? 0) +
       (result.progress?.skippedPaused ?? 0),
-    detailVerified: (result.savedCount ?? 0) > 0,
+    detailVerified: (result.savedCount ?? 0) > (result.progress?.reused ?? 0),
   });
   // 1、只检查本平台此前轮次；末批正常结束，另一平台失败不参与判断。
   for (let round = 0; round < input.round; round++) {

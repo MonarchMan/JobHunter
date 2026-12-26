@@ -5,9 +5,17 @@ import {
 import type { PlatformRepository } from '../platform/application/platforms.js';
 import {
   platformDefinitions,
+  type PlatformCandidate,
+  type PlatformDetailEvidence,
   type PlatformProviderKey,
 } from '@jobhunter/recruitment/platform-contracts';
-import { contentHash, parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
+import {
+  contentHash,
+  parseId,
+  SystemIdGenerator,
+  utcInstant,
+  type ContentHash,
+} from '@jobhunter/common/domain';
 import {
   decideJobMerge,
   normalizeJobTaxonomy,
@@ -15,6 +23,50 @@ import {
 } from '@jobhunter/recruitment/domain';
 import type Database from 'better-sqlite3';
 import { SqliteJobRepository } from '@jobhunter/recruitment/persistence/job-repository';
+import { isJobDetailFresh } from '../domain/job/detail-freshness.js';
+import { SqliteSyncRepository } from './sync-repository.js';
+
+/** 已经核对平台、列表和内容修订的正式职位及原始获取时间。 */
+interface CachedDetailRow {
+  readonly id: string;
+  readonly content_id: string;
+  readonly description: string;
+  readonly fetched_at: number;
+}
+
+/** 仅摘要公开列表字段和经平台核验的证据，不保留内部编号、会话或重复正文。 */
+function listHash(
+  provider: PlatformProviderKey,
+  candidate: PlatformCandidate,
+  evidence: PlatformDetailEvidence,
+  now: number,
+): ContentHash | null {
+  const { internalId, updatedAt, inline } = evidence;
+  if (
+    provider === '51job' ||
+    inline ||
+    !candidate.externalJobId.trim() ||
+    !candidate.externalCompanyId.trim() ||
+    (provider === 'liepin' && !/^[1-9]\d*$/.test(internalId ?? '')) ||
+    (updatedAt !== undefined &&
+      (!Number.isSafeInteger(updatedAt) || updatedAt <= 0 || updatedAt > now))
+  )
+    return null;
+  return contentHash({
+    provider,
+    externalJobId: candidate.externalJobId,
+    externalCompanyId: candidate.externalCompanyId,
+    title: candidate.title,
+    company: candidate.company,
+    city: candidate.city,
+    salary: candidate.salary,
+    experience: candidate.experience,
+    education: candidate.education,
+    sourceUrl: candidate.sourceUrl,
+    internalId,
+    updatedAt,
+  });
+}
 
 /** 平台事务仓储；不创建伪官网公司、逻辑渠道或同步运行。 */
 export class SqlitePlatformRepository implements PlatformRepository {
@@ -107,37 +159,141 @@ export class SqlitePlatformRepository implements PlatformRepository {
     return counts.count === expected && counts.invalid === 0;
   }
 
+  /** 与正式职位写入共用同一解析标识，规则变化时不能沿用旧证据。 */
+  get #normalizerVersion(): string {
+    return `${this.providerKey}-v1`;
+  }
+
+  /** 仅在写事务内调用，取消、租约过期或连接换代后连证据也不能修改。 */
+  #assertWritable(generation: number, taskId: string, now: number): void {
+    const writable = this.client
+      .prepare(
+        `SELECT 1 FROM tasks WHERE id=? AND task_type=? AND status='running'
+         AND cancel_requested_at IS NULL AND lease_expires_at>?
+         AND EXISTS (SELECT 1 FROM platform_connections WHERE provider_key=? AND generation=?)`,
+      )
+      .get(taskId, `platform.${this.providerKey}`, now, this.providerKey, generation);
+    if (!writable) throw new Error('Platform task is no longer writable.');
+  }
+
+  /** 仅删除本平台、本职位的复用依据，保留已入库的正式内容和历史观察。 */
+  #deleteEvidence(externalJobId: string): void {
+    this.client
+      .prepare('DELETE FROM source_job_details WHERE source_id=? AND external_job_id=?')
+      .run(platformDefinitions[this.providerKey].sourceId, externalJobId);
+  }
+
+  /** 单条强制刷新在网络操作前清除旧证据，失败后也不能误用旧结果。 */
+  public invalidateDetail(
+    externalJobId: string,
+    generation: number,
+    taskId: string,
+    now: number,
+  ): void {
+    this.client
+      .transaction(() => {
+        this.#assertWritable(generation, taskId, now);
+        this.#deleteEvidence(externalJobId);
+      })
+      .immediate();
+  }
+
+  /** 观察、计数和当前条目清理一起提交，复用只推进观察时间，不刷新正文时效。 */
+  #recordSaved(
+    jobId: string,
+    generation: number,
+    taskId: string,
+    now: number,
+    reused: boolean,
+  ): void {
+    this.client
+      .prepare('UPDATE jobs SET last_seen_at=max(last_seen_at,?) WHERE id=?')
+      .run(now, jobId);
+    this.client
+      .prepare(
+        `UPDATE tasks SET public_state=json_set(
+         json_remove(public_state,'$.progress.currentExternalJobId','$.progress.detailStartedAt'),
+         '$.progress.saved',coalesce(json_extract(public_state,'$.progress.saved'),0)+1,
+         '$.progress.processed',coalesce(json_extract(public_state,'$.progress.processed'),0)+1,
+         '$.progress.reused',coalesce(json_extract(public_state,'$.progress.reused'),0)+?)
+         WHERE id=? AND json_type(public_state,'$.progress')='object'`,
+      )
+      .run(reused ? 1 : 0, taskId);
+    this.setStatus(generation, 'available', now);
+  }
+
+  /** 只复用与当前列表、公司身份和正式内容修订一致的有效详情。 */
+  public reuseDetail(
+    candidate: PlatformCandidate,
+    evidence: PlatformDetailEvidence,
+    generation: number,
+    taskId: string,
+    now: number,
+  ): boolean {
+    return this.client
+      .transaction(() => {
+        this.#assertWritable(generation, taskId, now);
+        // 1、历史记录缺证据、职位已下架、公司映射或内容修订变化都需重取。
+        const hash = listHash(this.providerKey, candidate, evidence, now);
+        const cached =
+          hash &&
+          this.client
+            .prepare<unknown[], CachedDetailRow>(
+              `SELECT j.id, j.content_id, j.description, d.fetched_at
+             FROM source_job_details d
+             JOIN jobs j ON j.source_id=d.source_id AND j.external_job_id=d.external_job_id
+             JOIN job_sources s ON s.id=j.source_id AND s.source_kind='platform' AND s.provider_key=?
+             JOIN company_external_identities c ON c.company_id=j.company_id
+               AND c.provider_key=s.provider_key AND c.external_company_id=?
+             WHERE d.source_id=? AND d.external_job_id=? AND d.list_content_hash=?
+               AND d.adapter_version=? AND d.status='succeeded' AND j.content_id IS NOT NULL
+               AND d.detail_json=json_object('revisionId',j.content_id)
+               AND j.status='active' AND j.missing_count=0 AND j.closed_at IS NULL`,
+            )
+            .get(
+              this.providerKey,
+              candidate.externalCompanyId,
+              platformDefinitions[this.providerKey].sourceId,
+              candidate.externalJobId,
+              hash,
+              this.#normalizerVersion,
+            );
+        // 1.a、在网络请求前使旧证据失效，防止刷新失败后又命中上一份列表。
+        if (
+          !cached?.description.trim() ||
+          !isJobDetailFresh(cached.fetched_at, now, evidence.updatedAt !== undefined)
+        ) {
+          this.#deleteEvidence(candidate.externalJobId);
+          return false;
+        }
+        // 2、沿用原修订，只记一次本轮观察和复用进度。
+        new SqliteJobRepository(this.client).recordObservation({
+          jobId: parseId(cached.id, 'Job'),
+          syncRunId: null,
+          platformTaskId: taskId,
+          jobRevisionId: parseId(cached.content_id, 'JobRevision'),
+          observedAt: utcInstant(now),
+        });
+        this.#recordSaved(cached.id, generation, taskId, now, true);
+        return true;
+      })
+      .immediate();
+  }
+
   /** 网络完成后原子保存公司身份、正式职位、修订和本次任务观察。 */
   public save(
     detail: Parameters<PlatformRepository['save']>[0],
     generation: number,
     taskId: string,
     now: number,
+    candidate?: PlatformCandidate,
+    evidence?: PlatformDetailEvidence,
   ): string {
     return this.client
       .transaction(() => {
         const { sourceId, baseUrl } = platformDefinitions[this.providerKey];
         // 1、取消、租约过期、连接替换均拒绝迟到提交。
-        const task = this.client
-          .prepare(
-            'SELECT task_type,status,cancel_requested_at,lease_expires_at FROM tasks WHERE id=?',
-          )
-          .get(taskId) as
-          | {
-              task_type: string;
-              status: string;
-              cancel_requested_at: number | null;
-              lease_expires_at: number | null;
-            }
-          | undefined;
-        if (
-          this.generation() !== generation ||
-          task?.status !== 'running' ||
-          task.task_type !== `platform.${this.providerKey}` ||
-          task.cancel_requested_at !== null ||
-          (task.lease_expires_at ?? 0) <= now
-        )
-          throw new Error('Platform task is no longer writable.');
+        this.#assertWritable(generation, taskId, now);
         // 2、来源跨公司，不加入官网目录与计划；公司身份严格按平台 ID 隔离。
         this.client
           .prepare(
@@ -205,6 +361,8 @@ export class SqlitePlatformRepository implements PlatformRepository {
         });
         const decision = decideJobMerge(current, normalized);
         const jobId = current?.jobId ?? parseId(this.#ids.generate(), 'Job');
+        const revisionId =
+          decision.type === 'unchanged' && current ? current.revisionId : this.#ids.generate();
         if (decision.type === 'unchanged' && current)
           jobs.recordObservation({
             jobId,
@@ -217,28 +375,31 @@ export class SqlitePlatformRepository implements PlatformRepository {
           jobs.persistMutation({
             decision,
             jobId,
-            revisionId: this.#ids.generate(),
+            revisionId,
             statusEventId: this.#ids.generate(),
             sourcePayloadHash: contentHash(normalized),
             sourceUrl: detail.sourceUrl,
-            normalizerVersion: `${this.providerKey}-v1`,
+            normalizerVersion: this.#normalizerVersion,
             syncRunId: null,
             platformTaskId: taskId,
             observedAt: utcInstant(now),
           });
-        this.client
-          .prepare('UPDATE jobs SET last_seen_at=max(last_seen_at,?) WHERE id=?')
-          .run(now, jobId);
-        // 4、与职位事务一起提交计数并清除当前身份，避免提交后退出仍标记该条未完成。
-        this.client
-          .prepare(
-            `UPDATE tasks SET public_state=json_set(json_remove(public_state,'$.progress.currentExternalJobId'),
-          '$.progress.saved',coalesce(json_extract(public_state,'$.progress.saved'),0)+1,
-          '$.progress.processed',coalesce(json_extract(public_state,'$.progress.processed'),0)+1)
-          WHERE id=? AND json_type(public_state,'$.progress')='object'`,
-          )
-          .run(taskId);
-        this.setStatus(generation, 'available', now);
+        // 4、只在完整详情与原始列表身份一致时写入修订引用，单条刷新没有可比列表。
+        const hash =
+          candidate?.externalJobId === detail.externalJobId &&
+          candidate.externalCompanyId === detail.externalCompanyId &&
+          listHash(this.providerKey, candidate, evidence ?? {}, now);
+        if (hash)
+          new SqliteSyncRepository(this.client).recordJobDetailSuccess({
+            sourceId: normalized.sourceId,
+            externalJobId: detail.externalJobId,
+            listContentHash: hash,
+            adapterVersion: this.#normalizerVersion,
+            detail: { revisionId },
+            fetchedAt: utcInstant(now),
+          });
+        else this.#deleteEvidence(detail.externalJobId);
+        this.#recordSaved(jobId, generation, taskId, now, false);
         return jobId;
       })
       .immediate();

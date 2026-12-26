@@ -1,6 +1,7 @@
 import {
   PlatformError,
   type PlatformBatch,
+  type PlatformDetailEvidence,
   type PlatformJobDetail,
   type PlatformSession,
   type PlatformSessionProvider,
@@ -74,6 +75,13 @@ class PlatformProfileSearchSession implements PlatformSession {
       searchBatches: batches,
       skippedMissingCompanyId: skipped,
     };
+  }
+
+  /** 按跨词去重后实际保留的候选取证，不能借用另一关键词的身份。 */
+  public detailEvidence(externalJobId: string): PlatformDetailEvidence {
+    const session = this.#current.get(externalJobId);
+    if (!session) throw new PlatformError('session_unavailable');
+    return session.detailEvidence?.(externalJobId) ?? {};
   }
 
   /** 跨批重复的已入库职位只释放所属会话的待处理状态。 */

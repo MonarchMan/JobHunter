@@ -5,6 +5,7 @@ import {
   decideJobMerge,
   decideMissingTransition,
   decideObservedTransition,
+  isJobDetailFresh,
   normalizedJobContentHash,
   parseNormalizedJob,
   revisionNumber,
@@ -42,6 +43,25 @@ function normalizedJob(overrides: Record<string, unknown> = {}): NormalizedJob {
     ...overrides,
   });
 }
+
+describe('详情有效期', () => {
+  it('以真实抓取时刻为起点，恰好满 6 或 36 小时即过期', () => {
+    const start = 1_700_000_000_000;
+    const hour = 3_600_000;
+    expect(isJobDetailFresh(start, start, false)).toBe(true);
+    expect(isJobDetailFresh(start, start + 6 * hour - 1, false)).toBe(true);
+    expect(isJobDetailFresh(start, start + 6 * hour, false)).toBe(false);
+    expect(isJobDetailFresh(start, start + 36 * hour - 1, true)).toBe(true);
+    expect(isJobDetailFresh(start, start + 36 * hour, true)).toBe(false);
+  });
+
+  it('时钟回退或无效时间均禁止复用', () => {
+    expect(isJobDetailFresh(1_000, 999, true)).toBe(false);
+    expect(isJobDetailFresh(-1, 0, false)).toBe(false);
+    expect(isJobDetailFresh(Number.NaN, 0, false)).toBe(false);
+    expect(isJobDetailFresh(0, Number.POSITIVE_INFINITY, true)).toBe(false);
+  });
+});
 
 describe('normalized jobs and revisions', () => {
   it('normalizes whitespace, URLs, locations and semantic hashes', () => {

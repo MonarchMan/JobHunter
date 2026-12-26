@@ -147,6 +147,7 @@ export const platformProgressSchema = z
     batchLimit: z.number().int().positive().optional(),
     processed: z.number().int().nonnegative(),
     saved: z.number().int().nonnegative(),
+    reused: z.number().int().nonnegative().optional(),
     skipped: z.number().int().nonnegative(),
     skippedPaused: z.number().int().nonnegative().optional(),
     skippedParse: z

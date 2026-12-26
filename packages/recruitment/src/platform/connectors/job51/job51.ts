@@ -414,6 +414,11 @@ export class Job51HttpSession implements PlatformSession {
     return responseText;
   }
 
+  /** 本轮列表已包含正文，不能让旧缓存覆盖新内容。 */
+  public detailEvidence(): { inline: true } {
+    return { inline: true };
+  }
+
   /** 只消费本次实时列表已校验的完整正文，不伪称重新读取详情接口。 */
   public readDetail(id: string, signal: AbortSignal): Promise<PlatformJobDetail> {
     return Promise.resolve().then(() => {

@@ -213,6 +213,8 @@ interface BatchFixture {
     setStatus: Mock<PlatformRepository['setStatus']>;
   };
   session: {
+    detailEvidence?: NonNullable<PlatformSession['detailEvidence']>;
+    discardDetail?: NonNullable<PlatformSession['discardDetail']>;
     resume: Mock<NonNullable<PlatformSession['resume']>>;
     readNext: Mock<PlatformSession['readNext']>;
     readDetail: Mock<PlatformSession['readDetail']>;
@@ -323,6 +325,44 @@ function batchFixture(
     );
   return { repository, session, save, controller, events, detail, connect, next, resume, acquire };
 }
+
+it('跨任务有效详情计为本轮观察并释放候选，同轮重复不再取证或访问', async () => {
+  const f = batchFixture(() => 1000, 2);
+  f.session.readNext
+    .mockResolvedValueOnce({ candidates: [f.detail('1'), f.detail('2')], hasMore: true })
+    .mockResolvedValueOnce({ candidates: [f.detail('1'), f.detail('3')], hasMore: false });
+  const discard = vi.fn();
+  f.session.discardDetail = discard;
+  f.session.detailEvidence = (id) => (id === '3' ? { inline: true } : { internalId: id });
+  const reuse = vi.fn<NonNullable<PlatformRepository['reuseDetail']>>(
+    (_, evidence) => evidence.internalId === '1',
+  );
+  f.repository.reuseDetail = reuse;
+  await expect(f.acquire()).resolves.toMatchObject({
+    savedCount: 3,
+    progress: { processed: 3, total: 3, saved: 3, reused: 1, failure: null },
+  });
+  expect(reuse).toHaveBeenCalledTimes(2);
+  expect(discard.mock.calls).toEqual([['1'], ['1']]);
+  expect(f.events).toEqual(['detail:2', 'save:2', 'detail:3', 'save:3']);
+  expect(f.save.mock.calls[0]?.slice(4)).toEqual([f.detail('2'), { internalId: '2' }]);
+});
+
+it('单条详情强制重新读取，开始前清除旧证据', async () => {
+  const f = batchFixture();
+  const invalidated = vi.fn();
+  f.repository.invalidateDetail = invalidated;
+  const service = new BossPlatformService(
+    { connect: () => Promise.resolve(f.session) },
+    f.repository,
+  );
+  const signal = f.controller.signal;
+  await service.execute({ action: 'connect' }, 'connect', signal);
+  await service.execute({ action: 'detail', generation: 1, externalJobId: '1' }, 'single', signal);
+  expect(invalidated).toHaveBeenCalledWith('1', 1, 'single', expect.any(Number));
+  expect(invalidated).toHaveBeenCalledBefore(f.session.readDetail);
+  expect(f.events).toEqual(['detail:1', 'save:1']);
+});
 
 assertExamples([true, false])('单轮逐批入库并在配置上限或末页结束，末页=%s', async (lastPage) => {
   const f = batchFixture(Date.now, lastPage ? 10 : 2);

@@ -84,6 +84,13 @@ export interface PlatformCandidate {
   readonly sourceUrl: string;
 }
 
+/** 只供当前候选复用判断，内部编号不随批次结果公开，发布时间不可当更新时间。 */
+export interface PlatformDetailEvidence {
+  readonly internalId?: string;
+  readonly updatedAt?: number;
+  readonly inline?: boolean;
+}
+
 /** 详情身份与列表核对后，才允许交给正式职位写入流程。 */
 export interface PlatformJobDetail extends PlatformCandidate {
   readonly description: string;
@@ -112,6 +119,8 @@ export interface PlatformSession {
   /** 仅通知底层连接关闭；订阅时已关闭须立即通知，返回函数用于释放监听。 */
   onDisconnected?(listener: () => void): () => void;
   readNext(signal: AbortSignal): Promise<PlatformBatch>;
+  /** 仅读取本批内存中的身份和时效证据，不发起网络操作。 */
+  detailEvidence?(externalJobId: string): PlatformDetailEvidence;
   readDetail(externalJobId: string, signal: AbortSignal): Promise<PlatformJobDetail>;
   /** 跨关键词身份已去重时释放本批重复候选，不发详情请求。 */
   discardDetail?(externalJobId: string): void;

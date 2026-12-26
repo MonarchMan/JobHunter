@@ -1192,7 +1192,10 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     fixture.handle.client.prepare("UPDATE source_job_details SET adapter_version = 'old'").run();
     await run(fixture);
     expect(fixture.scenario.detailFetches).toBe(7);
-    fixture.clock.advance(6 * 60 * 60_000);
+    // 每轮结束测试时钟自动前进一秒，复用后到期时刻必须仍以最后一次真实读取为准。
+    fixture.clock.advance(6 * 60 * 60_000 - 2_000);
+    await run(fixture);
+    expect(fixture.scenario.detailFetches).toBe(7);
     await run(fixture);
     expect(fixture.scenario.detailFetches).toBe(10);
   });
@@ -1254,7 +1257,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
   it('接口缺失和其他职位的关闭证据不得关闭当前职位', async () => {
     const fixture = await setup({ requiredDetails: true });
     await run(fixture);
-    fixture.clock.advance(7 * 3600000);
+    fixture.clock.advance(6 * 60 * 60_000);
     fixture.scenario.detailError = (id) =>
       new SourceError('not_found', 'Unavailable', id === 'job-1' ? {} : { closedJobId: 'job-3' });
     expect(await run(fixture)).toMatchObject({ stats: { closed: 1, isolated: 2, unchanged: 1 } });

@@ -237,6 +237,7 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
             };
           },
           readNext: (requestSignal) => session.readNext(requestSignal),
+          detailEvidence: (id) => session.detailEvidence?.(id) ?? {},
           readDetail: (id, requestSignal) => session.readDetail(id, requestSignal),
           ...(session.discardDetail
             ? { discardDetail: (id: string) => session.discardDetail?.(id) }
