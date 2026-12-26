@@ -19,6 +19,11 @@ import styles from './settings-details.module.css';
 import layout from './settings.module.css';
 import { PreferenceToggle } from './preference-toggle.js';
 import { GmailSetupDialog } from './gmail-setup-dialog.js';
+import {
+  SyncFrequencyField,
+  syncFrequencyLabel,
+  type SyncFrequency,
+} from './sync-frequency-field.js';
 
 interface MailboxSettingsProperties {
   readonly initial: MailboxSettingsSnapshot;
@@ -90,7 +95,10 @@ export function MailboxSettings({
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editFolders, setEditFolders] = useState('INBOX');
   const [editLookback, setEditLookback] = useState('30');
-  const [editFrequency, setEditFrequency] = useState<'daily' | 'weekly'>('daily');
+  const [editFrequency, setEditFrequency] = useState<SyncFrequency>({
+    frequency: 'daily',
+    weekday: 1,
+  });
   const [editTime, setEditTime] = useState('03:00');
   const [modelMode, setModelMode] = useState(mailModelMode);
   const [savedModelMode, setSavedModelMode] = useState(mailModelMode);
@@ -343,7 +351,7 @@ export function MailboxSettings({
     setEditingKey(mailbox.mailboxKey);
     setEditFolders(mailbox.folders.join(', '));
     setEditLookback(String(mailbox.initialLookbackDays));
-    setEditFrequency(mailbox.syncFrequency);
+    setEditFrequency({ frequency: mailbox.syncFrequency, weekday: mailbox.syncWeekday });
     setEditTime(mailbox.syncTime);
     setEditPassword('');
     setShowEditPassword(false);
@@ -385,7 +393,8 @@ export function MailboxSettings({
     !!editing &&
     (editFolders !== editing.folders.join(', ') ||
       editLookback !== String(editing.initialLookbackDays) ||
-      editFrequency !== editing.syncFrequency ||
+      editFrequency.frequency !== editing.syncFrequency ||
+      (editFrequency.frequency === 'weekly' && editFrequency.weekday !== editing.syncWeekday) ||
       editTime !== editing.syncTime ||
       editPassword !== '');
   const editForm = useSettingsForm('编辑邮箱', editDirty, async () => {
@@ -399,7 +408,8 @@ export function MailboxSettings({
           .map((value) => value.trim())
           .filter((value) => value.length > 0),
         initialLookbackDays: Number(editLookback),
-        syncFrequency: editFrequency,
+        syncFrequency: editFrequency.frequency,
+        syncWeekday: editFrequency.frequency === 'weekly' ? editFrequency.weekday : undefined,
         syncTime: editTime,
         ...(editing.providerKey === 'imap' && editPassword.length > 0
           ? { newPassword: editPassword }
@@ -588,7 +598,8 @@ export function MailboxSettings({
                   {mailbox.providerKey === 'imap' ? '授权码：已保存' : 'OAuth 凭据：已保存'}
                 </small>
                 <small>
-                  {mailbox.syncFrequency === 'weekly' ? '每周一' : '每天'} {mailbox.syncTime} 同步
+                  {syncFrequencyLabel(mailbox.syncFrequency, mailbox.syncWeekday)}{' '}
+                  {mailbox.syncTime} 同步
                 </small>
                 {mailbox.providerKey === 'imap' ? (
                   <span className={styles.savedCredential}>
@@ -704,17 +715,10 @@ export function MailboxSettings({
                   <div className={styles.compactFields}>
                     <label>
                       同步频率
-                      <SelectField
+                      <SyncFrequencyField
                         name="mailbox-sync-frequency"
-                        label="同步频率"
                         value={editFrequency}
-                        options={[
-                          { value: 'daily', label: '每天' },
-                          { value: 'weekly', label: '每周一' },
-                        ]}
-                        onValueChange={(value) => {
-                          setEditFrequency(value as 'daily' | 'weekly');
-                        }}
+                        onChange={setEditFrequency}
                       />
                     </label>
                     <label>

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { syncWeekdaySchema } from '../../contracts/sync-schedule.js';
 
 /** 邮箱连接器支持的提供商标识。 */
 export const mailProviderKeySchema = z.enum(['gmail', 'microsoft-graph', 'imap']);
@@ -33,6 +34,7 @@ export const mailboxConfigSchema = z.object({
   folders: z.array(z.string().min(1).max(512)).min(1),
   initialLookbackDays: z.number().int().min(1).max(365).default(30),
   syncFrequency: z.enum(['daily', 'weekly']).optional(),
+  syncWeekday: syncWeekdaySchema.optional(),
   syncTime: z
     .string()
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/)

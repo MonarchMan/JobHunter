@@ -100,9 +100,16 @@ for (const width of [320, 375]) {
     await expect(mailbox.getByRole('form', { name: /编辑邮箱连接/ })).toBeFocused();
     const frequency = mailbox.getByRole('combobox', { name: '同步频率' });
     await frequency.click();
-    await expect(page.getByRole('option', { name: '每周一' })).toBeVisible();
+    await page.getByRole('option', { name: '每周', exact: true }).click();
+    await expect(page.getByRole('option', { name: '周日', exact: true })).toBeVisible();
+    const back = page.getByRole('option', { name: '返回同步频率', exact: true });
+    await expect(back).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() => back.locator('span').evaluate((label) => label.scrollWidth <= label.clientWidth))
+      .toBe(true);
     await page.keyboard.press('Escape');
     await expect(frequency).toBeFocused();
+    await expect(frequency).toHaveText('每天');
     await mailbox.getByRole('button', { name: '选择同步时间' }).click();
     const timePanel = mailbox.getByRole('dialog', { name: '选择同步时间' });
     await expect(timePanel).toBeVisible();

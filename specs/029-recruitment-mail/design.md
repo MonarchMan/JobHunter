@@ -4,6 +4,8 @@
 
 ## 领域与持久化
 
+邮箱计划通过可选的 `syncWeekday` 保存星期，取值 0 至 6，0 表示周日。计划对账时，按周执行使用选定星期，缺省沿用周一。按天执行忽略星期。
+
 recruitment 拥有三类事实：mail_message_refs 保存最小消息身份和处理状态，job_applications 保存申请聚合，application_events 保存不可变事件。邮件不改变官网职位生命周期。非敏感邮箱配置与游标分别保存至受控本地文件并原子替换；凭据通过独立加密仓储，SQLite、普通备份和日志均不得包含秘密。[ADR-0055](../../docs/adr/0055-recruitment-mail-ingestion-and-privacy-boundary.md)、[ADR-0056](../../docs/adr/0056-encrypted-mail-credential-file.md)
 
 ## 连接器与增量

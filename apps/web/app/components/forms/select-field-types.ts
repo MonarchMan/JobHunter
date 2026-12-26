@@ -1,9 +1,11 @@
-/** 一级选项可带一层子选项；只有叶子选择会提交表单值。 */
+/** 各层同级值唯一，叶子值在整棵树中唯一。仅叶子可提交表单值。 */
 export interface SelectFieldOption {
   readonly label: string;
   readonly value: string;
   readonly iconSrc?: string;
-  readonly children?: readonly { readonly label: string; readonly value: string }[];
+  /** 选定后默认显示完整路径，频率等有自然短称的选项可单独指定。 */
+  readonly displayLabel?: string;
+  readonly children?: readonly SelectFieldOption[];
 }
 
 /** 轻量展示与完整交互共用的单选契约；受控值优先于默认值。 */

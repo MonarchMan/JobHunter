@@ -4,26 +4,102 @@ import { z } from 'zod';
 test('邮件 AI 与每邮箱同步计划通过统一保存生效', async ({ page }) => {
   await page.goto('/settings#settings-mailbox');
   const ai = page.getByRole('switch', { name: '邮件分析' });
+  const save = page.getByRole('button', { name: '保存设置', exact: true });
   await ai.check();
-  await page.getByRole('button', { name: '保存设置', exact: true }).click();
-  await expect(page.getByRole('button', { name: '保存设置', exact: true })).toBeDisabled();
+  await save.click();
+  await expect(save).toBeDisabled();
   const mailbox = page.getByRole('article').filter({ hasText: 'f***@qq.com' });
-  await mailbox.getByRole('button', { name: /编辑邮箱连接/ }).click();
-  await mailbox.getByRole('textbox', { name: '同步时间', exact: true }).fill('08:15');
-  await mailbox.getByRole('combobox', { name: '同步频率' }).click();
-  await page.getByRole('option', { name: '每周一' }).click();
-  const updated = page.waitForResponse(
-    (response) =>
-      response.url().includes('/api/mailboxes/browser-fixture-qq') &&
-      response.request().method() === 'PATCH',
-  );
-  await page.getByRole('button', { name: '保存设置', exact: true }).click();
-  const updateResponse = await updated;
-  expect(updateResponse.status(), await updateResponse.text()).toBe(200);
-  await expect(mailbox.getByText('每周一 08:15 同步')).toBeVisible();
-  await page.reload();
-  await expect(ai).toBeChecked();
-  await expect(mailbox.getByText('每周一 08:15 同步')).toBeVisible();
+  const frequency = mailbox.getByRole('combobox', { name: '同步频率' });
+  // 先设周一，随后只改星期，最后切回每天，三次都保留同一个执行时间。
+  for (const [option, label, weekday] of [
+    ['周一', '每周一', 1],
+    ['周日', '每周日', 0],
+    ['每天', '每天', undefined],
+  ] as const) {
+    await mailbox.getByRole('button', { name: /编辑邮箱连接/ }).click();
+    await expect(save).toBeDisabled();
+    if (weekday === 1)
+      await mailbox.getByRole('textbox', { name: '同步时间', exact: true }).fill('08:15');
+    await frequency.click();
+    if (weekday === 1) await page.getByRole('option', { name: '每周', exact: true }).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+    await expect(frequency).toHaveText(label);
+    await expect(save).toBeEnabled();
+    const updated = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/mailboxes/browser-fixture-qq') &&
+        response.request().method() === 'PATCH',
+    );
+    await save.click();
+    const updateResponse = await updated;
+    expect(updateResponse.status(), await updateResponse.text()).toBe(200);
+    expect(await updateResponse.json()).toMatchObject({
+      data: {
+        syncFrequency: weekday === undefined ? 'daily' : 'weekly',
+        ...(weekday === undefined ? {} : { syncWeekday: weekday }),
+        syncTime: '08:15',
+      },
+    });
+    await expect(mailbox.getByText(`${label} 08:15 同步`)).toBeVisible();
+    await page.reload();
+    await expect(ai).toBeChecked();
+    await expect(mailbox.getByText(`${label} 08:15 同步`)).toBeVisible();
+  }
+});
+
+test('工作流同步频率仅改星期也可保存，窄屏重开后能返回每天', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/settings');
+  const frequency = page.getByRole('combobox', { name: '同步频率', exact: true });
+  const time = page.getByRole('textbox', { name: '执行时间', exact: true });
+  const savedTime = await time.inputValue();
+  const save = page.getByRole('button', { name: '保存设置', exact: true });
+  await frequency.click();
+  await page.getByRole('option', { name: '每周', exact: true }).click();
+  await expect(save).toBeDisabled();
+  await expect(page.getByRole('option', { name: /^周./ })).toHaveText([
+    '周一',
+    '周二',
+    '周三',
+    '周四',
+    '周五',
+    '周六',
+    '周日',
+  ]);
+  for (const [option, label, weekday] of [
+    ['周三', '每周三', 3],
+    ['周日', '每周日', 0],
+    ['每天', '每天', undefined],
+  ] as const) {
+    if (weekday === undefined)
+      await page.getByRole('option', { name: '返回同步频率', exact: true }).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+    await expect(frequency).toHaveText(label);
+    await expect(save).toBeEnabled();
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/settings') && response.request().method() === 'PATCH',
+    );
+    await save.click();
+    const response = await saved;
+    expect(response.ok(), await response.text()).toBe(true);
+    expect(response.request().postDataJSON()).toMatchObject({
+      sourceAutomationFrequency: weekday === undefined ? 'daily' : 'weekly',
+      ...(weekday === undefined ? {} : { sourceAutomationWeekday: weekday }),
+      sourceAutomationTime: savedTime,
+    });
+    await expect(save).toBeDisabled();
+    await page.reload();
+    await expect(frequency).toHaveText(label);
+    await expect(time).toHaveValue(savedTime);
+    if (weekday !== undefined) {
+      await frequency.click();
+      await expect(page.getByRole('option', { name: option, exact: true })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+    }
+  }
 });
 
 test('两种清理预览在本次请求返回汇总和确认令牌，不需要任务编号', async ({ request, baseURL }) => {

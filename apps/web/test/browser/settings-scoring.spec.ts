@@ -33,8 +33,22 @@ for (const width of [1600, 1280, 390]) {
     await sync.check();
     const frequency = page.getByRole('combobox', { name: '同步频率', exact: true });
     await frequency.click();
-    const weekly = page.getByRole('option', { name: '每周一', exact: true });
-    const text = weekly.locator('span').first();
+    await page.getByRole('option', { name: '每周', exact: true }).click();
+    const monday = page.getByRole('option', { name: '周一', exact: true });
+    const text = monday.locator('span').first();
+    if (width >= 1100) {
+      // 星期子菜单按两字标签、图标和内边距定宽，只有单面板需要额外容纳返回入口。
+      const days = page.getByRole('listbox', { name: '同步频率：每周' });
+      await expect(days).toBeVisible();
+      const dayBox = await days.boundingBox();
+      const labelBox = await text.boundingBox();
+      if (!dayBox || !labelBox) throw new Error('星期选项未显示');
+      expect(dayBox.width - labelBox.width).toBeLessThanOrEqual(48);
+      await page.screenshot({
+        path: test.info().outputPath('weekly-menu.png'),
+        animations: 'disabled',
+      });
+    }
     expect(
       await text.evaluate((element) => {
         const range = document.createRange();
@@ -46,9 +60,11 @@ for (const width of [1600, 1280, 390]) {
         );
       }),
     ).toBe(true);
-    await weekly.click();
+    await monday.click();
     await expect(frequency).toContainText('每周一');
     await frequency.click();
+    if (width === 390)
+      await page.getByRole('option', { name: '返回同步频率', exact: true }).click();
     await page.getByRole('option', { name: '每天', exact: true }).click();
     await sync.setChecked(wasSyncEnabled);
     const workflow = await page
@@ -140,7 +156,7 @@ for (const width of [1600, 1280, 390]) {
     await expect(page.locator('html')).toHaveJSProperty('scrollWidth', width);
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
     await page.screenshot({
-      path: `../../var/settings-scoring-${String(width)}.png`,
+      path: test.info().outputPath(`settings-scoring-${String(width)}.png`),
       fullPage: true,
     });
   });

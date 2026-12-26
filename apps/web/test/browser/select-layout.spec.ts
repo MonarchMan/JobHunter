@@ -120,16 +120,24 @@ for (const width of [390, 1280]) {
       for (const trigger of await triggers.all()) {
         if (!(await trigger.isVisible()) || !(await trigger.isEnabled())) continue;
         await trigger.click();
-        // 收起的多选浮层保留在 DOM 中，按可访问角色只检查实际展开的列表。
-        const popup = page.getByRole('listbox');
-        await expect(popup).toBeVisible();
-        const box = await popup.boundingBox();
+        // 求职意向的两列合计与触发框等宽，其他选单按首级面板对齐。
+        const panels = page.getByRole('listbox');
+        await expect(panels.first()).toBeVisible();
+        const box = await panels.first().boundingBox();
         const triggerBox = await trigger.boundingBox();
-        expect(Math.abs((box?.x ?? 0) - (triggerBox?.x ?? 0))).toBeLessThanOrEqual(1);
-        expect(Math.abs((box?.width ?? 0) - (triggerBox?.width ?? 0))).toBeLessThanOrEqual(1);
-        expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
-        expect((box?.x ?? width) + (box?.width ?? width)).toBeLessThanOrEqual(width);
-        for (const option of await popup.getByRole('option').all()) {
+        const category =
+          route === '/profile' && (await trigger.getAttribute('aria-label')) === '职位类别';
+        const end = category ? await panels.last().boundingBox() : box;
+        if (!box || !triggerBox || !end) throw new Error('下拉框与选项应同时可见');
+        expect(Math.abs(box.x - triggerBox.x)).toBeLessThanOrEqual(1);
+        const menuWidth = end.x + end.width - box.x;
+        expect(Math.abs(menuWidth - triggerBox.width)).toBeLessThanOrEqual(1);
+        for (const panel of await panels.all()) {
+          const rect = await panel.boundingBox();
+          expect(rect?.x ?? -1).toBeGreaterThanOrEqual(0);
+          expect((rect?.x ?? width) + (rect?.width ?? width)).toBeLessThanOrEqual(width);
+        }
+        for (const option of await panels.getByRole('option').all()) {
           await expect(option).toHaveCSS('white-space', 'nowrap');
           await expect(option).toHaveCSS(
             'font-size',
@@ -148,7 +156,7 @@ for (const width of [390, 1280]) {
           expect(lines).toBeLessThanOrEqual(1);
         }
         await page.keyboard.press('Escape');
-        await expect(popup).toBeHidden();
+        await expect(panels).toHaveCount(0);
       }
     }
   });

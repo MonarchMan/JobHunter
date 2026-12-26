@@ -4,7 +4,7 @@ import * as SelectPrimitive from '@radix-ui/react-select';
 import type { CSSProperties, KeyboardEvent, ReactElement } from 'react';
 import { useRef, useState } from 'react';
 import { Icon } from '../ui-icon.js';
-import type { SelectFieldOption, SelectFieldProperties } from './select-field-types.js';
+import type { SelectFieldProperties } from './select-field-types.js';
 import { optionContent, selectLabel, SelectFieldSizer } from './select-field-view.js';
 import styles from './select-field.module.css';
 
@@ -28,7 +28,7 @@ function focusAdjacentOption(event: KeyboardEvent<HTMLDivElement>): void {
   next.focus({ preventScroll: true });
 }
 
-/** 仅在首次打开后挂载的 Radix 实现；接续触发请求，保留关闭及两级选项语义。 */
+/** 仅在首次打开后挂载的扁平单选，接续触发请求。 */
 export function SelectFieldInteraction({
   label,
   options,
@@ -43,22 +43,16 @@ export function SelectFieldInteraction({
   readonly initialContainer: HTMLElement | undefined;
 }): ReactElement {
   const selectedValue = value ?? '';
-  const [branch, setBranch] = useState<SelectFieldOption | null>(null);
   const [open, setOpen] = useState(true);
   const [popupFont, setPopupFont] = useState<CSSProperties>(initialFont);
   const [portalContainer, setPortalContainer] = useState<HTMLElement | undefined>(initialContainer);
-  const changingLevel = useRef(false);
-  const openRef = useRef(true);
   const trigger = useRef<HTMLButtonElement>(null);
-  const cascading = options.some((option) => option.children);
   const selectedOption = options.find((option) => option.value === selectedValue);
   const selectedLabel = selectLabel(options, selectedValue);
-  const visibleOptions = branch?.children ?? options;
 
   return (
     <>
       <SelectPrimitive.Root
-        key={branch?.value ?? 'root'}
         disabled={disabled}
         open={open}
         onOpenChange={(nextOpen) => {
@@ -76,33 +70,11 @@ export function SelectFieldInteraction({
               });
             }
           }
-          // 1、父项选中后的自动关闭只属于旧层，不得关闭刚打开的子层。
-          if (!nextOpen && changingLevel.current) {
-            changingLevel.current = false;
-            return;
-          }
-          // 2、重新打开从大类开始；关闭不换 Root，避免 Enter 尾事件再次打开触发框。
-          openRef.current = nextOpen;
           setOpen(nextOpen);
-          if (nextOpen) setBranch(null);
         }}
-        value={cascading && !branch ? '' : encode(selectedValue)}
+        value={encode(selectedValue)}
         onValueChange={(nextValue) => {
-          // 1、返回或进入子层不提交值；重建 Root 让原语重新定位选项焦点。
-          if (nextValue === 'back') {
-            changingLevel.current = true;
-            setBranch(null);
-            return;
-          }
-          const decodedValue = decode(nextValue);
-          const nextBranch = options.find((option) => option.value === decodedValue);
-          if (!branch && nextBranch?.children) {
-            changingLevel.current = true;
-            setBranch(nextBranch);
-            return;
-          }
-          // 2、只在叶子确认时一次性提交，随后关闭并恢复触发框。
-          onValueChange?.(decodedValue);
+          onValueChange?.(decode(nextValue));
         }}
       >
         <SelectPrimitive.Trigger
@@ -114,10 +86,10 @@ export function SelectFieldInteraction({
           title={selectedLabel}
           data-authored-select-trigger
         >
-          <SelectPrimitive.Value placeholder={cascading ? selectedLabel : undefined}>
-            {!cascading && selectedOption ? optionContent(selectedOption) : selectedLabel}
+          <SelectPrimitive.Value>
+            {selectedOption ? optionContent(selectedOption) : selectedLabel}
           </SelectPrimitive.Value>
-          <SelectFieldSizer options={options} label={label} />
+          <SelectFieldSizer options={options} />
           <SelectPrimitive.Icon className={styles.icon}>
             <Icon name="chevronDown" />
           </SelectPrimitive.Icon>
@@ -126,13 +98,7 @@ export function SelectFieldInteraction({
         <SelectPrimitive.Portal container={portalContainer}>
           <SelectPrimitive.Content
             onKeyDown={focusAdjacentOption}
-            onCloseAutoFocus={(event) => {
-              if (!cascading) return;
-              // 1、切层期间旧弹层不得抢走新层焦点；真正关闭才回到当前触发框。
-              event.preventDefault();
-              if (!openRef.current) trigger.current?.focus();
-            }}
-            aria-label={branch ? `${label}：${branch.label}` : label}
+            aria-label={label}
             className={styles.content}
             style={popupFont}
             position="popper"
@@ -146,15 +112,10 @@ export function SelectFieldInteraction({
               <Icon name="chevronUp" />
             </SelectPrimitive.ScrollUpButton>
             <SelectPrimitive.Viewport className={styles.viewport}>
-              {branch && (
-                <SelectPrimitive.Item className={styles.item} value="back" tabIndex={0}>
-                  <SelectPrimitive.ItemText>返回{label}</SelectPrimitive.ItemText>
-                </SelectPrimitive.Item>
-              )}
-              {visibleOptions.map((option, index) => (
+              {options.map((option, index) => (
                 <SelectPrimitive.Item
                   // 每级滚动列表保留一个键盘入口，其余项继续使用方向键导航。
-                  tabIndex={!branch && index === 0 ? 0 : -1}
+                  tabIndex={index === 0 ? 0 : -1}
                   className={styles.item}
                   key={encode(option.value)}
                   value={encode(option.value)}

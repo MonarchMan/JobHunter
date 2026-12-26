@@ -1,0 +1,121 @@
+/* 一个顶层弹出区容纳所有面板，面板之间的间隙不会触发关闭。 */
+.layer[popover] {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+  color: var(--ink);
+}
+
+.layer .panel {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  max-width: min(24rem, 100vw - 1.5rem);
+  max-height: min(18rem, 100dvh - 1.5rem);
+  padding: 0.2rem;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--muted-ink) var(--surface-muted);
+  scrollbar-gutter: stable;
+  animation: none;
+}
+
+/* 并列模式共用一圈边框，不让右侧细分列表盖住相邻的表单字段。 */
+.layer[data-columns]:popover-open {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, auto);
+  height: auto;
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-popover);
+}
+
+.layer[data-columns] .panel {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  max-height: inherit;
+  box-shadow: none;
+}
+
+.layer[data-columns]:not([data-single]) .panel:not(:last-child) {
+  border-right: 0;
+  border-end-end-radius: 0;
+  border-start-end-radius: 0;
+}
+
+.layer[data-columns]:not([data-single]) .panel + .panel {
+  border-end-start-radius: 0;
+  border-start-start-radius: 0;
+}
+
+/* 短子菜单只预留选中图标所需的空间，无滚动时不占用滚动条宽度。 */
+.layer:not([data-columns]) .panel:not(:first-child) {
+  scrollbar-gutter: auto;
+}
+
+.layer .option {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  font: inherit;
+  text-align: left;
+  transform: none;
+}
+
+.layer .option:is(:hover, :focus-visible, [data-branch]) {
+  background: var(--nav-selected-bg);
+  color: var(--nav-selected-ink);
+  transform: none;
+}
+
+.layer .option:focus-visible {
+  outline: 1px solid var(--nav-indicator);
+  outline-offset: -1px;
+}
+
+.layer .option[data-parent][aria-selected='true'] {
+  padding-right: 2.5rem;
+}
+
+.layer .option[data-parent] > span:last-child {
+  display: inline-flex;
+}
+
+.layer[data-columns] .option:not([data-parent]) {
+  padding-right: 0.4rem;
+}
+
+.layer[data-columns] .option:not([data-parent])[aria-selected='true'] {
+  padding-right: 1.3rem;
+}
+
+.layer .back {
+  justify-content: flex-start;
+  gap: 0.25rem;
+  padding-right: 0.4rem;
+  color: var(--muted-ink);
+}
+
+.layer .back svg {
+  flex: none;
+}
+
+.layer:not([data-single]) .back {
+  display: none;
+}
+
+.layer .back > span {
+  flex: none;
+}

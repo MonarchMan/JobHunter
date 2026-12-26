@@ -232,12 +232,18 @@ describe('MailboxSettingsService', () => {
       folders: ['INBOX', '招聘'],
       initialLookbackDays: 120,
       syncFrequency: 'weekly',
+      syncWeekday: 0,
       syncTime: '08:15',
       newPassword: 'new-code',
     });
 
     expect(updated).toMatchObject({ folders: ['INBOX', '招聘'], initialLookbackDays: 120 });
-    expect(updated).toMatchObject({ syncFrequency: 'weekly', syncTime: '08:15' });
+    expect(mailbox.syncWeekday).toBe(1);
+    expect(updated).toMatchObject({ syncFrequency: 'weekly', syncWeekday: 0, syncTime: '08:15' });
+    expect((await service.snapshot()).mailboxes[0]?.syncWeekday).toBe(0);
+    for (const syncWeekday of [-1, 1.5, 7]) {
+      await expect(service.update(mailbox.mailboxKey, { syncWeekday })).rejects.toThrow();
+    }
     expect(changes).toBe(2);
     expect(credentials.values.get(`os:jobhunter/mail/${mailbox.mailboxKey}`)).toEqual({
       host: 'imap.qq.com',

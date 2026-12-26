@@ -48,7 +48,22 @@ it('reconciles live mailbox changes before publishing due occurrences', async ()
       id: first.id,
       cronExpression: '30 4 * * 1',
     });
-    configs = [mailbox];
+    // 旧配置默认周一。改到周日时要保留 0，并且另一邮箱能独立选择周六。
+    const weekly = { ...mailbox, syncFrequency: 'weekly' as const, syncTime: '04:30' };
+    configs = [
+      { ...weekly, syncWeekday: 0 },
+      { ...weekly, mailboxKey: 'second', syncWeekday: 6 },
+    ];
+    schedules.enqueueDue();
+    const plans = schedules.list('mailbox.sync:');
+    expect(plans.find((plan) => plan.id === first.id)).toMatchObject({
+      cronExpression: '30 4 * * 0',
+      nextRunAt: Date.parse('2026-11-14T20:30:00Z'),
+    });
+    expect(plans.find((plan) => plan.scheduleKey === 'mailbox.sync:second')?.cronExpression).toBe(
+      '30 4 * * 6',
+    );
+    configs = [{ ...mailbox, syncFrequency: 'daily', syncWeekday: 0 }];
     schedules.enqueueDue();
     schedules.enqueueDue();
     expect(schedules.list('mailbox.sync:')[0]?.nextRunAt).toBe(first.nextRunAt);

@@ -5,6 +5,7 @@ import { startupTrigger } from '../../../src/client/startup-clicks.js';
 import { Icon } from '../ui-icon.js';
 import type { SelectFieldOption } from './select-field-types.js';
 import { optionContent, SelectFieldSizer } from './select-field-view.js';
+import { positionPopup } from './select-popup.js';
 import selectStyles from './select-field.module.css';
 import styles from './multi-select-field.module.css';
 
@@ -21,31 +22,6 @@ interface MultiSelectFieldProperties {
   readonly separator?: string;
   readonly disabled?: boolean;
   readonly compact?: boolean;
-}
-
-/** 顶层弹窗和触发框对齐；空间不足时向上展开，长选项列表内部滚动。 */
-function positionPopup(trigger: HTMLButtonElement, popup: HTMLDivElement): void {
-  const rect = trigger.getBoundingClientRect();
-  if (rect.bottom <= 0 || rect.top >= window.innerHeight) {
-    if (popup.matches(':popover-open')) popup.hidePopover();
-    return;
-  }
-  const font = getComputedStyle(trigger);
-  const gap = 6;
-  const margin = 12;
-  const below = window.innerHeight - rect.bottom - gap - margin;
-  const above = rect.top - gap - margin;
-  const useBelow = below >= Math.min(popup.scrollHeight || 288, 288) || below >= above;
-  const width = Math.min(rect.width, window.innerWidth - 2 * margin);
-  popup.style.width = `${String(width)}px`;
-  popup.style.left = `${String(Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin)))}px`;
-  popup.style.top = useBelow ? `${String(rect.bottom + gap)}px` : 'auto';
-  popup.style.bottom = useBelow ? 'auto' : `${String(window.innerHeight - rect.top + gap)}px`;
-  popup.style.maxHeight = `min(18rem, ${String(Math.max(0, useBelow ? below : above))}px)`;
-  popup.style.fontSize = font.fontSize;
-  popup.style.fontFamily = font.fontFamily;
-  popup.style.fontWeight = font.fontWeight;
-  popup.style.lineHeight = font.lineHeight;
 }
 
 /** 共用下拉样式的多选列表，首次打开才挂载选项，关闭不丢失当前选择。 */
@@ -177,7 +153,6 @@ export function MultiSelectField({
             { value: '', label: `已选 ${String(options.length)} 项` },
             { value: '', label: allLabel },
           ]}
-          label={label}
           className={styles.sizer}
         />
         <span className={selectStyles.icon} aria-hidden="true">

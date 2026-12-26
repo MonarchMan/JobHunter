@@ -14,7 +14,12 @@ import {
   sourceCollectionOverridesSchema,
   type SourceCollectionOverrides,
 } from '../ports/settings.js';
-import { sourceScheduleSchema, type SourceScheduleOverride } from '../settings/source-schedule.js';
+import {
+  sourceAutomationSettingSchema,
+  sourceScheduleSchema,
+  type SourceScheduleOverride,
+} from '../settings/source-schedule.js';
+import { syncWeekdaySchema } from './sync-schedule.js';
 import { platformProviderKeys } from './platform.js';
 
 const channelLinkSchema = z.custom<ChannelLink>(isChannelLink).transform((link) => ({
@@ -182,13 +187,7 @@ export const webSettingsSchema = z
   .object({
     analysisModelAvailable: z.boolean(),
     sourceSync: sourceSyncSettingSchema,
-    sourceAutomation: z
-      .object({
-        enabled: z.boolean(),
-        frequency: z.enum(['daily', 'weekly']),
-        time: z.string(),
-      })
-      .strict(),
+    sourceAutomation: sourceAutomationSettingSchema,
     matchingAutomation: matchingAutomationSettingSchema,
     jobListPreferences: z
       .object({
@@ -208,9 +207,10 @@ export const webSettingsMutationSchema = z
   .object({
     sourceSyncChannel: z.enum(['intern', 'campus', 'social']),
     sourceCategoryFilterEnabled: z.boolean(),
-    sourceAutomationEnabled: z.boolean(),
-    sourceAutomationFrequency: z.enum(['daily', 'weekly']),
-    sourceAutomationTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    sourceAutomationEnabled: sourceAutomationSettingSchema.shape.enabled,
+    sourceAutomationFrequency: sourceAutomationSettingSchema.shape.frequency,
+    sourceAutomationTime: sourceAutomationSettingSchema.shape.time,
+    sourceAutomationWeekday: syncWeekdaySchema.optional(),
     automaticRuleScoringEnabled: z.boolean(),
     automaticModelScoringEnabled: z.boolean(),
     automaticAdviceEnabled: z.boolean(),

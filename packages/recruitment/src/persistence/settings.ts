@@ -5,10 +5,14 @@ import { z } from 'zod';
 import { platformRetentionStateSchema } from '../platform/application/platform-retention.js';
 import { PersistenceError } from '@jobhunter/common/persistence/errors';
 import { cleanupPolicySchema } from '@jobhunter/common/operations/cleanup-handler';
-import { sourceScheduleOverridesSchema } from '../settings/source-schedule.js';
+import {
+  sourceAutomationSettingSchema,
+  sourceScheduleOverridesSchema,
+} from '../settings/source-schedule.js';
 import {
   AI_CONVERSATION_PREFERENCES_SETTING_KEY,
   MATCHING_AUTOMATION_SETTING_KEY,
+  SOURCE_AUTOMATION_SETTING_KEY,
   SOURCE_SYNC_CHANNEL_SETTING_KEY,
   SOURCE_COLLECTION_OVERRIDES_KEY,
   sourceCollectionOverridesSchema,
@@ -94,15 +98,9 @@ export const defaultSettingsRegistry = new SettingsRegistry([
   { key: SOURCE_SYNC_CHANNEL_SETTING_KEY, schemaVersion: '1', schema: sourceSyncSettingSchema },
   { key: disabledChannelsKey, schemaVersion: '1', schema: disabledChannelsSchema },
   {
-    key: 'sources.automation',
+    key: SOURCE_AUTOMATION_SETTING_KEY,
     schemaVersion: '1',
-    schema: z
-      .object({
-        enabled: z.boolean(),
-        frequency: z.enum(['daily', 'weekly']),
-        time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-      })
-      .strict(),
+    schema: sourceAutomationSettingSchema,
   },
   {
     key: MATCHING_AUTOMATION_SETTING_KEY,

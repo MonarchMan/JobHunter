@@ -11,6 +11,7 @@ import { useToast } from '../components/toast-provider.js';
 import { Icon } from '../components/ui-icon.js';
 import { PreferenceToggle } from './preference-toggle.js';
 import { useSettingsForm } from './settings-save.js';
+import { SyncFrequencyField, type SyncFrequency } from './sync-frequency-field.js';
 import styles from './workflow-settings.module.css';
 
 interface SettingsFormProperties {
@@ -42,7 +43,7 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
     settings.sourceSync.categoryFilterEnabled,
   );
   const [syncEnabled, setSyncEnabled] = useState(settings.sourceAutomation.enabled);
-  const [syncFrequency, setSyncFrequency] = useState(settings.sourceAutomation.frequency);
+  const [syncFrequency, setSyncFrequency] = useState<SyncFrequency>(settings.sourceAutomation);
   const [syncTime, setSyncTime] = useState(settings.sourceAutomation.time);
   const [rulesEnabled, setRulesEnabled] = useState(settings.matchingAutomation.rulesEnabled);
   const [modelSelected, setModelSelected] = useState(settings.matchingAutomation.modelEnabled);
@@ -61,7 +62,9 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
     sourceSyncChannel,
     sourceCategoryFilterEnabled,
     sourceAutomationEnabled: syncEnabled,
-    sourceAutomationFrequency: syncFrequency,
+    sourceAutomationFrequency: syncFrequency.frequency,
+    sourceAutomationWeekday:
+      syncFrequency.frequency === 'weekly' ? syncFrequency.weekday : undefined,
     sourceAutomationTime: syncTime,
     automaticRuleScoringEnabled: rulesEnabled,
     automaticModelScoringEnabled: modelEnabled,
@@ -133,19 +136,11 @@ export function SettingsForm({ settings }: SettingsFormProperties): ReactElement
         <div className={styles.schedule}>
           <label className={styles.scheduleField}>
             <span>同步频率</span>
-            <SelectField
+            <SyncFrequencyField
               name="sync-frequency"
-              compact
-              label="同步频率"
               value={syncFrequency}
               disabled={!syncEnabled}
-              onValueChange={(value) => {
-                setSyncFrequency(value as 'daily' | 'weekly');
-              }}
-              options={[
-                { value: 'daily', label: '每天' },
-                { value: 'weekly', label: '每周一' },
-              ]}
+              onChange={setSyncFrequency}
             />
           </label>
           <div className={styles.scheduleField}>

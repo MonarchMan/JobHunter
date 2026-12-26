@@ -10,7 +10,7 @@ import type { UsageCall, UsageTotals } from '@jobhunter/common/usage';
 import { requestPriceDetail } from './request-price.js';
 import { UsageChecklist } from './usage-checklist.js';
 import { Icon } from '../components/ui-icon.js';
-import { SelectField } from '../components/forms/select-field.js';
+import { SelectField, type SelectFieldOption } from '../components/forms/select-field.js';
 import { RouteSelectField } from '../components/forms/route-select-field.js';
 import { labelAgentKey } from '../components/status-labels.js';
 import { TaskAutoRefresh, useTaskPause } from './task-auto-refresh.js';
@@ -104,6 +104,40 @@ const ranges = [
   { value: 'all', label: '全部' },
 ];
 
+const scopeLabel = '供应商 / 模型';
+
+/** 只有“全部供应商 → 全部模型”表示空筛选，触发框的提示不占用一级选项。 */
+function scopeOptions({ providerModels, filters }: UsageSnapshot['report']): SelectFieldOption[] {
+  const groups = [...providerModels];
+  // 切换时间后，仍在原层级回显链接中指定、但当前时段没有请求的供应商和模型。
+  if (filters.provider && !groups.some((group) => group.provider === filters.provider)) {
+    groups.push({ provider: filters.provider, models: [] });
+  }
+  return groups.map(({ provider, models }) => {
+    const missingModel =
+      provider === filters.provider && filters.model && !models.includes(filters.model);
+    return {
+      label: provider || '全部供应商',
+      value: JSON.stringify([provider]),
+      children: [
+        provider
+          ? { label: '全部模型', value: JSON.stringify([provider, '']) }
+          : { label: '全部模型', value: '', displayLabel: scopeLabel },
+        ...models.map((model) => ({ label: model, value: JSON.stringify([provider, model]) })),
+        ...(missingModel
+          ? [
+              {
+                label: filters.model,
+                value: JSON.stringify([provider, filters.model]),
+                displayLabel: [provider, filters.model].filter(Boolean).join(' / '),
+              },
+            ]
+          : []),
+      ],
+    };
+  });
+}
+
 /** 统计主视图：公共下拉框更新 URL，所有聚合与分页使用同一筛选集。 */
 export function UsagePanel({ initial }: { initial: UsageSnapshot }): ReactElement {
   const [paused] = useTaskPause();
@@ -153,12 +187,6 @@ export function UsagePanel({ initial }: { initial: UsageSnapshot }): ReactElemen
   const { filters, total } = report;
   const scopeValue =
     filters.provider || filters.model ? JSON.stringify([filters.provider, filters.model]) : '';
-  // 切换时段后原筛选可能没有请求，仍显示链接中选定的供应商或模型名称。
-  const scopeAvailable = report.providerModels.some(
-    (group) =>
-      group.provider === filters.provider &&
-      (!filters.model || group.models.includes(filters.model)),
-  );
   const view = search.get('view') ?? 'logs';
   const currentView = ['logs', 'providers', 'models'].includes(view) ? view : 'logs';
   const visible = (search.get('columns') ?? preferences.columns).split(',');
@@ -307,30 +335,9 @@ export function UsagePanel({ initial }: { initial: UsageSnapshot }): ReactElemen
           />
           <RouteSelectField
             name="scope"
-            label="供应商 / 模型"
+            label={scopeLabel}
             value={scopeValue}
-            options={[
-              { value: '', label: '供应商 / 模型' },
-              ...(scopeValue && !scopeAvailable
-                ? [
-                    {
-                      value: scopeValue,
-                      label: [filters.provider, filters.model].filter(Boolean).join(' / '),
-                    },
-                  ]
-                : []),
-              ...report.providerModels.map((group) => ({
-                label: group.provider || '全部供应商',
-                value: JSON.stringify([group.provider]),
-                children: [
-                  { label: '全部模型', value: JSON.stringify([group.provider, '']) },
-                  ...group.models.map((model) => ({
-                    label: model,
-                    value: JSON.stringify([group.provider, model]),
-                  })),
-                ],
-              })),
-            ]}
+            options={scopeOptions(report)}
             onValueChange={(value) => {
               const [provider, model] = value ? (JSON.parse(value) as [string, string]) : ['', ''];
               router.push(href({ provider, model, usagePage: '1' }), { scroll: false });

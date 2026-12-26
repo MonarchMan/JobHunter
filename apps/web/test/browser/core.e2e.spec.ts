@@ -1567,26 +1567,35 @@ test.describe('校招实习管理台核心流程', () => {
       animations: 'disabled',
     });
 
-    // 2、共享下拉弹层不窄于触发框，键盘修改类别不覆盖意向；填值后占位提示消失。
+    // 2、两级列表共用触发框宽度，键盘修改类别不覆盖意向；填值后占位提示消失。
     const triggerBox = await category.boundingBox();
     await category.focus();
     await page.keyboard.press('ArrowDown');
-    const listbox = page.getByRole('listbox');
+    const listbox = page.getByRole('listbox', { name: '职位类别', exact: true });
     await expect(listbox).toBeVisible();
     const popupBox = await listbox.boundingBox();
-    expect(popupBox?.width ?? 0).toBeGreaterThanOrEqual((triggerBox?.width ?? 0) - 1);
-    await expect(page.getByRole('option', { name: '请选择职位大类', exact: true })).toBeFocused();
+    const directions = page.getByRole('listbox', { name: '职位类别：研发' });
+    await expect(directions.getByRole('option', { name: '不限' })).toBeFocused();
+    const childBox = await directions.boundingBox();
+    if (!triggerBox || !popupBox || !childBox) throw new Error('职位类别两级面板应同时可见');
+    expect(popupBox.x).toBeCloseTo(triggerBox.x, 0);
+    expect(childBox.x + childBox.width).toBeCloseTo(triggerBox.x + triggerBox.width, 0);
     await page.screenshot({
       path: test.info().outputPath('profile-category-open.png'),
       animations: 'disabled',
     });
-    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowLeft');
     await expect(page.getByRole('option', { name: '研发', exact: true })).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(page.getByRole('option', { name: '请选择职位大类', exact: true })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     await expect(page.getByRole('option', { name: '产品', exact: true })).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    const product = page.getByRole('listbox', { name: '职位类别：产品' });
+    await expect(product.getByRole('option', { name: '不限' })).toBeFocused();
+    await expect(page.locator('input[name="jobCategory"]')).toHaveValue('研发/');
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('listbox', { name: '职位类别：产品' })).toBeVisible();
-    await page.getByRole('option', { name: '不限', exact: true }).press('Enter');
     const selectedCategory = '产品';
     await expect(page.locator('input[name="jobCategory"]')).toHaveValue(`${selectedCategory}/`);
     await expect(intendedRoles).toHaveValue('');

@@ -5,15 +5,11 @@ import type { JobIntakePolicy } from '../contracts/job-intake.js';
 import {
   channelSchedule,
   globalSourceSchedule,
+  type SourceAutomationPolicy,
   type SourceScheduleOverride,
 } from '../settings/source-schedule.js';
 
-/** 来源同步自动化策略，由入口装配提供设置快照。 */
-export interface SourceAutomationPolicy {
-  readonly enabled: boolean;
-  readonly frequency: 'daily' | 'weekly';
-  readonly time: string;
-}
+export type { SourceAutomationPolicy };
 
 /** 根据来源启用状态对公共周期配置进行幂等对账。 */
 export class SourceScheduleReconciliationService {

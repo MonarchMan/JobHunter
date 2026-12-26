@@ -93,14 +93,52 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
   expect(reportRequests).toEqual([]);
   await expect(page.getByRole('combobox', { name: '时间范围' })).toBeVisible();
   const scope = page.getByRole('combobox', { name: '供应商 / 模型' });
+  await expect(scope).toHaveText('供应商 / 模型');
   await scope.click();
-  await page.getByRole('option', { name: 'api.example.test', exact: true }).click();
-  await page.getByRole('option', { name: '全部模型', exact: true }).click();
+  // 宽屏默认展开全部供应商和全部模型，提示文案不能成为一级选项。
+  const providers = page.getByRole('listbox', { name: '供应商 / 模型', exact: true });
+  const allProviders = providers.getByRole('option', { name: '全部供应商', exact: true });
+  const example = providers.getByRole('option', { name: 'api.example.test', exact: true });
+  const globalModels = page.getByRole('listbox', { name: '供应商 / 模型：全部供应商' });
+  const clear = globalModels.getByRole('option', { name: '全部模型', exact: true });
+  await expect(providers.getByRole('option')).toHaveText([
+    '全部供应商',
+    'api.deepseek.com',
+    'api.example.test',
+  ]);
+  await expect(allProviders).toHaveAttribute('aria-selected', 'true');
+  await expect(clear).toHaveAttribute('aria-selected', 'true');
+  await expect(clear).toBeFocused();
+  // 子面板被替换时焦点移回正在浏览的父项，勾选标记仍指向原筛选。
+  await example.hover();
+  const models = page.getByRole('listbox', { name: '供应商 / 模型：api.example.test' });
+  await expect(models.getByRole('option', { name: 'usage-fixture-model' })).toBeVisible();
+  await expect(models.getByRole('option', { name: 'unknown-cost-fixture' })).toHaveCount(0);
+  await expect(example).toBeFocused();
+  await expect(example).toHaveAttribute('aria-selected', 'false');
+  await expect(allProviders).toHaveAttribute('aria-selected', 'true');
+  expect(reportRequests).toEqual([]);
+  const allModels = models.getByRole('option', { name: '全部模型', exact: true });
+  await allModels.click();
   await expect(page).toHaveURL(/provider=api.example.test/);
+  await expect(scope).toHaveText('api.example.test / 全部模型');
   await scope.click();
-  await page.getByRole('option', { name: '全部供应商', exact: true }).click();
-  await page.getByRole('option', { name: 'usage-fixture-model', exact: true }).click();
+  await expect(allModels).toBeFocused();
+  const providerUrl = page.url();
+  await allProviders.click();
+  await expect(clear).toBeVisible();
+  await expect(example).toHaveAttribute('aria-selected', 'true');
+  await expect(allProviders).toHaveAttribute('aria-selected', 'false');
+  await expect(scope).toHaveText('api.example.test / 全部模型');
+  await expect(page).toHaveURL(providerUrl);
+  const selectedModel = globalModels.getByRole('option', {
+    name: 'usage-fixture-model',
+    exact: true,
+  });
+  await selectedModel.click();
   await expect(page).toHaveURL(/model=usage-fixture-model/);
+  expect(new URL(page.url()).searchParams.get('provider')).toBe('');
+  await expect(scope).toHaveText('全部供应商 / usage-fixture-model');
   await page.getByRole('button', { name: '更多指标' }).click();
   await expect(
     page.locator('#usage-extra-metrics').getByText('输出', { exact: true }),
@@ -153,7 +191,7 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
   await page.getByRole('combobox', { name: '状态码' }).click();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('listbox')).toHaveCount(0);
-  await page.screenshot({ path: '../../var/research/usage-desktop.png', fullPage: true });
+  await page.screenshot({ path: test.info().outputPath('usage-desktop.png'), fullPage: true });
   await page.getByRole('button', { name: '用量设置', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: '用量设置' });
   await drawer.getByRole('combobox', { name: '趋势图样式' }).click();
@@ -176,8 +214,11 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
   await page.getByRole('button', { name: '关闭用量设置' }).click();
   await expect(page).toHaveURL(/currency=CNY/);
   await scope.click();
-  await page.getByRole('option', { name: '供应商 / 模型', exact: true }).click();
+  await expect(selectedModel).toBeFocused();
+  await expect(allProviders).toHaveAttribute('aria-selected', 'true');
+  await clear.click();
   await expect(page).toHaveURL(/[?&]model=(?:&|$)/);
+  await expect(scope).toHaveText('供应商 / 模型');
   await page
     .getByRole('navigation', { name: '统计明细' })
     .getByRole('link', { name: '请求日志', exact: true })
@@ -187,6 +228,85 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
   ).toBeVisible();
   await expect(page.getByRole('cell', { name: '321', exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: '¥0.0120', exact: true })).toBeVisible();
+});
+
+test.describe('窄屏用量级联', () => {
+  test.use({ hasTouch: true, viewport: { width: 320, height: 640 } });
+
+  test('点全部供应商只展开模型，点全部模型才清空两项并恢复默认一级', async ({ page }) => {
+    await page.goto(
+      '/tasks?tab=usage&range=24h&provider=api.example.test&model=usage-fixture-model&usagePage=2',
+    );
+    await page.getByRole('button', { name: '暂停自动刷新' }).tap();
+    const initial = page.url();
+    const scope = page.getByRole('combobox', { name: '供应商 / 模型' });
+    const panel = page.getByRole('listbox');
+    const allProviders = panel.getByRole('option', { name: '全部供应商', exact: true });
+    await scope.tap();
+    await panel.getByRole('option', { name: /^返回/ }).tap();
+    await expect(panel.getByRole('option', { name: 'api.example.test' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await allProviders.tap();
+    const clear = panel.getByRole('option', { name: '全部模型', exact: true });
+    await expect(clear).toBeVisible();
+    await expect(scope).toHaveText('api.example.test / usage-fixture-model');
+    await expect(page).toHaveURL(initial);
+    await clear.tap();
+    await expect(page).toHaveURL(/[?&]usagePage=1(?:&|$)/);
+    expect(Object.fromEntries(new URL(page.url()).searchParams)).toMatchObject({
+      range: '24h',
+      provider: '',
+      model: '',
+    });
+    await expect(scope).toHaveText('供应商 / 模型');
+    await scope.tap();
+    await expect(panel).toHaveCount(1);
+    await expect(allProviders).toHaveAttribute('aria-selected', 'true');
+    await expect(panel.getByRole('option').first()).toHaveText('全部供应商');
+    await expect(panel.getByRole('option', { name: '供应商 / 模型' })).toHaveCount(0);
+    await expect(clear).toHaveCount(0);
+  });
+
+  test('触屏可返回和取消，切换供应商后仅选定模型时重置分页', async ({ page }) => {
+    await page.goto(
+      '/tasks?tab=usage&range=24h&provider=api.example.test&model=usage-fixture-model&usagePage=2',
+    );
+    await page.getByRole('button', { name: '暂停自动刷新' }).tap();
+    const initial = page.url();
+    const scope = page.getByRole('combobox', { name: '供应商 / 模型' });
+    const panel = page.getByRole('listbox');
+    const back = panel.getByRole('option', { name: /^返回/ });
+    const selected = panel.getByRole('option', { name: 'usage-fixture-model', exact: true });
+    await scope.tap();
+    await expect(panel).toHaveCount(1);
+    await expect(selected).toBeFocused();
+    await back.tap();
+    const provider = panel.getByRole('option', { name: 'api.deepseek.com', exact: true });
+    await provider.tap();
+    await expect(panel).toHaveCount(1);
+    await expect(panel).toBeInViewport({ ratio: 1 });
+    await expect(selected).toHaveCount(0);
+    await expect(panel.getByRole('option', { name: '全部模型' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(scope).toBeFocused();
+    await expect(page).toHaveURL(initial);
+    await scope.tap();
+    await expect(selected).toBeFocused();
+    await back.tap();
+    await provider.tap();
+    await panel.getByRole('option', { name: 'unknown-cost-fixture', exact: true }).tap();
+    await expect(page).toHaveURL(/model=unknown-cost-fixture/);
+    expect(Object.fromEntries(new URL(page.url()).searchParams)).toMatchObject({
+      range: '24h',
+      provider: 'api.deepseek.com',
+      usagePage: '1',
+    });
+    await expect(scope).toHaveText('api.deepseek.com / unknown-cost-fixture');
+    const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(pageWidth).toBeLessThanOrEqual(320);
+  });
 });
 
 test('用量设置打开时锁定背景滚动，关闭后恢复焦点和滚动', async ({ page }) => {
@@ -473,16 +593,25 @@ test('unknown costs break the area while empty hours remain zero', async ({ page
 });
 test('remembers metric and currency across filtered usage and task views', async ({ page }) => {
   await page.goto('/tasks?tab=usage&range=30d&model=missing-fixture');
-  await expect(
-    page.getByRole('combobox', { name: '供应商 / 模型' }).locator(':scope > span').first(),
-  ).toHaveText('missing-fixture');
+  const scope = page.getByRole('combobox', { name: '供应商 / 模型' });
+  await expect(scope).toHaveText('missing-fixture');
+  await scope.click();
+  // 当前时间段没有记录的模型仍可从原分组找到，不能被提升为供应商。
+  const providers = page.getByRole('listbox', { name: '供应商 / 模型', exact: true });
+  const models = page.getByRole('listbox', { name: '供应商 / 模型：全部供应商' });
+  await expect(models.getByRole('option', { name: 'missing-fixture' })).toBeFocused();
+  await expect(providers.getByRole('option', { name: 'missing-fixture' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   const tabs = page.getByRole('navigation', { name: '任务视图' });
   await expect(tabs.getByRole('link', { name: '用量统计', exact: true })).toHaveText('用量统计');
   await page.getByRole('button', { name: '请求数', exact: true }).click();
   await page.getByRole('button', { name: '用量设置', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: '用量设置' });
   await expect(drawer).toBeVisible();
-  await page.screenshot({ path: '../../var/research/usage-settings.png', animations: 'disabled' });
+  await page.screenshot({
+    path: test.info().outputPath('usage-settings.png'),
+    animations: 'disabled',
+  });
   await drawer.getByRole('combobox', { name: '币种', exact: true }).click();
   await page.getByRole('option', { name: 'CNY · 人民币' }).click();
   await expect(drawer.getByRole('button', { name: '今日用量摘要' })).toHaveCount(0);

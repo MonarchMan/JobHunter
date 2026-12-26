@@ -6,6 +6,7 @@ import {
   type WritableCredentialVault,
 } from '@jobhunter/recruitment/mail-contracts';
 import { z } from 'zod';
+import { defaultSyncWeekday } from '../../contracts/sync-schedule.js';
 
 /** 设置页提交的 IMAP/QQ 连接参数；password 只在本次请求中存在。 */
 export const imapMailboxCreateSchema = z
@@ -57,11 +58,9 @@ export const mailboxSettingsUpdateSchema = z
     enabled: z.boolean().optional(),
     folders: z.array(z.string().trim().min(1).max(512)).min(1).max(20).optional(),
     initialLookbackDays: z.number().int().min(1).max(365).optional(),
-    syncFrequency: z.enum(['daily', 'weekly']).optional(),
-    syncTime: z
-      .string()
-      .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
-      .optional(),
+    syncFrequency: mailboxConfigSchema.shape.syncFrequency,
+    syncWeekday: mailboxConfigSchema.shape.syncWeekday,
+    syncTime: mailboxConfigSchema.shape.syncTime,
     newPassword: z.string().min(1).max(1024).optional(),
   })
   .strict();
@@ -89,6 +88,7 @@ export interface MailboxSettingsView {
   readonly folders: readonly string[];
   readonly initialLookbackDays: number;
   readonly syncFrequency: 'daily' | 'weekly';
+  readonly syncWeekday: number;
   readonly syncTime: string;
   readonly enabled: boolean;
   readonly supportStatus: MailConnectorMetadata['supportStatus'];
@@ -255,6 +255,7 @@ export class MailboxSettingsService {
         ? {}
         : { initialLookbackDays: mutation.initialLookbackDays }),
       ...(mutation.syncFrequency === undefined ? {} : { syncFrequency: mutation.syncFrequency }),
+      ...(mutation.syncWeekday === undefined ? {} : { syncWeekday: mutation.syncWeekday }),
       ...(mutation.syncTime === undefined ? {} : { syncTime: mutation.syncTime }),
     });
     // 1、需要更新授权码时，仅在服务端读取并合并旧凭据，任何凭据值都不进入返回结果。
@@ -309,6 +310,7 @@ export class MailboxSettingsService {
       folders: config.folders,
       initialLookbackDays: config.initialLookbackDays,
       syncFrequency: config.syncFrequency ?? 'daily',
+      syncWeekday: config.syncWeekday ?? defaultSyncWeekday,
       syncTime: config.syncTime ?? '03:00',
       enabled: config.enabled,
       supportStatus: this.#metadata.get(config.providerKey)?.supportStatus ?? 'experimental',

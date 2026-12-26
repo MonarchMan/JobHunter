@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation.js';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { DatePicker } from '../components/forms/date-picker.js';
+import { CascaderField } from '../components/forms/cascader-field.js';
 import { SelectField } from '../components/forms/select-field.js';
 import { NumberField } from '../components/forms/number-field.js';
 import { useToast } from '../components/toast-provider.js';
@@ -1030,7 +1031,8 @@ export function ResumeEditor({
               </label>
               <label>
                 职位类别
-                <SelectField
+                <CascaderField
+                  columns
                   name="jobCategory"
                   label="职位类别"
                   options={targetRoleOptions}

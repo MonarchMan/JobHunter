@@ -7,6 +7,7 @@ import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { parseId, SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
 import { HandlerRegistry, ScheduleService } from '@jobhunter/common/tasks';
 import { SqliteSettingsStore } from '@jobhunter/recruitment/persistence/settings';
+import { webSettingsMutationSchema, webSettingsSchema } from '@jobhunter/recruitment/contracts/web';
 import { SqliteSyncRepository } from '@jobhunter/recruitment/persistence/sync-repository';
 import { createSourceSyncTaskHandler } from '@jobhunter/recruitment/sync/job-sync-handler';
 import {
@@ -522,7 +523,7 @@ describe('Web source management', () => {
         expect(container.services.settings.get()).toEqual({
           analysisModelAvailable: false,
           sourceSync: { channel: 'intern', categoryFilterEnabled: false },
-          sourceAutomation: { enabled: true, frequency: 'daily', time: '03:00' },
+          sourceAutomation: { enabled: true, frequency: 'daily', time: '03:00', weekday: 1 },
           matchingAutomation: { rulesEnabled: true, modelEnabled: false, adviceEnabled: false },
           jobListPreferences: { defaultSort: 'published_desc', rememberFilters: false },
           aiConversations: { streamOutput: true },
@@ -561,7 +562,7 @@ describe('Web source management', () => {
         expect(container.services.settings.update(update)).toEqual({
           analysisModelAvailable: false,
           sourceSync: { channel: 'campus', categoryFilterEnabled: true },
-          sourceAutomation: { enabled: false, frequency: 'weekly', time: '09:30' },
+          sourceAutomation: { enabled: false, frequency: 'weekly', time: '09:30', weekday: 1 },
           matchingAutomation: { rulesEnabled: false, modelEnabled: false, adviceEnabled: false },
           jobListPreferences: { defaultSort: 'published_desc', rememberFilters: true },
           aiConversations: { streamOutput: false },
@@ -958,7 +959,8 @@ it('persists individual schedules across reconciliation and restart, then replac
         rememberJobFilters: !current.jobListPreferences.rememberFilters,
         aiStreamOutputEnabled: current.aiConversations.streamOutput,
       };
-      container.services.settings.update(mutation);
+      // 每日模式忽略星期，不影响渠道的单独计划。
+      container.services.settings.update({ ...mutation, sourceAutomationWeekday: 0 });
       expect(container.services.settings.sourceScheduleOverrides()[channelId]?.cronExpression).toBe(
         '15 8 * * 1,3',
       );
@@ -1077,6 +1079,24 @@ it('persists individual schedules across reconciliation and restart, then replac
         expect(store.get('sources.scheduleOverrides')).toEqual({});
         expect(read(primary).cron_expression).toBe('20 10 * * *');
         expect(read(campus).cron_expression).toBe('20 10 * * *');
+
+        // 按周同步后只改星期也应重置独立计划，周日的 0 不能回退成周一。
+        const weekly = { ...mutation, sourceAutomationFrequency: 'weekly' } as const;
+        for (const sourceAutomationWeekday of [-1, 1.5, 7]) {
+          const input = { ...weekly, sourceAutomationWeekday };
+          expect(webSettingsMutationSchema.safeParse(input).success).toBe(false);
+        }
+        container.services.settings.update({ ...weekly, sourceAutomationWeekday: 6 });
+        expect(read(primary).cron_expression).toBe('0 3 * * 6');
+        web.saveSettings({ ...changes, collection: {} });
+        expect(read(primary).cron_expression).toBe('0 8 * * *');
+        const sunday = webSettingsMutationSchema.parse({ ...weekly, sourceAutomationWeekday: 0 });
+        container.services.settings.update(sunday);
+        const saved = webSettingsSchema.parse(container.services.settings.get());
+        expect(saved.sourceAutomation.weekday).toBe(0);
+        expect(store.get('sources.scheduleOverrides')).toEqual({});
+        expect(read(primary).cron_expression).toBe('0 3 * * 0');
+        expect(read(campus).cron_expression).toBe('0 3 * * 0');
       } finally {
         db.close();
       }

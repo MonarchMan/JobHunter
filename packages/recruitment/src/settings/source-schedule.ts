@@ -1,4 +1,20 @@
 import { z } from 'zod';
+import {
+  defaultSyncWeekday,
+  syncCronExpression,
+  syncWeekdaySchema,
+} from '../contracts/sync-schedule.js';
+
+/** 工作流设置、Web 快照与来源计划对账共用同一份全局同步策略。 */
+export const sourceAutomationSettingSchema = z
+  .object({
+    enabled: z.boolean(),
+    frequency: z.enum(['daily', 'weekly']),
+    time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    weekday: syncWeekdaySchema.default(defaultSyncWeekday),
+  })
+  .strict();
+export type SourceAutomationPolicy = Readonly<z.input<typeof sourceAutomationSettingSchema>>;
 
 /** 单独计划只覆盖频率、时区与启停，来源和渠道的有效性仍由调度对账约束。 */
 export const sourceScheduleSchema = z
@@ -11,17 +27,12 @@ export const sourceScheduleSchema = z
 export type SourceScheduleOverride = z.infer<typeof sourceScheduleSchema>;
 export const sourceScheduleOverridesSchema = z.record(z.uuid(), sourceScheduleSchema);
 
-/** 全局每周在周一执行，抽屉恢复默认和周期对账共用同一个转换。 */
-export function globalSourceSchedule(automation: {
-  readonly enabled: boolean;
-  readonly time: string;
-  readonly frequency: 'daily' | 'weekly';
-}): SourceScheduleOverride {
-  const [hour, minute] = automation.time.split(':').map(Number);
+/** 抽屉恢复默认和周期对账共用同一个全局同步计划。 */
+export function globalSourceSchedule(automation: SourceAutomationPolicy): SourceScheduleOverride {
   return {
     enabled: automation.enabled,
     timezone: 'Asia/Shanghai',
-    cronExpression: `${String(minute)} ${String(hour)} * * ${automation.frequency === 'weekly' ? '1' : '*'}`,
+    cronExpression: syncCronExpression(automation.time, automation.frequency, automation.weekday),
   };
 }
 

@@ -2,6 +2,7 @@ import type { Clock } from '@jobhunter/common/domain';
 import { z } from 'zod';
 import { validateScheduleTiming } from '@jobhunter/common/tasks';
 import {
+  sourceAutomationSettingSchema,
   sourceScheduleSchema,
   sourceScheduleOverridesSchema,
   type SourceScheduleOverride,
@@ -22,15 +23,8 @@ import {
   type SourceSyncChannel,
 } from '../ports/settings.js';
 
-export { sourceSyncSettingSchema };
+export { sourceAutomationSettingSchema, sourceSyncSettingSchema };
 export type SourceSyncSetting = z.infer<typeof sourceSyncSettingSchema>;
-export const sourceAutomationSettingSchema = z
-  .object({
-    enabled: z.boolean(),
-    frequency: z.enum(['daily', 'weekly']),
-    time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-  })
-  .strict();
 export const jobListPreferencesSettingSchema = z
   .object({
     defaultSort: z.enum(['updated_desc', 'published_desc', 'score_desc']),
@@ -58,6 +52,7 @@ export interface SystemSettingsMutation {
   readonly sourceAutomationEnabled: boolean;
   readonly sourceAutomationFrequency: 'daily' | 'weekly';
   readonly sourceAutomationTime: string;
+  readonly sourceAutomationWeekday?: number | undefined;
   readonly automaticRuleScoringEnabled: boolean;
   readonly automaticModelScoringEnabled: boolean;
   readonly automaticAdviceEnabled: boolean;
@@ -70,11 +65,11 @@ const defaultSourceSyncSetting: SourceSyncSetting = {
   channel: 'intern',
   categoryFilterEnabled: false,
 };
-const defaultSourceAutomationSetting = {
+const defaultSourceAutomationSetting = sourceAutomationSettingSchema.parse({
   enabled: true,
   frequency: 'daily',
   time: '03:00',
-} as const;
+});
 const defaultMatchingAutomationSetting = {
   rulesEnabled: true,
   modelEnabled: true,
@@ -210,12 +205,14 @@ export class SystemSettingsService {
       enabled: mutation.sourceAutomationEnabled,
       frequency: mutation.sourceAutomationFrequency,
       time: mutation.sourceAutomationTime,
+      weekday: mutation.sourceAutomationWeekday ?? previous.weekday,
     });
-    // 只有同步开关、频率或时间真正变化才覆盖独立计划；其他偏好不影响来源时间。
+    // 每日模式保留星期偏好，但星期本身不改变执行计划，不能清空来源的独立覆盖项。
     if (
       previous.enabled !== next.enabled ||
       previous.frequency !== next.frequency ||
-      previous.time !== next.time
+      previous.time !== next.time ||
+      (next.frequency === 'weekly' && previous.weekday !== next.weekday)
     ) {
       this.#repository.set(SOURCE_SCHEDULE_OVERRIDES_KEY, {}, this.#clock.now());
     }
@@ -225,15 +222,7 @@ export class SystemSettingsService {
       this.#clock.now(),
       mutation.sourceCategoryFilterEnabled,
     );
-    this.#repository.set(
-      SOURCE_AUTOMATION_SETTING_KEY,
-      sourceAutomationSettingSchema.parse({
-        enabled: mutation.sourceAutomationEnabled,
-        frequency: mutation.sourceAutomationFrequency,
-        time: mutation.sourceAutomationTime,
-      }),
-      this.#clock.now(),
-    );
+    this.#repository.set(SOURCE_AUTOMATION_SETTING_KEY, next, this.#clock.now());
     this.#repository.set(MATCHING_AUTOMATION_SETTING_KEY, matching, this.#clock.now());
     this.#repository.set(
       JOB_LIST_PREFERENCES_SETTING_KEY,

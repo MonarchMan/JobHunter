@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react';
 import { startupTrigger } from '../../../src/client/startup-clicks.js';
 import { Icon } from '../ui-icon.js';
+import { CascaderField } from './cascader-field.js';
 import type { SelectFieldProperties } from './select-field-types.js';
 import type * as SelectInteractionModule from './select-field-interaction.js';
 import { optionContent, selectLabel, SelectFieldSizer } from './select-field-view.js';
@@ -27,8 +28,17 @@ function prepareInteraction(): void {
   void loadInteraction().catch(() => undefined);
 }
 
+/** 调用方只提供选项树；扁平列表继续使用按需加载的单选控件。 */
+export function SelectField(props: SelectFieldProperties): ReactElement {
+  return props.options.some((option) => option.children?.length) ? (
+    <CascaderField {...props} />
+  ) : (
+    <FlatSelectField {...props} />
+  );
+}
+
 /** 未操作时只呈现标签、定宽和表单值；首次打开接续到按需加载的完整交互。 */
-export function SelectField({
+function FlatSelectField({
   defaultValue = '',
   value,
   onValueChange,
@@ -149,7 +159,7 @@ export function SelectField({
               const text = (now - search.current.at < 1000 ? search.current.text : '') + event.key;
               search.current = { text, at: now };
               const needle = text === event.key.repeat(text.length) ? event.key : text;
-              const options = props.options.flatMap((option) => option.children ?? [option]);
+              const options = props.options;
               const current = options.findIndex((option) => option.value === selectedValue);
               // 单字循环到下一项；连续输入前缀时允许继续匹配当前项。
               const start = Math.max(needle.length === 1 ? current + 1 : current, 0);
@@ -162,7 +172,7 @@ export function SelectField({
           }}
         >
           <span>{selectedOption ? optionContent(selectedOption) : selectedLabel}</span>
-          <SelectFieldSizer options={props.options} label={props.label} />
+          <SelectFieldSizer options={props.options} />
           <span className={styles.icon} aria-hidden="true">
             <Icon name="chevronDown" />
           </span>

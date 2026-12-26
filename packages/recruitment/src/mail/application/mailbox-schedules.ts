@@ -1,10 +1,14 @@
 import type { ScheduleService } from '@jobhunter/common/tasks';
 import type { MailboxConfig } from '@jobhunter/recruitment/mail-contracts';
+import { syncCronExpression } from '../../contracts/sync-schedule.js';
 
 /** 将邮箱的非敏感计划字段转换为本地 cron；旧配置保持每天 03:00。 */
 export function mailboxCronExpression(config: MailboxConfig): string {
-  const [hour, minute] = (config.syncTime ?? '03:00').split(':').map(Number);
-  return `${String(minute)} ${String(hour)} * * ${config.syncFrequency === 'weekly' ? '1' : '*'}`;
+  return syncCronExpression(
+    config.syncTime ?? '03:00',
+    config.syncFrequency ?? 'daily',
+    config.syncWeekday,
+  );
 }
 
 /** 按当前邮箱配置对账计划：删除、禁用、频率调整与重新启用均原位更新。 */
