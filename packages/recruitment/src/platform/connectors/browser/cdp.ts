@@ -30,7 +30,7 @@ interface SessionObservation {
   clearObservation?: (() => void) | undefined;
 }
 
-/** 插件操作当前租约的页面，所有自建页随租约释放。 */
+/** 插件操作当前租约的页面，独立详情页必须明确登记用途，以便精确留出验证窗口。 */
 export interface PlatformPageContext {
   readonly input: PlatformConnectInput;
   readonly signal: AbortSignal;
@@ -47,7 +47,19 @@ export interface PlatformPageContext {
     signal?: AbortSignal,
   ) => Promise<unknown>;
   readonly openOwnedPage: (kind?: 'list' | 'navigation') => Promise<void>;
-  readonly createOwnedPage: () => Promise<string>;
+  readonly createOwnedPage: (purpose: 'detail') => Promise<string>;
+}
+
+/** 只识别明确的安全验证，普通访问拒绝、限流和登录过期均须清理窗口。 */
+function requiresVerification(error: unknown): error is PlatformError {
+  return (
+    error instanceof PlatformError &&
+    error.category === 'access_blocked' &&
+    (error.reason === 'verification_required' ||
+      error.reason === 'security_check' ||
+      error.reason === 'redirect_challenge' ||
+      error.evidence?.verificationMethod === 'sms')
+  );
 }
 
 /** 共享宿主只分配浏览器连接和页面租约，站点协议由子类提供。 */
@@ -89,7 +101,8 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
     let connection: CdpConnectionLease | undefined;
     let handedOff = false;
     const observation: SessionObservation = {};
-    let release: (() => Promise<void>) | undefined;
+    let release: ((error?: unknown) => Promise<void>) | undefined;
+    let initializationError: unknown;
     let creatingOwned = false;
     try {
       // 2、Worker 注入的管理器跨平台／关键词复用 Socket，租约独占页面与观察器。
@@ -125,7 +138,21 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
           sessionId?: string,
           operationSignal: AbortSignal = signal,
         ): Promise<unknown> => lease.call(method, params, sessionId, operationSignal);
-        const ownedTargets: string[] = [];
+        const ownedTargets = new Set<string>();
+        let detailTarget: string | undefined;
+        let verification: { targetId: string; error: PlatformError } | undefined;
+        /** 同一轮各词级租约会收到相同的终止异常，只有原始抛错页面可以保留。 */
+        const observeVerification = async <T>(
+          targetId: string | undefined,
+          operation: () => Promise<T>,
+        ): Promise<T> => {
+          try {
+            return await operation();
+          } catch (error) {
+            if (targetId && requiresVerification(error)) verification = { targetId, error };
+            throw error;
+          }
+        };
         let releasing: Promise<void> | undefined;
         lease.setCleanup(async () => {
           // 2.c、只关闭本租约自建页；借用页和临时 attach 由租约统一 detach。
@@ -140,10 +167,14 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
             ).catch(() => undefined);
           }
         });
-        release = () => {
-          releasing ??= (async () => {
+        release = (error) => {
+          if (releasing) return releasing;
+          // 2.d、只移交触发验证的自建页。租约仍完整解绑，后续同步不再控制此页。
+          if (verification && verification.error === error)
+            ownedTargets.delete(verification.targetId);
+          releasing = (async () => {
             await lease.release();
-            // 2.d、独立诊断仍独占 Socket；共享 Worker 只释放租约、不关闭管理器。
+            // 2.e、独立诊断仍独占 Socket；共享 Worker 只释放租约、不关闭管理器。
             if (!this.connections) await connections.close();
           })();
           return releasing;
@@ -158,7 +189,7 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
               .parse(await call('Target.getTargets', {}))
           : undefined;
         // 2.b、在响应返回后立即登记页面，取消也只清理本租约的资源。
-        const createOwnedPage = async (): Promise<string> => {
+        const createOwnedPage = async (purpose: 'list' | 'detail'): Promise<string> => {
           signal.throwIfAborted();
           creatingOwned = true;
           try {
@@ -174,14 +205,15 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
                 AbortSignal.timeout(5_000),
               ),
             ).targetId;
-            ownedTargets.push(targetId);
+            ownedTargets.add(targetId);
+            if (purpose === 'detail') detailTarget = targetId;
             signal.throwIfAborted();
             return targetId;
           } finally {
             creatingOwned = false;
           }
         };
-        const ownedTarget = input.targetId ? undefined : await createOwnedPage();
+        const ownedTarget = input.targetId ? undefined : await createOwnedPage('list');
         const target = input.targetId
           ? targets?.targetInfos.find(
               (item) => item.targetId === input.targetId && item.type === 'page',
@@ -209,19 +241,21 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
           return this.pacer.run(signal, () => navigate(kind));
         };
         // 3、插件仅在明确连接动作中创建本站会话。
-        const session = await this.open({
-          input,
-          signal,
-          call,
-          target,
-          targetUrl,
-          attached,
-          ownedTarget,
-          ownedEntryUrl,
-          observation,
-          openOwnedPage,
-          createOwnedPage,
-        });
+        const session = await observeVerification(ownedTarget, () =>
+          this.open({
+            input,
+            signal,
+            call,
+            target,
+            targetUrl,
+            attached,
+            ownedTarget,
+            ownedEntryUrl,
+            observation,
+            openOwnedPage,
+            createOwnedPage,
+          }),
+        );
         observation.session = session;
         if (!keepObservation)
           await call('Target.detachFromTarget', { sessionId: attached.sessionId });
@@ -238,13 +272,23 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
               disconnectListeners.delete(listener);
             };
           },
-          readNext: (requestSignal) => session.readNext(requestSignal),
+          readNext: (requestSignal) =>
+            observeVerification(ownedTarget, () => session.readNext(requestSignal)),
           detailEvidence: (id) => session.detailEvidence?.(id) ?? {},
-          readDetail: (id, requestSignal) => session.readDetail(id, requestSignal),
+          readDetail: (id, requestSignal) =>
+            observeVerification(detailTarget ?? ownedTarget, () =>
+              session.readDetail(id, requestSignal),
+            ),
           ...(session.discardDetail
             ? { discardDetail: (id: string) => session.discardDetail?.(id) }
             : {}),
-          ...(resume ? { resume } : {}),
+          ...(resume
+            ? {
+                resume: (requestSignal, options) =>
+                  observeVerification(ownedTarget, () => resume(requestSignal, options)),
+              }
+            : {}),
+          release,
           disconnect: () => {
             observation.clearObservation?.();
             session.disconnect();
@@ -255,6 +299,7 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
         signal.removeEventListener('abort', abort);
       }
     } catch (error) {
+      initializationError = error;
       if (error instanceof PlatformError) throw error;
       throw new PlatformError('session_unavailable');
     } finally {
@@ -264,7 +309,7 @@ export abstract class CdpSessionProvider implements PlatformSessionProvider {
       if (!handedOff) {
         observation.clearObservation?.();
         observation.session?.disconnect();
-        await release?.();
+        await release?.(initializationError);
         await connection?.release();
         if (!this.connections) await connections.close();
       }

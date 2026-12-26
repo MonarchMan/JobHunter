@@ -12,6 +12,14 @@ const redirectObservationMs = 3_000;
 const frameTreeSchema = z.object({
   frameTree: z.object({ frame: z.object({ loaderId: z.string().min(1) }) }),
 });
+const paginationSchema = z.object({
+  result: z.object({
+    value: z.union([
+      z.enum(['button', 'scroll', 'hidden-scroll', 'missing-sentinel']),
+      z.object({ gate: z.string().max(512) }),
+    ]),
+  }),
+});
 const eventSchema = z.object({
   sessionId: z.string(),
   method: z.string(),
@@ -187,6 +195,8 @@ export class LiepinBrowserNavigation {
     const expression = `(() => {
       // 1、只操作当前关键词的官网搜索页，搜索页与详情页各自保留位置。
       const url = new URL(location.href);
+      // 1.a、处理详情期间列表可能已被重定向。仅传递安全中心路径供统一判定。
+      if (url.origin === 'https://safe.liepin.com') return { gate: url.origin + url.pathname };
       if (url.origin !== 'https://www.liepin.com' || url.pathname !== '/zhaopin/' ||
           url.searchParams.get('key') !== ${JSON.stringify(list.keyword)}) return false;
       const visible = (element) => element.getClientRects().length > 0;
@@ -205,20 +215,48 @@ export class LiepinBrowserNavigation {
       if (${JSON.stringify(action === 'button')} || lists.length !== 1) return false;
       const box = lists[0];
       if (!box.querySelector(':scope > .job-list-item') ||
-          box.querySelectorAll(':scope > .job-list-sentinel').length !== 1 ||
           box.clientHeight <= 0 || box.scrollHeight <= box.clientHeight ||
           !['auto', 'scroll', 'overlay'].includes(getComputedStyle(box).overflowY)) return false;
+      // 2.c、分栏布局使用构建生成的样式名，仅按职位卡后唯一的空占位识别加载哨兵。
+      const named = box.querySelectorAll(':scope > .job-list-sentinel');
+      if (named.length === 0 && box.parentElement?.matches('.search-jobs-redesign-split')) {
+        const markers = [...box.children].filter(node =>
+          node.matches('div:not(.job-list-item):not([role]):not([tabindex])') &&
+          !node.childElementCount && !node.textContent.trim() && node.clientHeight === 1 &&
+          getComputedStyle(node).visibility === 'visible');
+        if (markers.length !== 1 || markers[0] !== box.lastElementChild ||
+            !markers[0].previousElementSibling?.matches('.job-list-item')) return 'missing-sentinel';
+      } else if (named.length !== 1) return 'missing-sentinel';
       if (${JSON.stringify(action === 'scroll')}) box.scrollTo({top: box.scrollHeight, behavior: 'instant'});
-      return 'scroll';
+      return document.hidden ? 'hidden-scroll' : 'scroll';
     })()`;
-    const result = z
-      .object({ result: z.object({ value: z.enum(['button', 'scroll']) }) })
-      .safeParse(
-        await this.input.call('Runtime.evaluate', { expression, returnByValue: true }, signal),
-      );
-    if (!result.success || (action !== 'detect' && result.data.result.value !== action))
+    const result = paginationSchema.safeParse(
+      await this.input.call('Runtime.evaluate', { expression, returnByValue: true }, signal),
+    );
+    const value = result.success ? result.data.result.value : undefined;
+    if (typeof value === 'object') {
+      const destination = URL.parse(value.gate);
+      const gate = destination && liepinVerificationError(destination, null);
+      if (gate) throw gate;
+    }
+    if (value === 'missing-sentinel')
+      throw new PlatformError('session_unavailable', null, 'liepin_pagination_sentinel');
+    const control = value === 'hidden-scroll' ? 'scroll' : value;
+    if (
+      (control !== 'button' && control !== 'scroll') ||
+      (action !== 'detect' && control !== action)
+    )
       throw new PlatformError('session_unavailable', null, 'liepin_pagination_control');
-    return result.data.result.value;
+    // 3、隐藏窗口可能只更新 scrollTop 而不派发滚动和相交事件。滚动后推进一帧，
+    // 连续翻页时还要先让官网观察到上次追加后哨兵已离开视口。无需激活窗口或保留图像。
+    if (value === 'hidden-scroll' && (action === 'scroll' || list.page > 1)) {
+      await this.input.call(
+        'Page.captureScreenshot',
+        { clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 }, captureBeyondViewport: false },
+        signal,
+      );
+    }
+    return control;
   }
 
   /** 区分主文档、目标列表和无关资源，遇到官网验证及登录立即停止。 */

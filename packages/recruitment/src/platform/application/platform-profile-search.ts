@@ -8,6 +8,15 @@ import {
 } from '@jobhunter/recruitment/platform-contracts';
 import type { PlatformProfileSearchPlan } from '../../contracts/profile-search.js';
 
+/** 页面租约提供异步收尾；纯协议会话只需释放内存。 */
+export async function releasePlatformSession(
+  session: PlatformSession,
+  error?: unknown,
+): Promise<void> {
+  if (session.release) await session.release(error);
+  else session.disconnect();
+}
+
 /** 多个词级会话共同组成一个平台逻辑连接，职位身份在提供方内去重。 */
 class PlatformProfileSearchSession implements PlatformSession {
   readonly #sessions: readonly { keyword: string; session: PlatformSession }[];
@@ -97,6 +106,12 @@ class PlatformProfileSearchSession implements PlatformSession {
     return session.readDetail(externalJobId, signal);
   }
 
+  /** 整轮共享同一个终止异常，只有触发验证的租约能认领并保留对应页面。 */
+  public async release(error?: unknown): Promise<void> {
+    this.#current.clear();
+    await Promise.all(this.#sessions.map(({ session }) => releasePlatformSession(session, error)));
+  }
+
   /** 释放全部词级连接，不保留浏览器认证或候选工作集。 */
   public disconnect(): void {
     for (const { session } of this.#sessions) session.disconnect();
@@ -122,7 +137,7 @@ export async function connectPlatformProfileSearch(
     return new PlatformProfileSearchSession(sessions);
   } catch (error) {
     // 2、失败不得留下部分可用的后台页或借用旧推荐会话。
-    for (const { session } of sessions) session.disconnect();
+    await Promise.all(sessions.map(({ session }) => releasePlatformSession(session, error)));
     throw error;
   }
 }

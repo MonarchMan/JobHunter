@@ -44,7 +44,8 @@ assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
     const repository = new SqlitePlatformRepository(db.client, provider);
     const queue = new SqliteTaskRepository(db.client);
     const registry = new HandlerRegistry();
-    const dependencies = { queue, ids, clock: { now: () => utcInstant(1000) } };
+    let now = 1000;
+    const dependencies = { queue, ids, clock: { now: () => utcInstant(now) } };
     /** 两词共享同一个稳定身份，详情调用与列表样本构造分开计数。 */
     const detail = (id: string): PlatformJobDetail => ({
       externalJobId: id,
@@ -59,6 +60,7 @@ assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
       description: '完整测试职位正文。',
     });
     const details = vi.fn((id: string) => Promise.resolve(detail(id)));
+    const disconnect = vi.fn();
     const keywordCalls: string[] = [];
     const service = new PlatformBrowsingService(
       {
@@ -68,7 +70,7 @@ assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
           keywordCalls.push(keyword);
           let page = 0;
           return Promise.resolve({
-            disconnect: () => undefined,
+            disconnect,
             readDetail: details,
             readNext: () => {
               page++;
@@ -87,7 +89,7 @@ assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
         },
       },
       repository,
-      () => 1000,
+      () => now,
       new ProfilePlatformSearchProvider(profiles),
     );
     registry.register(createPlatformTaskHandler(provider, service));
@@ -160,6 +162,8 @@ assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
       });
       // 2、Web 发布同一个有界动作，经 Worker 真实写入；跨词共享职位只保存一次。
       for (let round = 0; round < 2; round++) {
+        // 每次手动获取产生新代次，任务列表按真实发布顺序投影最近一次。
+        now++;
         details.mockClear();
         const task = web.mutate({
           command: { action: 'acquire', generation: repository.generation(), profileSearch: true },
@@ -170,6 +174,8 @@ assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
           .list({ taskType: 'platform.' + provider })
           .find((row) => row.id === task.taskId);
         expect(record?.status).toBe('succeeded');
+        expect(repository.snapshot()?.status).toBe('disconnected');
+        expect(disconnect).toHaveBeenCalledTimes((round + 1) * 2);
         expect(record?.result).toMatchObject({
           savedCount: round === 0 ? 3 : 2,
           searchKeywords: ['算法工程师', 'Agent开发工程师'],
@@ -179,7 +185,13 @@ assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
         expect(details.mock.calls.map(([id]) => id)).not.toContain('blocked');
         expect(repository.verifyObservedBatch(task.taskId, round === 0 ? 3 : 2)).toBe(true);
       }
-      expect(keywordCalls).toEqual(['算法工程师', 'Agent开发工程师']);
+      expect(keywordCalls).toEqual([
+        '算法工程师',
+        'Agent开发工程师',
+        '算法工程师',
+        'Agent开发工程师',
+      ]);
+      expect(web.snapshot().task?.progress?.replayedBatches).toBe(1);
       expect(web.snapshot().batch?.searchBatches).toHaveLength(2);
       // 3、统一职位查询只显示本平台数据，官网同步和缺失计数完全不变。
       const query = new SqliteJobQueryRepository(db.client, new SqliteJobScoreReader(db.client));

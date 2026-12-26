@@ -124,6 +124,8 @@ export interface PlatformSession {
   readDetail(externalJobId: string, signal: AbortSignal): Promise<PlatformJobDetail>;
   /** 跨关键词身份已去重时释放本批重复候选，不发详情请求。 */
   discardDetail?(externalJobId: string): void;
+  /** 整轮结束时等待自建页面清理。异常仅用于识别需要交给用户的验证页。 */
+  release?(error?: unknown): Promise<void>;
   disconnect(): void;
 }
 

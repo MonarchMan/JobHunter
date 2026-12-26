@@ -217,6 +217,7 @@ interface BatchFixture {
   session: {
     detailEvidence?: NonNullable<PlatformSession['detailEvidence']>;
     discardDetail?: NonNullable<PlatformSession['discardDetail']>;
+    release?: NonNullable<PlatformSession['release']>;
     resume: Mock<NonNullable<PlatformSession['resume']>>;
     readNext: Mock<PlatformSession['readNext']>;
     readDetail: Mock<PlatformSession['readDetail']>;
@@ -535,6 +536,9 @@ assertExamples([true, false])('单轮逐批入库并在配置上限或末页结�
   });
   expect(f.session.readNext).toHaveBeenCalledTimes(2);
   expect(f.events).toEqual(['detail:1', 'save:1', 'detail:2', 'save:2']);
+  expect(f.session.disconnect).toHaveBeenCalledOnce();
+  expect(f.session.disconnect).toHaveBeenCalledAfter(f.save);
+  expect(f.repository.setStatus).toHaveBeenLastCalledWith(1, 'disconnected', expect.any(Number));
 });
 
 it('扩展停用等待当前批次落库，随后释放会话并拒绝排队的采集', async () => {
@@ -562,6 +566,7 @@ it('批间等待可取消，保留已入库职位且不再翻页', async () => {
   f.controller.abort();
   await expect(run).rejects.toThrow();
   expect(f.session.readNext).toHaveBeenCalledTimes(1);
+  expect(f.session.disconnect).toHaveBeenCalledOnce();
 });
 
 it('续批列表失败时保留前批累计进度并停止', async () => {
@@ -571,6 +576,8 @@ it('续批列表失败时保留前批累计进度并停止', async () => {
     .mockRejectedValueOnce(new PlatformError('rate_limited'));
   await expect(f.acquire()).rejects.toMatchObject({ category: 'rate_limited' });
   expect(f.session.readNext).toHaveBeenCalledTimes(2);
+  expect(f.session.disconnect).toHaveBeenCalledOnce();
+  expect(f.repository.setStatus).toHaveBeenLastCalledWith(1, 'rate_limited', expect.any(Number));
   expect(f.repository.recordProgress).toHaveBeenLastCalledWith(
     'task',
     1,
@@ -889,13 +896,23 @@ it('列表 37 不触发详情恢复路径', async () => {
   expect(f.session.readDetail).not.toHaveBeenCalled();
 });
 
-it('日常获取自动连接并保存一批，后续获取复用原代次且不重复连接', async () => {
+it('日常获取结束等待页面释放，下一轮使用新的页面代次', async () => {
   const fixture = batchFixture();
-  await expect(fixture.acquire()).resolves.toMatchObject({ savedCount: 3, generation: 1 });
-  await expect(fixture.acquire()).resolves.toMatchObject({ savedCount: 3, generation: 1 });
+  const cleanup = Promise.withResolvers<undefined>();
+  const release = vi.fn(() => cleanup.promise);
+  fixture.session.release = release;
+  const first = fixture.acquire();
+  await vi.waitFor(() => {
+    expect(release).toHaveBeenCalledOnce();
+  });
+  await expect(fixture.acquire()).rejects.toMatchObject({ category: 'session_unavailable' });
+  cleanup.resolve(undefined);
+  await expect(first).resolves.toMatchObject({ savedCount: 3, generation: 1 });
+  await expect(fixture.acquire()).resolves.toMatchObject({ savedCount: 3, generation: 2 });
+  expect(release).toHaveBeenCalledTimes(2);
   expect(fixture.session.disconnect).not.toHaveBeenCalled();
   expect(fixture.session.readNext).toHaveBeenCalledTimes(2);
-  expect(fixture.repository.generation()).toBe(1);
+  expect(fixture.repository.generation()).toBe(2);
 });
 
 it('日常获取拒绝旧代次，37 冻结后不能通过自动连接重置工作集', async () => {
@@ -903,10 +920,16 @@ it('日常获取拒绝旧代次，37 冻结后不能通过自动连接重置工�
   await fixture.connect();
   await expect(fixture.acquire(99)).rejects.toBeInstanceOf(PlatformError);
   expect(fixture.session.readNext).not.toHaveBeenCalled();
-  fixture.session.readDetail.mockRejectedValueOnce(recoverableDetail());
-  await expect(fixture.acquire()).rejects.toMatchObject({ businessCode: 37 });
+  const failure = recoverableDetail();
+  const release = vi.fn<NonNullable<PlatformSession['release']>>().mockResolvedValue(undefined);
+  fixture.session.release = release;
+  fixture.session.readDetail.mockRejectedValueOnce(failure);
+  await expect(fixture.acquire()).rejects.toBe(failure);
   await expect(fixture.acquire()).rejects.toBeInstanceOf(PlatformError);
   expect(fixture.session.readNext).toHaveBeenCalledTimes(1);
+  expect(fixture.session.resume).not.toHaveBeenCalled();
+  expect(release.mock.calls[0]?.[0]).toBe(failure);
+  expect(release).toHaveBeenCalledOnce();
   expect(fixture.session.disconnect).not.toHaveBeenCalled();
   expect(fixture.repository.generation()).toBe(1);
 });
@@ -921,8 +944,8 @@ it('显式重试可替换冻结会话及过期代次，普通获取仍拒绝', a
   await expect(fixture.acquire()).rejects.toBeInstanceOf(PlatformError);
   await expect(fixture.acquire()).rejects.toBeInstanceOf(PlatformError);
   // 2、用户显式重试创建新连接但仍以相同任务身份记录结果。
-  await expect(fixture.acquire(99, true)).resolves.toMatchObject({ savedCount: 3, generation: 2 });
-  expect(fixture.session.disconnect).toHaveBeenCalledOnce();
+  await expect(fixture.acquire(99, true)).resolves.toMatchObject({ savedCount: 3, generation: 3 });
+  expect(fixture.session.disconnect).toHaveBeenCalledTimes(3);
 });
 
 it('首页 HTTP 查询传入连接且活动批次拒绝悄悄替换查询', async () => {
@@ -933,6 +956,9 @@ it('首页 HTTP 查询传入连接且活动批次拒绝悄悄替换查询', asyn
   const search = { keyword: '研发', city: '' };
   await service.execute({ action: 'acquire', generation: 0, search }, 'home', signal);
   expect(provider.connect).toHaveBeenCalledWith({ action: 'connect', search }, signal);
+  // 任务结束会释放窗口，显式调试连接则在断开前仍拒绝切换查询。
+  expect(fixture.session.disconnect).toHaveBeenCalledOnce();
+  await service.execute({ action: 'connect', search }, 'manual', signal);
   await expect(
     service.execute(
       { action: 'acquire', generation: fixture.repository.generation(), search },
@@ -940,7 +966,7 @@ it('首页 HTTP 查询传入连接且活动批次拒绝悄悄替换查询', asyn
       signal,
     ),
   ).rejects.toMatchObject({ category: 'session_unavailable' });
-  expect(provider.connect).toHaveBeenCalledTimes(1);
+  expect(provider.connect).toHaveBeenCalledTimes(2);
   expect(
     bossCommandSchema.safeParse({ action: 'connect', search: { ...search, at: 'private' } })
       .success,

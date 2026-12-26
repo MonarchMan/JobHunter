@@ -45,7 +45,11 @@ for (const [reason, confirmation] of [
     };
     const interrupted = {
       ...snapshot,
-      connection: generation === null ? null : { generation, status: reason },
+      // 释放限流时的自建窗口后，确认要求仍由原任务的断点决定。
+      connection:
+        generation === null
+          ? null
+          : { generation, status: reason === 'rate_limited' ? 'disconnected' : reason },
       task: { id: taskId, status: reason === 'cancelled' ? 'cancelled' : 'failed', error: null },
       resume: { taskId, batchNumber: 3, batchLimit: 10, restriction: confirmation ? reason : null },
     };
@@ -82,10 +86,14 @@ for (const [reason, confirmation] of [
     await expect(resume).toBeDisabled();
     await page.reload();
     await expect(page.getByText('第 3 批中断（共 10 批）')).toBeVisible();
+    await expect(page.getByText('本轮完成', { exact: true })).toHaveCount(0);
     await expect(resume).toBeDisabled();
     await page.getByRole('checkbox', { name: /允许自动连接/ }).check();
     if (confirmation) {
       await expect(resume).toBeDisabled();
+      if (reason === 'rate_limited') {
+        await expect(page.getByRole('button', { name: '获取职位' })).toBeDisabled();
+      }
       await page.getByRole('checkbox', { name: confirmation }).check();
     }
     await expect(resume).toBeEnabled();

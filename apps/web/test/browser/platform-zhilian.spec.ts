@@ -107,7 +107,22 @@ test('Zhilian UI completes explicit browsing, preserves idempotency and separate
     else if (input.command.action === 'acquire')
       state = {
         ...state,
+        connection: { generation: 2, status: 'disconnected' },
+        task: {
+          id: 'task',
+          status: 'succeeded',
+          error: null,
+          progress: {
+            stage: 'complete',
+            total: 1,
+            processed: 1,
+            saved: 1,
+            skipped: 0,
+            failure: null,
+          },
+        },
         batch: {
+          status: 'available',
           generation: 2,
           candidates: [candidate],
           savedCount: 1,
@@ -145,7 +160,9 @@ test('Zhilian UI completes explicit browsing, preserves idempotency and separate
   ).toHaveText('1', {
     timeout: 10000,
   });
-  await expect(page.getByRole('button', { name: '获取职位' })).toBeDisabled();
+  await expect(page.getByText('本轮完成', { exact: true })).toBeVisible();
+  await expect(page.getByText('本轮已到末页')).toBeVisible();
+  await expect(page.getByRole('button', { name: '获取职位' })).toBeEnabled();
   await expect(page.getByRole('button', { name: '读取详情并保存' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: '查看平台职位' })).toHaveAttribute(
     'href',

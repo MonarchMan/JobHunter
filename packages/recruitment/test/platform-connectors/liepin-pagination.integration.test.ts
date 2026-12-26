@@ -102,6 +102,16 @@ function list(sentinel: boolean): string {
     ${sentinel ? '<div class="job-list-sentinel">继续加载</div>' : ''}</div>`;
 }
 
+/** 分栏布局仅保留职位卡和空占位的结构，构建生成的类名没有稳定含义。 */
+function splitList(tail = '<div class="generated" style="height:1px"></div>'): string {
+  return `<main class="search-jobs-redesign-split">
+    <div class="job-list-box" style="height:90px;overflow-y:auto">
+      <div class="job-list-item" style="height:280px">合成职位</div>
+      ${tail}
+    </div>
+  </main>`;
+}
+
 /** 模拟网页发出的列表请求；故意交错旧页、错词及预期页，检查正文归属。 */
 function emitList(
   navigation: LiepinBrowserNavigation,
@@ -127,8 +137,14 @@ function emitList(
 it.each([
   ['原分页按钮', pager(false) + list(true), 'click'],
   ['带哨兵的列表', list(true), 'scroll'],
+  ['分栏列表末尾无固定类名的哨兵', splitList(), 'scroll'],
+  ['分栏列表哨兵缺失', splitList(''), 'sentinel'],
+  ['分栏列表尾部有多个占位', splitList('<div style="height:1px"></div>'.repeat(2)), 'sentinel'],
+  ['分栏列表尾部是普通提示', splitList('<div style="height:1px">结束</div>'), 'sentinel'],
+  ['分栏列表尾部有交互元素', splitList('<div style="height:1px"><a></a></div>'), 'sentinel'],
+  ['其他布局的空占位', splitList().replace('search-jobs-redesign-split', 'other'), 'sentinel'],
   ['整个列表已经容纳在视口内', list(true).replace('280px', '10px'), 'reject'],
-  ['列表缺少哨兵', list(false), 'reject'],
+  ['列表缺少哨兵', list(false), 'sentinel'],
   ['列表缺少职位卡', list(true).replace('job-list-item', 'placeholder'), 'reject'],
   ['列表不唯一', list(true) + list(true), 'reject'],
   ['旧按钮禁用', pager(true) + list(true), 'reject'],
@@ -178,8 +194,11 @@ it.each([
       page: 1,
     });
     // 3、两种布局只触发对应动作，搜索文档和整个页面的滚动位置保持原样。
-    if (action === 'reject') {
-      await expect(result).rejects.toMatchObject({ reason: 'liepin_pagination_control' });
+    if (action === 'reject' || action === 'sentinel') {
+      await expect(result).rejects.toMatchObject({
+        reason: action === 'sentinel' ? 'liepin_pagination_sentinel' : 'liepin_pagination_control',
+      });
+      expect(bodies).toEqual([]);
     } else {
       expect(await (await result).response.json()).toEqual({ page: 'requested-page' });
       expect(bodies).toEqual(['requested-page']);
@@ -199,6 +218,107 @@ it.each([
   }
 });
 
+it('隐藏列表连续滚动时，先让官网观察到上批追加，再触发下一次相交', async (test) => {
+  const context = await browser.newContext({ offline: true, serviceWorkers: 'block' });
+  test.onTestFinished(() => context.close());
+  await context.route('**/*', (route) =>
+    route.fulfill({ contentType: 'text/html', body: splitList() }),
+  );
+  const page = await context.newPage();
+  await page.goto(url);
+  // 1、离线页面固定为后台状态，滚动及追加后的几何位置由 Chromium 计算。
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true });
+  });
+  const cdp = await context.newCDPSession(page);
+  const box = page.locator('.job-list-box');
+  const events: string[] = [];
+  let pageIndex = 0;
+  let intersecting = false;
+  const navigation = new LiepinBrowserNavigation({
+    sessionId,
+    pacer: new PlatformRequestPacer(),
+    async call(method, params) {
+      if (method === 'Runtime.evaluate') {
+        const { expression } = z.object({ expression: z.string() }).parse(params);
+        const before = await box.evaluate((node) => node.scrollTop);
+        const result = await cdp.send(method, { expression, returnByValue: true });
+        const after = await box.evaluate((node) => node.scrollTop);
+        events.push(after > before ? 'scroll' : 'detect');
+        return result;
+      }
+      if (method === 'Page.getFrameTree')
+        return { frameTree: { frame: { loaderId: 'search-document' } } };
+      if (method === 'Page.captureScreenshot') {
+        expect(params).toEqual({
+          clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 },
+          captureBeyondViewport: false,
+        });
+        events.push('frame');
+        // 2、模拟后台页面只在绘制时刷新相交状态，哨兵重新进入视口后才追加一页。
+        const atEnd = await box.evaluate(
+          (node) => node.scrollTop + node.clientHeight >= node.scrollHeight,
+        );
+        if (atEnd && !intersecting) {
+          await box.evaluate((node) => {
+            const card = node.querySelector('.job-list-item');
+            if (card) node.insertBefore(card.cloneNode(true), node.lastElementChild);
+          });
+          pageIndex++;
+          emitList(navigation, String(pageIndex), 'fixture', pageIndex);
+        }
+        intersecting = atEnd;
+        return {};
+      }
+      if (method === 'Network.getResponseBody')
+        return { body: JSON.stringify({ pageIndex }), base64Encoded: false };
+      throw new Error('隐藏列表不得激活窗口或发起额外导航');
+    },
+  });
+  // 3、第一批追加后，必须在第二次滚动之前完成一次独立绘制。
+  for (const index of [1, 2]) {
+    const result = await navigation.read(url, AbortSignal.timeout(2000), {
+      endpoint,
+      keyword: 'fixture',
+      page: index,
+    });
+    expect(await result.response.json()).toEqual({ pageIndex: index });
+  }
+  expect(events).toEqual(['detect', 'scroll', 'frame', 'detect', 'frame', 'scroll', 'frame']);
+});
+
+it('处理详情期间列表已跳转至短信验证页时，续页立即停止并保留验证原因', async () => {
+  const context = await browser.newContext({ offline: true, serviceWorkers: 'block' });
+  try {
+    await context.route('**/*', (route) =>
+      route.fulfill({ contentType: 'text/html', body: splitList() }),
+    );
+    const page = await context.newPage();
+    await page.goto('https://safe.liepin.com/v/intercept/verifysms?from=fixture');
+    const cdp = await context.newCDPSession(page);
+    const navigation = new LiepinBrowserNavigation({
+      sessionId,
+      pacer: new PlatformRequestPacer(),
+      async call(method, params) {
+        if (method !== 'Runtime.evaluate') throw new Error('不得继续尝试翻页');
+        const { expression } = z.object({ expression: z.string() }).parse(params);
+        const result = await cdp.send(method, { expression, returnByValue: true });
+        expect(JSON.stringify(result)).not.toContain('from=fixture');
+        return result;
+      },
+    });
+    await expect(
+      navigation.read(url, new AbortController().signal, { endpoint, keyword: 'fixture', page: 1 }),
+    ).rejects.toMatchObject({
+      category: 'access_blocked',
+      reason: 'verification_required',
+      evidence: { verificationMethod: 'sms' },
+    });
+  } finally {
+    await context.close();
+  }
+});
+
 it.each([1, 0] as const)(
   '在原搜索标签只滚动职位列表到哨兵，隔离详情页响应，并校验官网实际请求的页码 %i',
   async (sitePage) => {
@@ -212,7 +332,7 @@ it.each([1, 0] as const)(
     try {
       // 1、在隔离来源提供两个标签页；只有哨兵滚入职位列表视口后官网才发出请求。
       const markup =
-        list(true) +
+        splitList() +
         `<script>
       const box = document.querySelector('.job-list-box');
       const watcher = new IntersectionObserver(entries => {
@@ -223,7 +343,7 @@ it.each([1, 0] as const)(
           method: 'POST', body: JSON.stringify({data:{mainSearchPcConditionForm:{key,currentPage:${String(sitePage)}}}})
         }).then(response => response.json()).then(result => { box.dataset.page = result.page; });
       }, {root: box});
-      watcher.observe(box.querySelector('.job-list-sentinel'));
+      watcher.observe(box.lastElementChild);
     </script>`;
       await context.route('**/*', (route) => {
         const request = route.request();
@@ -251,6 +371,7 @@ it.each([1, 0] as const)(
       const searchCdp = await context.newCDPSession(searchPage);
       const detailCdp = await context.newCDPSession(detailPage);
       let listBodyReads = 0;
+      let evaluations = 0;
       const navigation = new LiepinBrowserNavigation({
         sessionId,
         pacer: new PlatformRequestPacer(),
@@ -263,7 +384,7 @@ it.each([1, 0] as const)(
           if (method === 'Runtime.evaluate') {
             const { expression } = z.object({ expression: z.string() }).parse(params);
             // 2、让详情页先发同词同页请求，验证原列表只读取自己文档的响应。
-            if (expression.includes('if (true) box.scrollTo')) {
+            if (++evaluations === 2) {
               await detailPage.evaluate(
                 async ({ endpoint, body }) => {
                   const response = await fetch(endpoint, { method: 'POST', body });
@@ -323,6 +444,7 @@ it.each([1, 0] as const)(
           if (sitePage === 0) controller.abort();
         })(),
       ]);
+      expect(evaluations).toBe(2);
       expect(documents).toEqual([url]);
       expect(searchPosts).toEqual([
         { data: { mainSearchPcConditionForm: { key: 'fixture', currentPage: sitePage } } },

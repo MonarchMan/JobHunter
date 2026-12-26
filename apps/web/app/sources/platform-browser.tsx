@@ -115,15 +115,23 @@ export function PlatformBrowser({
   const active = state.task?.status === 'pending' || state.task?.status === 'running';
   const usable =
     state.connection?.status === 'connected' || state.connection?.status === 'available';
+  // 日常获取会释放本轮窗口。成功记录仍属于当前代次，不能当作用户主动断开。
+  const roundComplete =
+    state.connection?.status === 'disconnected' &&
+    state.task?.status === 'succeeded' &&
+    state.batch?.status === 'available' &&
+    progress?.stage === 'complete';
+  // 恢复必须由用户发起。验证确认仅对原中断任务有效，发布新任务后立即隐藏旧断点。
+  const checkpoint = active ? undefined : state.resume;
   const disabled =
     !!state.extensionDisabled || busy || active || readError || intent.current !== null;
+  // 末页只约束仍打开的会话。关闭窗口后可沿用同页授权，由用户发起下一轮。
   const acquireDisabled =
     disabled ||
     !!state.profileSearch?.error ||
     (!usable && !consent) ||
+    (!!checkpoint?.restriction && verifiedTaskId !== checkpoint.taskId) ||
     (usable && state.batch?.hasMore === false);
-  // 恢复必须由用户发起。验证确认仅对原中断任务有效，发布新任务后立即隐藏旧断点。
-  const checkpoint = active ? undefined : state.resume;
   const frozen =
     !usable &&
     !!generation &&
@@ -315,11 +323,13 @@ export function PlatformBrowser({
           <span
             className={styles.status}
             role="status"
-            data-state={usable ? 'available' : state.connection?.status}
+            data-state={usable || roundComplete ? 'available' : state.connection?.status}
           >
             {state.extensionDisabled
               ? '扩展已禁用'
-              : statusLabels[state.connection?.status ?? 'disconnected']}
+              : roundComplete
+                ? '本轮完成'
+                : statusLabels[state.connection?.status ?? 'disconnected']}
           </span>
         </div>
         <a className={styles.link} href={website} target="_blank" rel="noreferrer noopener">
@@ -376,10 +386,7 @@ export function PlatformBrowser({
               type="button"
               className="button-secondary"
               aria-describedby={`${provider}-checkpoint`}
-              disabled={
-                acquireDisabled ||
-                (!!checkpoint.restriction && verifiedTaskId !== checkpoint.taskId)
-              }
+              disabled={acquireDisabled}
               onClick={() =>
                 void submit({
                   action: 'acquire',
@@ -478,7 +485,9 @@ export function PlatformBrowser({
                     .join(' · ')}
                 </p>
               )}
-            {!active && state.batch?.hasMore === false && <p>已到末页</p>}
+            {!active && state.batch?.hasMore === false && (
+              <p>{roundComplete ? '本轮已到末页' : '已到末页'}</p>
+            )}
           </div>
           {progress && <RequestStats progress={progress} />}
           {progress?.failure && (

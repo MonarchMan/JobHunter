@@ -124,6 +124,7 @@ const reasonSchema = z.enum([
   'redirect_internal_other',
   'browser_response_timeout',
   'liepin_pagination_control',
+  'liepin_pagination_sentinel',
   'liepin_page_document_timeout',
   'liepin_page_request_timeout',
   'browser_response_unavailable',

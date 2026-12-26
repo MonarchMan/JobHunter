@@ -18,6 +18,7 @@ import {
 } from '@jobhunter/recruitment/platform-application/platforms';
 import { WebPlatformService } from '@jobhunter/recruitment/platform-application/web-platforms';
 import { PlatformError, type PlatformJobDetail } from '@jobhunter/recruitment/platform-contracts';
+import { recordPlatformRequest } from '../src/platform/application/platform-requests.js';
 
 /** 用可重排的两轮列表模拟官网，其余队列、事务、查询、详情缓存和恢复均使用真实实现。 */
 it('后续轮次遇到验证后重启，显式恢复至原终点，复用稳定职位并补齐新移入的职位', async () => {
@@ -58,6 +59,7 @@ it('后续轮次遇到验证后重启，显式恢复至原终点，复用稳定�
             const pages = verified ? [[6, 1], [2], [3], [5, 4], [7]] : [[1], [2], [3], [4, 5]];
             const row = pages[page++];
             if (!row) throw new Error('意外读取了额外页面');
+            recordPlatformRequest('list');
             lists.push(page);
             return Promise.resolve({
               candidates: row.map((id) => {
@@ -69,6 +71,7 @@ it('后续轮次遇到验证后重启，显式恢复至原终点，复用稳定�
             });
           },
           readDetail: (id) => {
+            recordPlatformRequest('detail');
             details.push(id);
             if (!verified && id === 'job:5')
               throw new PlatformError('access_blocked', null, 'verification_required', {
@@ -113,12 +116,18 @@ it('后续轮次遇到验证后重启，显式恢复至原终点，复用稳定�
   try {
     await run();
     const source = await run();
-    expect(lists).toEqual([1, 2, 3, 4]);
+    // 新窗口先按原速率翻过已完成的两页，不重复读取这两页的详情。
+    expect(lists).toEqual([1, 2, 1, 2, 3, 4]);
     expect(details).toEqual(['job:1', 'job:2', 'job:3', 'job:4', 'job:5']);
     expect(await worker.runOnce('platform.liepin')).toBe(false);
     expect(web.snapshot().task).toMatchObject({
       status: 'failed',
-      progress: { saved: 2, currentExternalJobId: 'job:5' },
+      progress: {
+        saved: 2,
+        currentExternalJobId: 'job:5',
+        replayedBatches: 2,
+        requests: { list: 4, detail: 3 },
+      },
     });
     expect(JSON.stringify(web.snapshot())).not.toContain('scopeHash');
     // 2、清空所有内存和连接代次，检查页面重读、资料和配置变化均不会发起网络操作。
@@ -135,18 +144,25 @@ it('后续轮次遇到验证后重启，显式恢复至原终点，复用稳定�
     profileVersionId = 'profile';
     const changed = new WebPlatformService(repository, tasks, 'liepin', profiles, () => true, 3);
     expect(changed.snapshot().resume).toBeUndefined();
-    expect(lists).toHaveLength(4);
+    expect(lists).toHaveLength(6);
     // 3、原轮起点为两批，重读到第 4 页即停止。前一失败批中已入库的第 4 条也能复用。
     verified = true;
     details.length = 0;
     const restored = await run(source);
     expect(web.snapshot().task).toMatchObject({
       status: 'succeeded',
-      progress: { batchNumber: 2, batchLimit: 2, replayedBatches: 3, reused: 4, saved: 6 },
+      progress: {
+        batchNumber: 2,
+        batchLimit: 2,
+        replayedBatches: 3,
+        reused: 4,
+        saved: 6,
+        requests: { list: 4, detail: 2 },
+      },
     });
     expect(web.snapshot().batch?.resumedFromTaskId).toBe(source);
     expect(web.snapshot().resume).toBeUndefined();
-    expect(lists).toEqual([1, 2, 3, 4, 1, 2, 3, 4]);
+    expect(lists).toEqual([1, 2, 1, 2, 3, 4, 1, 2, 3, 4]);
     expect(details).toEqual(['job:6', 'job:5']);
     expect(repository.verifyObservedBatch(restored, 6)).toBe(true);
     expect(db.client.prepare('SELECT count(*) FROM jobs').pluck().get()).toBe(6);

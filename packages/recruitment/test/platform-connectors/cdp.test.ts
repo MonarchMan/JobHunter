@@ -356,13 +356,9 @@ it('猎聘使用独立后台窗口读取详情，并在原搜索页点击下一�
   expect(socket.methods).not.toContain('Target.detachFromTarget');
   expect(fetcher).not.toHaveBeenCalled();
   expect(FakeSocket.instances).toHaveLength(1);
-  const blocked = expect(
-    observePlatformRequests(sent, () => session.readDetail('job:1980000002', signal)),
-  ).rejects.toMatchObject({
-    category: 'access_blocked',
-    businessCode: 302,
-    reason: 'verification_required',
-  });
+  const blocked = observePlatformRequests(sent, () =>
+    session.readDetail('job:1980000002', signal),
+  ).catch((error: unknown) => error);
   await vi.advanceTimersByTimeAsync(10_000);
   emit(
     'Network.requestWillBeSent',
@@ -383,11 +379,23 @@ it('猎聘使用独立后台窗口读取详情，并在原搜索页点击下一�
     },
     'attached-2',
   );
-  await blocked;
+  const failure = await blocked;
+  expect(failure).toMatchObject({
+    category: 'access_blocked',
+    businessCode: 302,
+    reason: 'verification_required',
+  });
   // 首屏缓存、布局探测和短信验证跳转均不能二次计数，最后一次失败导航要计入。
   expect(sent.mock.calls).toEqual([['list'], ['detail'], ['list'], ['detail']]);
   await expect(session.readNext(signal)).rejects.toMatchObject({ category: 'session_unavailable' });
-  session.disconnect();
+  // 详情页交给用户完成短信验证，关闭搜索页并解除对两个窗口的监听。
+  await session.release?.(failure);
+  expect(
+    socket.commands
+      .filter((command) => command.method === 'Target.closeTarget')
+      .map((command) => command.params?.targetId),
+  ).toEqual(['worker-owned']);
+  expect(socket.methods.filter((method) => method === 'Target.detachFromTarget')).toHaveLength(2);
 });
 
 it('猎聘网页等待详情期间断线不会发送导航', async () => {
@@ -1548,7 +1556,7 @@ assertExamples(
     ['other', 'redirect_challenge'],
   ],
   restartExampleFixture,
-)('猎聘专用窗口进入安全中心 %s 时立即结束模板等待', async (path, reason) => {
+)('猎聘初始化进入安全中心 %s 时结束模板等待并移交验证页', async (path, reason) => {
   const pending = new LiepinCdpSessionProvider().connect(
     { search: { keyword: '算法工程师', city: '' } },
     new AbortController().signal,
@@ -1569,7 +1577,9 @@ assertExamples(
     }),
   );
   await result;
-  expect(socket?.methods).toContain('Target.closeTarget');
+  expect(socket?.methods).not.toContain('Target.closeTarget');
+  expect(socket?.methods).toContain('Target.detachFromTarget');
+  expect(socket?.methods.filter((method) => method === 'Target.createTarget')).toHaveLength(1);
 });
 
 it('智联自动连接只打开首页，以同一次认证请求初始化 HTTP，缺少查询不启动浏览器', async () => {

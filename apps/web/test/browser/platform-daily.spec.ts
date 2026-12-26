@@ -4,7 +4,7 @@ import type { WebBossSnapshot } from '@jobhunter/recruitment/platform-applicatio
 
 /** 日常入口使用本地状态替身；不连接用户浏览器，也不访问招聘网站。 */
 for (const provider of ['boss', 'zhilian', '51job', 'liepin']) {
-  test(`${provider} 在来源页获取并复用会话，职位列表仅展示本地职位`, async ({ page }) => {
+  test(`${provider} 释放本轮窗口后沿用同页授权，手动获取下一轮`, async ({ page }) => {
     let state: WebBossSnapshot = {
       connection: null,
       batch: null,
@@ -57,19 +57,20 @@ for (const provider of ['boss', 'zhilian', '51job', 'liepin']) {
     await expect
       .poll(() => commands)
       .toEqual([{ action: 'acquire', generation: null, profileSearch: true }]);
-    // 2、完成后只刷新本地结果，不发布第二个任务；下一次点击携带当前代次。
+    // 2、完成后只刷新本地结果，下一次点击均携带当前代次，翻页或重开由 Worker 决定。
+    const hasMore = provider !== 'zhilian';
     state = {
       ...state,
-      connection: { generation: 2, status: 'available' },
+      connection: { generation: 2, status: 'disconnected' },
       batch: {
-        status: 'saved',
+        status: 'available',
         generation: 2,
         candidates: [],
         savedCount: 2,
-        hasMore: true,
+        hasMore,
         searchKeywords: ['后端开发工程师', '算法工程师'],
         searchBatches: [
-          { keyword: '后端开发工程师', count: 2, hasMore: true },
+          { keyword: '后端开发工程师', count: 2, hasMore },
           { keyword: '算法工程师', count: 1, hasMore: false },
         ],
       },
@@ -93,6 +94,10 @@ for (const provider of ['boss', 'zhilian', '51job', 'liepin']) {
         .filter({ has: page.getByText('已处理', { exact: true }) })
         .locator('dd'),
     ).toContainText('/ 2', { timeout: 10000 });
+    await expect(page.getByText('本轮完成', { exact: true })).toBeVisible();
+    await expect(page.getByText('本轮已到末页')).toHaveCount(hasMore ? 0 : 1);
+    await expect(page.getByRole('checkbox', { name: /允许自动连接/ })).toBeChecked();
+    await expect(page.getByRole('button', { name: '获取职位', exact: true })).toBeEnabled();
     await expect(page.getByText('按意向岗位查看上次结果', { exact: true })).toHaveCount(0);
     await expect(page).toHaveURL(`/sources?channel=platform&provider=${provider}`);
     expect(commands).toHaveLength(1);

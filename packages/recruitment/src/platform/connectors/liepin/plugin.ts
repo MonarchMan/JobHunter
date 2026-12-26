@@ -99,7 +99,7 @@ export class LiepinCdpSessionProvider extends CdpSessionProvider {
       const endpoint = 'https://api-c.liepin.com/api/com.liepin.searchfront4c.pc-search-job';
       const first = await browser.read(ownedEntryUrl, signal, { endpoint, keyword, page: 0 });
       if (!first.template) throw new PlatformError('parse_changed', null, 'template');
-      const ownedDetailTarget = await createOwnedPage();
+      const ownedDetailTarget = await createOwnedPage('detail');
       const detailAttached = z
         .object({ sessionId: z.string() })
         .parse(await call('Target.attachToTarget', { targetId: ownedDetailTarget, flatten: true }));

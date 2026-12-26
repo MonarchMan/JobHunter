@@ -29,7 +29,7 @@ import {
   platformScopeHash,
   type PlatformCheckpoint,
 } from './platform-checkpoint.js';
-import { connectPlatformProfileSearch } from './platform-profile-search.js';
+import { connectPlatformProfileSearch, releasePlatformSession } from './platform-profile-search.js';
 import {
   clearPlatformResponse,
   logFailedPlatformResponse,
@@ -147,6 +147,8 @@ export class PlatformBrowsingService {
   #sessionEpoch = 0;
   #failed = false;
   #profileScope: string | null = null;
+  /** 已结束的正常轮次仅保留可复核的位置，不能持有上一轮页面及认证上下文。 */
+  #continuation: PlatformCheckpoint | null = null;
   #keywordBatches: number[] = [];
   #endedKeywords = new Set<string>();
   #searchKeywords: readonly string[] = [];
@@ -172,22 +174,29 @@ export class PlatformBrowsingService {
     }),
   ) {}
 
-  /** Worker 停止时立即取消网络并释放凭据。 */
-  public close(): void {
+  /** 将页面租约从当前服务摘除，先撤销监听，避免关窗事件覆盖任务终态。 */
+  #takeSession(): PlatformSession | null {
+    const session = this.#session;
     this.#unsubscribe?.();
     this.#unsubscribe = undefined;
-    this.#session?.disconnect();
-    if (this.#generation !== null)
-      this.repository.setStatus(this.#generation, 'disconnected', this.now());
     this.#session = null;
-    this.#generation = null;
-    this.#failed = false;
     this.#profileScope = null;
     this.#keywordBatches = [];
     this.#endedKeywords.clear();
     this.#searchKeywords = [];
     this.#filters = undefined;
     this.#pending = null;
+    return session;
+  }
+
+  /** Worker 停止或显式重连时同时清除分页位置。 */
+  public close(): void {
+    this.#takeSession()?.disconnect();
+    if (this.#generation !== null)
+      this.repository.setStatus(this.#generation, 'disconnected', this.now());
+    this.#generation = null;
+    this.#failed = false;
+    this.#continuation = null;
   }
 
   /** 调度宿主启动时废弃上一宿主持有的游标与持久状态。 */
@@ -242,7 +251,7 @@ export class PlatformBrowsingService {
   ): Promise<PlatformResult> {
     if (this.#busy) throw new PlatformError('session_unavailable');
     const permit = this.activation();
-    if (this.#session && this.#sessionEpoch !== permit.epoch) this.close();
+    if ((this.#session || this.#continuation) && this.#sessionEpoch !== permit.epoch) this.close();
     if (!permit.enabled && command.action !== 'disconnect')
       throw new PlatformError('session_unavailable', null, 'extension_disabled');
     // 0、先验证任务引用和资料范围。无效恢复不得关闭已有会话或访问官网。
@@ -288,9 +297,7 @@ export class PlatformBrowsingService {
     }
     if (
       this.#failed &&
-      (command.action === 'next' ||
-        command.action === 'detail' ||
-        (command.action === 'acquire' && this.#session))
+      (command.action === 'next' || command.action === 'detail' || command.action === 'acquire')
     )
       throw new PlatformError('session_unavailable');
     // 0.a、日常动作复用现存会话，不允许选页参数悄悄替换正在使用的账号。
@@ -298,6 +305,12 @@ export class PlatformBrowsingService {
       throw new PlatformError('session_unavailable');
     const profileAcquisition = command.action === 'acquire' && command.profileSearch;
     const acquire = command.action === 'acquire';
+    const previous =
+      command.action === 'acquire' && profileAcquisition && command.generation === this.#generation
+        ? this.#continuation
+        : null;
+    let continuation: PlatformCheckpoint | null = null;
+    let terminalError: unknown;
     if (command.action === 'acquire') {
       command =
         this.#session && this.#generation !== null
@@ -344,15 +357,21 @@ export class PlatformBrowsingService {
         const plan = command.profileSearch ? (resumePlan ?? this.profiles?.plan()) : null;
         if (command.profileSearch && !plan)
           throw new PlatformError('session_unavailable', null, 'profile_required');
+        if (previous && plan && checkpointMatches(previous, plan, this.batchesPerRun, this.now())) {
+          continuation = { ...previous, startedAt: this.now() };
+          progress.checkpoint = continuation;
+          progress.replayedBatches = 0;
+          report();
+        }
         const session = plan
           ? await connectPlatformProfileSearch(this.provider, plan, command, signal)
           : await this.provider.connect(command, signal);
         if (signal.aborted || this.repository.generation() !== generation) {
-          session.disconnect();
+          await releasePlatformSession(session);
           throw new PlatformError('session_unavailable');
         }
         if (this.activation().epoch !== permit.epoch) {
-          session.disconnect();
+          await releasePlatformSession(session);
           throw new PlatformError('session_unavailable', null, 'extension_disabled');
         }
         this.#session = session;
@@ -429,7 +448,7 @@ export class PlatformBrowsingService {
       const savedCompanies = new Map<string, string>();
       const keywordTotals = new Map<string, NonNullable<PlatformResult['searchBatches']>[number]>();
       // 2.a、记录本轮在现有会话中的起点。恢复时新会话需要按自然顺序复核此前的列表。
-      if (acquire && this.#profileScope && !checkpoint) {
+      if (acquire && this.#profileScope && !progress.checkpoint) {
         progress.checkpoint = {
           scopeHash: this.#profileScope,
           startedAt: this.now(),
@@ -439,10 +458,11 @@ export class PlatformBrowsingService {
           keywordBatches: [...this.#keywordBatches],
         };
       }
-      const offset = checkpoint?.batchOffset ?? 0;
+      const offset = checkpoint?.batchOffset ?? continuation?.batchOffset ?? 0;
       const replayThrough = offset + (checkpoint?.completedBatches ?? 0);
       for (let page = 1; ; page++) {
         const batchNumber = page - offset;
+        const advancing = !!continuation && page <= offset;
         const processedBeforeBatch = progress.processed;
         progress.stage = 'list';
         if (acquire) {
@@ -495,6 +515,12 @@ export class PlatformBrowsingService {
           case 'next':
             clearPlatformResponse();
             result = await this.#session.readNext(signal);
+            // 正常续批只重建此前已完成的列表位置。中断恢复仍逐条核对，防止漏掉移入的职位。
+            if (advancing) {
+              for (const candidate of result.candidates)
+                this.#session.discardDetail?.(candidate.externalJobId);
+              result = { ...result, candidates: [], skippedMissingCompanyId: 0 };
+            }
             // 本轮先前已入库的职位无需重复请求详情，计数与任务观察记录保持一致。
             if (savedCompanies.size) {
               result = {
@@ -527,7 +553,7 @@ export class PlatformBrowsingService {
         progress.skipped += result.skippedMissingCompanyId ?? 0;
         if (result.skippedMissingCompanyId) progress.lastSkipReason = 'missing_company';
         if (this.#pending) progress.resumeCount = this.#pending.resumes;
-        for (const part of result.searchBatches ?? []) {
+        for (const part of advancing ? [] : (result.searchBatches ?? [])) {
           keywordTotals.set(part.keyword, {
             ...part,
             count: (keywordTotals.get(part.keyword)?.count ?? 0) + part.count,
@@ -613,6 +639,7 @@ export class PlatformBrowsingService {
               const pending = this.#pending;
               if (
                 !(error instanceof PlatformError) ||
+                (acquire && error.category === 'access_blocked') ||
                 error.recovery !== 'check_context' ||
                 !pending ||
                 !this.#session.resume ||
@@ -724,9 +751,16 @@ export class PlatformBrowsingService {
           if (this.activation().epoch === permit.epoch) continue;
         }
         progress.stage = 'complete';
+        if (result.hasMore && progress.checkpoint) {
+          this.#continuation = {
+            ...progress.checkpoint,
+            batchOffset: Math.max(...progress.checkpoint.keywordBatches),
+            completedBatches: 0,
+          };
+        }
         delete progress.checkpoint;
         report();
-        this.repository.setStatus(generation, 'available', this.now());
+        if (!acquire) this.repository.setStatus(generation, 'available', this.now());
         return {
           generation,
           status: 'available',
@@ -742,6 +776,7 @@ export class PlatformBrowsingService {
         };
       }
     } catch (error) {
+      terminalError = error;
       // 3.a、选择页是无凭据的中间结果；用户确认之前不读 Cookie 或职位。
       if (
         error instanceof PlatformTargetSelectionRequired &&
@@ -774,10 +809,13 @@ export class PlatformBrowsingService {
       )
         this.#pending = null;
       // 4、先冻结内存会话；即使进度写入遇到数据库异常，也不能继续采集。
-      this.#failed = true;
       progress.failure = platformFailure(error, signal.aborted);
+      this.#failed =
+        this.#session !== null ||
+        progress.failure.category === 'access_blocked' ||
+        progress.failure.category === 'rate_limited';
       report();
-      // 4.a、按错误类别记录连接状态；保留同一 CDP 授权直至显式断开或退出。
+      // 4.a、窗口释放后仍保留验证、限流和其他失败诊断，禁止自动重连。
       if (this.#generation !== null) {
         let status: 'access_blocked' | 'rate_limited' | 'unavailable';
         switch (error instanceof PlatformError ? error.category : null) {
@@ -794,8 +832,19 @@ export class PlatformBrowsingService {
       }
       throw error;
     } finally {
-      this.#busy = false;
-      if (this.#generation !== null && this.activation().epoch !== permit.epoch) this.close();
+      try {
+        // 5、日常获取只在整轮结束时释放页面。独立调试动作仍由显式断开收尾。
+        if (acquire) {
+          const session = this.#takeSession();
+          if (session) await releasePlatformSession(session, terminalError);
+          if (progress.stage === 'complete' && !progress.failure && this.#generation !== null)
+            this.repository.setStatus(this.#generation, 'disconnected', this.now());
+          else this.#continuation = null;
+        }
+      } finally {
+        this.#busy = false;
+        if (this.#generation !== null && this.activation().epoch !== permit.epoch) this.close();
+      }
     }
   }
 }

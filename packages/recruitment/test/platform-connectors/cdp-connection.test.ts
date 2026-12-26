@@ -1,6 +1,9 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
+import { PlatformBrowsingService } from '@jobhunter/recruitment/platform-application/platforms';
+import { BossBrowserSession } from '../../src/platform/connectors/boss/boss-browser.js';
 import {
   CdpConnectionManager,
   type CdpConnectionLease,
@@ -259,6 +262,122 @@ it('跨平台和 BOSS 两个关键词共用连接，单页断开及初始化失�
   expect(socket.commands.filter((command) => command.method === 'Target.closeTarget')).toHaveLength(
     4,
   );
+});
+
+it('资料获取从任务到 CDP 自动回收窗口，下一轮遇到验证只移交对应页面', async () => {
+  const connections = manager();
+  const signal = new AbortController().signal;
+  let generation = 0;
+  const setStatus = vi.fn();
+  const service = new PlatformBrowsingService(
+    new BossCdpSessionProvider({ connections }),
+    {
+      generation: () => generation,
+      reset: () => ++generation,
+      setStatus,
+      recordProgress: vi.fn(),
+      save: vi.fn(),
+    },
+    Date.now,
+    { plan: () => ({ profileVersionId: 'profile', keywords: ['研发', '测试'] }) },
+  );
+  const end = { candidates: [], hasMore: false };
+  const failure = new PlatformError('access_blocked', 37, 'verification_required');
+  vi.spyOn(BossBrowserSession.prototype, 'readNext')
+    .mockResolvedValueOnce(end)
+    .mockResolvedValueOnce(end)
+    .mockResolvedValueOnce(end)
+    .mockRejectedValueOnce(failure);
+  // 1、末页返回前完成两个窗口的清理，保留同一条调试连接。
+  const first = service.execute(
+    { action: 'acquire', generation, profileSearch: true },
+    'one',
+    signal,
+  );
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(first).resolves.toMatchObject({ hasMore: false });
+  const socket = required(MultiplexSocket.instances[0]);
+  const closed = (): unknown[] =>
+    socket.commands
+      .filter((command) => command.method === 'Target.closeTarget')
+      .map((command) => command.params.targetId);
+  expect(closed()).toEqual(['target-1', 'target-2']);
+  expect(setStatus).toHaveBeenLastCalledWith(1, 'disconnected', expect.any(Number));
+  // 2、第二轮的第二个关键词验证失败，调用方无需手动释放页面。
+  await expect(
+    service.execute({ action: 'acquire', generation, profileSearch: true }, 'two', signal),
+  ).rejects.toBe(failure);
+  expect(closed()).toEqual(['target-1', 'target-2', 'target-3']);
+  expect(setStatus).toHaveBeenLastCalledWith(2, 'access_blocked', expect.any(Number));
+  expect(MultiplexSocket.instances).toHaveLength(1);
+  expect(socket.readyState).toBe(1);
+  service.close();
+});
+
+it('整轮释放只留下触发验证的关键词页，解绑借用页并为下一轮保留授权', async () => {
+  const connections = manager();
+  const provider = new BossCdpSessionProvider({ connections });
+  const signal = new AbortController().signal;
+  const pending = provider.connect({ search: { keyword: '开发', city: '' } }, signal);
+  await vi.advanceTimersByTimeAsync(1);
+  const first = await pending;
+  const second = await provider.connect({ search: { keyword: '测试', city: '' } }, signal);
+  const borrowed = await provider.connect({ targetId: 'borrowed' }, signal);
+  const socket = required(MultiplexSocket.instances[0]);
+  const closed = (): unknown[] =>
+    socket.commands
+      .filter((command) => command.method === 'Target.closeTarget')
+      .map((command) => command.params.targetId);
+  // 1、只有第二个关键词触发安全验证；向其他租约传入同一个错误不能误留其窗口。
+  const failure = new PlatformError('access_blocked', 37, 'security_check');
+  vi.spyOn(BossBrowserSession.prototype, 'readNext').mockRejectedValueOnce(failure);
+  await expect(second.readNext(signal)).rejects.toBe(failure);
+  await Promise.all([
+    first.release?.(failure),
+    second.release?.(failure),
+    borrowed.release?.(failure),
+  ]);
+  expect(closed()).toEqual(['target-1']);
+  expect(
+    socket.commands.filter((command) => command.method === 'Target.detachFromTarget'),
+  ).toHaveLength(3);
+  // 2、重复释放和 Worker 清理均不能重新控制已交给用户的窗口。
+  second.disconnect();
+  const next = await provider.connect({}, signal);
+  await next.release?.();
+  expect(MultiplexSocket.instances).toHaveLength(1);
+  expect(socket.readyState).toBe(1);
+  await connections.close();
+  expect(closed()).toEqual(['target-1', 'target-3']);
+});
+
+assertExamples(
+  [
+    ['access_blocked', 'access_blocked'],
+    ['rate_limited', 'rate_limited'],
+    ['session_unavailable', 'login_required'],
+    ['network_error', 'request_timeout'],
+    ['cancelled', null],
+  ] as const,
+  restartExampleFixture,
+)('普通终止 %s %s 必须清理窗口并保留调试连接', async (category, reason) => {
+  const connections = manager();
+  const signal = new AbortController().signal;
+  const pending = new BossCdpSessionProvider({ connections }).connect({}, signal);
+  await vi.advanceTimersByTimeAsync(1);
+  const session = await pending;
+  const failure =
+    category === 'cancelled'
+      ? new DOMException('cancelled', 'AbortError')
+      : new PlatformError(category, category === 'access_blocked' ? 403 : null, reason);
+  vi.spyOn(BossBrowserSession.prototype, 'readNext').mockRejectedValueOnce(failure);
+  await expect(session.readNext(signal)).rejects.toBe(failure);
+  await session.release?.(failure);
+  const socket = required(MultiplexSocket.instances[0]);
+  expect(socket.commands.filter((command) => command.method === 'Target.closeTarget')).toHaveLength(
+    1,
+  );
+  expect(socket.readyState).toBe(1);
 });
 
 it('借用页断开只 detach，全部租约释放后下一次连接仍复用授权 Socket', async () => {

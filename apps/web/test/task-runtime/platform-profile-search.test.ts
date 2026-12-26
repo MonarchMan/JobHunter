@@ -313,12 +313,14 @@ it('资料搜索按词合并后入库，资料版本变化不沿用旧游标', a
   expect(readDetail).toHaveBeenCalledTimes(3);
   expect(save).toHaveBeenCalledTimes(3);
   versionId = 'updated-version';
-  await expect(
-    service.execute({ action: 'next', generation }, 'task-two', signal),
-  ).rejects.toMatchObject({
-    reason: 'query_changed',
-  });
-  expect(connect).toHaveBeenCalledTimes(2);
+  const next = await service.execute(
+    { action: 'acquire', generation, profileSearch: true },
+    'task-two',
+    signal,
+  );
+  expect(next.progress?.replayedBatches).toBeUndefined();
+  expect(next.savedCount).toBe(3);
+  expect(connect).toHaveBeenCalledTimes(4);
 });
 
 it('日常资料搜索不复用旧推荐连接，失败进度明确要求重连', async () => {
