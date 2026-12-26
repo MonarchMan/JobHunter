@@ -189,6 +189,40 @@ test('usage tab shares filters across totals, charts, models and paginated logs'
   await expect(page.getByRole('cell', { name: '¥0.0120', exact: true })).toBeVisible();
 });
 
+test('用量设置打开时锁定背景滚动，关闭后恢复焦点和滚动', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('/tasks?tab=usage');
+  const trigger = page.getByRole('button', { name: '用量设置', exact: true });
+  await trigger.click();
+  const drawer = page.getByRole('dialog', { name: '用量设置' });
+  await expect(drawer).toBeVisible();
+  const root = page.locator('html');
+  await expect(root).toHaveCSS('overflow-y', 'hidden');
+  const position = await page.evaluate(() => window.scrollY);
+  await page.mouse.move(120, 350);
+  await page.mouse.wheel(0, 500);
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+  await expect(trigger).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(position);
+  await page.mouse.wheel(0, 500);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(position);
+});
+
+test('窄屏用量设置完整显示币种和图表样式', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/tasks?tab=usage&currency=CNY&chart=area');
+  await page.getByRole('button', { name: '用量设置', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: '用量设置' });
+  await expect(drawer).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  for (const name of ['币种', '趋势图样式']) {
+    const label = drawer.getByRole('combobox', { name }).locator(':scope > span').first();
+    await expect(label).toBeVisible();
+    expect(await label.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
+});
+
 test('display currency converts all costs without hiding requests or changing Tokens', async ({
   page,
 }) => {
@@ -280,12 +314,26 @@ test('drills into a bucket and manages an unused gateway price on its own tab', 
   await page.getByRole('button', { name: '新增定价' }).click();
   await page.getByLabel('供应商主机').fill('unused.example.test');
   await page.getByLabel('模型', { exact: true }).fill('unused-fixture');
-  await page.getByLabel('新增输入').fill('0');
+  const currency = page.getByRole('combobox', { name: '计价币种' });
+  await expect(currency).toHaveAttribute('data-authored-select-trigger', 'true');
+  await expect(currency).toHaveText('USD');
+  await currency.click();
+  await page.getByRole('option', { name: 'CNY', exact: true }).click();
+  await expect(currency).toHaveText('CNY');
+  await expect(page.locator('fieldset [data-number-field]')).toHaveCount(5);
+  const inputPrice = page.getByRole('spinbutton', { name: '新增输入', exact: true });
+  await inputPrice.fill('0');
+  await expect(page.getByRole('button', { name: '减少新增输入' })).toBeDisabled();
+  await page.getByRole('button', { name: '增加新增输入' }).click();
+  await expect(inputPrice).toHaveValue('1');
+  await page.getByRole('button', { name: '减少新增输入' }).click();
+  await expect(inputPrice).toHaveValue('0');
   await page.getByLabel('输出', { exact: true }).fill('2.257891');
+  await expect(page.locator('html')).toHaveJSProperty('scrollWidth', 390);
   await page.getByRole('button', { name: '保存' }).click();
   await page.getByRole('searchbox').fill('unused.example.test');
   const row = prices.getByRole('row', { name: /unused-fixture/ });
-  await expect(row.getByRole('cell')).toHaveText(['USD', '0', '2.2579', '—', '—', '']);
+  await expect(row.getByRole('cell')).toHaveText(['CNY', '0', '2.2579', '—', '—', '']);
   for (const cell of await prices.locator('th, td').all()) {
     await expect(cell).toHaveCSS('text-align', 'start');
   }
@@ -294,7 +342,9 @@ test('drills into a bucket and manages an unused gateway price on its own tab', 
     'flex-start',
   );
   await row.getByRole('button', { name: /编辑/ }).click();
-  await expect(page.getByLabel('新增输入')).toHaveValue('0');
+  await expect(currency).toBeDisabled();
+  await expect(currency).toHaveText('CNY');
+  await expect(inputPrice).toHaveValue('0');
   await expect(page.getByLabel('输出', { exact: true })).toHaveValue('2.257891');
   await page.getByRole('button', { name: '恢复默认定价' }).click();
   await expect(page.getByText('没有匹配的定价')).toBeVisible();

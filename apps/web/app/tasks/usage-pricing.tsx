@@ -3,6 +3,8 @@ import { memo, useCallback, useEffect, useState, type ReactElement, type SubmitE
 import type { ManagedPrice, PriceSetting } from '@jobhunter/common/config/pricing-settings';
 import { useSearchParams } from 'next/navigation.js';
 import { parsePageSize } from '../../src/shared/page-size.js';
+import { NumberField } from '../components/forms/number-field.js';
+import { SelectField } from '../components/forms/select-field.js';
 import { DataTable } from '../components/lists/data-table.js';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { Icon } from '../components/ui-icon.js';
@@ -142,25 +144,29 @@ export function UsagePricing(): ReactElement {
           </label>
           <label>
             计价币种
-            {row ? (
-              <input name="currency" readOnly value={row.currency} />
-            ) : (
-              <select name="currency">
-                <option>USD</option>
-                <option>CNY</option>
-              </select>
-            )}
+            <SelectField
+              name="currency"
+              label="计价币种"
+              defaultValue={row?.currency ?? 'USD'}
+              disabled={!!row || busy}
+              options={[
+                { value: 'USD', label: 'USD' },
+                { value: 'CNY', label: 'CNY' },
+              ]}
+            />
           </label>
           <fieldset>
             <legend>每百万 Tokens 单价</legend>
             {fields.map(([key, label], index) => (
-              <label key={key}>
-                {label}
-                <input
+              <div className={styles.rate} key={key}>
+                <label htmlFor={key}>{label}</label>
+                <NumberField
+                  id={key}
+                  label={label}
                   name={key}
-                  type="number"
-                  min="0"
+                  min={0}
                   step="any"
+                  inputMode="decimal"
                   defaultValue={row?.rates[key]}
                   placeholder={
                     row?.defaults[index] != null
@@ -168,7 +174,7 @@ export function UsagePricing(): ReactElement {
                       : '使用默认价'
                   }
                 />
-              </label>
+              </div>
             ))}
           </fieldset>
           <div className={styles.formActions}>

@@ -55,15 +55,19 @@
 }
 .priceForm {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   max-width: 38rem;
 }
-.priceForm label {
+.priceForm > label,
+.rate {
   display: grid;
+  min-width: 0;
   gap: 0.35rem;
 }
 .priceForm fieldset {
   display: grid;
+  min-width: 0;
   grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
   gap: 0.75rem;
   padding: 1rem;
