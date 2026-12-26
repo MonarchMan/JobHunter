@@ -20,15 +20,15 @@ import { PreferenceToggle } from './preference-toggle.js';
 
 interface MailboxSettingsProperties {
   readonly initial: MailboxSettingsSnapshot;
-  readonly oauthAvailability: {
-    readonly gmail: boolean;
-    readonly microsoftGraph: boolean;
-  };
   readonly mailModelMode: EditableSettings['mailModelMode'];
   readonly modelAvailable: boolean;
 }
 
 type AddMailboxProvider = 'gmail' | 'microsoft-graph' | 'imap';
+const oauthChannelKey = 'jobhunter.mail.oauth.channel';
+
+/** 启停请求只锁定当前行，提交中的标记不写入邮箱配置。 */
+type MailboxRow = MailboxSettingsView & { readonly toggling?: boolean };
 
 /** 在连接列表和类型菜单复用本地服务商标识。 */
 function MailProviderMark({ provider }: { provider: AddMailboxProvider }): ReactElement {
@@ -57,15 +57,15 @@ interface ApiResponse<T> {
 /** 设置页的邮箱连接管理；授权码只在用户主动显示期间短暂保留于客户端状态。 */
 export function MailboxSettings({
   initial,
-  oauthAvailability,
   mailModelMode,
   modelAvailable,
 }: MailboxSettingsProperties): ReactElement {
-  const [mailboxes, setMailboxes] = useState<readonly MailboxSettingsView[]>(initial.mailboxes);
+  const [mailboxes, setMailboxes] = useState<readonly MailboxRow[]>(initial.mailboxes);
   const [showProviderPicker, setShowProviderPicker] = useState(false);
   const menuTrigger = useRef<HTMLButtonElement>(null);
-  const [addProvider, setAddProvider] = useState<AddMailboxProvider | null>(null);
-  const [oauthBusy, setOAuthBusy] = useState<Exclude<AddMailboxProvider, 'imap'> | null>(null);
+  const [showImapForm, setShowImapForm] = useState(false);
+  const [oauthBusy, setOAuthBusy] = useState(false);
+  const oauthWindow = useRef<{ popup: Window; channel: BroadcastChannel } | null>(null);
   const [preset, setPreset] = useState<'qq' | 'custom'>('qq');
   const [address, setAddress] = useState('');
   const [password, setPassword] = useState('');
@@ -99,32 +99,75 @@ export function MailboxSettings({
     setSavedPasswordBusy(false);
   };
 
-  useEffect(() => () => credentialRead.current?.abort(), []);
+  useEffect(
+    () => () => {
+      credentialRead.current?.abort();
+      oauthWindow.current?.channel.close();
+    },
+    [],
+  );
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     const connected = query.get('mailboxConnected');
     const error = query.get('mailboxError');
+    if (!connected && !error) return;
+    // 授权窗口回到同源后只回传结果，授权码和令牌始终由服务端处理。
+    const channelName = sessionStorage.getItem(oauthChannelKey);
+    if (channelName) {
+      sessionStorage.removeItem(oauthChannelKey);
+      const channel = new BroadcastChannel(channelName);
+      channel.postMessage(error ?? connected);
+      channel.close();
+      window.close();
+      return;
+    }
+    // 单独打开回调页时仍在当前页显示结果。
     if (connected === 'gmail') showToast('Gmail 已连接，OAuth 凭据已加密保存。');
     if (connected === 'microsoft-graph') showToast('Microsoft 邮箱已连接，OAuth 凭据已加密保存。');
     if (error) showToast(oauthErrorMessage(error), 'error');
-    if (connected || error) {
-      query.delete('mailboxConnected');
-      query.delete('mailboxError');
-      const search = query.toString();
-      window.history.replaceState(
-        window.history.state,
-        '',
-        `${window.location.pathname}${search ? `?${search}` : ''}#settings-mailbox`,
-      );
-      // 授权回调在完整设置页打开，返回用户发起连接的分区。
-      document.getElementById('settings-mailbox')?.scrollIntoView();
-    }
+    query.delete('mailboxConnected');
+    query.delete('mailboxError');
+    const search = query.toString();
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${window.location.pathname}${search ? `?${search}` : ''}#settings-mailbox`,
+    );
+    document.getElementById('settings-mailbox')?.scrollIntoView();
   }, [showToast]);
+
+  /** 只刷新邮箱列表，保留原页其他表单的未保存内容。 */
+  const refreshMailboxes = async (): Promise<void> => {
+    try {
+      const response = await fetch('/api/mailboxes', { cache: 'no-store' });
+      const body = (await response.json()) as ApiResponse<MailboxSettingsSnapshot>;
+      if (!response.ok || !body.data) throw new Error();
+      setMailboxes(body.data.mailboxes);
+      showToast('邮箱已连接。');
+    } catch {
+      showToast('邮箱已连接，列表刷新失败，请刷新页面。', 'warning');
+    }
+  };
 
   /** 发起只读 OAuth 授权；令牌交换只在服务端回调中进行。 */
   const startOAuth = async (provider: 'gmail' | 'microsoft-graph'): Promise<void> => {
-    setOAuthBusy(provider);
+    setShowProviderPicker(false);
+    // 1、在用户点击时同步打开窗口。已有授权未结束时复用它，避免覆盖一次性 Cookie。
+    const current = oauthWindow.current;
+    if (current && !current.popup.closed) {
+      current.popup.focus();
+      return;
+    }
+    current?.channel.close();
+    oauthWindow.current = null;
+    const popup = window.open('', '_blank', 'popup,width=560,height=720');
+    if (!popup) {
+      showToast('授权窗口被拦截，请允许此站点打开弹窗后重试。', 'error');
+      return;
+    }
+    popup.opener = null;
+    setOAuthBusy(true);
     try {
       const response = await fetch(`/api/mailboxes/oauth/${provider}/start`, {
         method: 'POST',
@@ -135,18 +178,31 @@ export function MailboxSettings({
       if (!response.ok || !authorizationUrl) {
         throw new Error(body.error?.message ?? 'OAuth 授权启动失败。');
       }
-      window.location.assign(authorizationUrl);
+      if (popup.closed) return;
+      // 2、通道名只保存在弹窗的同源会话中，跨站登录不依赖 opener 或轮询。
+      const channel = new BroadcastChannel(crypto.randomUUID());
+      oauthWindow.current = { popup, channel };
+      popup.sessionStorage.setItem(oauthChannelKey, channel.name);
+      channel.onmessage = ({ data }: MessageEvent<string>) => {
+        channel.close();
+        oauthWindow.current = null;
+        if (data === provider) void refreshMailboxes();
+        else showToast(oauthErrorMessage(data), 'error');
+      };
+      popup.location.replace(authorizationUrl);
     } catch (error) {
+      popup.close();
+      oauthWindow.current?.channel.close();
+      oauthWindow.current = null;
       showToast(error instanceof Error ? error.message : 'OAuth 授权启动失败。', 'error');
     } finally {
-      // 用户可能在浏览器的离开确认中取消跳转，仍需允许再次发起授权。
-      setOAuthBusy(null);
+      setOAuthBusy(false);
     }
   };
 
   /** 取消或保存成功后清空凭据，重新打开时从同一组默认值开始。 */
   const resetMailbox = (): void => {
-    setAddProvider(null);
+    setShowImapForm(false);
     setPreset('qq');
     setAddress('');
     setPassword('');
@@ -158,7 +214,7 @@ export function MailboxSettings({
   };
 
   const adding =
-    addProvider === 'imap' &&
+    showImapForm &&
     (preset !== 'qq' ||
       address !== '' ||
       password !== '' ||
@@ -190,21 +246,31 @@ export function MailboxSettings({
     resetMailbox();
   });
 
-  const toggleMailbox = async (mailbox: MailboxSettingsView): Promise<void> => {
+  /** 按稳定邮箱键替换当前行，保留其他邮箱已完成的修改。 */
+  const replaceMailbox = (row: MailboxRow): void => {
+    setMailboxes((current) =>
+      current.map((item) => (item.mailboxKey === row.mailboxKey ? row : item)),
+    );
+  };
+
+  /** 先切换按钮和状态，提交成功后使用服务端快照，失败时恢复原行。 */
+  const toggleMailbox = async (mailbox: MailboxRow): Promise<void> => {
+    if (mailbox.toggling) return;
+    const enabled = !mailbox.enabled;
+    replaceMailbox({ ...mailbox, enabled, toggling: true });
     try {
       const response = await fetch(`/api/mailboxes/${encodeURIComponent(mailbox.mailboxKey)}`, {
         method: 'PATCH',
         headers: await mutationHeaders(),
-        body: JSON.stringify({ enabled: !mailbox.enabled }),
+        body: JSON.stringify({ enabled }),
       });
       const body = (await response.json()) as ApiResponse<MailboxSettingsView>;
       const updated = body.data;
       if (!response.ok || !updated) throw new Error(body.error?.message ?? '邮箱设置保存失败。');
-      setMailboxes((current) =>
-        current.map((item) => (item.mailboxKey === mailbox.mailboxKey ? updated : item)),
-      );
+      replaceMailbox(updated);
       showToast(updated.enabled ? '邮箱同步已启用。' : '邮箱同步已暂停。');
     } catch (error) {
+      replaceMailbox(mailbox);
       showToast(error instanceof Error ? error.message : '邮箱设置保存失败。', 'error');
     }
   };
@@ -307,9 +373,7 @@ export function MailboxSettings({
     const body = (await response.json()) as ApiResponse<MailboxSettingsView>;
     const updated = body.data;
     if (!response.ok || !updated) throw new Error(body.error?.message ?? '邮箱设置保存失败。');
-    setMailboxes((current) =>
-      current.map((item) => (item.mailboxKey === editing.mailboxKey ? updated : item)),
-    );
+    replaceMailbox(updated);
     hideSavedPassword();
     setEditPassword('');
     setEditingKey(null);
@@ -369,12 +433,12 @@ export function MailboxSettings({
             type="button"
             className={styles.mailboxAddButton}
             aria-label="添加邮箱连接"
-            disabled={adding}
+            disabled={adding || oauthBusy}
             aria-expanded={showProviderPicker}
             aria-haspopup="menu"
             onClick={() => {
               setShowProviderPicker((current) => !current);
-              setAddProvider(null);
+              setShowImapForm(false);
             }}
           >
             <Icon name="plus" size={16} /> 添加邮箱
@@ -386,8 +450,7 @@ export function MailboxSettings({
                 className={styles.mailboxProviderOption}
                 role="menuitem"
                 onClick={() => {
-                  setAddProvider('gmail');
-                  setShowProviderPicker(false);
+                  void startOAuth('gmail');
                 }}
               >
                 <MailProviderMark provider="gmail" />
@@ -401,14 +464,13 @@ export function MailboxSettings({
                 className={styles.mailboxProviderOption}
                 role="menuitem"
                 onClick={() => {
-                  setAddProvider('microsoft-graph');
-                  setShowProviderPicker(false);
+                  void startOAuth('microsoft-graph');
                 }}
               >
                 <MailProviderMark provider="microsoft-graph" />
                 <span>
                   <strong>Microsoft 365 / Outlook</strong>
-                  <small>Microsoft OAuth · Mail.Read</small>
+                  <small>Microsoft OAuth · 只读权限</small>
                 </span>
               </button>
               <button
@@ -416,7 +478,7 @@ export function MailboxSettings({
                 className={styles.mailboxProviderOption}
                 role="menuitem"
                 onClick={() => {
-                  setAddProvider('imap');
+                  setShowImapForm(true);
                   setShowProviderPicker(false);
                 }}
               >
@@ -504,6 +566,8 @@ export function MailboxSettings({
                   className={[styles.mailboxAction, 'button-secondary'].join(' ')}
                   aria-label={`${mailbox.enabled ? '暂停' : '启用'}邮箱同步 ${mailbox.maskedAddress}`}
                   title={mailbox.enabled ? '暂停邮箱同步' : '启用邮箱同步'}
+                  aria-busy={mailbox.toggling}
+                  disabled={mailbox.toggling}
                   onClick={() => {
                     void toggleMailbox(mailbox);
                   }}
@@ -515,7 +579,7 @@ export function MailboxSettings({
                   className={[styles.mailboxAction, 'button-secondary'].join(' ')}
                   aria-label={`编辑邮箱连接 ${mailbox.maskedAddress}`}
                   title="编辑邮箱连接"
-                  disabled={editDirty}
+                  disabled={editDirty || mailbox.toggling}
                   onClick={() => {
                     beginEditing(mailbox);
                   }}
@@ -529,6 +593,7 @@ export function MailboxSettings({
                   )}
                   aria-label={`删除邮箱连接 ${mailbox.maskedAddress}`}
                   title="删除邮箱连接"
+                  disabled={mailbox.toggling}
                   onClick={() => {
                     void deleteMailboxConnection(mailbox);
                   }}
@@ -635,75 +700,7 @@ export function MailboxSettings({
           ))
         )}
       </div>
-      {addProvider === 'gmail' ? (
-        <section className={styles.mailboxForm} aria-labelledby="add-gmail-title">
-          <div className={styles.mailboxFormHeader}>
-            <h3 id="add-gmail-title">添加 Gmail</h3>
-            <button
-              type="button"
-              className="button-secondary"
-              onClick={() => {
-                setAddProvider(null);
-              }}
-            >
-              取消
-            </button>
-          </div>
-          <p className={styles.fieldHelp}>
-            将打开 Google 授权页，只申请 <code>gmail.readonly</code>，不会发送、修改或删除邮件。
-          </p>
-          {!oauthAvailability.gmail ? (
-            <p className="form-feedback error">
-              尚未配置 Gmail OAuth 客户端。请在 .env 中设置 GMAIL_CLIENT_ID。
-            </p>
-          ) : null}
-          <button
-            type="button"
-            disabled={!oauthAvailability.gmail || oauthBusy !== null}
-            onClick={() => {
-              void startOAuth('gmail');
-            }}
-          >
-            {oauthBusy === 'gmail' ? '正在打开 Google 授权…' : '使用 Google 账号连接'}
-          </button>
-        </section>
-      ) : null}
-      {addProvider === 'microsoft-graph' ? (
-        <section className={styles.mailboxForm} aria-labelledby="add-microsoft-title">
-          <div className={styles.mailboxFormHeader}>
-            <h3 id="add-microsoft-title">添加 Microsoft 365 / Outlook 邮箱</h3>
-            <button
-              type="button"
-              className="button-secondary"
-              onClick={() => {
-                setAddProvider(null);
-              }}
-            >
-              取消
-            </button>
-          </div>
-          <p className={styles.fieldHelp}>
-            将打开 Microsoft 授权页，只申请 <code>Mail.Read</code>，不会发送、修改或删除邮件。
-          </p>
-          {!oauthAvailability.microsoftGraph ? (
-            <p className="form-feedback error">
-              尚未配置 Microsoft OAuth 客户端。请在 .env 中设置 MICROSOFT_CLIENT_ID。
-            </p>
-          ) : null}
-          <button
-            type="button"
-            disabled={!oauthAvailability.microsoftGraph || oauthBusy !== null}
-            onClick={() => {
-              void startOAuth('microsoft-graph');
-            }}
-          >
-            {oauthBusy === 'microsoft-graph'
-              ? '正在打开 Microsoft 授权…'
-              : '使用 Microsoft 账号连接'}
-          </button>
-        </section>
-      ) : null}
-      {addProvider === 'imap' ? (
+      {showImapForm ? (
         <form {...addForm} className={styles.mailboxForm}>
           <div className={styles.mailboxFormHeader}>
             <h3>添加 IMAP 邮箱</h3>
@@ -829,6 +826,8 @@ export function MailboxSettings({
 /** 将 OAuth 回调固定状态码转换为用户可操作的中文提示。 */
 function oauthErrorMessage(code: string): string {
   if (code === 'authorization_cancelled') return '邮箱授权已取消。';
+  if (code === 'network_temporary')
+    return '无法连接邮箱服务，请检查 JobHunter 的网络或代理设置后重新授权。';
   if (code === 'not_configured') return 'OAuth 客户端尚未配置。';
   if (code === 'invalid_state' || code === 'invalid_callback')
     return '邮箱授权状态已失效，请重新发起连接。';

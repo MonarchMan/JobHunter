@@ -38,17 +38,19 @@ describe('EncryptedFileCredentialVault', () => {
     await expect(reopened.get(ref)).rejects.toBeInstanceOf(CredentialNotFoundError);
   });
 
-  it('isolates records with authenticated references and preserves concurrent writes', async () => {
+  it('preserves concurrent writes by separate vaults sharing one file', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'jobhunter-mail-credentials-'));
     roots.push(root);
-    const vault = new EncryptedFileCredentialVault({
+    const options = {
       filePath: path.join(root, 'credentials.enc.json'),
       keyFilePath: path.join(root, 'credentials.key'),
-    });
+    };
+    const vault = new EncryptedFileCredentialVault(options);
+    const other = new EncryptedFileCredentialVault(options);
 
     await Promise.all([
       vault.put('os:jobhunter/mail/first', { password: 'first-secret' }),
-      vault.put('os:jobhunter/mail/second', { password: 'second-secret' }),
+      other.put('os:jobhunter/mail/second', { password: 'second-secret' }),
     ]);
 
     await expect(vault.get('os:jobhunter/mail/first')).resolves.toEqual({
@@ -57,6 +59,34 @@ describe('EncryptedFileCredentialVault', () => {
     await expect(vault.get('os:jobhunter/mail/second')).resolves.toEqual({
       password: 'second-secret',
     });
+  });
+
+  it('commits only the first renewal and never restores a revoked credential', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'jobhunter-mail-credentials-'));
+    roots.push(root);
+    const options = {
+      filePath: path.join(root, 'credentials.enc.json'),
+      keyFilePath: path.join(root, 'credentials.key'),
+    };
+    const vault = new EncryptedFileCredentialVault(options);
+    const other = new EncryptedFileCredentialVault(options);
+    const ref = 'os:jobhunter/mail/oauth';
+    await vault.put(ref, { accessToken: 'initial' });
+    // 解密失败必须释放锁，下一次合法续期仍能立即执行。
+    const wrongKey = new EncryptedFileCredentialVault({ ...options, masterKey: 'ab'.repeat(32) });
+    await expect(
+      wrongKey.replaceIfCurrent(ref, 'initial', { accessToken: 'invalid' }),
+    ).rejects.toThrow('cannot be decrypted');
+    const saved = await Promise.all([
+      vault.replaceIfCurrent(ref, 'initial', { accessToken: 'one' }),
+      other.replaceIfCurrent(ref, 'initial', { accessToken: 'two' }),
+    ]);
+    expect(saved.filter(Boolean)).toHaveLength(1);
+    const winner = saved[0] ? 'one' : 'two';
+    await expect(vault.get(ref)).resolves.toEqual({ accessToken: winner });
+    await other.revoke(ref);
+    await expect(vault.replaceIfCurrent(ref, winner, { accessToken: 'late' })).resolves.toBe(false);
+    await expect(vault.get(ref)).rejects.toBeInstanceOf(CredentialNotFoundError);
   });
 
   it('uses an external key and rejects swapped records or a different key', async () => {

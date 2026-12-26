@@ -1,7 +1,9 @@
+import { MailConnectorError } from '@jobhunter/recruitment/mail-contracts';
 import { exchangeOAuthCode, fetchOAuthMailboxAddress } from '@jobhunter/recruitment/mail-oauth';
 import { getWebContainer } from '../../../../../../src/server/container.js';
 import {
   clearMailOAuthCookie,
+  mailOAuthRedirectUri,
   verifyMailOAuthAttempt,
   type MailOAuthProvider,
 } from '../../../../../../src/server/mail-oauth-cookie.js';
@@ -15,26 +17,34 @@ export async function GET(
   const secure = requestUrl.protocol === 'https:';
   const { provider: rawProvider } = await context.params;
   const provider = parseProvider(rawProvider);
-  if (!provider)
-    return redirectToSettings(requestUrl, secure, 'mailboxError', 'unsupported_provider');
+  if (!provider) return redirectToSettings(secure, 'mailboxError', 'unsupported_provider');
   const state = requestUrl.searchParams.get('state');
   const code = requestUrl.searchParams.get('code');
   if (requestUrl.searchParams.has('error')) {
-    return redirectToSettings(requestUrl, secure, 'mailboxError', 'authorization_cancelled');
+    return redirectToSettings(secure, 'mailboxError', 'authorization_cancelled');
   }
-  if (!state || !code)
-    return redirectToSettings(requestUrl, secure, 'mailboxError', 'invalid_callback');
+  if (!state || !code) return redirectToSettings(secure, 'mailboxError', 'invalid_callback');
   const codeVerifier = verifyMailOAuthAttempt(request, provider, state);
-  if (!codeVerifier) return redirectToSettings(requestUrl, secure, 'mailboxError', 'invalid_state');
+  if (!codeVerifier) return redirectToSettings(secure, 'mailboxError', 'invalid_state');
 
+  let stage = 'configuration';
   try {
     const container = await getWebContainer();
     // 1、在事务外交换令牌并读取邮箱身份；2、令牌立即进入凭据库；3、只保存脱敏地址和凭据引用。
-    const tokens =
-      provider === 'gmail'
-        ? await exchangeGmailCode(container, code, codeVerifier)
-        : await exchangeMicrosoftCode(container, code, codeVerifier);
+    const config =
+      provider === 'gmail' ? container.mailOAuth.gmail : container.mailOAuth.microsoftGraph;
+    if (!config) throw new Error('Mail OAuth is not configured.');
+    stage = 'token_exchange';
+    const tokens = await exchangeOAuthCode(
+      provider,
+      { ...config, redirectUri: mailOAuthRedirectUri(request, config.redirectUri) },
+      code,
+      provider === 'microsoft-graph' ? container.mailOAuth.microsoftGraph?.tenant : undefined,
+      codeVerifier,
+    );
+    stage = 'mailbox_identity';
     const address = await fetchOAuthMailboxAddress(provider, tokens.accessToken);
+    stage = 'credential_storage';
     await container.services.mailboxes.createOAuth({
       providerKey: provider,
       address,
@@ -46,50 +56,31 @@ export async function GET(
       folders: [provider === 'gmail' ? 'INBOX' : 'inbox'],
       initialLookbackDays: 30,
     });
-    return redirectToSettings(requestUrl, secure, 'mailboxConnected', provider);
+    return redirectToSettings(secure, 'mailboxConnected', provider);
   } catch (error) {
-    process.stderr.write(
-      `Mail OAuth callback failed: ${error instanceof Error ? error.name : 'UnknownError'}\n`,
+    // 仅记录固定阶段和分类，避免授权码、邮箱地址或令牌进入日志。
+    const category = error instanceof MailConnectorError ? error.category : 'oauth_failed';
+    process.stderr.write(`Mail OAuth callback failed: ${provider} ${stage} ${category}\n`);
+    return redirectToSettings(
+      secure,
+      'mailboxError',
+      category === 'network_temporary' ? category : 'oauth_failed',
     );
-    return redirectToSettings(requestUrl, secure, 'mailboxError', 'oauth_failed');
   }
-}
-
-/** 交换 Gmail 授权码，并保持 provider 配置的联合类型收窄。 */
-async function exchangeGmailCode(
-  container: Awaited<ReturnType<typeof getWebContainer>>,
-  code: string,
-  codeVerifier: string,
-): ReturnType<typeof exchangeOAuthCode> {
-  const config = container.mailOAuth.gmail;
-  if (!config) throw new Error('Gmail OAuth is not configured.');
-  return exchangeOAuthCode('gmail', config, code, 'common', codeVerifier);
-}
-
-/** 交换 Microsoft 授权码，并使用配置的租户范围。 */
-async function exchangeMicrosoftCode(
-  container: Awaited<ReturnType<typeof getWebContainer>>,
-  code: string,
-  codeVerifier: string,
-): ReturnType<typeof exchangeOAuthCode> {
-  const config = container.mailOAuth.microsoftGraph;
-  if (!config) throw new Error('Microsoft OAuth is not configured.');
-  return exchangeOAuthCode('microsoft-graph', config, code, config.tenant, codeVerifier);
 }
 
 /** 返回设置页并清除一次性 OAuth Cookie，查询参数只使用固定内部状态码。 */
 function redirectToSettings(
-  requestUrl: URL,
   secure: boolean,
   key: 'mailboxConnected' | 'mailboxError',
   value: string,
 ): Response {
-  const target = new URL('/settings', requestUrl);
-  target.searchParams.set(key, value);
+  // 相对地址让浏览器保留回调主机，避免下一次连接意外切换到 localhost。
+  const query = new URLSearchParams({ [key]: value });
   return new Response(null, {
     status: 303,
     headers: {
-      Location: target.toString(),
+      Location: `/settings?${query}`,
       'Set-Cookie': clearMailOAuthCookie(secure),
     },
   });

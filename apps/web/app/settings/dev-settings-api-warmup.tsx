@@ -10,6 +10,10 @@ export function DevSettingsApiWarmup(): null {
     if (started.current) return;
     started.current = true;
     void fetch('/api/settings?warmup=1', { cache: 'no-store' }).catch(() => undefined);
+    // OPTIONS 只触发路由编译，不会刷新 CSRF Cookie 或读写具体邮箱。
+    for (const path of ['/api/csrf', '/api/mailboxes/warmup']) {
+      void fetch(path, { method: 'OPTIONS', cache: 'no-store' }).catch(() => undefined);
+    }
   }, []);
   return null;
 }

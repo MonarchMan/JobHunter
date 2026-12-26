@@ -11,7 +11,9 @@ import {
   type MailboxConnector,
   type MailboxReadContext,
 } from '@jobhunter/recruitment/mail-contracts';
-import { credentialValue, requestJson, safeMessage, safeRef } from './shared.js';
+import { safeMessage, safeRef } from './shared.js';
+import { OAuthMailClient, type OAuthCredentialVault } from './oauth-mail-client.js';
+import type { OAuthClientConfig } from './oauth.js';
 import { graphConnectorMetadata } from './metadata.js';
 
 interface GraphPage<T> {
@@ -31,29 +33,22 @@ interface GraphMessage {
   from?: { emailAddress?: { name?: string; address?: string } };
   body?: { contentType?: string; content?: string };
   bodyPreview?: string;
-  internetMessageHeaders?: { name?: string; value?: string }[];
 }
 
 /** Microsoft Graph 文件夹级 delta 连接器，使用 ImmutableId 避免文件夹移动改变身份。 */
 export class MicrosoftGraphConnector implements MailboxConnector {
   public readonly metadata = graphConnectorMetadata;
-  readonly #credentials: (
-    ref: string,
-    signal?: AbortSignal,
-  ) => Promise<Readonly<Record<string, string>>>;
+  readonly #client: OAuthMailClient;
   readonly #baseUrl = 'https://graph.microsoft.com/v1.0/me';
 
-  public constructor(
-    credentials: (ref: string, signal?: AbortSignal) => Promise<Readonly<Record<string, string>>>,
-  ) {
-    this.#credentials = credentials;
+  public constructor(vault: OAuthCredentialVault, config?: OAuthClientConfig | null) {
+    this.#client = new OAuthMailClient(this.metadata.providerKey, vault, config);
   }
 
   public async listFolders(context: MailboxReadContext): Promise<readonly MailFolder[]> {
-    const token = await this.#token(context);
-    const result = await requestJson<
+    const result = await this.#client.get<
       GraphPage<{ id: string; displayName?: string; isHidden?: boolean }>
-    >(`${this.#baseUrl}/mailFolders?$select=id,displayName,isHidden`, this.#init(token, context));
+    >(`${this.#baseUrl}/mailFolders?$select=id,displayName,isHidden`, context);
     return (result.value ?? [])
       .filter((folder) => !folder.isHidden)
       .map((folder) => ({
@@ -68,7 +63,6 @@ export class MicrosoftGraphConnector implements MailboxConnector {
     context: MailboxReadContext,
     request: MailChangeRequest,
   ): AsyncIterable<MailChangePage> {
-    const token = await this.#token(context);
     const folders = request.folders;
     const nextFolders = graphFolderCursors(request.cursor);
     for (const [folderIndex, folderId] of folders.entries()) {
@@ -80,7 +74,7 @@ export class MicrosoftGraphConnector implements MailboxConnector {
       do {
         let page: GraphPage<GraphMessage>;
         try {
-          page = await requestJson<GraphPage<GraphMessage>>(url, this.#init(token, context));
+          page = await this.#client.get<GraphPage<GraphMessage>>(url, context);
         } catch (error) {
           if (error instanceof MailConnectorError && error.category === 'parse_changed') {
             throw new MailConnectorError(
@@ -112,10 +106,9 @@ export class MicrosoftGraphConnector implements MailboxConnector {
     context: MailboxReadContext,
     message: ExternalMailMessageRef,
   ): Promise<ExternalMailMessage> {
-    const token = await this.#token(context);
-    const result = await requestJson<GraphMessage>(
-      `${this.#baseUrl}/messages/${encodeURIComponent(message.externalMessageKey)}?$select=id,immutableId,changeKey,receivedDateTime,subject,webLink,parentFolderId,conversationId,from,body,internetMessageHeaders`,
-      this.#init(token, context),
+    const result = await this.#client.get<GraphMessage>(
+      `${this.#baseUrl}/messages/${encodeURIComponent(message.externalMessageKey)}?$select=id,changeKey,receivedDateTime,subject,webLink,parentFolderId,conversationId,from,body`,
+      context,
     );
     const from = result.from?.emailAddress;
     const isHtml = result.body?.contentType?.toLowerCase() === 'html';
@@ -128,11 +121,8 @@ export class MicrosoftGraphConnector implements MailboxConnector {
         fromAddress: from?.address ?? '',
         textBody: isHtml ? '' : body,
         htmlBody: isHtml ? body : null,
-        headers: Object.fromEntries(
-          (result.internetMessageHeaders ?? []).flatMap((item) =>
-            item.name && item.value ? [[item.name.toLowerCase(), item.value]] : [],
-          ),
-        ),
+        // Graph 已提供结构化发件人和主题，无需请求可能超长的反垃圾邮件头。
+        headers: {},
       }),
     );
   }
@@ -158,27 +148,6 @@ export class MicrosoftGraphConnector implements MailboxConnector {
         changeKind: item.id ? 'added' : 'removed',
       }),
     );
-  }
-
-  async #token(context: MailboxReadContext): Promise<string> {
-    const values = await credentialValue(context, this.#credentials);
-    if (!values.accessToken)
-      throw new MailConnectorError(
-        'authentication_required',
-        'Microsoft Graph access token is missing.',
-      );
-    return values.accessToken;
-  }
-  #init(token: string, context: MailboxReadContext): RequestInit & { timeoutMs: number } {
-    return {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/json',
-        Prefer: 'IdType="ImmutableId"',
-      },
-      ...(context.signal ? { signal: context.signal } : {}),
-      timeoutMs: context.timeoutMs ?? 30_000,
-    };
   }
 }
 

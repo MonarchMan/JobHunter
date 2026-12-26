@@ -1,6 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import Database from 'better-sqlite3';
 import type { WritableCredentialVault } from '@jobhunter/recruitment/mail-contracts';
 import { z } from 'zod';
 
@@ -53,12 +55,38 @@ export class EncryptedFileCredentialVault implements WritableCredentialVault {
   }
 
   /** 加密并原子保存指定凭据，不允许秘密进入普通邮箱配置。 */
-  public put(ref: string, values: Readonly<Record<string, string>>): Promise<void> {
+  public async put(ref: string, values: Readonly<Record<string, string>>): Promise<void> {
+    await this.#store(ref, values);
+  }
+
+  /** 续期只替换发起请求时的凭据。等待网络期间删除或重新授权的记录不允许覆盖。 */
+  public replaceIfCurrent(
+    ref: string,
+    expectedAccessToken: string,
+    values: Readonly<Record<string, string>>,
+  ): Promise<boolean> {
+    return this.#store(ref, values, expectedAccessToken);
+  }
+
+  /** 在同一次文件锁内校验旧值并保存新密文，避免检查后被其他任务抢先更新。 */
+  #store(
+    ref: string,
+    values: Readonly<Record<string, string>>,
+    expectedAccessToken?: string,
+  ): Promise<boolean> {
     const credentialRef = parseCredentialRef(ref);
     const validatedValues = credentialValuesSchema.parse(values);
-    return this.#serialize(async () => {
-      // 1、读取仅含密文的文档；2、为本条记录生成随机 IV；3、原子替换文件。
-      const document = await this.#read();
+    return this.#withWriteLock(async (document) => {
+      // 1、原记录必须仍存在且访问令牌相同，才能提交迟到的续期结果。
+      if (expectedAccessToken !== undefined) {
+        const current = document.records[credentialRef];
+        if (
+          !current ||
+          (await this.#decrypt(credentialRef, current)).accessToken !== expectedAccessToken
+        )
+          return false;
+      }
+      // 2、为本条记录生成随机 IV，保留其他邮箱刚写入的记录。
       const key = await this.#key(Object.keys(document.records).length === 0);
       const iv = randomBytes(12);
       const cipher = createCipheriv('aes-256-gcm', key, iv);
@@ -74,6 +102,7 @@ export class EncryptedFileCredentialVault implements WritableCredentialVault {
         ciphertext: ciphertext.toString('base64'),
       };
       await this.#write(document);
+      return true;
     });
   }
 
@@ -83,32 +112,37 @@ export class EncryptedFileCredentialVault implements WritableCredentialVault {
     return this.#serialize(async () => {
       const record = (await this.#read()).records[credentialRef];
       if (!record) throw new CredentialNotFoundError();
-      try {
-        // 1、使用引用作为附加认证数据；2、验证认证标签后才解析凭据 JSON。
-        const decipher = createDecipheriv(
-          'aes-256-gcm',
-          await this.#key(false),
-          Buffer.from(record.iv, 'base64'),
-        );
-        decipher.setAAD(aad(credentialRef));
-        decipher.setAuthTag(Buffer.from(record.authTag, 'base64'));
-        const plaintext = Buffer.concat([
-          decipher.update(Buffer.from(record.ciphertext, 'base64')),
-          decipher.final(),
-        ]).toString('utf8');
-        return credentialValuesSchema.parse(JSON.parse(plaintext) as unknown);
-      } catch (error) {
-        if (error instanceof CredentialNotFoundError) throw error;
-        throw new Error('Encrypted credential cannot be decrypted.');
-      }
+      return this.#decrypt(credentialRef, record);
     });
+  }
+
+  /** 以引用验证认证标签后才解析凭据，避免暴露原始错误及密文。 */
+  async #decrypt(
+    credentialRef: string,
+    record: z.infer<typeof encryptedRecordSchema>,
+  ): Promise<Record<string, string>> {
+    try {
+      const decipher = createDecipheriv(
+        'aes-256-gcm',
+        await this.#key(false),
+        Buffer.from(record.iv, 'base64'),
+      );
+      decipher.setAAD(aad(credentialRef));
+      decipher.setAuthTag(Buffer.from(record.authTag, 'base64'));
+      const plaintext = Buffer.concat([
+        decipher.update(Buffer.from(record.ciphertext, 'base64')),
+        decipher.final(),
+      ]).toString('utf8');
+      return credentialValuesSchema.parse(JSON.parse(plaintext) as unknown);
+    } catch {
+      throw new Error('Encrypted credential cannot be decrypted.');
+    }
   }
 
   /** 从加密文件移除指定凭据；不存在时保持幂等。 */
   public revoke(ref: string): Promise<void> {
     const credentialRef = parseCredentialRef(ref);
-    return this.#serialize(async () => {
-      const document = await this.#read();
+    return this.#withWriteLock(async (document) => {
       if (!document.records[credentialRef]) return;
       const records = Object.fromEntries(
         Object.entries(document.records).filter(([key]) => key !== credentialRef),
@@ -117,7 +151,37 @@ export class EncryptedFileCredentialVault implements WritableCredentialVault {
     });
   }
 
-  /** 串行化读写，避免并发更新覆盖其他邮箱的密文记录。 */
+  /** 侧车文件只用作跨进程排他锁，无表和凭据，崩溃时由系统释放。锁内仅允许本地读改写。 */
+  #withWriteLock<T>(operation: (document: EncryptedCredentialDocument) => Promise<T>): Promise<T> {
+    return this.#serialize(async () => {
+      await mkdir(path.dirname(this.#filePath), { recursive: true });
+      const lock = new Database(`${this.#filePath}.lock`, { timeout: 0 });
+      try {
+        // 1、异步让出事件循环，避免阻塞持锁实例完成文件写入。
+        const deadline = Date.now() + 5_000;
+        for (;;) {
+          try {
+            lock.exec('BEGIN EXCLUSIVE');
+            break;
+          } catch (error) {
+            if (
+              !(error instanceof Database.SqliteError) ||
+              error.code !== 'SQLITE_BUSY' ||
+              Date.now() >= deadline
+            )
+              throw error;
+            await delay(10);
+          }
+        }
+        // 2、必须在取得锁后重新读取整个密文文件。
+        return await operation(await this.#read());
+      } finally {
+        lock.close();
+      }
+    });
+  }
+
+  /** 保持同一实例发起的读写顺序。 */
   #serialize<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.#queue.then(operation);
     this.#queue = result.then(
@@ -143,7 +207,6 @@ export class EncryptedFileCredentialVault implements WritableCredentialVault {
   /** 以仅当前用户可读写的临时文件完成原子替换。 */
   async #write(document: EncryptedCredentialDocument): Promise<void> {
     const value = encryptedCredentialDocumentSchema.parse(document);
-    await mkdir(path.dirname(this.#filePath), { recursive: true });
     const temporaryPath = `${this.#filePath}.${randomBytes(12).toString('hex')}.tmp`;
     try {
       // 1、排他创建临时密文；2、原子替换正式文件；3、失败时只清理本次临时文件。

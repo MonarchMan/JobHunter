@@ -67,6 +67,7 @@ import {
 } from '../persistence/source-catalog-seed.js';
 import {
   createMailConnectorRegistry,
+  type mailOAuthClients,
   EncryptedFileCredentialVault,
   FileMailboxConfigStore,
   MailRuntimeStateStore,
@@ -171,6 +172,7 @@ export function createRecruitmentTasks(
       readonly credentialPath: string;
       readonly credentialKeyPath: string;
       readonly credentialMasterKey?: string;
+      readonly oauth?: ReturnType<typeof mailOAuthClients>;
       readonly defaultTimezone?: string;
     };
   },
@@ -303,7 +305,7 @@ export function createRecruitmentTasks(
       keyFilePath: input.mail.credentialKeyPath,
       ...(input.mail.credentialMasterKey ? { masterKey: input.mail.credentialMasterKey } : {}),
     });
-    const connectorRegistry = createMailConnectorRegistry((ref) => credentialVault.get(ref));
+    const connectorRegistry = createMailConnectorRegistry(credentialVault, input.mail.oauth);
     const recruitmentRepository = new SqliteRecruitmentMailRepository(database.client);
     const syncRepository = createRecruitmentMailSyncRepository({
       repository: recruitmentRepository,

@@ -11,6 +11,7 @@ import {
 } from '../../../../../../src/server/http.js';
 import {
   createMailOAuthAttempt,
+  mailOAuthRedirectUri,
   type MailOAuthProvider,
 } from '../../../../../../src/server/mail-oauth-cookie.js';
 
@@ -32,17 +33,26 @@ export async function POST(
     if (!config) {
       return badRequestResponse('尚未配置 Gmail OAuth 客户端，请先设置 GMAIL_CLIENT_ID。');
     }
-    authorizationUrl = buildGmailAuthorizationUrl(config, attempt.state, {
-      codeChallenge: attempt.codeChallenge,
-    });
+    authorizationUrl = buildGmailAuthorizationUrl(
+      { ...config, redirectUri: mailOAuthRedirectUri(request, config.redirectUri) },
+      attempt.state,
+      {
+        codeChallenge: attempt.codeChallenge,
+      },
+    );
   } else {
     const config = container.mailOAuth.microsoftGraph;
     if (!config) {
       return badRequestResponse('尚未配置 Microsoft OAuth 客户端，请先设置 MICROSOFT_CLIENT_ID。');
     }
-    authorizationUrl = buildMicrosoftGraphAuthorizationUrl(config, attempt.state, config.tenant, {
-      codeChallenge: attempt.codeChallenge,
-    });
+    authorizationUrl = buildMicrosoftGraphAuthorizationUrl(
+      { ...config, redirectUri: mailOAuthRedirectUri(request, config.redirectUri) },
+      attempt.state,
+      config.tenant,
+      {
+        codeChallenge: attempt.codeChallenge,
+      },
+    );
   }
   const response = dataResponse({ authorizationUrl });
   response.headers.append('Set-Cookie', attempt.cookie);

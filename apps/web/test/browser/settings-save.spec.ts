@@ -64,6 +64,30 @@ test('统一保存先校验跨区输入，两个入口同步等待，重试只�
   await expect(worker).toHaveValue(nextLimit);
 });
 
+test('邮箱启停立即反馈，保存期间防止重复操作，失败时恢复原状态', async ({ page }) => {
+  await page.goto('/settings#settings-mailbox');
+  const mailbox = page.getByRole('article').filter({ hasText: 'f***@qq.com' });
+  const pause = mailbox.getByRole('button', { name: /暂停邮箱同步/ });
+  const resume = mailbox.getByRole('button', { name: /启用邮箱同步/ });
+  const release = Promise.withResolvers<undefined>();
+  await page.route('**/api/mailboxes/browser-fixture-qq', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ enabled: false });
+    await release.promise;
+    await route.fulfill({ status: 400, json: { error: { message: '暂停同步失败。' } } });
+  });
+  try {
+    await pause.click();
+    await expect(resume).toBeDisabled();
+    await expect(resume).toHaveAttribute('aria-busy', 'true');
+    await expect(mailbox.getByText('已暂停同步')).toBeVisible();
+  } finally {
+    release.resolve(undefined);
+  }
+  await expect(page.getByText('暂停同步失败。')).toBeVisible();
+  await expect(pause).toBeEnabled();
+  await expect(mailbox.getByText('已暂停同步')).toBeHidden();
+});
+
 test('邮箱新增和编辑可撤销，空白新增表单不阻塞已有邮箱的修改', async ({ page }) => {
   await page.goto('/settings#settings-mailbox');
   const mailbox = page.getByRole('article').filter({ hasText: 'f***@qq.com' });

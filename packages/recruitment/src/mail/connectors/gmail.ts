@@ -11,7 +11,9 @@ import {
   type ExternalMailMessageRef,
   type MailHealthResult,
 } from '@jobhunter/recruitment/mail-contracts';
-import { credentialValue, requestJson, safeMessage, safeRef } from './shared.js';
+import { safeMessage, safeRef } from './shared.js';
+import { OAuthMailClient, type OAuthCredentialVault } from './oauth-mail-client.js';
+import type { OAuthClientConfig } from './oauth.js';
 import { gmailConnectorMetadata } from './metadata.js';
 
 interface GmailMessageListResponse {
@@ -48,23 +50,17 @@ interface GmailPayload {
 /** Gmail API 的只读连接器；游标是 Gmail historyId，网络请求始终在事务外执行。 */
 export class GmailConnector implements MailboxConnector {
   public readonly metadata = gmailConnectorMetadata;
-  readonly #credentials: (
-    ref: string,
-    signal?: AbortSignal,
-  ) => Promise<Readonly<Record<string, string>>>;
+  readonly #client: OAuthMailClient;
   readonly #baseUrl = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
-  public constructor(
-    credentials: (ref: string, signal?: AbortSignal) => Promise<Readonly<Record<string, string>>>,
-  ) {
-    this.#credentials = credentials;
+  public constructor(vault: OAuthCredentialVault, config?: OAuthClientConfig | null) {
+    this.#client = new OAuthMailClient(this.metadata.providerKey, vault, config);
   }
 
   public async listFolders(context: MailboxReadContext): Promise<readonly MailFolder[]> {
-    const token = await this.#token(context);
-    const result = await requestJson<{
+    const result = await this.#client.get<{
       labels?: { id: string; name: string; type?: string }[];
-    }>(`${this.#baseUrl}/labels`, this.#init(token, context));
+    }>(`${this.#baseUrl}/labels`, context);
     return (result.labels ?? []).map((label) => ({
       id: label.id,
       displayName: label.name,
@@ -77,23 +73,15 @@ export class GmailConnector implements MailboxConnector {
     context: MailboxReadContext,
     request: MailChangeRequest,
   ): AsyncIterable<MailChangePage> {
-    const token = await this.#token(context);
     const pageSize = Math.min(request.pageSize ?? 100, 500);
     const cursor = asGmailCursor(request.cursor);
     if (cursor?.historyId) {
-      yield* this.#historyPages(
-        token,
-        context,
-        request,
-        cursor.historyId,
-        pageSize,
-        cursor.pageToken,
-      );
+      yield* this.#historyPages(context, request, cursor.historyId, pageSize, cursor.pageToken);
       return;
     }
-    const initialProfile = await requestJson<{ historyId: string }>(
+    const initialProfile = await this.#client.get<{ historyId: string }>(
       `${this.#baseUrl}/profile`,
-      this.#init(token, context),
+      context,
     );
     const after = Math.floor(
       (Date.now() - Math.min(request.lookbackDays, 365) * 86_400_000) / 1000,
@@ -112,8 +100,8 @@ export class GmailConnector implements MailboxConnector {
       url.searchParams.set('maxResults', String(pageSize));
       url.searchParams.set('q', query);
       if (pageToken) url.searchParams.set('pageToken', pageToken);
-      const list = await requestJson<GmailMessageListResponse>(url, this.#init(token, context));
-      for (const item of list.messages ?? []) refs.push(await this.#ref(token, context, item.id));
+      const list = await this.#client.get<GmailMessageListResponse>(url, context);
+      for (const item of list.messages ?? []) refs.push(await this.#ref(context, item.id));
       if (refs.length >= pageSize) {
         const page = refs.splice(0, pageSize);
         yield {
@@ -131,17 +119,16 @@ export class GmailConnector implements MailboxConnector {
         hasMore: true,
       };
     }
-    yield* this.#historyPages(token, context, request, initialProfile.historyId, pageSize);
+    yield* this.#historyPages(context, request, initialProfile.historyId, pageSize);
   }
 
   public async fetchMessage(
     context: MailboxReadContext,
     message: ExternalMailMessageRef,
   ): Promise<ExternalMailMessage> {
-    const token = await this.#token(context);
-    const result = await requestJson<GmailApiMessage>(
+    const result = await this.#client.get<GmailApiMessage>(
       `${this.#baseUrl}/messages/${encodeURIComponent(message.externalMessageKey)}?format=full`,
-      this.#init(token, context),
+      context,
     );
     return externalMailMessageSchema.parse(
       safeMessage({
@@ -151,9 +138,8 @@ export class GmailConnector implements MailboxConnector {
         fromAddress: parseAddress(header(result.payload, 'from')),
         textBody: decodeBody(result.payload, 'text/plain'),
         htmlBody: nullableBody(result.payload, 'text/html'),
-        headers: Object.fromEntries(
-          (result.payload?.headers ?? []).map((item) => [item.name.toLowerCase(), item.value]),
-        ),
+        // 只提取分类所需字段，避免无关的超长邮件头阻断正文读取。
+        headers: {},
       }),
     );
   }
@@ -164,7 +150,6 @@ export class GmailConnector implements MailboxConnector {
   }
 
   async *#historyPages(
-    token: string,
     context: MailboxReadContext,
     request: MailChangeRequest,
     historyId: string,
@@ -180,7 +165,7 @@ export class GmailConnector implements MailboxConnector {
       if (pageToken) url.searchParams.set('pageToken', pageToken);
       let result: GmailHistoryResponse;
       try {
-        result = await requestJson<GmailHistoryResponse>(url, this.#init(token, context));
+        result = await this.#client.get<GmailHistoryResponse>(url, context);
       } catch (error) {
         if (error instanceof MailConnectorError && error.category === 'parse_changed') {
           throw new MailConnectorError(
@@ -205,7 +190,7 @@ export class GmailConnector implements MailboxConnector {
         );
       const refs = await Promise.all(
         [...new Map(messages.map((item) => [item.id, item])).values()].map((item) =>
-          this.#ref(token, context, item.id),
+          this.#ref(context, item.id),
         ),
       );
       pageToken = result.nextPageToken;
@@ -219,14 +204,10 @@ export class GmailConnector implements MailboxConnector {
     } while (pageToken);
   }
 
-  async #ref(
-    token: string,
-    context: MailboxReadContext,
-    id: string,
-  ): Promise<ExternalMailMessageRef> {
-    const result = await requestJson<GmailApiMessage>(
+  async #ref(context: MailboxReadContext, id: string): Promise<ExternalMailMessageRef> {
+    const result = await this.#client.get<GmailApiMessage>(
       `${this.#baseUrl}/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Date`,
-      this.#init(token, context),
+      context,
     );
     const receivedAt = Number(result.internalDate ?? Date.now());
     return safeRef(
@@ -243,20 +224,6 @@ export class GmailConnector implements MailboxConnector {
         changeKind: 'added',
       }),
     );
-  }
-
-  async #token(context: MailboxReadContext): Promise<string> {
-    const values = await credentialValue(context, this.#credentials);
-    if (!values.accessToken)
-      throw new MailConnectorError('authentication_required', 'Gmail access token is missing.');
-    return values.accessToken;
-  }
-  #init(token: string, context: MailboxReadContext): RequestInit & { timeoutMs: number } {
-    return {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-      ...(context.signal ? { signal: context.signal } : {}),
-      timeoutMs: context.timeoutMs ?? 30_000,
-    };
   }
 }
 

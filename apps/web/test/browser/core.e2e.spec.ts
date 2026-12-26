@@ -59,9 +59,8 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(providers.getByRole('menuitem', { name: /Microsoft 365/ })).toBeVisible();
     await expect(providers.getByRole('menuitem', { name: /IMAP 邮箱/ })).toBeVisible();
     await providers.getByRole('menuitem', { name: /Gmail/ }).click();
-    await expect(page.getByRole('heading', { name: '添加 Gmail' })).toBeVisible();
-    await expect(page.getByRole('button', { name: '使用 Google 账号连接' })).toBeDisabled();
-    await page.getByRole('button', { name: '取消' }).click();
+    await expect(page.getByText(/尚未配置 Gmail OAuth 客户端.*GMAIL_CLIENT_ID/)).toBeVisible();
+    await expect(providers).toBeHidden();
     await page.getByRole('button', { name: '添加邮箱连接' }).click();
     await page
       .getByRole('menu', { name: '选择邮箱类型' })
@@ -117,6 +116,51 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(replacement).toHaveAttribute('type', 'text');
     await mailbox.getByRole('button', { name: '取消' }).click();
     await expect(mailbox.getByRole('button', { name: '编辑邮箱连接 f***@qq.com' })).toBeVisible();
+  });
+
+  test('选择 OAuth 邮箱后在新窗口授权，原页保留草稿并接收结果', async ({ page, context }) => {
+    await page.goto('/settings#settings-mailbox');
+    await page.getByLabel('记住筛选条件').click();
+    // 跨域登录页和授权后的邮箱快照均使用夹具，避免真实登录和写入。
+    await context.route('https://auth.example.test/**', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<title>授权</title>' }),
+    );
+    await page.route('**/api/mailboxes', (route) => {
+      expect(route.request().method()).toBe('GET');
+      const mailbox = {
+        mailboxKey: 'fixture',
+        providerKey: 'gmail',
+        maskedAddress: 'g***@gmail.com',
+      };
+      return route.fulfill({ json: { data: { mailboxes: [mailbox] } } });
+    });
+    for (const [provider, name, result, expected] of [
+      ['gmail', /Gmail/, 'mailboxConnected=gmail', 'g***@gmail.com'],
+      [
+        'microsoft-graph',
+        /Microsoft 365/,
+        'mailboxError=authorization_cancelled',
+        '邮箱授权已取消。',
+      ],
+    ] as const) {
+      const authorizationUrl = 'https://auth.example.test/' + provider;
+      await page.route('**/api/mailboxes/oauth/' + provider + '/start', (route) => {
+        expect(route.request().method()).toBe('POST');
+        return route.fulfill({ json: { data: { authorizationUrl } } });
+      });
+      await page.getByRole('button', { name: '添加邮箱连接' }).click();
+      const opened = context.waitForEvent('page');
+      await page.getByRole('menuitem', { name }).click();
+      const popup = await opened;
+      await popup.waitForURL(authorizationUrl);
+      expect(await popup.evaluate(() => window.opener === null)).toBe(true);
+      const closed = popup.waitForEvent('close');
+      await popup.goto('/settings?' + result, { waitUntil: 'commit' });
+      await closed;
+      await expect(page.getByText(expected, { exact: true })).toBeVisible();
+      await expect(page).toHaveURL('/settings#settings-mailbox');
+      await expect(page.getByRole('button', { name: '保存设置', exact: true })).toBeEnabled();
+    }
   });
 
   test('keeps the mailbox settings panel within a narrow viewport', async ({ page }) => {

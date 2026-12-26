@@ -4,6 +4,18 @@ export type MailOAuthProvider = 'gmail' | 'microsoft-graph';
 
 const cookieName = 'jobhunter_mail_oauth';
 
+/** Next.js 可能把 request.url 中的回环 IP 改写为 localhost。仅在配置的同端口回环地址间匹配浏览器 Host，避免跨主机丢失授权 Cookie。 */
+export function mailOAuthRedirectUri(request: Request, configured: string): string {
+  const url = new URL(configured);
+  if (url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') return configured;
+  const host = request.headers.get('host')?.toLowerCase();
+  for (const hostname of ['localhost', '127.0.0.1']) {
+    url.hostname = hostname;
+    if (url.host === host) return url.href;
+  }
+  return configured;
+}
+
 /** 创建一次性 OAuth state、PKCE verifier 和对应的 HttpOnly Cookie。 */
 export function createMailOAuthAttempt(
   provider: MailOAuthProvider,

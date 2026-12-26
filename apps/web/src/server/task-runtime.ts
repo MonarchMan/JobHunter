@@ -10,6 +10,7 @@ import {
 import { createCleanupTasks } from '@jobhunter/common/task-cleanup';
 import { SqliteRuntimeReferenceReader } from '@jobhunter/common/persistence/runtime-reference-reader';
 import { createRecruitmentTasks } from '@jobhunter/recruitment/tasks';
+import { mailOAuthClients } from '@jobhunter/recruitment/mail-oauth';
 import { createFirstPartySourceComposition } from '@jobhunter/recruitment/source-runtime';
 import { SqliteRecruitmentCleanupParticipant } from '@jobhunter/recruitment/persistence/cleanup-participant';
 import { SqliteMatchingJobReader } from '@jobhunter/recruitment/persistence/matching-job-reader';
@@ -144,6 +145,7 @@ export function createConfiguredTaskApplication(
           platformBrowser: config.platforms.browser?.value ?? 'auto',
           platformRequestIntervalMsByProvider: config.platforms.requestIntervalMsByProvider.value,
           mail: {
+            oauth: mailOAuthClients(config.mail),
             modelMode: config.mail.classification.modelMode.value,
             mailboxConfigPath: config.bootstrap.mailboxConfigPath.value,
             credentialPath: config.bootstrap.mailboxCredentialPath.value,

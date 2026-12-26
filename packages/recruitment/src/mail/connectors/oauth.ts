@@ -1,11 +1,44 @@
+import type { AppConfig } from '@jobhunter/common/config/index';
 import { MailConnectorError } from '@jobhunter/recruitment/mail-contracts';
+import { z } from 'zod';
 
-/** OAuth 授权配置；clientSecret 只在本机 code exchange 短生命周期内使用。 */
+/** OAuth 客户端配置；机密仅在服务端交换或刷新令牌时使用。 */
 export interface OAuthClientConfig {
   readonly clientId: string;
   readonly clientSecret?: string;
   readonly redirectUri: string;
+  readonly tenant?: string;
 }
+
+/** Web 回调与任务线程共用客户端身份，不把配置放进任务载荷。 */
+export function mailOAuthClients(mail: AppConfig['mail']): {
+  readonly gmail: OAuthClientConfig | null;
+  readonly microsoftGraph: OAuthClientConfig | null;
+} {
+  const client = (provider: 'gmail' | 'microsoft-graph'): OAuthClientConfig | null => {
+    const config = provider === 'gmail' ? mail.gmail : mail.microsoftGraph;
+    if (!config.clientId.value) return null;
+    return {
+      clientId: config.clientId.value,
+      ...(config.clientSecret.value ? { clientSecret: config.clientSecret.value.reveal() } : {}),
+      ...(provider === 'microsoft-graph' ? { tenant: mail.microsoftGraph.tenant.value } : {}),
+      redirectUri: `${mail.webBaseUrl.value}/api/mailboxes/oauth/${provider}/callback`,
+    };
+  };
+  return { gmail: client('gmail'), microsoftGraph: client('microsoft-graph') };
+}
+
+/** 仅接受可用于 Bearer 请求的非空令牌，忽略供应商附带的其他身份信息。 */
+const tokenSchema = z.object({
+  access_token: z.string().min(1).max(16_384).regex(/^\S+$/),
+  refresh_token: z.string().min(1).max(16_384).optional(),
+  expires_in: z.number().int().positive().max(31_536_000).optional(),
+  scope: z.string().max(4096).optional(),
+  token_type: z
+    .string()
+    .regex(/^bearer$/i)
+    .optional(),
+});
 
 /** 已交换的 OAuth 凭据；调用方应立即写入 CredentialVault。 */
 export interface OAuthTokenSet {
@@ -42,7 +75,7 @@ export function buildGmailAuthorizationUrl(
   return url.toString();
 }
 
-/** 生成 Microsoft Graph delegated Mail.Read 授权地址。 */
+/** 生成 Microsoft Graph 只读委托授权地址。 */
 export function buildMicrosoftGraphAuthorizationUrl(
   config: OAuthClientConfig,
   state: string,
@@ -56,13 +89,31 @@ export function buildMicrosoftGraphAuthorizationUrl(
   url.searchParams.set('redirect_uri', config.redirectUri);
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('response_mode', 'query');
-  url.searchParams.set('scope', 'openid offline_access Mail.Read');
+  // 回调通过 /me 确认登录邮箱，需要独立于邮件读取的 User.Read 权限。
+  url.searchParams.set('scope', 'openid offline_access User.Read Mail.Read');
   url.searchParams.set('state', state);
   if (security) {
     url.searchParams.set('code_challenge', security.codeChallenge);
     url.searchParams.set('code_challenge_method', 'S256');
   }
   return url.toString();
+}
+
+/** 只有请求未取得响应时报告网络错误，供应商返回的拒绝授权由调用方分类。 */
+async function requestOAuth(
+  fetchImpl: typeof fetch,
+  endpoint: string,
+  init: RequestInit,
+): Promise<Response> {
+  try {
+    return await fetchImpl(endpoint, {
+      ...init,
+      redirect: 'error',
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (cause) {
+    throw new MailConnectorError('network_temporary', 'OAuth service unreachable.', { cause });
+  }
 }
 
 /** 使用授权码交换 token；不记录响应正文，也不把 token 写入普通日志。 */
@@ -74,19 +125,40 @@ export async function exchangeOAuthCode(
   codeVerifier?: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<OAuthTokenSet> {
-  const endpoint =
-    provider === 'gmail'
-      ? 'https://oauth2.googleapis.com/token'
-      : `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/token`;
   const body = new URLSearchParams({
-    client_id: config.clientId,
     code,
     redirect_uri: config.redirectUri,
     grant_type: 'authorization_code',
   });
-  if (config.clientSecret) body.set('client_secret', config.clientSecret);
   if (codeVerifier) body.set('code_verifier', codeVerifier);
-  const response = await fetchImpl(endpoint, {
+  return requestTokens(provider, config, body, tenant, fetchImpl);
+}
+
+/** 沿用授权时授予的权限，刷新时不再发送回调地址或请求额外 scope。 */
+export function refreshOAuthToken(
+  provider: 'gmail' | 'microsoft-graph',
+  config: OAuthClientConfig,
+  refreshToken: string,
+): Promise<OAuthTokenSet> {
+  const body = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken });
+  return requestTokens(provider, config, body, config.tenant ?? 'common', fetch);
+}
+
+/** 两种交换共用供应商端点与返回值校验；错误响应只读取标准错误码。 */
+async function requestTokens(
+  provider: 'gmail' | 'microsoft-graph',
+  config: OAuthClientConfig,
+  body: URLSearchParams,
+  tenant: string,
+  fetchImpl: typeof fetch,
+): Promise<OAuthTokenSet> {
+  const endpoint =
+    provider === 'gmail'
+      ? 'https://oauth2.googleapis.com/token'
+      : `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/token`;
+  body.set('client_id', config.clientId);
+  if (config.clientSecret) body.set('client_secret', config.clientSecret);
+  const response = await requestOAuth(fetchImpl, endpoint, {
     method: 'POST',
     headers: {
       Accept: 'application/json',
@@ -94,25 +166,37 @@ export async function exchangeOAuthCode(
     },
     body,
   });
-  if (!response.ok)
+  if (response.status === 429)
+    throw new MailConnectorError('rate_limited', 'OAuth rate limit reached.');
+  if (response.status >= 500)
+    throw new MailConnectorError('upstream_5xx', 'OAuth service unavailable.');
+  let raw: unknown;
+  try {
+    raw = await response.json();
+  } catch (error) {
     throw new MailConnectorError(
-      response.status === 401
-        ? 'authentication_required'
-        : response.status >= 500
-          ? 'upstream_5xx'
-          : 'permission_denied',
-      'OAuth code exchange failed.',
+      error instanceof SyntaxError ? 'parse_changed' : 'network_temporary',
+      'OAuth response unavailable.',
     );
-  const payload = (await response.json()) as Record<string, unknown>;
-  if (typeof payload.access_token !== 'string')
-    throw new MailConnectorError('parse_changed', 'OAuth provider returned no access token.');
-  const expiresIn = typeof payload.expires_in === 'number' ? payload.expires_in : null;
+  }
+  if (!response.ok) {
+    const code = z.object({ error: z.string() }).safeParse(raw).data?.error;
+    if (code === 'invalid_client' || code === 'unauthorized_client')
+      throw new MailConnectorError('invalid_config', 'Invalid OAuth client.');
+    if (code === 'temporarily_unavailable' || code === 'server_error')
+      throw new MailConnectorError('network_temporary', 'OAuth service unavailable.');
+    if (response.status === 401 || code === 'invalid_grant' || code === 'interaction_required')
+      throw new MailConnectorError('authentication_required', 'Mailbox authorization is required.');
+    throw new MailConnectorError('permission_denied', 'OAuth request denied.');
+  }
+  const payload = tokenSchema.safeParse(raw).data;
+  if (!payload) throw new MailConnectorError('parse_changed', 'Invalid OAuth token response.');
   return {
     accessToken: payload.access_token,
-    refreshToken: typeof payload.refresh_token === 'string' ? payload.refresh_token : null,
-    expiresAt: expiresIn === null ? null : Date.now() + expiresIn * 1000,
-    scope: typeof payload.scope === 'string' ? payload.scope : '',
-    tokenType: typeof payload.token_type === 'string' ? payload.token_type : 'Bearer',
+    refreshToken: payload.refresh_token ?? null,
+    expiresAt: payload.expires_in ? Date.now() + payload.expires_in * 1000 : null,
+    scope: payload.scope ?? '',
+    tokenType: payload.token_type ?? 'Bearer',
   };
 }
 
@@ -126,7 +210,7 @@ export async function fetchOAuthMailboxAddress(
     provider === 'gmail'
       ? 'https://gmail.googleapis.com/gmail/v1/users/me/profile'
       : 'https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName';
-  const response = await fetchImpl(endpoint, {
+  const response = await requestOAuth(fetchImpl, endpoint, {
     headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
   });
   if (!response.ok) {

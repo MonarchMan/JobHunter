@@ -94,10 +94,6 @@ async function MailboxSection(): Promise<ReactElement> {
       initial={await container.services.mailboxes.snapshot()}
       mailModelMode={runtime.mailModelMode}
       modelAvailable={Boolean(runtime.baseUrl && runtime.model && runtime.hasKey)}
-      oauthAvailability={{
-        gmail: container.mailOAuth.gmail !== null,
-        microsoftGraph: container.mailOAuth.microsoftGraph !== null,
-      }}
     />
   );
 }

@@ -418,12 +418,8 @@ export function createMailboxSyncTaskHandler(input: {
           afterId = ref.id;
         }
       }
-      const result = await input.service.sync(
-        config,
-        connector,
-        config.credentialRef,
-        context.signal,
-        {
+      const result = await input.service
+        .sync(config, connector, config.credentialRef, context.signal, {
           shouldSkipPage: (nextCursor) => completedKeys.has(stableCursorKey(nextCursor)),
           processPage: async (refs) => {
             // 2.a、处理同页其他邮件后才抛错，失败页不能提交游标。
@@ -448,8 +444,12 @@ export function createMailboxSyncTaskHandler(input: {
             completedCursors.push(cursor);
             context.checkpoint?.({ completedCursors: [...completedCursors] });
           },
-        },
-      );
+        })
+        .catch((error: unknown) => {
+          // 发现阶段也会触发续期，保留可重试分类与页内已经归类的任务错误。
+          if (error instanceof MailConnectorError) throw mapMailConnectorError(error);
+          throw error;
+        });
       if (unavailable > 0) context.logger.warn('mailbox.messages_unavailable', { unavailable });
       if (backlogError) throw backlogError;
       return {
@@ -492,7 +492,7 @@ const mailTaskErrors: Partial<
   network_temporary: ['network_temporary', 'Mailbox network request failed.'],
   upstream_5xx: ['upstream_5xx', 'Mailbox provider is unavailable.'],
   cancelled: ['cancelled', 'Mailbox task was cancelled.'],
-  authentication_required: ['invalid_config', 'Mailbox authorization is unavailable.'],
+  authentication_required: ['invalid_config', '邮箱授权已失效，请重新连接邮箱。'],
   permission_denied: ['invalid_config', 'Mailbox authorization is unavailable.'],
   invalid_config: ['invalid_config', 'Mailbox authorization is unavailable.'],
   parse_changed: ['parse_changed', 'Mailbox incremental state is invalid.'],

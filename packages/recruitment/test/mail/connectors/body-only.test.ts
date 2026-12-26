@@ -129,6 +129,11 @@ describe('mail body-only boundary', () => {
           id: 'gmail-1',
           payload: {
             mimeType: 'multipart/mixed',
+            headers: [
+              { name: 'Subject', value: '面试邀请' },
+              { name: 'From', value: '招聘团队 <hr@example.test>' },
+              { name: 'X-Spam-Report', value: 'x'.repeat(2_001) },
+            ],
             parts: [
               {
                 mimeType: 'text/plain',
@@ -149,11 +154,17 @@ describe('mail body-only boundary', () => {
     );
     vi.stubGlobal('fetch', fetcher);
 
-    const message = await new GmailConnector(() =>
-      Promise.resolve({ accessToken: 'test-token' }),
-    ).fetchMessage(context, { ...reference, providerKey: 'gmail', externalMessageKey: 'gmail-1' });
+    const message = await new GmailConnector({
+      get: () => Promise.resolve({ accessToken: 'test-token' }),
+      replaceIfCurrent: vi.fn(),
+    }).fetchMessage(context, { ...reference, providerKey: 'gmail', externalMessageKey: 'gmail-1' });
 
-    expect(message.textBody).toBe('示例面试邀请正文');
+    expect(message).toMatchObject({
+      subject: '面试邀请',
+      fromAddress: 'hr@example.test',
+      textBody: '示例面试邀请正文',
+    });
+    expect(message.headers).toEqual({});
     expect(JSON.stringify(message)).not.toContain('SECRET');
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
@@ -163,6 +174,9 @@ describe('mail body-only boundary', () => {
       new Response(
         JSON.stringify({
           id: 'graph-1',
+          internetMessageHeaders: [
+            { name: 'X-Microsoft-Antispam-Message-Info', value: 'x'.repeat(2_001) },
+          ],
           body: { contentType: 'html', content: '<p>面试邀请</p>' },
         }),
         { status: 200 },
@@ -170,17 +184,19 @@ describe('mail body-only boundary', () => {
     );
     vi.stubGlobal('fetch', fetcher);
 
-    const message = await new MicrosoftGraphConnector(() =>
-      Promise.resolve({ accessToken: 'test-token' }),
-    ).fetchMessage(context, {
+    const message = await new MicrosoftGraphConnector({
+      get: () => Promise.resolve({ accessToken: 'test-token' }),
+      replaceIfCurrent: vi.fn(),
+    }).fetchMessage(context, {
       ...reference,
       providerKey: 'microsoft-graph',
       externalMessageKey: 'graph-1',
     });
 
     expect(message.htmlBody).toBe('<p>面试邀请</p>');
+    expect(message.headers).toEqual({});
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(String(fetcher.mock.calls[0]?.[0])).not.toContain('attachments');
+    expect(String(fetcher.mock.calls[0]?.[0])).not.toMatch(/attachments|internetMessageHeaders/u);
   });
 
   it('fetches only current IMAP body parts and skips entire attachment subtrees', async () => {

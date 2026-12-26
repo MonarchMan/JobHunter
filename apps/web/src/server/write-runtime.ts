@@ -76,6 +76,7 @@ import {
   MailboxSettingsService,
   reconcileMailboxSchedules,
 } from '@jobhunter/recruitment/mail-application';
+import { mailOAuthClients } from '@jobhunter/recruitment/mail-oauth';
 import type { AppConfig } from '@jobhunter/common/config/index';
 import { SqliteArtifactStore } from '@jobhunter/user/persistence/artifact-store';
 import { NodeResumeFileReader } from '@jobhunter/user/persistence/resume-file-reader';
@@ -167,19 +168,7 @@ export interface WebApplicationContainer {
     remove(input: unknown): void;
   };
   readonly services: WebApplicationServices;
-  readonly mailOAuth: {
-    readonly gmail: {
-      readonly clientId: string;
-      readonly clientSecret?: string;
-      readonly redirectUri: string;
-    } | null;
-    readonly microsoftGraph: {
-      readonly clientId: string;
-      readonly clientSecret?: string;
-      readonly redirectUri: string;
-      readonly tenant: string;
-    } | null;
-  };
+  readonly mailOAuth: ReturnType<typeof mailOAuthClients>;
   close(): void;
 }
 
@@ -484,8 +473,6 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     }),
   };
   const pricing = new ModelPriceSettings(config.bootstrap.dataRoot.value);
-  const gmailClientId = config.mail.gmail.clientId.value;
-  const microsoftClientId = config.mail.microsoftGraph.clientId.value;
   return {
     services,
     pricing: {
@@ -514,29 +501,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
         entry: pathToFileURL(path.join(workspaceRoot, 'apps/web/src/server/task-thread-main.ts')),
       });
     },
-    mailOAuth: {
-      gmail:
-        gmailClientId === null
-          ? null
-          : {
-              clientId: gmailClientId,
-              ...(config.mail.gmail.clientSecret.value
-                ? { clientSecret: config.mail.gmail.clientSecret.value.reveal() }
-                : {}),
-              redirectUri: `${config.mail.webBaseUrl.value}/api/mailboxes/oauth/gmail/callback`,
-            },
-      microsoftGraph:
-        microsoftClientId === null
-          ? null
-          : {
-              clientId: microsoftClientId,
-              ...(config.mail.microsoftGraph.clientSecret.value
-                ? { clientSecret: config.mail.microsoftGraph.clientSecret.value.reveal() }
-                : {}),
-              redirectUri: `${config.mail.webBaseUrl.value}/api/mailboxes/oauth/microsoft-graph/callback`,
-              tenant: config.mail.microsoftGraph.tenant.value,
-            },
-    },
+    mailOAuth: mailOAuthClients(config.mail),
     close: () => {
       database.close();
     },

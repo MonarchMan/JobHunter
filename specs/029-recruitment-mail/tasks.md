@@ -17,7 +17,7 @@
 - [ ] **MAIL-T013** 验证待确认邮件重读、确认或忽略、申请歧义选择、事件幂等和乱序投影。（MAIL-011、MAIL-012、MAIL-013、MAIL-014、MAIL-017、MAIL-Q08）
 - [ ] **MAIL-T014** 验收邮箱设置、同步、待确认、申请时间线与安全外链。（MAIL-001、MAIL-009、MAIL-011、MAIL-012、MAIL-014、MAIL-015、MAIL-016）
 - [x] **MAIL-T014A** 增加 Web 邮箱配置最小闭环：从设置页管理 IMAP/QQ 连接，非敏感配置按原子 JSON 文件保存，凭据交由独立凭据端口保存；邮箱配置文件路径支持 `MAILBOX_CONFIG_PATH` 覆盖。（MAIL-001、MAIL-002、MAIL-015、MAIL-Q03、MAIL-Q04、MAIL-Q09）
-- [x] **MAIL-T014B** 将 Gmail、Microsoft 365 / Outlook 和 IMAP 统一接入设置页的渐进式添加入口：右上角“+”先选择 provider，再显示对应添加卡片；OAuth 使用 state、PKCE、HttpOnly Cookie 和凭据端口，未配置客户端时明确禁用。（MAIL-001、MAIL-002、MAIL-015、MAIL-015A、MAIL-Q03、MAIL-Q04）
+- [x] **MAIL-T014B** 在设置页“+”菜单中选择 Gmail 或 Microsoft 365 / Outlook 后打开授权窗口，回调后更新原页邮箱列表，保留设置草稿。选择 IMAP 时展开表单。OAuth 使用 state、PKCE、HttpOnly Cookie 和凭据端口。（MAIL-001、MAIL-002、MAIL-015、MAIL-015A、MAIL-Q03、MAIL-Q04）
 - [x] **MAIL-T014C** 为 IMAP 授权码提供受控临时查看与隐藏操作，验证窄屏编辑和 OAuth 令牌隔离。（MAIL-002、MAIL-015、MAIL-Q04）
 - [x] **MAIL-T014D** 按 ADR-0056 将邮箱凭据迁移为跨平台 AES-256-GCM 加密文件，支持独立密钥文件或环境主密钥、原子写入、删除、重启解密和 Windows 旧凭据一次性迁移；普通应用备份排除密文与密钥。（MAIL-002、MAIL-018、MAIL-Q04、MAIL-Q09）
 - [ ] **MAIL-T015** 实现断开、撤销凭据、暂停计划、配置/运行状态清理、派生数据删除和 `mail.retention@v1`，更新备份、恢复、doctor、日志脱敏和任务诊断。（MAIL-002、MAIL-004、MAIL-007、MAIL-018、MAIL-Q04、MAIL-Q09）
@@ -28,3 +28,4 @@
 - [x] **MAIL-T020** IMAP 原 UID 不存在时按邮件身份恢复正文读取，验证精确匹配、无匹配和附件隔离。（MAIL-017）
 - [x] **MAIL-T021** 将找不到的邮件引用标记为忽略，并排除垃圾邮件和已删除邮件的跨文件夹恢复。（MAIL-017）
 - [x] **MAIL-T022** 增加邮件 AI 显式开关和每邮箱同步频率、时间设置，验证默认计划、即时对账与模型保护。（MAIL-010、MAIL-017）
+- [x] **MAIL-T023** 实现 Gmail 和 Microsoft Graph 按需续期，验证临期刷新、并发合并、凭据轮换、401 单次重试及网络与授权错误分类。（MAIL-002、MAIL-002A、MAIL-Q06）

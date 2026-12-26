@@ -192,6 +192,26 @@ function connector(): MailboxConnector {
 const messageRefIdOf = (): string => 'message-ref-1';
 
 describe('mailbox sync task handler', () => {
+  it('distinguishes temporary scan errors from revoked authorization', async () => {
+    const sync = vi
+      .fn<MailSyncService['sync']>()
+      .mockRejectedValueOnce(new MailConnectorError('network_temporary', 'offline'))
+      .mockRejectedValueOnce(new MailConnectorError('authentication_required', 'invalid_grant'));
+    const handler = createMailboxSyncTaskHandler({
+      configs: { list: () => Promise.resolve([mailbox]) },
+      connectorFor: connector,
+      service: { sync } as unknown as MailSyncService,
+      classification: { pending: () => [] } as unknown as MailClassificationService,
+    });
+    const run = (): ReturnType<typeof handler.execute> =>
+      handler.execute(context(), { mailboxKey: mailbox.mailboxKey });
+    await expect(run()).rejects.toMatchObject({ category: 'network_temporary' });
+    await expect(run()).rejects.toMatchObject({
+      category: 'invalid_config',
+      safeSummary: '邮箱授权已失效，请重新连接邮箱。',
+    });
+  });
+
   assertExamples(['backlog', 'page'])('isolates a missing message from the %s', async (origin) => {
     const repository = new RecordingRepository();
     const missing = pendingMessage;
