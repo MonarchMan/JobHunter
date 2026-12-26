@@ -3,6 +3,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 export type MailOAuthProvider = 'gmail' | 'microsoft-graph';
 
 const cookieName = 'jobhunter_mail_oauth';
+export const mailOAuthAttemptSeconds = 600;
 
 /** Next.js 可能把 request.url 中的回环 IP 改写为 localhost。仅在配置的同端口回环地址间匹配浏览器 Host，避免跨主机丢失授权 Cookie。 */
 export function mailOAuthRedirectUri(request: Request, configured: string): string {
@@ -34,7 +35,7 @@ export function createMailOAuthAttempt(
     state,
     codeVerifier,
     codeChallenge,
-    cookie: `${cookieName}=${value}; Path=/api/mailboxes/oauth; HttpOnly; SameSite=Lax; Max-Age=600${secure ? '; Secure' : ''}`,
+    cookie: `${cookieName}=${value}; Path=/api/mailboxes/oauth; HttpOnly; SameSite=Lax; Max-Age=${String(mailOAuthAttemptSeconds)}${secure ? '; Secure' : ''}`,
   };
 }
 

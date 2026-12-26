@@ -89,9 +89,19 @@ async function MailboxSection(): Promise<ReactElement> {
   await browserTestRenderDelay('mailbox');
   const container = await getWebContainer();
   const runtime = readEditableSettings(runtimeSettingsInput());
+  const gmail = container.mailOAuth.gmail;
+  // 只有未配置时才给浏览器回调地址。凭据库故障不应阻断其他邮箱和设置。
+  const [initial, gmailSetup] = await Promise.all([
+    container.services.mailboxes.snapshot(),
+    gmail.read().then(
+      (client) => (client ? null : gmail.redirectUri),
+      () => 'unavailable',
+    ),
+  ]);
   return (
     <MailboxSettings
-      initial={await container.services.mailboxes.snapshot()}
+      initial={initial}
+      gmailSetup={gmailSetup}
       mailModelMode={runtime.mailModelMode}
       modelAvailable={Boolean(runtime.baseUrl && runtime.model && runtime.hasKey)}
     />

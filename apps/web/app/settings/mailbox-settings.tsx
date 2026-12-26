@@ -18,9 +18,11 @@ import { useSettingsForm } from './settings-save.js';
 import styles from './settings-details.module.css';
 import layout from './settings.module.css';
 import { PreferenceToggle } from './preference-toggle.js';
+import { GmailSetupDialog } from './gmail-setup-dialog.js';
 
 interface MailboxSettingsProperties {
   readonly initial: MailboxSettingsSnapshot;
+  readonly gmailSetup: string | null;
   readonly mailModelMode: EditableSettings['mailModelMode'];
   readonly modelAvailable: boolean;
 }
@@ -58,6 +60,7 @@ interface ApiResponse<T> {
 /** 设置页的邮箱连接管理；授权码只在用户主动显示期间短暂保留于客户端状态。 */
 export function MailboxSettings({
   initial,
+  gmailSetup,
   mailModelMode,
   modelAvailable,
 }: MailboxSettingsProperties): ReactElement {
@@ -73,6 +76,8 @@ export function MailboxSettings({
   const focusAfterDeletion = useRef(false);
   const [showImapForm, setShowImapForm] = useState(false);
   const [oauthBusy, setOAuthBusy] = useState(false);
+  const [showGmailSetup, setShowGmailSetup] = useState(false);
+  const [gmailImported, setGmailImported] = useState(false);
   const oauthWindow = useRef<{ popup: Window; channel: BroadcastChannel } | null>(null);
   const [preset, setPreset] = useState<'qq' | 'custom'>('qq');
   const [address, setAddress] = useState('');
@@ -167,7 +172,7 @@ export function MailboxSettings({
   };
 
   /** 发起只读 OAuth 授权；令牌交换只在服务端回调中进行。 */
-  const startOAuth = async (provider: 'gmail' | 'microsoft-graph'): Promise<void> => {
+  const startOAuth = async (provider: 'gmail' | 'microsoft-graph', file?: File): Promise<void> => {
     setShowProviderPicker(false);
     // 1、在用户点击时同步打开窗口。已有授权未结束时复用它，避免覆盖一次性 Cookie。
     const current = oauthWindow.current;
@@ -177,9 +182,17 @@ export function MailboxSettings({
     }
     current?.channel.close();
     oauthWindow.current = null;
+    if (provider === 'gmail' && !gmailImported && gmailSetup && !file) {
+      if (gmailSetup === 'unavailable')
+        showToast('无法读取 Gmail 凭据，请检查本机凭据库。', 'error');
+      else setShowGmailSetup(true);
+      return;
+    }
     const popup = window.open('', '_blank', 'popup,width=560,height=720');
     if (!popup) {
-      showToast('授权窗口被拦截，请允许此站点打开弹窗后重试。', 'error');
+      const message = '授权窗口被拦截，请允许此站点打开弹窗后重试。';
+      if (file) throw new Error(message);
+      showToast(message, 'error');
       return;
     }
     popup.opener = null;
@@ -188,6 +201,7 @@ export function MailboxSettings({
       const response = await fetch(`/api/mailboxes/oauth/${provider}/start`, {
         method: 'POST',
         headers: await mutationHeaders(),
+        ...(file ? { body: file } : {}),
       });
       const body = (await response.json()) as ApiResponse<{ readonly authorizationUrl: string }>;
       const authorizationUrl = body.data?.authorizationUrl;
@@ -202,14 +216,17 @@ export function MailboxSettings({
       channel.onmessage = ({ data }: MessageEvent<string>) => {
         channel.close();
         oauthWindow.current = null;
-        if (data === provider) void refreshMailboxes();
-        else showToast(oauthErrorMessage(data), 'error');
+        if (data === provider) {
+          if (provider === 'gmail') setGmailImported(true);
+          void refreshMailboxes();
+        } else showToast(oauthErrorMessage(data), 'error');
       };
       popup.location.replace(authorizationUrl);
     } catch (error) {
       popup.close();
       oauthWindow.current?.channel.close();
       oauthWindow.current = null;
+      if (file) throw error;
       showToast(error instanceof Error ? error.message : 'OAuth 授权启动失败。', 'error');
     } finally {
       setOAuthBusy(false);
@@ -885,6 +902,16 @@ export function MailboxSettings({
         <summary>配置文件位置</summary>
         <code>{initial.configurationPath ?? '使用默认数据目录'}</code>
       </details>
+      {showGmailSetup && gmailSetup && (
+        <GmailSetupDialog
+          redirectUri={gmailSetup}
+          returnFocusTo={menuTrigger.current}
+          onImport={(file) => startOAuth('gmail', file)}
+          onClose={() => {
+            setShowGmailSetup(false);
+          }}
+        />
+      )}
       {deletion && (
         <ConfirmDialog
           title="删除邮箱连接"

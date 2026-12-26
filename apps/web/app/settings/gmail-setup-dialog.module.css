@@ -1,0 +1,39 @@
+.setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.setup a {
+  color: var(--primary-hover);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.filename {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.address {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--surface-muted);
+  border-radius: var(--radius-control);
+  padding: 0.5rem 0.6rem;
+}
+
+.address code {
+  font-size: 0.8rem;
+  user-select: all;
+}
+
+.address button {
+  min-height: 2rem;
+  padding: 0 0.5rem;
+}

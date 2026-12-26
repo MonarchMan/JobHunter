@@ -2,3 +2,4 @@
 export * from './runtime-state.js';
 export * from './mailbox-config-store.js';
 export * from './encrypted-file-credential-vault.js';
+export * from './gmail-client.js';

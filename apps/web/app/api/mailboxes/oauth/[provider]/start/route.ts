@@ -4,6 +4,7 @@ import {
 } from '@jobhunter/recruitment/mail-oauth';
 import { getWebMutationContainer } from '../../../../../../src/server/container.js';
 import { verifyMutationRequest } from '../../../../../../src/server/csrf.js';
+import { prepareGmailImport } from '../../../../../../src/server/gmail-import.js';
 import {
   badRequestResponse,
   dataResponse,
@@ -29,17 +30,18 @@ export async function POST(
   const attempt = createMailOAuthAttempt(provider, new URL(request.url).protocol === 'https:');
   let authorizationUrl: string;
   if (provider === 'gmail') {
-    const config = container.mailOAuth.gmail;
-    if (!config) {
-      return badRequestResponse('尚未配置 Gmail OAuth 客户端，请先设置 GMAIL_CLIENT_ID。');
+    const gmail = container.mailOAuth.gmail;
+    const redirectUri = mailOAuthRedirectUri(request, gmail.redirectUri);
+    const configured = await gmail.read();
+    if (configured && request.body && request.headers.get('content-length') !== '0') {
+      return badRequestResponse('Gmail 已配置，请刷新页面后直接授权。');
     }
-    authorizationUrl = buildGmailAuthorizationUrl(
-      { ...config, redirectUri: mailOAuthRedirectUri(request, config.redirectUri) },
-      attempt.state,
-      {
-        codeChallenge: attempt.codeChallenge,
-      },
-    );
+    const config =
+      configured ?? (await prepareGmailImport(request, redirectUri, attempt.codeVerifier));
+    if ('error' in config) return badRequestResponse(config.error);
+    authorizationUrl = buildGmailAuthorizationUrl({ ...config, redirectUri }, attempt.state, {
+      codeChallenge: attempt.codeChallenge,
+    });
   } else {
     const config = container.mailOAuth.microsoftGraph;
     if (!config) {
@@ -54,7 +56,7 @@ export async function POST(
       },
     );
   }
-  const response = dataResponse({ authorizationUrl });
+  const response = dataResponse({ authorizationUrl }, { headers: { 'Cache-Control': 'no-store' } });
   response.headers.append('Set-Cookie', attempt.cookie);
   return response;
 }

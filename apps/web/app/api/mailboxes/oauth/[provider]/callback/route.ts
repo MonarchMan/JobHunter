@@ -1,6 +1,7 @@
 import { MailConnectorError } from '@jobhunter/recruitment/mail-contracts';
 import { exchangeOAuthCode, fetchOAuthMailboxAddress } from '@jobhunter/recruitment/mail-oauth';
 import { getWebContainer } from '../../../../../../src/server/container.js';
+import { takeGmailImport } from '../../../../../../src/server/gmail-import.js';
 import {
   clearMailOAuthCookie,
   mailOAuthRedirectUri,
@@ -20,11 +21,12 @@ export async function GET(
   if (!provider) return redirectToSettings(secure, 'mailboxError', 'unsupported_provider');
   const state = requestUrl.searchParams.get('state');
   const code = requestUrl.searchParams.get('code');
+  const codeVerifier = state && verifyMailOAuthAttempt(request, provider, state);
+  const imported = provider === 'gmail' && codeVerifier ? takeGmailImport(codeVerifier) : undefined;
   if (requestUrl.searchParams.has('error')) {
     return redirectToSettings(secure, 'mailboxError', 'authorization_cancelled');
   }
   if (!state || !code) return redirectToSettings(secure, 'mailboxError', 'invalid_callback');
-  const codeVerifier = verifyMailOAuthAttempt(request, provider, state);
   if (!codeVerifier) return redirectToSettings(secure, 'mailboxError', 'invalid_state');
 
   let stage = 'configuration';
@@ -32,7 +34,9 @@ export async function GET(
     const container = await getWebContainer();
     // 1、在事务外交换令牌并读取邮箱身份；2、令牌立即进入凭据库；3、只保存脱敏地址和凭据引用。
     const config =
-      provider === 'gmail' ? container.mailOAuth.gmail : container.mailOAuth.microsoftGraph;
+      provider === 'gmail'
+        ? (imported ?? (await container.mailOAuth.gmail.read()))
+        : container.mailOAuth.microsoftGraph;
     if (!config) throw new Error('Mail OAuth is not configured.');
     stage = 'token_exchange';
     const tokens = await exchangeOAuthCode(
@@ -45,6 +49,8 @@ export async function GET(
     stage = 'mailbox_identity';
     const address = await fetchOAuthMailboxAddress(provider, tokens.accessToken);
     stage = 'credential_storage';
+    // Google 已确认客户端和邮箱身份。取消授权、密钥错误或未启用 Gmail API 时不保存。
+    if (imported) await container.mailOAuth.gmail.saveVerified(imported);
     await container.services.mailboxes.createOAuth({
       providerKey: provider,
       address,

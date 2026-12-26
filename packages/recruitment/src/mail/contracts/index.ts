@@ -166,6 +166,14 @@ export class MailConnectorError extends Error {
   }
 }
 
+/** 调用方只能把引用不存在视为未配置，损坏或解密失败必须单独处理。 */
+export class CredentialNotFoundError extends Error {
+  public constructor() {
+    super('Credential is unavailable.');
+    this.name = 'CredentialNotFoundError';
+  }
+}
+
 /** 凭据库只暴露引用读取和撤销，不允许业务层接触持久化秘密。 */
 export interface CredentialVault {
   get(ref: string, signal?: AbortSignal): Promise<Readonly<Record<string, string>>>;

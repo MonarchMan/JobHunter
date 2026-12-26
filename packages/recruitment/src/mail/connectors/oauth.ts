@@ -134,10 +134,13 @@ export async function exchangeOAuthCode(
   return requestTokens(provider, config, body, tenant, fetchImpl);
 }
 
+/** 续期只需要客户端身份，已导入的凭据无需保存本机回调地址。 */
+type OAuthClientIdentity = Omit<OAuthClientConfig, 'redirectUri'>;
+
 /** 沿用授权时授予的权限，刷新时不再发送回调地址或请求额外 scope。 */
 export function refreshOAuthToken(
   provider: 'gmail' | 'microsoft-graph',
-  config: OAuthClientConfig,
+  config: OAuthClientIdentity,
   refreshToken: string,
 ): Promise<OAuthTokenSet> {
   const body = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken });
@@ -147,7 +150,7 @@ export function refreshOAuthToken(
 /** 两种交换共用供应商端点与返回值校验；错误响应只读取标准错误码。 */
 async function requestTokens(
   provider: 'gmail' | 'microsoft-graph',
-  config: OAuthClientConfig,
+  config: OAuthClientIdentity,
   body: URLSearchParams,
   tenant: string,
   fetchImpl: typeof fetch,

@@ -3,7 +3,10 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
-import type { WritableCredentialVault } from '@jobhunter/recruitment/mail-contracts';
+import {
+  CredentialNotFoundError,
+  type WritableCredentialVault,
+} from '@jobhunter/recruitment/mail-contracts';
 import { z } from 'zod';
 
 const encryptedRecordSchema = z
@@ -25,13 +28,7 @@ const encryptedCredentialDocumentSchema = z
 /** 仅含版本和密文记录的持久化文档，不保存任何凭据明文。 */
 type EncryptedCredentialDocument = z.infer<typeof encryptedCredentialDocumentSchema>;
 
-/** 加密凭据文件中不存在指定引用。 */
-export class CredentialNotFoundError extends Error {
-  public constructor() {
-    super('Credential is unavailable.');
-    this.name = 'CredentialNotFoundError';
-  }
-}
+export { CredentialNotFoundError };
 
 /** 使用 AES-256-GCM 将邮箱凭据保存为跨平台的原子加密文件。 */
 export class EncryptedFileCredentialVault implements WritableCredentialVault {
@@ -59,6 +56,11 @@ export class EncryptedFileCredentialVault implements WritableCredentialVault {
     await this.#store(ref, values);
   }
 
+  /** 首次导入客户端时在文件锁内判空，避免迟到的授权覆盖另一窗口已保存的配置。 */
+  public putIfAbsent(ref: string, values: Readonly<Record<string, string>>): Promise<boolean> {
+    return this.#store(ref, values, null);
+  }
+
   /** 续期只替换发起请求时的凭据。等待网络期间删除或重新授权的记录不允许覆盖。 */
   public replaceIfCurrent(
     ref: string,
@@ -72,13 +74,15 @@ export class EncryptedFileCredentialVault implements WritableCredentialVault {
   #store(
     ref: string,
     values: Readonly<Record<string, string>>,
-    expectedAccessToken?: string,
+    expectedAccessToken?: string | null,
   ): Promise<boolean> {
     const credentialRef = parseCredentialRef(ref);
     const validatedValues = credentialValuesSchema.parse(values);
     return this.#withWriteLock(async (document) => {
-      // 1、原记录必须仍存在且访问令牌相同，才能提交迟到的续期结果。
-      if (expectedAccessToken !== undefined) {
+      // 1、首次写入要求记录不存在，续期要求原记录仍在且访问令牌相同。
+      if (expectedAccessToken === null) {
+        if (document.records[credentialRef]) return false;
+      } else if (expectedAccessToken !== undefined) {
         const current = document.records[credentialRef];
         if (
           !current ||

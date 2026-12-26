@@ -59,8 +59,29 @@ test.describe('校招实习管理台核心流程', () => {
     await expect(providers.getByRole('menuitem', { name: /Microsoft 365/ })).toBeVisible();
     await expect(providers.getByRole('menuitem', { name: /IMAP 邮箱/ })).toBeVisible();
     await providers.getByRole('menuitem', { name: /Gmail/ }).click();
-    await expect(page.getByText(/尚未配置 Gmail OAuth 客户端.*GMAIL_CLIENT_ID/)).toBeVisible();
     await expect(providers).toBeHidden();
+    const setup = page.getByRole('alertdialog', { name: '配置 Gmail' });
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await setup.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await expect(
+      setup.locator('a[href="https://console.cloud.google.com/auth/overview/personal"]'),
+    ).toBeVisible();
+    await expect(setup).toContainText(
+      new URL('/api/mailboxes/oauth/gmail/callback', page.url()).href,
+    );
+    // 服务账号不是 Web 客户端。拒绝后保留引导，允许用户取消并选择其他邮箱。
+    await setup.getByLabel('Google 客户端 JSON').setInputFiles({
+      name: 'client_secret_synthetic_1234567890abcdefghijklmnopqrstuvwxyz.apps.googleusercontent.com.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{"type":"service_account"}'),
+    });
+    expect(await setup.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    const rejected = page.waitForResponse('**/api/mailboxes/oauth/gmail/start');
+    await setup.getByRole('button', { name: '导入并授权' }).click();
+    expect((await rejected).status()).toBe(400);
+    await expect(setup.getByRole('alert')).toBeVisible();
+    await setup.getByRole('button', { name: '取消' }).click();
+    await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole('button', { name: '添加邮箱连接' }).click();
     await page
       .getByRole('menu', { name: '选择邮箱类型' })
@@ -121,8 +142,8 @@ test.describe('校招实习管理台核心流程', () => {
   test('选择 OAuth 邮箱后在新窗口授权，原页保留草稿并接收结果', async ({ page, context }) => {
     await page.goto('/settings#settings-mailbox');
     await page.getByLabel('记住筛选条件').click();
-    // 跨域登录页和授权后的邮箱快照均使用夹具，避免真实登录和写入。
-    await context.route('https://auth.example.test/**', (route) =>
+    // Gmail 在隔离目录真实导入，拦截弹窗首个跨域请求，直接模拟授权完成后的同源页面。
+    await context.route(/^https:\/\/(accounts\.google\.com|auth\.example\.test)\//, (route) =>
       route.fulfill({ contentType: 'text/html', body: '<title>授权</title>' }),
     );
     await page.route('**/api/mailboxes', (route) => {
@@ -134,6 +155,13 @@ test.describe('校招实习管理台核心流程', () => {
       };
       return route.fulfill({ json: { data: { mailboxes: [mailbox] } } });
     });
+    const clientId = '123-demo.apps.googleusercontent.com';
+    const gmailUrl = /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?/;
+    const microsoftUrl = 'https://auth.example.test/microsoft-graph';
+    await page.route('**/api/mailboxes/oauth/microsoft-graph/start', (route) => {
+      expect(route.request().method()).toBe('POST');
+      return route.fulfill({ json: { data: { authorizationUrl: microsoftUrl } } });
+    });
     for (const [provider, name, result, expected] of [
       ['gmail', /Gmail/, 'mailboxConnected=gmail', 'g***@gmail.com'],
       [
@@ -143,16 +171,29 @@ test.describe('校招实习管理台核心流程', () => {
         '邮箱授权已取消。',
       ],
     ] as const) {
-      const authorizationUrl = 'https://auth.example.test/' + provider;
-      await page.route('**/api/mailboxes/oauth/' + provider + '/start', (route) => {
-        expect(route.request().method()).toBe('POST');
-        return route.fulfill({ json: { data: { authorizationUrl } } });
-      });
       await page.getByRole('button', { name: '添加邮箱连接' }).click();
       const opened = context.waitForEvent('page');
       await page.getByRole('menuitem', { name }).click();
+      if (provider === 'gmail') {
+        const setup = page.getByRole('alertdialog', { name: '配置 Gmail' });
+        const callback = new URL('/api/mailboxes/oauth/gmail/callback', page.url());
+        const web = {
+          client_id: clientId,
+          client_secret: 'fixture-only-client-secret',
+          redirect_uris: [callback.href, callback.href.replace('127.0.0.1', 'localhost')],
+        };
+        await setup.getByLabel('Google 客户端 JSON').setInputFiles({
+          name: 'client.json',
+          mimeType: 'application/json',
+          buffer: Buffer.from(JSON.stringify({ web })),
+        });
+        await setup.getByRole('button', { name: '导入并授权' }).click();
+      }
       const popup = await opened;
-      await popup.waitForURL(authorizationUrl);
+      await popup.waitForURL(provider === 'gmail' ? gmailUrl : microsoftUrl);
+      if (provider === 'gmail') {
+        expect(new URL(popup.url()).searchParams.get('client_id')).toBe(clientId);
+      }
       expect(await popup.evaluate(() => window.opener === null)).toBe(true);
       const closed = popup.waitForEvent('close');
       await popup.goto('/settings?' + result, { waitUntil: 'commit' });
@@ -161,6 +202,25 @@ test.describe('校招实习管理台核心流程', () => {
       await expect(page).toHaveURL('/settings#settings-mailbox');
       await expect(page.getByRole('button', { name: '保存设置', exact: true })).toBeEnabled();
     }
+    // 上面的模拟回传未向 Google 换取令牌。模拟已保存的客户端，确认页面无需再次传输密钥。
+    await page.route('**/api/mailboxes/oauth/gmail/start', (route) =>
+      route.fulfill({
+        json: {
+          data: {
+            authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=' + clientId,
+          },
+        },
+      }),
+    );
+    await page.getByRole('button', { name: '添加邮箱连接' }).click();
+    const [request, popup] = await Promise.all([
+      page.waitForRequest('**/api/mailboxes/oauth/gmail/start'),
+      context.waitForEvent('page'),
+      page.getByRole('menuitem', { name: /Gmail/ }).click(),
+    ]);
+    expect(request.postData()).toBeNull();
+    await popup.waitForURL(gmailUrl);
+    await popup.close();
   });
 
   test('keeps the mailbox settings panel within a narrow viewport', async ({ page }) => {

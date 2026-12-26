@@ -1,5 +1,6 @@
 import { MailConnectorError, type MailboxReadContext } from '@jobhunter/recruitment/mail-contracts';
 import { refreshOAuthToken, type OAuthClientConfig } from './oauth.js';
+import { readImportedGmailClient } from './gmail-client.js';
 import { requestJson } from './shared.js';
 
 /** 续期仅能替换仍有效的引用，不能新建、恢复或删除邮箱。 */
@@ -97,8 +98,11 @@ export class OAuthMailClient {
   ): Promise<string> {
     if (!current.refreshToken)
       throw new MailConnectorError('authentication_required', 'Mailbox authorization is required.');
-    if (!this.#config) throw new MailConnectorError('invalid_config', 'Missing OAuth client.');
-    const next = await refreshOAuthToken(this.#provider, this.#config, current.refreshToken);
+    const config =
+      this.#config ??
+      (this.#provider === 'gmail' ? await readImportedGmailClient(this.#vault) : null);
+    if (!config) throw new MailConnectorError('invalid_config', 'Missing OAuth client.');
+    const next = await refreshOAuthToken(this.#provider, config, current.refreshToken);
     const values: Record<string, string> = {
       ...current,
       accessToken: next.accessToken,

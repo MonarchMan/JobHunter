@@ -97,6 +97,7 @@ import { SqlitePlatformRepository } from '@jobhunter/recruitment/persistence/pla
 import {
   EncryptedFileCredentialVault,
   FileMailboxConfigStore,
+  gmailClientSettings,
   MailRuntimeStateStore,
 } from '@jobhunter/recruitment/mail-config';
 import { mailConnectorMetadata } from '@jobhunter/recruitment/mail-metadata';
@@ -168,7 +169,10 @@ export interface WebApplicationContainer {
     remove(input: unknown): void;
   };
   readonly services: WebApplicationServices;
-  readonly mailOAuth: ReturnType<typeof mailOAuthClients>;
+  readonly mailOAuth: {
+    readonly gmail: ReturnType<typeof gmailClientSettings>;
+    readonly microsoftGraph: ReturnType<typeof mailOAuthClients>['microsoftGraph'];
+  };
   close(): void;
 }
 
@@ -215,6 +219,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
   });
   const credentialVault =
     fixtureIdentity !== null ? createBrowserFixtureCredentialVault() : encryptedCredentialVault;
+  const mailOAuth = mailOAuthClients(config.mail);
   const mailboxes = new MailboxSettingsService({
     configs: mailboxStore,
     credentials: credentialVault,
@@ -506,7 +511,14 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
         entry: pathToFileURL(path.join(workspaceRoot, 'apps/web/src/server/task-thread-main.ts')),
       });
     },
-    mailOAuth: mailOAuthClients(config.mail),
+    mailOAuth: {
+      gmail: gmailClientSettings(
+        encryptedCredentialVault,
+        mailOAuth.gmail,
+        config.mail.webBaseUrl.value,
+      ),
+      microsoftGraph: mailOAuth.microsoftGraph,
+    },
     close: () => {
       database.close();
     },
