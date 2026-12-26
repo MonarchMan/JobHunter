@@ -417,6 +417,24 @@
 .row:has(h2) {
   margin: 0.85rem 0.4rem 0.25rem;
 }
+.groupToggle {
+  display: flex;
+  width: 100%;
+  min-height: 2rem;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.groupToggle:hover:not(:disabled) {
+  background: var(--action-soft);
+  color: var(--nav-selected-ink);
+  transform: none;
+}
 .row input {
   min-width: 0;
   flex: 1;

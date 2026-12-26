@@ -291,6 +291,50 @@ test('切回最近会话复用历史并保留阅读位置，隐藏列表不接�
   await original.dispose();
 });
 
+test('折叠分组保留当前对话和草稿，清空搜索后恢复原视图', async ({ page }) => {
+  await page.goto('/interview');
+  const sidebar = page.locator('aside').filter({ has: page.getByLabel('搜索对话') });
+  const button = (name: string): ReturnType<typeof sidebar.getByRole> =>
+    sidebar.getByRole('button', { name, exact: true });
+  const search = sidebar.getByRole('searchbox', { name: '搜索对话' });
+  const input = page.getByRole('textbox', { name: '消息', exact: true });
+  await button('项目面试').click();
+  await expect(button('项目面试')).toHaveAttribute('aria-current', 'true');
+  await input.fill('未发送的追问');
+  const reads: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/api/ai/sessions')) reads.push(request.url());
+  });
+  await button('项目').press('Enter');
+  await expect(button('项目')).toHaveAttribute('aria-expanded', 'false');
+  await expect(button('项目面试')).toBeVisible();
+  await button('对话').press('Space');
+  await expect(button('对话')).toBeFocused();
+  await expect(button('项目面试')).toBeHidden();
+  await expect(button('新建项目')).toBeVisible();
+  await expect(button('已归档')).toBeVisible();
+  await expect(input).toHaveValue('未发送的追问');
+  expect(reads).toEqual([]);
+
+  const response = page.waitForResponse((result) => {
+    const url = new URL(result.url());
+    return url.pathname === '/api/ai/sessions' && url.searchParams.get('q') === '项目面试';
+  });
+  await search.fill('项目面试');
+  await response;
+  await expect(button('项目面试')).toBeVisible();
+  await search.clear();
+  await expect(button('项目')).toHaveAttribute('aria-expanded', 'false');
+  await expect(button('对话')).toHaveAttribute('aria-expanded', 'false');
+  await button('已归档').click();
+  await expect(button('对话')).toHaveAttribute('aria-expanded', 'true');
+  await button('返回全部').click();
+  await expect(button('对话')).toHaveAttribute('aria-expanded', 'false');
+  await button('对话').click();
+  await expect(button('项目面试')).toHaveAttribute('aria-current', 'true');
+  await expect(input).toHaveValue('未发送的追问');
+});
+
 test('手机继续已有面试时可直接回答，并能用键盘展开会话设置', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/interview');
@@ -309,8 +353,17 @@ test('手机继续已有面试时可直接回答，并能用键盘展开会话�
   await expect(settings).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByLabel('搜索对话')).toBeVisible();
-  // 3、触屏长按只打开菜单，松手不会选中会话或收起侧栏。
+  // 3、关闭和重新打开移动端侧栏时保留内部的分组折叠状态。
   const session = page.getByRole('button', { name: '项目面试', exact: true });
+  const conversations = page.getByRole('button', { name: '对话', exact: true });
+  await conversations.click();
+  await expect(session).toBeHidden();
+  await settings.click();
+  await settings.click();
+  await expect(conversations).toHaveAttribute('aria-expanded', 'false');
+  await conversations.click();
+  await expect(session).toBeVisible();
+  // 4、触屏长按只打开菜单，松手不会选中会话或收起侧栏。
   // 前序用例可能已增加多行会话。触屏坐标必须落在固定顶栏和底部导航之间。
   await session.evaluate((button) => {
     button.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -438,6 +491,8 @@ test('从项目发起对话，并通过会话右键菜单管理、移动和导�
   await expect(page.getByLabel('项目名称')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(button('新建项目')).toBeFocused();
+  await button('项目').click();
+  await expect(button('项目')).toHaveAttribute('aria-expanded', 'false');
   await button('新建项目').click();
   await page.getByLabel('项目名称').fill('临时练习');
   const selections = [['/tmp/a', '/tmp/b', '/tmp/a'], [], ['/tmp/c']];
@@ -452,11 +507,18 @@ test('从项目发起对话，并通过会话右键菜单管理、移动和导�
   await button('添加文件夹').click();
   await expect(button('移除文件夹 c')).toBeVisible();
   await button('保存').click();
+  await expect(button('项目')).toHaveAttribute('aria-expanded', 'true');
   await expect(button('临时练习')).toHaveAttribute('aria-expanded', 'false');
   await button('在 临时练习 下新建对话').click();
   await page.getByRole('textbox', { name: '消息', exact: true }).fill('对话原文检索');
   await button('发送').click();
   await expect(page.getByText('测试流式回复', { exact: true })).toBeVisible();
+  await expect(button('对话原文检索')).toBeVisible();
+  await button('项目').click();
+  await expect(button('临时练习')).toBeHidden();
+  await expect(button('对话原文检索')).toBeHidden();
+  await button('项目').click();
+  await expect(button('临时练习')).toHaveAttribute('aria-expanded', 'true');
   await expect(button('对话原文检索')).toBeVisible();
   await page.reload();
   await expect(button('临时练习')).toHaveAttribute('aria-expanded', 'false');

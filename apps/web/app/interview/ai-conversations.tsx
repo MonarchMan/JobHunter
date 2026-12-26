@@ -4,6 +4,7 @@ import {
   useEffect,
   useRef,
   useCallback,
+  useId,
   useLayoutEffect,
   type ReactElement,
   type ReactNode,
@@ -47,6 +48,64 @@ function ConversationSidebar({
     <aside ref={sidebar} className={styles.settings} inert aria-busy="true">
       {children}
     </aside>
+  );
+}
+
+/** 分组开关与单个项目的目录开关互相独立。 */
+interface SidebarView {
+  projectsOpen: boolean;
+  sessionsOpen: boolean;
+  expanded: string[];
+}
+
+const initialView: SidebarView = { projectsOpen: true, sessionsOpen: true, expanded: [] };
+
+/** 移动或创建对话后，仅展开它所在的分组和项目。 */
+function revealSession(view: SidebarView, projectId: string | null): SidebarView {
+  if (!projectId) return { ...view, sessionsOpen: true };
+  return {
+    ...view,
+    projectsOpen: true,
+    expanded: view.expanded.includes(projectId) ? view.expanded : [...view.expanded, projectId],
+  };
+}
+
+/** 只隐藏列表，保留行内编辑状态和标题右侧的独立操作。 */
+function SidebarGroup({
+  title,
+  open,
+  onToggle,
+  action,
+  children,
+}: {
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  action: ReactElement;
+  children: ReactNode;
+}): ReactElement {
+  const id = useId();
+  return (
+    <>
+      <div className={styles.row}>
+        <h2>
+          <button
+            type="button"
+            className={styles.groupToggle}
+            aria-expanded={open}
+            aria-controls={id}
+            onClick={onToggle}
+          >
+            <Icon name={open ? 'chevronDown' : 'chevronRight'} size={15} />
+            {title}
+          </button>
+        </h2>
+        {action}
+      </div>
+      <div id={id} hidden={!open}>
+        {children}
+      </div>
+    </>
   );
 }
 
@@ -111,7 +170,16 @@ export function AiConversations(props: {
   const [error, setError] = useState('');
   const [more, setMore] = useState(items.length === 30);
   const [loading, setLoading] = useState(false);
-  const [expanded, setExpanded] = useState<string[]>([]);
+  // 搜索与归档临时展开结果，清除筛选后仍使用浏览时的分组和目录状态。
+  const [browseView, setBrowseView] = useState(initialView);
+  const [resultsView, setResultsView] = useState(initialView);
+  const filtering = !!query || archived;
+  const view = filtering ? resultsView : browseView;
+  const setView = filtering ? setResultsView : setBrowseView;
+  const showResults = (): void => {
+    setResultsView({ ...initialView, expanded: projects.map((project) => project.id) });
+    setOffset(0);
+  };
   const searched = useRef(false);
   const reload = useCallback((): void => {
     setOffset(0);
@@ -208,8 +276,7 @@ export function AiConversations(props: {
       try {
         const updated = (await mutate(endpoint, 'PATCH', { id: item.id, ...change })) as AiSession;
         const destination = change.projectId;
-        if (destination)
-          setExpanded((prev) => (prev.includes(destination) ? prev : [...prev, destination]));
+        if (destination !== undefined) setView((prev) => revealSession(prev, destination));
         changed(updated);
         return true;
       } catch {
@@ -217,7 +284,7 @@ export function AiConversations(props: {
         return false;
       }
     },
-    [changed],
+    [changed, setView],
   );
   // 行内传回自己的会话，切换或打开菜单时不重新创建所有行的回调。
   const rename = useCallback((item: AiSession, title: string) => patch(item, { title }), [patch]);
@@ -245,8 +312,7 @@ export function AiConversations(props: {
     setQuery('');
     setOffset(0);
     setItems((prev) => [session, ...prev]);
-    const projectId = session.projectId;
-    if (projectId) setExpanded((prev) => (prev.includes(projectId) ? prev : [...prev, projectId]));
+    setBrowseView((prev) => revealSession(prev, session.projectId));
   }, []);
   const report = useCallback(
     (key: string, busy: boolean, keep: boolean, result?: string) => {
@@ -316,8 +382,7 @@ export function AiConversations(props: {
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
-                  setExpanded(e.target.value.trim() ? projects.map((p) => p.id) : []);
-                  setOffset(0);
+                  showResults();
                 }}
               />
               {add()}
@@ -327,99 +392,112 @@ export function AiConversations(props: {
                 {error}
               </p>
             )}
-            <div className={styles.row}>
-              <h2>项目</h2>
-              <button
-                className={styles.edit}
-                aria-label="新建项目"
-                title="新建项目"
-                onClick={() => {
-                  setProjectDialog({ project: null });
-                }}
-              >
-                <Icon name="plus" size={16} />
-              </button>
-            </div>
-            {projects.map((project) => {
-              const folded = !expanded.includes(project.id);
-              const children =
-                folded && !query && !archived
-                  ? []
-                  : items.filter((x) => x.projectId === project.id);
-              if ((query || archived) && !children.length) return null;
-              return (
-                <div key={project.id}>
-                  <div className={styles.row}>
+            <SidebarGroup
+              title="项目"
+              open={view.projectsOpen}
+              onToggle={() => {
+                setView({ ...view, projectsOpen: !view.projectsOpen });
+              }}
+              action={
+                <button
+                  className={styles.edit}
+                  aria-label="新建项目"
+                  title="新建项目"
+                  onClick={() => {
+                    setProjectDialog({ project: null });
+                  }}
+                >
+                  <Icon name="plus" size={16} />
+                </button>
+              }
+            >
+              {projects.map((project) => {
+                const folded = !view.expanded.includes(project.id);
+                const children =
+                  folded && !filtering ? [] : items.filter((x) => x.projectId === project.id);
+                if (filtering && !children.length) return null;
+                return (
+                  <div key={project.id}>
+                    <div className={styles.row}>
+                      <button
+                        className={styles.rowTitle}
+                        title={project.name}
+                        aria-expanded={!folded}
+                        onClick={() => {
+                          setView({
+                            ...view,
+                            expanded: folded
+                              ? [...view.expanded, project.id]
+                              : view.expanded.filter((id) => id !== project.id),
+                          });
+                        }}
+                      >
+                        <Icon name="folder" size={17} />
+                        <span>{project.name}</span>
+                      </button>
+                      {add(project)}
+                      <button
+                        className={styles.edit}
+                        aria-label={'管理项目 ' + project.name}
+                        onClick={() => {
+                          setProjectDialog({ project });
+                        }}
+                      >
+                        <Icon name="more" size={16} />
+                      </button>
+                    </div>
+                    {!folded && (
+                      <div className={styles.nested}>
+                        {children.length ? (
+                          children.map(row)
+                        ) : (
+                          <small className={styles.noChats}>暂无对话</small>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </SidebarGroup>
+            <SidebarGroup
+              title="对话"
+              open={view.sessionsOpen}
+              onToggle={() => {
+                setView({ ...view, sessionsOpen: !view.sessionsOpen });
+              }}
+              action={
+                <button
+                  className={styles.edit}
+                  aria-pressed={archived}
+                  onClick={() => {
+                    setArchived(!archived);
+                    showResults();
+                  }}
+                >
+                  {archived ? '返回全部' : '已归档'}
+                </button>
+              }
+            >
+              {threads
+                .filter((t) => !t.session && t !== current && (!!t.busy || !!t.keep))
+                .map((t) => (
+                  <div className={styles.row} key={t.key}>
                     <button
                       className={styles.rowTitle}
-                      title={project.name}
-                      aria-expanded={!folded}
                       onClick={() => {
-                        setExpanded(
-                          folded
-                            ? [...expanded, project.id]
-                            : expanded.filter((id) => id !== project.id),
-                        );
+                        setThreads((prev) => activate(prev, t));
+                        setOpen(false);
                       }}
                     >
-                      <Icon name="folder" size={17} />
-                      <span>{project.name}</span>
-                    </button>
-                    {add(project)}
-                    <button
-                      className={styles.edit}
-                      aria-label={'管理项目 ' + project.name}
-                      onClick={() => {
-                        setProjectDialog({ project });
-                      }}
-                    >
-                      <Icon name="more" size={16} />
+                      {projects.find((p) => p.id === t.project)?.name ?? '新对话'} ·{' '}
+                      {t.busy ? '生成中' : '草稿'}
                     </button>
                   </div>
-                  {!folded && (
-                    <div className={styles.nested}>
-                      {children.length ? (
-                        children.map(row)
-                      ) : (
-                        <small className={styles.noChats}>暂无对话</small>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            <div className={styles.row}>
-              <h2>对话</h2>
-              <button
-                className={styles.edit}
-                aria-pressed={archived}
-                onClick={() => {
-                  setArchived(!archived);
-                  setOffset(0);
-                }}
-              >
-                {archived ? '返回全部' : '已归档'}
-              </button>
-            </div>
-            {threads
-              .filter((t) => !t.session && t !== current && (!!t.busy || !!t.keep))
-              .map((t) => (
-                <div className={styles.row} key={t.key}>
-                  <button
-                    className={styles.rowTitle}
-                    onClick={() => {
-                      setThreads((prev) => activate(prev, t));
-                      setOpen(false);
-                    }}
-                  >
-                    {projects.find((p) => p.id === t.project)?.name ?? '新对话'} ·{' '}
-                    {t.busy ? '生成中' : '草稿'}
-                  </button>
-                </div>
-              ))}
-            {items.filter((x) => !x.projectId).map(row)}
-            {!items.length && !loading && <p className={styles.roleName}>暂无对话</p>}
-            {more && (
+                ))}
+              {items.filter((x) => !x.projectId).map(row)}
+              {!items.length && !loading && <p className={styles.roleName}>暂无对话</p>}
+            </SidebarGroup>
+            {more && (view.projectsOpen || view.sessionsOpen) && (
               <button
                 className={styles.edit}
                 disabled={loading}
@@ -499,6 +577,12 @@ export function AiConversations(props: {
           saved={(change) => {
             setProjectDialog(null);
             setProjects(change);
+            if (!projectDialog.project) {
+              // 空项目不会命中会话搜索，创建后回到普通列表以便直接进入。
+              setQuery('');
+              setArchived(false);
+              setBrowseView((prev) => ({ ...prev, projectsOpen: true }));
+            }
             setThreads((prev) =>
               prev.map((t) =>
                 t.session?.projectId && !change.some((p) => p.id === t.session?.projectId)

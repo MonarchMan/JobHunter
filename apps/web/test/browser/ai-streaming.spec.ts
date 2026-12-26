@@ -21,7 +21,12 @@ test('首屏及正常 SSE 回复无需详情请求，正式消息仍可从数据
   expect((await request).postDataJSON()).toMatchObject({ stream: true });
   expect((await response).headers()['content-type']).toContain('text/event-stream');
   await expect(page.getByText('测试流式', { exact: true })).toBeVisible();
+  const conversations = page.getByRole('button', { name: '对话', exact: true });
+  await conversations.click();
   await expect(page.getByText('测试流式回复', { exact: true })).toBeVisible();
+  await expect(conversations).toHaveAttribute('aria-expanded', 'false');
+  await conversations.click();
+  await expect(page.getByRole('button', { name: '请继续追问', exact: true })).toBeVisible();
   const input = page.getByRole('textbox', { name: '消息', exact: true });
   await expect(input).toBeEditable();
   await expect(input).toHaveValue('');
