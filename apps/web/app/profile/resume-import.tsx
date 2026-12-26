@@ -32,6 +32,48 @@ interface TaskResponse {
 
 const maximumFileBytes = 10 * 1024 * 1024;
 
+/** 短暂划过时不启动系统进程，快速点击时复用在途的安全请求，避免两次签发覆盖 Cookie。 */
+function useResumePickerIntent(): {
+  readonly prepare: () => void;
+  readonly cancel: () => void;
+  readonly headers: () => ReturnType<typeof mutationHeaders>;
+} {
+  const timer = useRef<number | undefined>(undefined);
+  const pending = useRef<ReturnType<typeof mutationHeaders> | null>(null);
+  const cancel = (): void => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+  };
+  useEffect(() => cancel, []);
+
+  const prepare = (): void => {
+    cancel();
+    timer.current = window.setTimeout(() => {
+      if (pending.current) return;
+      const headers = mutationHeaders(false);
+      pending.current = headers;
+      void headers
+        .then((value) => {
+          pending.current = null;
+          if (timer.current === undefined) return;
+          return fetch('/api/profile/resume?prepare=1', { method: 'POST', headers: value });
+        })
+        .catch(() => {
+          if (pending.current === headers) pending.current = null;
+        });
+    }, 80);
+  };
+
+  return {
+    prepare,
+    cancel,
+    headers() {
+      cancel();
+      return pending.current ?? mutationHeaders(false);
+    },
+  };
+}
+
 /** 在选择区展示实际大小，与上传限制使用同一组二进制单位。 */
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${String(bytes)} B`;
@@ -72,6 +114,7 @@ export function ResumeImport({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
+  const picker = useResumePickerIntent();
   const [selectedFile, setSelectedFile] = useState<File | PickedFile | null>(null);
   const disabled = picking || busy;
   const [review, setReview] = useState<{ id: string; expanded: boolean } | null>(null);
@@ -101,7 +144,7 @@ export function ResumeImport({
     try {
       const response = await fetch('/api/profile/resume?pick=1', {
         method: 'POST',
-        headers: await mutationHeaders(false),
+        headers: await picker.headers(),
       });
       const result = (await response.json()) as {
         data?: PickedFile | null;
@@ -221,6 +264,14 @@ export function ResumeImport({
           aria-labelledby={fileLabelId}
           aria-describedby={error ? `${hintId} ${errorId}` : hintId}
           disabled={disabled}
+          onPointerEnter={(event) => {
+            if (!disabled && event.pointerType === 'mouse' && !event.buttons) picker.prepare();
+          }}
+          onPointerLeave={picker.cancel}
+          onFocus={(event) => {
+            if (event.currentTarget.matches(':focus-visible')) picker.prepare();
+          }}
+          onBlur={picker.cancel}
           onClick={() => void pickLocal()}
           onDragOver={(event) => {
             event.preventDefault();

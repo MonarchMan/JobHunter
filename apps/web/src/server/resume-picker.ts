@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { basename, extname } from 'node:path';
 import { detectResumeMediaType } from '@jobhunter/user/media';
 import { NodeResumeFileReader } from '@jobhunter/user/persistence/resume-file-reader';
-import { chooseResumePath } from './project-folders.js';
+import { chooseResumePath, prepareResumeDialog } from './project-folders.js';
 
 const maximumBytes = 10 * 1024 * 1024;
 const lifetimeMs = 5 * 60_000;
@@ -27,6 +27,11 @@ const snapshots = new Map<
   { file: PickedResume; expiresAt: number; timer: NodeJS.Timeout }
 >();
 let picking = false;
+
+/** 正在选择或读取文件时忽略重复预热，防止同时启动多个窗口。 */
+export function prepareResumePicker(): void {
+  if (!picking) prepareResumeDialog();
+}
 
 /** 同步取走快照，防止并发确认重复消费。即使定时清理延迟也严格检查有效期。 */
 export function takePickedResume(id: string): PickedResume | undefined {

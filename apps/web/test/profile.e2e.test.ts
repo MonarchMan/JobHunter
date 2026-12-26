@@ -76,6 +76,25 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
 }
 
 describe('Web profile management', () => {
+  it('预热简历选择器需要同源凭据，不能打开窗口或装配导入服务', async () => {
+    const prepare = vi.spyOn(picker, 'prepareResumeDialog').mockImplementation(() => undefined);
+    const choose = vi.spyOn(picker, 'chooseResumePath').mockResolvedValue(null);
+    const runtimeAccess = vi.spyOn(runtime, 'getWebMutationContainer');
+    const origin = 'http://127.0.0.1:3210';
+    const url = origin + '/api/profile/resume?prepare=1';
+    try {
+      expect((await POST(new Request(url, { method: 'POST' }))).status).toBe(403);
+      expect(prepare).not.toHaveBeenCalled();
+      const headers = { origin, cookie: 'jobhunter_csrf=test', 'x-jobhunter-csrf': 'test' };
+      expect((await POST(new Request(url, { method: 'POST', headers }))).status).toBe(204);
+      expect(prepare).toHaveBeenCalledOnce();
+      expect(choose).not.toHaveBeenCalled();
+      expect(runtimeAccess).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it('仅个人资料版本可见首次导入位置，移动、重复导入和手动修订不改变来源', async () => {
     const root = await createTemporaryDataRoot('jobhunter-resume-source-');
     const original = join(root.path, '原始文件.jpg');

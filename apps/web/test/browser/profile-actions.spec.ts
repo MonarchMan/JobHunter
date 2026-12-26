@@ -1,6 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test';
 
 const pickerUrl = '**/api/profile/resume?pick=1';
+const prepareUrl = '**/api/profile/resume?prepare=1';
 const localFile = {
   id: '018f0000-0000-7000-8000-000000000710',
   name: '本机文件.pdf',
@@ -9,6 +10,7 @@ const localFile = {
 
 // 所有用例在进入页面前拦截本机选择请求，避免打开真实的系统文件窗口。
 test.beforeEach(async ({ page }) => {
+  await page.route(prepareUrl, (route) => route.fulfill({ status: 204 }));
   await page.route(pickerUrl, (route) => route.fulfill({ json: { data: localFile } }));
 });
 
@@ -29,6 +31,10 @@ test('首次导入时可用空格键从导入区选择简历并启用生成资�
   await expect(dropzone).toHaveAccessibleName('点击选择或拖入简历');
   await expect(card.locator('input[type=file]')).toHaveCount(0);
   await expect(card.getByText(/^(本机选择|浏览器上传)$/u)).toHaveCount(0);
+  const prepared = page.waitForResponse(prepareUrl);
+  await dropzone.focus();
+  await prepared;
+  await expect(dropzone).toHaveAccessibleName('点击选择或拖入简历');
   await dropzone.press('Space');
   await expect(dropzone).toContainText(localFile.name);
   await expect(dropzone).toHaveAccessibleName(localFile.name);

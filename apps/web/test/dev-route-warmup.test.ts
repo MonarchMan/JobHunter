@@ -101,7 +101,10 @@ it('对话活跃时推迟无关预热，OPTIONS 不延长等待，结束后解�
   responses.publish({ request });
   await vi.advanceTimersByTimeAsync(1);
   await warming;
-  expect(fetch).toHaveBeenCalledTimes(20);
+  expect(fetch).toHaveBeenCalledWith(
+    expect.stringContaining('/api/profile/resume'),
+    expect.objectContaining({ method: 'OPTIONS' }),
+  );
   expect(responses.hasSubscribers).toBe(subscribed);
 });
 

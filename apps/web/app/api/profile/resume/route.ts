@@ -1,5 +1,4 @@
-import { ResumeMediaError } from '@jobhunter/user';
-import { webResumeImportResultSchema } from '@jobhunter/user/contracts/web';
+import { ResumeMediaError } from '@jobhunter/user/media';
 import { ZodError, z } from 'zod';
 import {
   badRequestResponse,
@@ -7,9 +6,12 @@ import {
   errorResponse,
   forbiddenResponse,
 } from '../../../../src/server/http.js';
-import { getWebMutationContainer } from '../../../../src/server/container.js';
 import { verifyMutationRequest } from '../../../../src/server/csrf.js';
-import { pickResumeFile, takePickedResume } from '../../../../src/server/resume-picker.js';
+import {
+  pickResumeFile,
+  prepareResumePicker,
+  takePickedResume,
+} from '../../../../src/server/resume-picker.js';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,8 +33,13 @@ async function uploadedResume(file: File): Promise<{ bytes: Uint8Array; importLo
 /** 同一入口处理本机选择与确认，确保一次性标识和快照在同一个服务实例内使用。 */
 export async function POST(request: Request): Promise<Response> {
   if (!verifyMutationRequest(request)) return forbiddenResponse();
-  // 1、只弹出系统窗口，用户确认导入前不创建文档或后台任务。
-  if (new URL(request.url).searchParams.has('pick')) {
+  // 1、预热只初始化隐藏面板，必须另一次经过校验的选择请求才能显示窗口。
+  const query = new URL(request.url).searchParams;
+  if (query.has('prepare')) {
+    prepareResumePicker();
+    return new Response(null, { status: 204 });
+  }
+  if (query.has('pick')) {
     try {
       return dataResponse(await pickResumeFile(request.signal), {
         headers: { 'Cache-Control': 'no-store' },
@@ -63,6 +70,11 @@ export async function POST(request: Request): Promise<Response> {
         ? await uploadedResume(file)
         : takePickedResume(z.uuid().parse(selectionId));
     if (!resume) return badRequestResponse('文件选择已失效，请重新选择简历。');
+    // 3、确认导入后才装配写服务与结果校验，打开系统窗口不需要任务运行时。
+    const [{ getWebMutationContainer }, { webResumeImportResultSchema }] = await Promise.all([
+      import('../../../../src/server/container.js'),
+      import('@jobhunter/user/contracts/web'),
+    ]);
     const container = await getWebMutationContainer();
     const result = await container.services.resumes.importBytes({
       ...resume,
