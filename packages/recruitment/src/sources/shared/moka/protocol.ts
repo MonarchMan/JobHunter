@@ -45,6 +45,15 @@ const zteCampus = {
 } as const;
 const fiberhome = { orgId: 'whfhtx', companySlug: 'fiberhome', name: '烽火通信' } as const;
 const ruijie = { orgId: 'ruijie', name: '锐捷网络' } as const;
+const jsfund = { orgId: 'jsfund', name: '嘉实基金' } as const;
+const quectel = { orgId: 'quectel', name: '移远通信', siteId: '65934' } as const;
+const gigadevice = { orgId: 'gigadevice', name: '兆易创新' } as const;
+const gigadeviceSocial = {
+  ...gigadevice,
+  siteId: '100227',
+  // 本站「全职」字段也覆盖整周出勤的实习生，只采信明确的岗位名称。
+  explicitInternRole: /实习生(?:（[^）]*）)?$/u,
+} as const;
 const metax = {
   orgId: 'metax-tech',
   companySlug: 'metax',
@@ -117,6 +126,15 @@ export const mokaSites = {
   'ruijie.campus': { ...ruijie, ...campus, siteId: '136206' },
   'ruijie.campus.star': { ...ruijie, ...campus, siteId: '188133' },
   'ruijie.social': { ...ruijie, ...social, siteId: '26518', route: 'apply' },
+  'jsfund.campus': { ...jsfund, ...campus, siteId: '43906' },
+  'jsfund.intern': { ...jsfund, ...campus, siteId: '44330', channel: 'intern' },
+  'jsfund.social': { ...jsfund, ...social, siteId: '44123' },
+  'jsfund.intern.social': { ...jsfund, ...social, siteId: '44123', channel: 'intern' },
+  'quectel.campus': { ...quectel, ...campus },
+  'quectel.intern': { ...quectel, ...campus, channel: 'intern' },
+  'gigadevice.campus': { ...gigadevice, ...campus, siteId: '92215' },
+  'gigadevice.intern': { ...gigadeviceSocial, ...social, channel: 'intern' },
+  'gigadevice.social': { ...gigadeviceSocial, ...social },
   'thfund.campus': { ...thfund, ...campus, siteId: '46219' },
   'thfund.intern': { ...thfund, ...campus, siteId: '46219', channel: 'intern' },
   'thfund.social': { ...thfund, ...social, siteId: '46218' },
@@ -318,6 +336,9 @@ export function parseMokaJob(value: unknown, key: MokaKey, full = false): MokaPu
       throw new SourceError('parse_changed', 'Moka recruitment project differs.');
   }
   const internship =
+    // 嘉实官网的实习专站也会使用“全职”描述出勤要求，招聘入口决定渠道。
+    key === 'jsfund.intern' ||
+    ('explicitInternRole' in site && site.explicitInternRole.test(job.title)) ||
     /实习|intern/i.test(job.commitment ?? '') ||
     /实习|intern/i.test(job.projectFolder?.name ?? '') ||
     ('detailInternCategory' in site &&

@@ -32,6 +32,8 @@ export interface ScriptedAdapterDefinition {
   readonly entryUrl: string;
   readonly hosts: readonly string[];
   readonly transport?: 'json' | 'browser';
+  /** 仅适用于已校验业务成功、招聘范围和空集合的列表。 */
+  readonly allowEmptyList?: boolean;
   readonly browser?: {
     /** 采用请求体重放的站点自行提供已核实的编码转换。 */
     readonly categoryId?: (raw: unknown) => string | null;
@@ -58,6 +60,8 @@ export interface ScriptedAdapterDefinition {
   readonly recordSchema: { parse(value: unknown): RecordValue };
   /** HTTP 来源必须声明业务成功条件、职位路径与稳定身份，不能猜测响应数组。 */
   readonly identity?: (value: unknown) => string | null;
+  /** 集团站点按发布主体分区，排除的单位仍计入官网原始条数和终页检测。 */
+  readonly includeHttpRecord?: (record: RecordValue) => boolean;
   /** HTTP 单选协议只在本轮恰好一个目标编码时发送。 */
   readonly httpCategoryId?: (raw: unknown) => string | null;
   readonly readCountedHttpPage?: (body: unknown) => {
@@ -521,8 +525,9 @@ export function createScriptedAdapter(
           }
           seen.add(id);
           firstPages.set(id, page);
-          discoveredCount += 1;
           const record = raw as RecordValue;
+          if (definition.includeHttpRecord && !definition.includeHttpRecord(record)) continue;
+          discoveredCount += 1;
           const sourceUrl = canonicalizeOfficialUrl(
             definition.jobUrl?.(record, id) ?? entryUrl,
             definition.hosts,
@@ -561,7 +566,7 @@ export function createScriptedAdapter(
         diagnostics: {
           reason: paginationIssue,
           retryable: false,
-          expectedCount: total,
+          expectedCount: definition.includeHttpRecord ? null : total,
           expectedPages: Math.max(1, Math.ceil(total / config.pageSize)),
           fetchedPages: pageCounts.length,
           discoveredCount,
@@ -571,6 +576,7 @@ export function createScriptedAdapter(
             paginationIssue === null &&
             !totalChanged &&
             returnedCount === total &&
+            (returnedCount === 0 || discoveredCount > 0) &&
             duplicateIds === 0,
           pageCounts,
           duplicateJobSamples: [...duplicateSamples].map(([id, pages]) => ({
@@ -662,7 +668,10 @@ export function createScriptedAdapter(
           const include = definition.browser?.includeRecord;
           const sample = include ? records.find(include) : records[0];
           if (sample !== undefined) parseRecord(sample);
-          const ok = records.length > 0 && validProbe(collection);
+          const ok =
+            (records.length > 0 ||
+              (definition.allowEmptyList === true && collection.pages[0]?.total === 0)) &&
+            validProbe(collection);
           return {
             status: ok ? 'healthy' : 'degraded',
             checkedAt: Date.now(),
@@ -691,8 +700,9 @@ export function createScriptedAdapter(
         if (!definition.readCountedHttpPage)
           throw new SourceError('invalid_config', 'HTTP list protocol is missing.');
         const parsed = definition.readCountedHttpPage(response.body);
-        const ok = parsed.items.length > 0;
-        if (ok) parseRecord(parsed.items[0]);
+        const ok =
+          parsed.items.length > 0 || (definition.allowEmptyList === true && parsed.total === 0);
+        if (parsed.items.length) parseRecord(parsed.items[0]);
         return {
           status: ok ? 'healthy' : 'degraded',
           checkedAt: Date.now(),

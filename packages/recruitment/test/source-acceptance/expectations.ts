@@ -28,6 +28,7 @@ export function acceptsCategory(
 /** 同一官方系统的分区共用编号。万向官网与前程无忧专题等独立系统按物理来源分别核算。 */
 const sharedPartitions = [
   ['futu.intern', 'futu.intern.social'],
+  ['jsfund.intern', 'jsfund.intern.social'],
   ['thfund.intern', 'thfund.intern.social'],
   ['ruijie.campus', 'ruijie.campus.star'],
   ['weride.intern', 'weride.intern.social'],

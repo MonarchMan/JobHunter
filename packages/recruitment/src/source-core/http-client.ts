@@ -128,7 +128,40 @@ async function readLimited(response: Response, maximumBytes: number): Promise<Ui
 /** 识别验证码或访问验证页面。 */
 function containsAccessChallenge(text: string): boolean {
   const sample = text.slice(0, 20_000).toLowerCase();
-  return /captcha|验证码|访问验证|安全验证|verify you are human/.test(sample);
+  return /captcha|验证码|访问验证|安全验证|人机验证|确认您是人类|verify you are human/.test(sample);
+}
+
+/** 部分公开职位页包含共用的验证码脚本和隐藏登录框。仅对命中的完整 HTML 复核可见信号。 */
+async function containsHtmlChallenge(text: string): Promise<boolean> {
+  if (!containsAccessChallenge(text)) return false;
+  if (
+    !/<html\b/iu.test(text) ||
+    !/<\/html>/iu.test(text) ||
+    !/<script\b[^>]*\bsrc=["'][^"']*\/captcha\.js["']/iu.test(text) ||
+    containsAccessChallenge(/<title\b[^>]*>([^<]*)</iu.exec(text)?.[1] ?? '')
+  )
+    return true;
+  // 1、纯契约入口不加载 HTML 运行时。保留标题、验证组件及输入框提示，忽略静态脚本和未展开的登录框。
+  const { convert } = await import('html-to-text');
+  const visible = convert(text, {
+    baseElements: { selectors: ['body'], returnDomByDefault: false },
+    selectors: [
+      { selector: 'div[id*="login"][style*="display: none"]', format: 'skip' },
+      { selector: 'div[id*="login"][style*="display:none"]', format: 'skip' },
+      { selector: 'input', format: 'challenge' },
+      { selector: 'iframe', format: 'challenge' },
+      { selector: 'div[class*="captcha"]', format: 'challenge' },
+      { selector: 'div[id*="captcha"]', format: 'challenge' },
+    ],
+    formatters: {
+      challenge: (element, _walk, builder) => {
+        const attrs = element.attribs as Record<string, string> | undefined;
+        builder.addInline(Object.values(attrs ?? {}).join(' '));
+      },
+    },
+  });
+  // 2、无正文的验证壳页仍拒绝处理，不能据此推断空列表。
+  return !visible.trim() || containsAccessChallenge(visible);
 }
 
 /** 基于 Fetch 的官方来源 HTTP 客户端。 */
@@ -256,7 +289,7 @@ export class FetchSourceHttpClient implements SourceHttpClient {
           if (typeof message === 'string' && containsAccessChallenge(message)) {
             throw new SourceError('access_blocked', 'Source returned an access verification page.');
           }
-        } else if (containsAccessChallenge(text)) {
+        } else if (await containsHtmlChallenge(text)) {
           throw new SourceError('access_blocked', 'Source returned an access verification page.');
         }
         return {

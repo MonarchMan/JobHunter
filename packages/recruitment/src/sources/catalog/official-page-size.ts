@@ -27,6 +27,7 @@ const configurableVariants: Readonly<Record<string, readonly string[]>> = {
   qihoo360: ['intern', 'campus'],
   tencent: ['intern', 'campus', 'social'],
   ths: ['intern', 'campus', 'social'],
+  unicom: ['campus'],
   vivo: ['intern', 'campus', 'social'],
   xiaohongshu: ['intern', 'campus', 'social'],
   xiaomi: ['intern', 'campus', 'social'],

@@ -34,6 +34,7 @@ export interface DayeeCompany {
   aliases: string[];
   industry: string;
   employer?: NonNullable<DayeeSite['employer']>;
+  bodyLocation?: true;
   /** 同一租户的独立分区可能只有部分支持按职类查询。 */
   direction?: 'postTypeCode' | readonly SourceChannel[];
   partitions: DayeePartition[];
@@ -62,6 +63,7 @@ function dayeeSource(
         ? { direction: 'postTypeCode' }
         : {}),
       ...(part.summaryFamily ? { summaryFamily: part.summaryFamily } : {}),
+      ...(company.bodyLocation ? { bodyLocation: true } : {}),
       ...(company.employer ? { employer: company.employer } : {}),
     },
   };

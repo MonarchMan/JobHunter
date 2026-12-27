@@ -13,6 +13,8 @@ export interface BeisenPortalSource {
   readonly detailRouteByCategory?: Readonly<Record<string, string>>;
   /** 已核实校园、社招栏目混发实习时，按 Kind 优先识别实习，其他公司仍按栏目分流。 */
   readonly separateInterns?: true;
+  /** 已核实的混合门户将全职实习标在职位编号之前，原职位所属栏目决定详情地址。 */
+  readonly internRoleSuffix?: true;
   /** 已核实「其他」为校园项目时沿用校招归属，仅对该混合栏目生效。 */
   readonly allowOtherCampusKind?: true;
   readonly supportStatus?: SourceSupportStatus;
@@ -26,6 +28,8 @@ export interface DayeeSite {
   /** 列表支持编码并集查询与摘要可用于提前分类须分别核实。 */
   readonly direction?: 'postTypeCode';
   readonly summaryFamily?: 'postTypeName';
+  /** 地点字段只标「全部地区」时，允许从公开正文的工作地点或实习地点行补全。 */
+  readonly bodyLocation?: true;
   readonly employer?: {
     readonly orgCode: string;
     readonly name: string;

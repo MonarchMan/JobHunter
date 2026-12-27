@@ -75,7 +75,7 @@ describe('compiled industry plugins', () => {
     expect(resolveIndustryDirectory([internetTechnologyIndustryPackage]).catalog).toEqual(
       composeIndustryCatalog([internetTechnologyIndustryPackage]),
     );
-    expect(resolveIndustryDirectory().catalog).toHaveLength(645);
+    expect(resolveIndustryDirectory().catalog).toHaveLength(690);
   });
 
   it('北森和飞书按企业识别职类与职能，列表预筛只对已核实的租户开放', () => {
@@ -261,15 +261,15 @@ describe('compiled industry plugins', () => {
     ['internet-technology', 23, 69, 75],
     ['smart-auto', 18, 52, 58],
     ['smart-manufacturing', 20, 57, 64],
-    ['semiconductor', 15, 39, 39],
+    ['semiconductor', 19, 45, 45],
     ['new-energy', 41, 83, 87],
     ['artificial-intelligence', 15, 39, 44],
     ['embodied-intelligence', 15, 37, 38],
-    ['fintech', 11, 23, 24],
-    ['telecom', 14, 34, 35],
+    ['fintech', 13, 29, 30],
+    ['telecom', 19, 46, 47],
     ['gaming', 15, 41, 44],
-    ['banking', 14, 32, 32],
-    ['quant-securities', 16, 37, 38],
+    ['banking', 16, 38, 38],
+    ['quant-securities', 18, 43, 45],
   ] as const)(
     '核对 %s 独立装配的企业、渠道、物理来源和本地图片',
     (key, companies, channels, sources) => {

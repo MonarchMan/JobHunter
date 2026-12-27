@@ -6,6 +6,7 @@ import {
   type SourcePageCollectionResponseShape,
 } from '@jobhunter/recruitment/source-contracts';
 import { alibabaBrowserJson } from '../companies/alibaba/browser-json.js';
+import { antBrowserJson } from '../companies/antgroup/browser-json.js';
 import { bilibiliBrowserJson } from '../companies/bilibili/browser-json.js';
 import { huaweiBrowserJson } from '../companies/huawei/browser-json.js';
 import { meituanBrowserJson } from '../companies/meituan/browser-json.js';
@@ -29,6 +30,7 @@ export type { BrowserListPage, BrowserListResponse, BrowserPageRequest, BrowserR
 const protocols = {
   'ats-job-posts': atsBrowserJson,
   'alibaba-campus': alibabaBrowserJson,
+  'antgroup-jobs': antBrowserJson,
   'huawei-campus': huaweiBrowserJson,
   'meituan-jobs': meituanBrowserJson,
   'qihoo360-jobs': qihoo360BrowserJson,

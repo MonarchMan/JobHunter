@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { convert } from 'html-to-text';
 import { SourceError, type JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
-import { createInlinePagedJsonAdapter } from '../../shared/paged-json/adapter.js';
+import {
+  createInlinePagedJsonAdapter,
+  inlineBrowserDefaults,
+} from '../../shared/paged-json/adapter.js';
 import { campusEntry } from './catalog.js';
 
 /** 岗位仅在项目内的公司分栏中展开；官网按职位提供独立投递链接。 */
@@ -27,14 +30,12 @@ export function createCxtcCampusAdapter(): JobSourceAdapter<Record<string, never
   return createInlinePagedJsonAdapter({
     metadata: {
       key: 'cxtc.campus',
-      version: '1.0.0',
+      ...inlineBrowserDefaults,
       company: { slug: 'cxtc', name: '厦钨' },
       recruitmentType: 'campus',
       canonicalEntryUrl: campusEntry,
       officialHosts: ['campus.51job.com', 'xyz.51job.com'],
       capabilities: { detail: 'inline', pagination: 'none', transport: 'browser' },
-      defaultRateLimit: { requestsPerMinute: 60, burst: 1 },
-      externalIdFingerprintVersion: null,
     },
     configSchema: z.object({}).strict(),
     pageSize: () => 1,

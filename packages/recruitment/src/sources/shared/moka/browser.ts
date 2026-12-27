@@ -109,7 +109,12 @@ export async function collectMokaJobs(
     let stalled = false;
     // 3、每个入口完整分页；仅在列表和详情的招聘性质一致时才允许按分区预筛详情。
     const target = site.channel === 'intern' ? 'internship' : site.channel;
-    const classified = 'listedInternRole' in site || 'projects' in site;
+    const classified =
+      'listedInternRole' in site ||
+      'projects' in site ||
+      'explicitInternRole' in site ||
+      site.orgId === 'quectel' ||
+      (site.orgId === 'jsfund' && site.site === 'social');
     for (let number = 1; number <= request.maximumPages; number++) {
       const parsed = parseMokaPage(await invoke({ operation: 'list', page: number }), key);
       const records = [];

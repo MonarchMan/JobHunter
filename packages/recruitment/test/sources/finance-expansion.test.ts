@@ -3,10 +3,12 @@ import { assertExamples } from '../../../../scripts/test/examples.js';
 import { normalizeJobTaxonomy } from '../../src/domain/job/taxonomy.js';
 import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
 import { mokaEntry, parseMokaJob } from '../../src/sources/shared/moka/protocol.js';
+import { selectCategoryIds } from '../../src/sync/family-scope.js';
 import { mokaSemiconductorFixture as moka } from '../fixtures/semiconductor.js';
 import { offlineSources, samplePage } from './offline-http.js';
 
-const offline = offlineSources(createFirstPartySourceComposition());
+const runtime = createFirstPartySourceComposition();
+const offline = offlineSources(runtime);
 const mixed = { ...moka, commitment: null, projectFolder: null };
 
 describe('金融企业官方来源（IRC-001）', () => {
@@ -71,12 +73,108 @@ describe('金融企业官方来源（IRC-001）', () => {
   });
 });
 
+describe('金融企业官方来源（IRC-002）', () => {
+  it('嘉实按实习专站归类全职实习，社招站另按职位性质分流', () => {
+    const role = { ...mixed, orgId: 'jsfund', commitment: '全职', title: '日常实习-产品助理' };
+    expect(mokaEntry('jsfund.intern')).toContain('/campus-recruitment/jsfund/44330#/jobs');
+    expect(parseMokaJob(role, 'jsfund.intern').category).toBe('internship');
+    const social = { ...role, hireMode: 1, title: '产品助理' };
+    expect(mokaEntry('jsfund.intern.social')).toContain('/social-recruitment/jsfund/44123#/jobs');
+    expect(parseMokaJob(social, 'jsfund.social').category).toBe('social');
+    const intern = { ...social, commitment: '实习' };
+    expect(parseMokaJob(intern, 'jsfund.intern.social').category).toBe('internship');
+  });
+
+  it('嘉实仅校招门户有可核对的列表职能编号，多类交叉时保留所有匹配项', () => {
+    const { adapter } = runtime.registry.resolve('jsfund.campus', {});
+    expect(selectCategoryIds(adapter, ['测试'])).toEqual(['77889']);
+    expect(selectCategoryIds(adapter, ['销售'])).toEqual(['65719']);
+    expect(selectCategoryIds(adapter, ['研发'])).toEqual(['77889', '65716']);
+    expect(selectCategoryIds(adapter, ['研发', '销售'])).toBeUndefined();
+    for (const key of ['jsfund.intern', 'jsfund.intern.social', 'jsfund.social']) {
+      expect(runtime.registry.resolve(key, {}).adapter.categoryId).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ['cmschina', '全部地区', '实习地点：北京、上海等项目所在城市', '北京、上海等项目所在城市'],
+    ['cmschina', '全部地区', '工作地点：全国各地', '全国各地'],
+    ['cmschina', '全部地区', '实习部门：全国各分支机构', '全部地区'],
+    ['cmschina', '上海市', '工作地点：全国各地', '上海市'],
+    ['htsec', '全部地区', '工作地点：全国各地', '全部地区'],
+  ])('%s 地点为 %s 时按明确的地点行核实 %s', async (slug, workPlaceStr, line, location) => {
+    const key = slug + '.intern';
+    const row = {
+      postId: '1ace',
+      postName: '产品助理',
+      orgCode: '0',
+      company: '样本组织',
+      recruitType: 12,
+      workPlaceStr,
+      workPlaceList: [{ name: workPlaceStr }],
+    };
+    const ctx = offline.context(key, (req) => ({
+      state: '200',
+      type: 'success',
+      data: req.url.includes('listPositionDetail')
+        ? { ...row, company: undefined, workContent: '产品部门\n' + line + '\n负责分析需求' }
+        : { pageForm: { currentPage: 1, pageSize: 15, dataCount: 1, pageData: [row] } },
+    }));
+    expect(await offline.normalized(key, ctx)).toMatchObject([{ locations: [location] }]);
+  });
+
+  it.each([
+    ['unionpay', 'join.unionpay.com', 'SU6551ec6e4c45f74c9a423549'],
+    ['cmschina', 'wecruit.hotjob.cn', 'SU629dbc0c0dcad452299bc0f7'],
+  ])('%s 使用独立套件和三种类别，业务错误不得当作空职位列表', async (slug, host, suite) => {
+    for (const [channel, code] of Object.entries({ intern: '12', campus: '1', social: '2' })) {
+      const key = slug + '.' + channel;
+      const empty = offline.context(key, (request) => {
+        const url = new URL(request.url);
+        expect(url.hostname).toBe(host);
+        expect(url.pathname).toBe('/wecruit/positionInfo/listPosition/' + suite);
+        expect(new URLSearchParams(request.body).get('recruitType')).toBe(code);
+        return {
+          state: '200',
+          type: 'success',
+          data: { pageForm: { currentPage: 0, pageSize: 0, dataCount: 0, pageData: [] } },
+        };
+      });
+      expect((await offline.discover(key, empty)).complete).toMatchObject({
+        coverage: 'complete',
+        discoveredCount: 0,
+      });
+      const denied = offline.context(key, () => ({ state: '403', type: 'error', data: null }));
+      await expect(offline.discover(key, denied)).rejects.toMatchObject({
+        category: 'parse_changed',
+      });
+    }
+  });
+});
+
 describe('金融岗位方向（IRC-004）', () => {
   assertExamples([
     ['行情开发工程师', '研发', '行情系统开发'],
     ['Mobile Engineer (Market Data)', '研发', '行情系统开发'],
     ['财富管理运营经理', '运营', '财富管理运营'],
     ['金融产品经理', '产品', '金融产品'],
+    ['反欺诈策略分析师', '数据', '风控策略'],
+    ['研究型实习生-券商工作流金融智能体研究', '研发', '金融智能体研发'],
+    ['金融智能体产品经理', '产品', '产品经理'],
+    ['支付网关研发工程师', '研发', '支付系统开发'],
+    ['支付清算运营岗', '运营', '清结算运营'],
+    ['支付系统测试工程师', '测试', '测试'],
+    ['信用卡产品经理', '产品', '信用卡产品'],
+    ['公司金融客户经理', '销售', '对公客户经理'],
+    ['大中企业客户经理（长沙）', '销售', '对公客户经理'],
+    ['审贷官', '职能', '授信审查'],
+    ['授信审批岗', '职能', '授信审查'],
+    ['客户经理助理', '销售', '客户经理助理'],
+    ['业务审计岗', '职能', '内部审计'],
+    ['财富顾问岗（分支机构）', '销售', '财富管理顾问'],
+    ['私人银行家/财富管理总监', '销售', '财富管理顾问'],
+    ['金融科技岗（武汉）', '其他', null],
+    ['信息技术业务助理', '其他', null],
     ['后台开发岗', '研发', '后端'],
     ['银行核心系统开发工程师', '研发', '银行系统开发'],
     ['银行核心系统运维工程师', '运营', '银行系统运维'],
@@ -84,6 +182,12 @@ describe('金融岗位方向（IRC-004）', () => {
     ['低延迟交易系统开发工程师', '研发', '低延迟交易开发'],
     ['指数投资研究员', '数据', '指数研究'],
     ['信用研究员', '数据', '固定收益研究'],
+    ['2027届校招-股票行业分析师', '数据', '股票研究'],
+    ['博士后工作站研究员（资产配置方向）', '数据', '资产配置研究'],
+    ['投行项目承做岗（债券及ABS业务方向）', '职能', '投行项目承做'],
+    ['合规风控管理实习生', '职能', '合规管理'],
+    ['投后管理岗（招商致远资本）', '职能', '投后管理'],
+    ['机构客户经理岗（华南）', '销售', '机构客户经理'],
     ['交易后数据工程师', '数据', '金融数据工程'],
     ['银行核心系统测试工程师', '测试', '测试'],
     ['低延迟交易系统产品经理', '产品', '产品经理'],

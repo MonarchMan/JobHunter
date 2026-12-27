@@ -213,7 +213,15 @@ describe('大易银行分区', () => {
         .keys()
         .filter((key) => key.endsWith('.intern'))
         .sort(),
-    ).toEqual(['ghbank.intern', 'gzcb.intern', 'smbccn.intern', 'tzbank.intern', 'webank.intern']);
+    ).toEqual([
+      'cmbchina.intern',
+      'ghbank.intern',
+      'gzcb.intern',
+      'icbc.intern',
+      'smbccn.intern',
+      'tzbank.intern',
+      'webank.intern',
+    ]);
     expect(banking.registry.resolve('citiccard.social', {}).metadata.company.name).toBe(
       '中信银行信用卡中心',
     );

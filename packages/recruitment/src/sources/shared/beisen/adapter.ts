@@ -38,12 +38,23 @@ const otherCampusIdentity = identitySchema.extend({
   Kind: z.literal('其他'),
   CategoryId: z.literal('2'),
 });
+const titledIdentity = mixedIdentity.extend({
+  CategoryId: z.enum(['1', '3']),
+  JobAdName: jobSchema.shape.JobAdName,
+});
 
 /** 混合入口中非实习职位仍归属原项目。拒绝未知类型，避免推断其他渠道的岗位消失。 */
 function mixedCategory(
   value: unknown,
   portal: BeisenPortalSource,
 ): 'internship' | 'campus' | 'social' {
+  // 广和通的实习专栏、社招实习和标为全职的实习生共同构成实习渠道。招聘专员等不匹配。
+  if (portal.internRoleSuffix) {
+    const row = parsePublic(titledIdentity, value);
+    return row.CategoryId === '3' || row.Kind === '实习' || /实习生\(J\d+\)$/u.test(row.JobAdName)
+      ? 'internship'
+      : 'social';
+  }
   if (portal.allowOtherCampusKind && otherCampusIdentity.safeParse(value).success) return 'campus';
   const { Kind, CategoryId } = parsePublic(mixedIdentity, value);
   if (Kind === '实习') return 'internship';
@@ -172,7 +183,11 @@ export function createBeisenManufacturingAdapter(
         publishedAtMs: Number.isFinite(published) && published >= 0 ? published : null,
         provenance: {
           description: '$.Duty + $.Require',
-          recruitmentCategory: portal?.separateInterns ? '$.Kind + $.CategoryId' : '$.CategoryId',
+          recruitmentCategory: portal?.internRoleSuffix
+            ? '$.Kind + $.CategoryId + $.JobAdName'
+            : portal?.separateInterns
+              ? '$.Kind + $.CategoryId'
+              : '$.CategoryId',
           locations: '$.LocNames',
         },
       };

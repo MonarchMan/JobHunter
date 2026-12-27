@@ -61,6 +61,8 @@ export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string,
     pageSize: () => mokaPageSize,
     request: unavailable,
     parsePage: unavailable,
+    // 已核实企业、成功信封和实际页序的空集合，允许招聘间歇期正常探活。
+    allowEmptyList: true,
     browser: {
       listEndpointPath: '/api/outer/ats-apply/website/jobs/v2',
       responseShape: 'moka-public-jobs',
@@ -92,7 +94,12 @@ export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string,
             'hireMode',
             ...('projects' in site ? ['projectFolder.id'] : []),
             ...('detailInternCategory' in site ? ['zhineng.name'] : []),
-            ...('listedInternRole' in site || 'detailInternCategory' in site ? ['title'] : []),
+            ...(key === 'jsfund.intern' ? ['siteId'] : []),
+            ...('listedInternRole' in site ||
+            'detailInternCategory' in site ||
+            'explicitInternRole' in site
+              ? ['title']
+              : []),
           ].join(' + '),
         },
       };
@@ -113,6 +120,8 @@ export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string,
             minimumRequestIntervalMs: 1000,
           }),
         );
+        // 探针只验证门户能否返回合法原始列表，不以首屏是否有当前渠道的在招职位判定健康。
+        if (request.probe) return all;
         let count = 0;
         const pages = all.pages.map((p) => ({
           ...p,

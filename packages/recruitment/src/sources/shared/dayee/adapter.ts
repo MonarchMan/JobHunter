@@ -26,7 +26,8 @@ const summary = z.object({
 const listedEmployer = z.object({
   id: z.string().min(1),
   company: z.string().trim().min(1),
-  orgCode: direction,
+  // 招商证券总部在两层响应中都使用根组织 0。岗位职类仍须至少带一级子类。
+  orgCode: z.string().regex(/^0(?:\/\d+)*$/),
 });
 
 const rowSchema = z.object({
@@ -174,7 +175,7 @@ export function createDayeeAdapter(
         }),
         await read(context, suite, 'listPositionDetail', { postId: id }),
       );
-      // 华泰详情只回传组织编码。职位、组织路径和招聘类别全部匹配时才可沿用列表名称。
+      // 华泰和招商证券的详情只回传组织编码。职位、组织路径和招聘类别全部匹配才可沿用列表名称。
       const listed = detail.company === undefined ? parsePublic(listedEmployer, raw) : undefined;
       if (listed && (id !== listed.id || id !== detail.postId || listed.orgCode !== detail.orgCode))
         throw new SourceError('parse_changed', 'Dayee listed employer differs from detail.');
@@ -187,6 +188,16 @@ export function createDayeeAdapter(
         checkPlaceholderBody ? (value ?? '') : convert(value ?? '', { wordwrap: false }).trim();
       const duty = bodyText(r.workContent);
       const requirement = bodyText(r.serviceCondition);
+      // 招商证券将跨地区岗位的结构化地点留为「全部地区」。仅接受正文中明确标注的地点行，
+      // 不使用部门名或任意城市提及，也不将通用占位符直接归为国内。
+      const location =
+        site.bodyLocation &&
+        r.workPlaceStr?.trim() === '全部地区' &&
+        !r.workPlaceList?.some((place) => place.name.trim() !== '全部地区')
+          ? /^(?:工作|实习)地点[：:][ \t]*([^\r\n]{1,120})$/mu
+              .exec(convert(duty, { wordwrap: false, preserveNewlines: true }))?.[1]
+              ?.trim()
+          : undefined;
       if (
         !duty &&
         !requirement &&
@@ -208,14 +219,16 @@ export function createDayeeAdapter(
           .join('\n\n'),
         detailUrl: detailUrl(r.postId),
         recruitmentCategory: category,
-        locations:
-          r.workPlaceStr?.split(/[、,，]/).filter(Boolean) ??
-          r.workPlaceList?.map((place) => place.name).filter(Boolean) ??
-          [],
+        locations: location
+          ? [location]
+          : (r.workPlaceStr?.split(/[、,，]/).filter(Boolean) ??
+            r.workPlaceList?.map((place) => place.name).filter(Boolean) ??
+            []),
         department: [r.company, r.department].filter(Boolean).join(' / '),
         taxonomyText: r.postTypeName ?? r.postName,
         educationText: r.educationStr ?? r.education ?? null,
         provenance: {
+          ...(location ? { locations: '$.workContent' } : {}),
           description: listed
             ? 'list.company + $.workContent + $.serviceCondition'
             : '$.company + $.workContent + $.serviceCondition',

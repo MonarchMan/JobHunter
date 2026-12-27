@@ -12,6 +12,7 @@ import type { SourceHttpClient } from './http-client.js';
 export type SourceJsonResponseShape =
   | 'ats-job-posts'
   | 'alibaba-campus'
+  | 'antgroup-jobs'
   | 'huawei-campus'
   | 'meituan-jobs'
   | 'qihoo360-jobs'
@@ -29,8 +30,10 @@ export type SourcePageCollectionResponseShape =
   | 'didi-moka-detail'
   | 'dji-moka'
   | 'moka-public-jobs'
+  | 'icbc-jobs'
   | 'jcet-sap'
   | 'moka-public-page'
+  | 'cmcc-jobs'
   | 'cxtc-campus'
   | '51job-campus-project'
   | 'wanxiang-jobs';

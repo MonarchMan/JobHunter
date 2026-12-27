@@ -3,6 +3,19 @@ import type { OfficialCategory } from '@jobhunter/recruitment/source-contracts';
 /** Moka 各站点的职能。编号 0 仅代表该站点已核实的其它类。 */
 // prettier-ignore
 export const mokaCategories: readonly [readonly string[], readonly OfficialCategory[]][] = [
+  [['gigadevice.intern', 'gigadevice.social'], [
+    ['0', '其它', []],
+    ['137429', '研发类', '研发'],
+    ['137432', '运营类', ['运营', '数据', '质量']],
+    ['137433', '市场类', ['市场', '产品']],
+    ['137434', '职能类', ['职能', '数据']],
+    ['137435', '销售类', '销售'],
+  ]],
+  [['jsfund.campus'], [
+    ['77889', '科技类', ['研发', '测试', '运营', '数据']],
+    ['65719', '基金营销类', ['销售', '市场', '产品', '运营']],
+    ['65716', '投研类', ['数据', '研发', '产品', '职能']],
+  ]],
   [['robosense.intern.talent', 'robosense.campus.talent'], [
     ['180488', '研发技术族', '研发'],
   ]],

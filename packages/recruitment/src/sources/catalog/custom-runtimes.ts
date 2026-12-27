@@ -1,6 +1,7 @@
 /** 只列出含专用采集代码的企业。执行端从实现自身读取稳定键，导出名不参与查找。 */
 export { companySourceRuntime as alibaba } from '../companies/alibaba/runtime.js';
 export { companySourceRuntime as amec } from '../companies/amec/runtime.js';
+export { companySourceRuntime as antgroup } from '../companies/antgroup/runtime.js';
 export { companySourceRuntime as baidu } from '../companies/baidu/runtime.js';
 export { companySourceRuntime as bilibili } from '../companies/bilibili/runtime.js';
 export { companySourceRuntime as byd } from '../companies/byd/runtime.js';
@@ -8,6 +9,9 @@ export { companySourceRuntime as bytedance } from '../companies/bytedance/runtim
 export { companySourceRuntime as cambricon } from '../companies/cambricon/runtime.js';
 export { companySourceRuntime as catl } from '../companies/catl/runtime.js';
 export { companySourceRuntime as chilwee } from '../companies/chilwee/runtime.js';
+export { companySourceRuntime as chinatelecom } from '../companies/chinatelecom/runtime.js';
+export { companySourceRuntime as cmbchina } from '../companies/cmbchina/runtime.js';
+export { companySourceRuntime as cmcc } from '../companies/cmcc/runtime.js';
 export { companySourceRuntime as ctrip } from '../companies/ctrip/runtime.js';
 export { companySourceRuntime as cxtc } from '../companies/cxtc/runtime.js';
 export { companySourceRuntime as deeprobotics } from '../companies/deeprobotics/runtime.js';
@@ -29,6 +33,7 @@ export { companySourceRuntime as huahong } from '../companies/huahong/runtime.js
 export { companySourceRuntime as huawei } from '../companies/huawei/runtime.js';
 export { companySourceRuntime as hygon } from '../companies/hygon/runtime.js';
 export { companySourceRuntime as hyperstrong } from '../companies/hyperstrong/runtime.js';
+export { companySourceRuntime as icbc } from '../companies/icbc/runtime.js';
 export { companySourceRuntime as inovance } from '../companies/inovance/runtime.js';
 export { companySourceRuntime as jaka } from '../companies/jaka/runtime.js';
 export { companySourceRuntime as jcet } from '../companies/jcet/runtime.js';
@@ -49,12 +54,15 @@ export { companySourceRuntime as opt } from '../companies/opt/runtime.js';
 export { companySourceRuntime as pinduoduo } from '../companies/pinduoduo/runtime.js';
 export { companySourceRuntime as primarius } from '../companies/primarius/runtime.js';
 export { companySourceRuntime as qihoo360 } from '../companies/qihoo360/runtime.js';
+export { companySourceRuntime as quectel } from '../companies/quectel/runtime.js';
 export { companySourceRuntime as robosense } from '../companies/robosense/runtime.js';
 export { companySourceRuntime as shoto } from '../companies/shoto/runtime.js';
+export { companySourceRuntime as skyverse } from '../companies/skyverse/runtime.js';
 export { companySourceRuntime as smic } from '../companies/smic/runtime.js';
 export { companySourceRuntime as sungrow } from '../companies/sungrow/runtime.js';
 export { companySourceRuntime as tencent } from '../companies/tencent/runtime.js';
 export { companySourceRuntime as ths } from '../companies/ths/runtime.js';
+export { companySourceRuntime as unicom } from '../companies/unicom/runtime.js';
 export { companySourceRuntime as unisoc } from '../companies/unisoc/runtime.js';
 export { companySourceRuntime as unitree } from '../companies/unitree/runtime.js';
 export { companySourceRuntime as visionGroup } from '../companies/vision-group/runtime.js';

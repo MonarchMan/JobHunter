@@ -309,6 +309,35 @@ describe('FetchSourceHttpClient', () => {
     await expect(request(client)).resolves.toMatchObject({ body });
   });
 
+  it.each([
+    ['<main>光学算法工程师</main>', false],
+    ['', true],
+    ['<main>访问验证</main>', true],
+    ['<main>我们需要确认您是人类</main>', true],
+    ['<main>请输入验证码</main>', true],
+    ['<form><input placeholder="验证码"></form>', true],
+    ['<div class="h-captcha"></div>', true],
+    ['<iframe src="/captcha"></iframe>', true],
+  ] as const)('公开页含静态验证码资源时仍识别可见验证内容 %s', async (content, blocked) => {
+    const html = `<html><head><title>企业招聘</title><script src="/js/captcha.js"></script></head>
+      <body>${content}<div id="user-login-dialog-wrapper" style="display: none;">
+        <input id="loginCaptchaInput" placeholder="验证码">
+      </div></body></html>`;
+    const client = new FetchSourceHttpClient({
+      fetchImplementation: fetchReturning(new Response(html)),
+    });
+    const result = client.request({
+      sourceKey: 'fixture',
+      requestId: 'request-html',
+      url: 'https://careers.example.com/jobs',
+      allowedHosts: ['careers.example.com'],
+      signal: new AbortController().signal,
+      responseType: 'text',
+    });
+    if (blocked) await expect(result).rejects.toMatchObject({ category: 'access_blocked' });
+    else await expect(result).resolves.toMatchObject({ body: html });
+  });
+
   it('propagates cancellation without attempting to bypass it', async () => {
     const fetchImplementation: typeof fetch = (_input, init) =>
       new Promise<Response>((_resolve, reject) => {

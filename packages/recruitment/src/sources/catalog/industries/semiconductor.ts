@@ -15,6 +15,10 @@ import { companySourceMember as metax } from '../../companies/metax/catalog.js';
 import { companySourceMember as cxmt } from '../../companies/cxmt/catalog.js';
 import { companySourceMember as naura } from '../../companies/naura/catalog.js';
 import { companySourceMember as primarius } from '../../companies/primarius/catalog.js';
+import { companySourceMember as gigadevice } from '../../companies/gigadevice/catalog.js';
+import { companySourceMember as espressif } from '../../companies/espressif/catalog.js';
+import { companySourceMember as skyverse } from '../../companies/skyverse/catalog.js';
+import { companySourceMember as nvidia } from '../../companies/nvidia/catalog.js';
 
 /** 半导体企业及其本地品牌标识，招聘协议由各公司目录提供。 */
 export const semiconductorIndustryPackage: IndustrySourcePackage = {
@@ -39,6 +43,10 @@ export const semiconductorIndustryPackage: IndustrySourcePackage = {
       'company.cxmt': 'cxmt.svg',
       'company.naura': 'naura.png',
       'company.primarius': 'primarius.svg',
+      'company.gigadevice': 'gigadevice.svg',
+      'company.espressif': 'espressif.png',
+      'company.skyverse': 'skyverse.png',
+      'company.nvidia': 'nvidia.png',
     },
     description:
       '半导体是一类导电能力介于导体和绝缘体之间的材料，硅是其中常见的一种。利用这类材料制成的晶体管，可以像微小的开关一样控制电流。把大量晶体管按特定方式连接起来，就能组成执行运算、存储数据的电路。手机里的处理器和存储芯片都用到了这项技术。\n\n' +
@@ -67,5 +75,9 @@ export const semiconductorIndustryPackage: IndustrySourcePackage = {
     cxmt,
     naura,
     primarius,
+    gigadevice,
+    espressif,
+    skyverse,
+    nvidia,
   ],
 };

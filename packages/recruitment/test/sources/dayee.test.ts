@@ -224,15 +224,20 @@ describe('大易企业分区与主体核对', () => {
       ),
     ).rejects.toThrow(/description/);
   });
-  it('华泰详情缺招聘主体时，列表与详情的职位、组织路径、类型须全部吻合', async () => {
-    const listed = { ...row, orgCode: employer.orgCode };
+  it.each(['0', '0/9'])('详情缺主体时按组织路径 %s 核对职位、主体和招聘类别', async (orgCode) => {
+    const source = createDayeeAdapter({ name: '样本', slug: 'example' }, 'intern', {
+      entryUrl: 'https://example.com/SUabc123/pb/interns.html',
+      type: 12,
+      postType: 'intern',
+    });
+    const listed = { ...row, orgCode };
     const ctx = context(() => ({
       pageForm: { currentPage: 1, pageSize: 12, dataCount: 1, pageData: [listed] },
     }));
-    const [event] = await discover(ctx);
-    if (event?.type !== 'job' || !adapter.fetchDetail) throw new Error('缺少列表或详情');
+    const [event] = await discover(ctx, source);
+    if (event?.type !== 'job' || !source.fetchDetail) throw new Error('缺少列表或详情');
     const detail = { ...listed, company: undefined };
-    const found = await adapter.fetchDetail(
+    const found = await source.fetchDetail(
       event.job,
       context(() => detail),
     );
@@ -245,7 +250,7 @@ describe('大易企业分区与主体核对', () => {
       { recruitType: 2 },
     ]) {
       await expect(
-        adapter.fetchDetail(
+        source.fetchDetail(
           event.job,
           context(() => ({ ...detail, ...changes })),
         ),

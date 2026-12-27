@@ -18,6 +18,13 @@ import {
 import { ZodError, type z } from 'zod';
 import { normalizeJobTaxonomy } from '../normalization/job-taxonomy.js';
 
+/** 沿用浏览器行内正文协议的版本和默认限频。独立站点只补充自己的入口和翻页方式。 */
+export const inlineBrowserDefaults = {
+  version: '1.0.0',
+  defaultRateLimit: { requestsPerMinute: 60, burst: 1 },
+  externalIdFingerprintVersion: null,
+} as const;
+
 /** 来源适配器使用的数据结构或契约。 */
 export interface InlineJobFields {
   readonly externalJobId: string;

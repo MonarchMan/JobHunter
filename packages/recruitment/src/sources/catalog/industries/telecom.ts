@@ -14,6 +14,11 @@ import { companySourceMember as zte } from '../../companies/zte/catalog.js';
 import { companySourceMember as innolight } from '../../companies/innolight/catalog.js';
 import { companySourceMember as ruijie } from '../../companies/ruijie/catalog.js';
 import { companySourceMember as fiberhome } from '../../companies/fiberhome/catalog.js';
+import { companySourceMember as quectel } from '../../companies/quectel/catalog.js';
+import { companySourceMember as fibocom } from '../../companies/fibocom/catalog.js';
+import { companySourceMember as cmcc } from '../../companies/cmcc/catalog.js';
+import { companySourceMember as chinatelecom } from '../../companies/chinatelecom/catalog.js';
+import { companySourceMember as unicom } from '../../companies/unicom/catalog.js';
 
 /** 通信行业按企业独立招聘主体组织，运营商子公司仅代表本企业。 */
 export const telecomIndustryPackage: IndustrySourcePackage = {
@@ -38,6 +43,11 @@ export const telecomIndustryPackage: IndustrySourcePackage = {
       'company.innolight': 'innolight.png',
       'company.ruijie': 'ruijie.svg',
       'company.fiberhome': 'fiberhome.png',
+      'company.quectel': 'quectel.png',
+      'company.fibocom': 'fibocom.png',
+      'company.cmcc': 'cmcc.png',
+      'company.chinatelecom': 'chinatelecom.png',
+      'company.unicom': 'unicom.png',
     },
     description:
       '通信行业解决的是如何把声音、图像和数据从一处传到另一处。用手机流量打视频电话时，手机先把声音和画面编码成数据，通过无线信号发给附近的基站。数据再经过运营商网络，沿途可能通过光纤跨越数百公里，最后由对方的设备还原成声音和画面。\n\n' +
@@ -66,5 +76,10 @@ export const telecomIndustryPackage: IndustrySourcePackage = {
     innolight,
     ruijie,
     fiberhome,
+    quectel,
+    fibocom,
+    cmcc,
+    chinatelecom,
+    unicom,
   ],
 };
