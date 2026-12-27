@@ -24,7 +24,12 @@ const config: NextConfig = {
 /** 开发服务端由 Node 加载共享的第三方库，仍让 Next 跟踪工作区源码的热更新。 */
 export default function webConfig(phase: string): NextConfig {
   if (phase === PHASE_DEVELOPMENT_SERVER)
-    return { ...config, serverExternalPackages: ['zod', 'cron-parser', 'smol-toml'] };
+    return {
+      ...config,
+      serverExternalPackages: ['zod', 'cron-parser', 'smol-toml'],
+      // 服务端按路由重新加载变更模块，避免预热时为每个入口保留热替换依赖图。
+      experimental: { turbopackServerFastRefresh: false },
+    };
   const runId = process.env.JOBHUNTER_BROWSER_TEST_RUN_ID;
   return {
     ...config,
