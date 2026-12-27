@@ -54,6 +54,17 @@ test('已关闭插件跳转职位或来源时显示一次警告和返回操作',
     await expect(notifications.locator('[role="status"]')).toHaveCount(1);
     await expect(page).toHaveURL(/\/sources\?industry=semiconductor$/);
 
+    // 扩展变更会刷新来源页，后续请求也必须丢弃用过的提示参数。
+    const refresh = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/sources',
+    );
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('jobhunter:data-changed', { detail: ['extensions'] }));
+    });
+    const refreshed = await refresh;
+    // 路由刷新返回的是流式响应，收到响应头就能验证状态和地址，无需等待流关闭。
+    expect(refreshed.ok()).toBe(true);
+    expect(new URL(refreshed.url()).searchParams.has('extension')).toBe(false);
     await notifications.getByRole('link', { name: '返回扩展页' }).click();
     await expect(page).toHaveURL(/\/extensions$/);
 

@@ -17,7 +17,8 @@ export function ExtensionNavigationNotice({
     const url = new URL(window.location.href);
     if (url.searchParams.has('extension')) {
       url.searchParams.delete('extension');
-      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+      // 让 Next.js 同步路由地址。回传框架内部状态会跳过同步，刷新来源时又带回一次性参数。
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
     }
     if (!closedExtensionName) return;
     const key = `${closedExtensionName}:${subject}`;
