@@ -11,7 +11,7 @@ const runtime = createFirstPartySourceComposition();
 const offline = offlineSources(runtime);
 const mixed = { ...moka, commitment: null, projectFolder: null };
 
-describe('金融企业官方来源（IRC-001）', () => {
+describe('金融企业招聘项目与性质分流', () => {
   it('微众银行实习和应届按独立项目核实，不使用 Moka 公共域名', () => {
     const site = 'https://campus.webank.com/campus-recruitment/webankhr/';
     expect(mokaEntry('webank.intern')).toBe(site + '16056#/jobs');
@@ -73,7 +73,7 @@ describe('金融企业官方来源（IRC-001）', () => {
   });
 });
 
-describe('金融企业官方来源（IRC-002）', () => {
+describe('基金与证券招聘门户', () => {
   it('嘉实按实习专站归类全职实习，社招站另按职位性质分流', () => {
     const role = { ...mixed, orgId: 'jsfund', commitment: '全职', title: '日常实习-产品助理' };
     expect(mokaEntry('jsfund.intern')).toContain('/campus-recruitment/jsfund/44330#/jobs');
@@ -152,7 +152,7 @@ describe('金融企业官方来源（IRC-002）', () => {
   });
 });
 
-describe('金融岗位方向（IRC-004）', () => {
+describe('金融岗位方向', () => {
   assertExamples([
     ['行情开发工程师', '研发', '行情系统开发'],
     ['Mobile Engineer (Market Data)', '研发', '行情系统开发'],

@@ -33,6 +33,7 @@ const list = z.object({
           cityName: z.unknown(),
           minEducationName: z.unknown(),
           url: z.string(),
+          deliveryPath: z.string().nullish().catch(null),
         }),
       }),
     ),
@@ -46,8 +47,11 @@ const recordSchema = z.object({
   cityName: z.string(),
   education: z.string().nullish(),
   jobFamily: title,
+  deliveryPath: z.string().nullable(),
 });
 const detailUrl = (id: string): string => 'https://xiaoyuan.zhaopin.com/job/' + id;
+const deliveryUrl = (id: string): string =>
+  'https://campus1.zhaopin.com/Resume/CheckIntoApp?pid=' + id;
 
 /** 智联专题返回全部正文。只信任该集团的校招编号及与编号一致的公开职位链接。 */
 export function parseUnicomPage(body: unknown): {
@@ -69,6 +73,8 @@ export function parseUnicomPage(body: unknown): {
       department: company.campusOrgName,
       cityName: job.cityName,
       education: job.minEducationName,
+      // 投递地址必须与已核实的职位编号完整匹配，避免透传第三方跳转或其他职位链接。
+      deliveryPath: job.deliveryPath === deliveryUrl(job.jobNumber) ? job.deliveryPath : null,
     };
   });
   return {
@@ -90,13 +96,19 @@ export const companySourceRuntime: CompanySourceRuntime = {
         company: { name: '中国联通', slug: 'unicom' },
         recruitmentType: 'campus',
         fixedRecruitmentCategory: 'campus',
-        hosts: ['zglt.zhaopin.com', 'fe.zhaopin.com', 'xiaoyuan.zhaopin.com'],
+        hosts: [
+          'zglt.zhaopin.com',
+          'fe.zhaopin.com',
+          'xiaoyuan.zhaopin.com',
+          'campus1.zhaopin.com',
+        ],
         entryUrl: campusEntry,
         recordSchema,
         allowEmptyList: true,
         identity: (value) => z.object({ id: number }).safeParse(value).data?.id ?? null,
         includeHttpRecord: (row) => !/^联通(?:数字科技有限公司|数科)/u.test(String(row.department)),
         jobUrl: (_, id) => detailUrl(id),
+        applyUrl: (row) => (typeof row.deliveryPath === 'string' ? row.deliveryPath : null),
         request({ requestId, signal, timeoutMs, page, config }) {
           return {
             sourceKey: 'unicom.campus',

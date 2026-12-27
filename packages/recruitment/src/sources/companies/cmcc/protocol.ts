@@ -35,6 +35,8 @@ const record = z.object({
   description: z.string().nullable(),
   dutyCondition: z.string().nullable(),
   degree: z.string().nullish(),
+  // 招聘页面的「发布时间」列使用 startTime，endTime 为截止日。
+  startTime: z.string().nullish().catch(null),
 });
 const response = z.object({
   code: z.literal('0000'),

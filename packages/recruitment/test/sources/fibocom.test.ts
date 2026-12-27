@@ -19,7 +19,7 @@ const rows = [
   JobAdName,
 }));
 
-describe('广和通官网（IRC-002）', () => {
+describe('广和通官网', () => {
   it('社招和实习合并查询，按性质和明确的实习生职称分流，详情地址使用发布栏目', async () => {
     const key = 'fibocom.intern';
     const ctx = context(key, (req) => {

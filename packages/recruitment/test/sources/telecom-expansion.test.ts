@@ -8,7 +8,7 @@ import { offlineSources, samplePage } from './offline-http.js';
 
 const { context, normalized } = offlineSources(createFirstPartySourceComposition());
 
-describe('通信企业的招聘项目及职位身份（IRC-001、IRC-003）', () => {
+describe('通信企业的招聘项目及职位身份', () => {
   it.each([
     ['zte.intern', 'internship', '100076448', '实习生招聘', '100022014', '应届生招聘'],
     ['zte.campus', 'campus', '100022014', '应届生招聘', '100076448', '实习生招聘'],
@@ -119,7 +119,7 @@ describe('通信企业的招聘项目及职位身份（IRC-001、IRC-003）', ()
   });
 });
 
-describe('光通信和智算网络岗位方向（IRC-004）', () => {
+describe('光通信和智算网络岗位方向', () => {
   it.each([
     ['射频开发工程师', '研发', '射频设计'],
     ['光学工程师(硅光芯片设计方向)', '研发', '硅光设计'],

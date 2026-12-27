@@ -261,7 +261,7 @@ describe('compiled industry plugins', () => {
     ['internet-technology', 23, 69, 75],
     ['smart-auto', 18, 52, 58],
     ['smart-manufacturing', 20, 57, 64],
-    ['semiconductor', 19, 45, 45],
+    ['semiconductor', 19, 48, 48],
     ['new-energy', 41, 83, 87],
     ['artificial-intelligence', 15, 39, 44],
     ['embodied-intelligence', 15, 37, 38],

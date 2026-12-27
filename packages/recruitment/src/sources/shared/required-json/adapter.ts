@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { utcInstant } from '@jobhunter/common/domain';
 import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
 import {
   SourceError,
@@ -215,8 +216,9 @@ export function createRequiredJsonAdapter(
           educationText: f.educationText ?? null,
           description: f.description,
           detailUrl: url,
-          applyUrl: url,
-          publishedAt: null,
+          // 部分来源在详情内另给出栏目专用投递入口，与详情地址执行相同的官网域名校验。
+          applyUrl: f.applyUrl === undefined ? url : canonicalizeOfficialUrl(f.applyUrl, p.hosts),
+          publishedAt: f.publishedAtMs == null ? null : utcInstant(f.publishedAtMs),
         }),
         provenance: f.provenance ?? {},
         sourcePrivateJson: {},

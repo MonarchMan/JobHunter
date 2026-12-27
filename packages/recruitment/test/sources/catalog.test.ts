@@ -119,7 +119,7 @@ describe('first-party source catalog', () => {
     const initialIndustries = new Set(['互联网/科技', '智能汽车', '智能制造', '半导体']);
     expect(
       socialSources.filter(({ company }) => initialIndustries.has(company.industry ?? '')),
-    ).toHaveLength(79);
+    ).toHaveLength(80);
     for (const record of socialSources) {
       if (record.company.industry === '新能源')
         expect(['social', 'mixed']).toContain(record.source.recruitmentType);

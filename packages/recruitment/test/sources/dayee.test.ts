@@ -62,6 +62,30 @@ function discover(
 }
 
 describe('大易企业分区与主体核对', () => {
+  it.each([
+    ['2026-09-16 09:00:50', '2026-10-03 00:12:34', Date.parse('2026-10-02T16:12:34Z')],
+    ['2026-09-16 09:00:50', undefined, Date.parse('2026-09-16T01:00:50Z')],
+    [null, '2026-02-30 09:00:50', null],
+    [undefined, undefined, null],
+  ])('大易按北京时间读取同一发布编号的列表 %s 与详情 %s', async (list, detail, expected) => {
+    const key = 'cmschina.intern';
+    const ctx = offline.context(key, (request) => ({
+      state: '200',
+      type: 'success',
+      data: request.url.includes('listPositionDetail')
+        ? { ...row, orgCode: '0', company: undefined, publishDate: detail }
+        : {
+            pageForm: {
+              pageData: [{ ...row, orgCode: '0', publishDate: list }],
+              pageSize: 15,
+              currentPage: 1,
+              dataCount: 1,
+            },
+          },
+    }));
+    expect(await offline.normalized(key, ctx)).toMatchObject([{ publishedAt: expected }]);
+  });
+
   it('首次请求 100，按租户回显的 15 条继续分页', async () => {
     const sizes: string[] = [];
     const ctx = context((request) => {

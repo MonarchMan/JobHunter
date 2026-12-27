@@ -3,6 +3,7 @@ import { mokaPageSize } from '../../catalog/official-page-size.js';
 import { convert } from 'html-to-text';
 import { SourceError, type SourcePageCollection } from '@jobhunter/recruitment/source-contracts';
 import { parsePublic } from '../required-json/adapter.js';
+import { parsePublicationTime } from '../normalization/publication-time.js';
 import { otherSites, supportsCategorySite } from './categories.js';
 
 // 文远官网使用原租户名；列表与详情都缺少用工字段时，明确的“实习生”职称才表示实习。
@@ -271,6 +272,7 @@ const publicJobSchema = z.object({
   title: z.string().trim().min(1),
   status: z.enum(['open', 'pause', 'closed']),
   category: z.enum(['internship', 'campus', 'social', 'program']),
+  publishedAtMs: z.int().nonnegative().optional(),
   description: z.string(),
   officialBodyChecked: z.boolean().default(false),
   locations: z.array(z.string()),
@@ -291,6 +293,7 @@ const rawJobSchema = z.object({
   status: z.enum(['open', 'pause', 'closed']),
   hireMode: z.union([z.literal(1), z.literal(2)]),
   commitment: z.string().nullish(),
+  publishedAt: z.unknown().optional(),
   jobDescription: z.string().nullish(),
   projectFolder: z.object({ name: z.string(), id: z.unknown().optional() }).nullish(),
   department: z.object({ name: z.string() }).nullish(),
@@ -363,11 +366,14 @@ export function parseMokaJob(value: unknown, key: MokaKey, full = false): MokaPu
   const other =
     otherSites.has(site.siteId) && job.zhineng?.name === '其它' && job.zhineng.id === undefined;
   const categoryId = other ? '0' : job.zhineng?.id?.toString();
+  // 企业可能只提供创建及更新时间，这两者不能证明招聘发布时间。
+  const publishedAtMs = parsePublicationTime(job.publishedAt);
   return {
     id: job.id,
     title: job.title,
     status: job.status,
     category: program ? 'program' : category,
+    ...(publishedAtMs === null ? {} : { publishedAtMs }),
     description,
     officialBodyChecked: full || Boolean(description),
     locations: job.locations

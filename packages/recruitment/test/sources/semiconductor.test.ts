@@ -363,6 +363,32 @@ describe('semiconductor wave two public contracts (SEM-007..010)', () => {
       parseMokaPage({ jobStats: { orgId: 'other', total: 0 }, jobs: [] }, 'cambricon.campus'),
     ).toThrow('company');
   });
+  it.each([
+    ['2026-12-18T11:20:48', Date.parse('2026-12-18T03:20:48Z')],
+    ['2026-12-18T11:20:48+05:00', Date.parse('2026-12-18T06:20:48Z')],
+    ['2026-12-18T11:20:48Z', Date.parse('2026-12-18T11:20:48Z')],
+    ['2026-02-29T11:20:48', null],
+    ['2026-02-29T11:20:48Z', null],
+    [undefined, null],
+    [123, null],
+  ])('Moka 仅使用明确的官网发布时间，忽略创建及更新时间 %s', async (publishedAt, expected) => {
+    const job = parseMokaJob(
+      {
+        ...moka,
+        publishedAt,
+        createdAt: '2026-12-16T08:00:00',
+        updatedAt: '2026-12-20T08:00:00',
+      },
+      'cambricon.intern',
+    );
+    const adapter = createMokaAdapter('cambricon.intern');
+    const ctx = { ...emptyContext(), page: samplePage(() => [job]) };
+    const [discovered] = (await readDiscovery(adapter, ctx)).jobs;
+    if (!discovered) throw new Error('缺少测试职位');
+    const normalized = (await adapter.normalize({ discovered, detail: null }, ctx)).job;
+    expect(normalized.publishedAt).toBe(expected);
+  });
+
   it('validates original Moka pagination before channel filtering and never upgrades partial coverage', () => {
     const record = parseMokaJob(moka, 'cambricon.intern', true);
     const page = {

@@ -22,6 +22,7 @@ export { companySourceRuntime as didi } from '../companies/didi/runtime.js';
 export { companySourceRuntime as dji } from '../companies/dji/runtime.js';
 export { companySourceRuntime as ecovacs } from '../companies/ecovacs/runtime.js';
 export { companySourceRuntime as envisionEnergy } from '../companies/envision-energy/runtime.js';
+export { companySourceRuntime as espressif } from '../companies/espressif/runtime.js';
 export { companySourceRuntime as estun } from '../companies/estun/runtime.js';
 export { companySourceRuntime as greelto } from '../companies/greelto/runtime.js';
 export { companySourceRuntime as growatt } from '../companies/growatt/runtime.js';

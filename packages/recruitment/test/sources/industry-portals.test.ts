@@ -39,7 +39,7 @@ it('核实的 Moka 空站和混合站首屏缺少实习职位均不降低门户�
   expect((await adapter.healthCheck({ ...context, page: malformed })).status).toBe('unhealthy');
 });
 
-describe('银行官网发布单位、项目和报名时效（IRC-002）', () => {
+describe('银行官网发布单位、项目和报名时效', () => {
   const bankRow = {
     publishGID: '70000000-0000-4000-8000-000000000001',
     jobDisplay: '宏观研究岗',
@@ -176,6 +176,35 @@ describe('银行官网发布单位、项目和报名时效（IRC-002）', () => 
     });
   });
 
+  it.each([
+    ['2026-11-19 10:19:05', '2026-11-20 01:02:03', Date.parse('2026-11-19T17:02:03Z')],
+    ['2026-11-19 10:19:05', undefined, Date.parse('2026-11-19T02:19:05Z')],
+    ['2026-02-30 11:00:00', null, null],
+    [undefined, undefined, null],
+  ])('工行只取列表 %s 或详情 %s 的发布时间', async (list, detail, expected) => {
+    const { dataList } = parseIcbcList(
+      { ...response, data: { ...response.data, dataList: [{ ...post, publishTime: list }] } },
+      sections.social,
+      1,
+      100,
+    );
+    const job = {
+      ...post,
+      publishTime: detail,
+      enterBeginTime: '2026-11-19 00:00:00',
+      lstModiTime: '2026-12-01 00:00:00',
+      placeStr: '中国-上海市',
+      postDepict: Buffer.from(encodeURIComponent('<p>维护支付系统</p>')).toString('base64'),
+    };
+    const row = dataList[0];
+    if (!row) throw new Error('工行列表缺少样本');
+    const page = samplePage(() => [parseIcbcDetail({ retCode: '0', data: job }, row)]);
+    const key = 'icbc.social';
+    expect(await offline.normalized(key, { ...offline.context(key), page })).toMatchObject([
+      { publishedAt: expected },
+    ]);
+  });
+
   it('工行限流停止且保留官方等待要求，网络异常保持可重试', async () => {
     const retryAfter = 'Mon, 01 Jun 2026 12:00:00 GMT';
     const limited = browser(vi.fn().mockResolvedValue({ status: 429, retryAfter }));
@@ -224,7 +253,7 @@ describe('银行官网发布单位、项目和报名时效（IRC-002）', () => 
   });
 });
 
-describe('蚂蚁集团的混合招聘项目（IRC-002）', () => {
+describe('蚂蚁集团的混合招聘项目', () => {
   it('按官网批次而非计划名称分流，未核实的批次停止处理', async () => {
     const raw = {
       name: '交易系统研发工程师',
@@ -311,7 +340,7 @@ describe('蚂蚁集团的混合招聘项目（IRC-002）', () => {
   });
 });
 
-describe('集团专题与独立招聘单位（IRC-002）', () => {
+describe('集团专题与独立招聘单位', () => {
   const entry = (org: string, id: number): { company: object; job: object } => ({
     company: { companyId: 105347, campusOrgName: org, slaveDisplayOrgName: '中国联通' },
     job: {
@@ -360,6 +389,23 @@ describe('集团专题与独立招聘单位（IRC-002）', () => {
       coverage: 'complete',
       diagnostics: { absenceReliable: false },
     });
+  });
+
+  it.each([
+    ['https://campus1.zhaopin.com/Resume/CheckIntoApp?pid=CC123J7', true],
+    ['https://campus1.zhaopin.com/Resume/CheckIntoApp?pid=CC123J8', false],
+    ['https://campus1.zhaopin.com/Resume/CheckIntoApp?pid=CC123J7&redirect=abc', false],
+    ['https://invalid.example/Resume/CheckIntoApp?pid=CC123J7', false],
+    [null, false],
+  ] as const)('联通只使用指向本职位的官方投递地址 %s', async (deliveryPath, valid) => {
+    const key = 'unicom.campus';
+    const row = entry('中国联通广东省分公司', 7);
+    const job = { ...row.job, deliveryPath, modifiedTime: 1789130256119 };
+    const ctx = offline.context(key, () => list([{ ...row, job }]), { pageSize: 2 });
+    const detailUrl = 'https://xiaoyuan.zhaopin.com/job/CC123J7';
+    expect(await offline.normalized(key, ctx)).toMatchObject([
+      { detailUrl, applyUrl: valid ? deliveryPath : detailUrl, publishedAt: null },
+    ]);
   });
 
   it('链接与编号不一致或不属于中国联通的职位不能入库', () => {

@@ -21,7 +21,7 @@ function primariusPage(page: number): string {
     </li></ul><div class="pager"><a class="active">${String(page)}</a>${next}</div>`;
 }
 
-describe('半导体官网扩充（IRC-001、IRC-003）', () => {
+describe('半导体官网扩充', () => {
   it.each([
     ['mthreads.intern', '3', '芯片类', 'internship'],
     ['cxmt.campus', '2', '电路设计类', 'campus'],
@@ -36,6 +36,18 @@ describe('半导体官网扩充（IRC-001、IRC-003）', () => {
     const jobs = await normalized(key, { ...ctx, categoryIds: ['5'] }, false);
     expect(jobs).toMatchObject([{ recruitmentCategory: type, externalJobId: row.Id }]);
     expect(runtime.registry.resolve(key, {}).adapter.categoryId?.(row)).toBe(name);
+  });
+
+  it.each([
+    ['2024-07-22T15:12:33', '0001-01-01T00:00:00', 1721632353000],
+    ['2026-11-01T15:12:33+05:00', '2026-12-01T01:02:03', Date.parse('2026-11-01T10:12:33Z')],
+    ['0001-01-01T00:00:00', '2026-12-01T01:02:03', null],
+    [undefined, '2026-12-01T01:02:03', null],
+  ])('北森只读取发布时间，变更时间不参与回填 %s', async (PostDate, ChangeDate, expected) => {
+    const key = 'mthreads.social';
+    const row = { ...ymtcFixture, CategoryId: '1', PostDate, ChangeDate };
+    const ctx = context(key, () => ({ Code: 200, Count: 1, Data: [row] }));
+    expect(await normalized(key, ctx, false)).toMatchObject([{ publishedAt: expected }]);
   });
 
   it('长鑫普通社招和热招合并请求，详情仍使用各自的官网分区', async () => {
@@ -108,7 +120,7 @@ describe('半导体官网扩充（IRC-001、IRC-003）', () => {
   });
 });
 
-describe('半导体岗位职责（IRC-004）', () => {
+describe('半导体岗位职责', () => {
   it.each([
     ['GPU 架构工程师', 'GPU架构设计'],
     ['GPU图形驱动开发工程师', 'GPU驱动开发'],

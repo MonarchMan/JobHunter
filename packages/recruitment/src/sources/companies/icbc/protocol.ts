@@ -2,6 +2,7 @@ import { convert } from 'html-to-text';
 import { z } from 'zod';
 import { SourceError } from '@jobhunter/recruitment/source-contracts';
 import { parsePublic } from '../../shared/required-json/adapter.js';
+import { parseChinaPublicationTime } from '../../shared/normalization/publication-time.js';
 import type { sections } from './catalog.js';
 
 export const host = 'job.icbc.com.cn';
@@ -21,6 +22,7 @@ const summary = z.object({
   recruitTypeStr: name,
   publishPostName: name,
   belongsStruName: name,
+  publishTime: z.string().nullish().catch(null),
   enterEndTime: deadline,
 });
 type Summary = z.infer<typeof summary>;
@@ -73,6 +75,9 @@ export function parseIcbcDetail(body: unknown, expected: Summary): Record<string
   return {
     id: row.postId,
     title: row.publishPostName,
+    // 报名起止及最后修改独立于首次发布，只采用已核对职位编号的官网发布时间。
+    publishedAt:
+      parseChinaPublicationTime(row.publishTime) ?? parseChinaPublicationTime(expected.publishTime),
     jobFamily: row.publishPostName,
     department: row.belongsStruName,
     description: convert(html, { wordwrap: false }).trim(),

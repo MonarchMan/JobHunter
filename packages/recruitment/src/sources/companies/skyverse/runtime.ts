@@ -3,6 +3,7 @@ import { SourceError, type SourceRequestContext } from '@jobhunter/recruitment/s
 import type { CompanySourceRuntime } from '../../catalog/runtime.js';
 import type { SourceChannel } from '../../catalog/types.js';
 import { attribute, descendants, select, text } from '../../shared/official-portal/html.js';
+import { parseChinaPublicationTime } from '../../shared/normalization/publication-time.js';
 import type { InlineJobFields } from '../../shared/paged-json/adapter.js';
 import {
   createRequiredJsonAdapter,
@@ -60,15 +61,23 @@ function parseSkyverseList(
   return { records, hasNext, total: null };
 }
 
-/** 官网详情未直接展示职位编号，核对首屏申请按钮的目标编号，再提取同一正文区。 */
-export function parseSkyverseDetail(html: string, id: string): Omit<InlineJobFields, 'detailUrl'> {
+/** 只读当前职位详情，首屏申请按钮确认编号，页尾申请按钮另核对原招聘栏目。 */
+export function parseSkyverseDetail(
+  html: string,
+  id: string,
+  channel: SourceChannel,
+): Omit<InlineJobFields, 'detailUrl'> {
   const details = select(html, 'div[class^="job-details-"]');
   const [detail] = details;
   if (!detail || details.length !== 1)
     throw new SourceError('parse_changed', '中科飞测职位详情区不唯一。');
   const spans = descendants(detail, 'span');
   const divs = descendants(detail, 'div');
-  const link = spans.find((node) => hasClass(node, 'apply-btn-header'));
+  const links = spans.filter((node) => hasClass(node, 'apply-btn-header'));
+  const [link, footer] = links;
+  const headerPath = '/req/apply/?id=' + id;
+  const footerPath = '/req/apply/?settingId=' + skyverseChannels[channel].setting + '&id=' + id;
+  const published = divs.find((node) => hasClass(node, 'top-info'));
   const title = divs.find((node) => hasClass(node, 'title'));
   const content = divs.find((node) => hasClass(node, 'list'));
   const nature = spans.find((node) => hasClass(node, 'status-item'));
@@ -79,7 +88,9 @@ export function parseSkyverseDetail(html: string, id: string): Omit<InlineJobFie
   const [label, body] = content?.children.filter((node) => node.type === 'tag') ?? [];
   if (
     !link ||
-    attribute(link, 'onclick') !== "javascript:location.href='/req/apply/?id=" + id + "'" ||
+    attribute(link, 'onclick') !== "javascript:location.href='" + headerPath + "'" ||
+    links.length > 2 ||
+    (footer && attribute(footer, 'onclick') !== "javascript:location.href='" + footerPath + "'") ||
     !title ||
     !text(title).trim() ||
     !nature ||
@@ -90,8 +101,13 @@ export function parseSkyverseDetail(html: string, id: string): Omit<InlineJobFie
   )
     throw new SourceError('parse_changed', '中科飞测详情身份、工作地或正文不完整。');
   const description = text(body).trim();
+  // 日期只从详情头部的发布时间读取，避免把正文或右栏推荐职位的时间误写入库。
+  const date =
+    published && /^发布时间[：:]\s*(\d{4}-\d{2}-\d{2})$/u.exec(text(published).trim())?.[1];
   return {
     externalJobId: id,
+    applyUrl: 'https://' + host + (footer ? footerPath : headerPath),
+    publishedAtMs: parseChinaPublicationTime(date),
     title: text(title).trim(),
     employmentType: text(nature).trim(),
     locations: places,
@@ -137,7 +153,7 @@ function createAdapter(channel: SourceChannel): ReturnType<typeof createRequired
       if (!/^\d+$/u.test(id)) throw new SourceError('invalid_config', '中科飞测职位编号无效。');
       const url = detailUrl(id);
       return {
-        ...parseSkyverseDetail(await read(context, url), id),
+        ...parseSkyverseDetail(await read(context, url), id, channel),
         recruitmentCategory: category,
         detailUrl: url,
       };

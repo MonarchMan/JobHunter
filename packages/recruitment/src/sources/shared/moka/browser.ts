@@ -125,7 +125,9 @@ export async function collectMokaJobs(
           job = parseMokaJob(await invoke({ operation: 'detail', id: listed.id }), key, true);
           if (job.id !== listed.id)
             throw new SourceError('parse_changed', 'Moka detail identity differs.');
-          // 详情只补正文等信息，分类证据须来自可筛选的列表。
+          // 补正文时保留列表的发布时间和可筛选的分类编号，详情不一定重复提供这两项。
+          if (listed.publishedAtMs !== undefined)
+            job = { ...job, publishedAtMs: listed.publishedAtMs };
           if (listed.categoryId) job = { ...job, categoryId: listed.categoryId };
           if (classified && job.category !== listed.category)
             throw new SourceError('parse_changed', 'Moka detail category differs from listing.');

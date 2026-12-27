@@ -22,17 +22,21 @@ function skyversePage(page: number): string {
     <aside><a href="/req/details/?id=99">急招职位</a></aside></body></html>`;
 }
 
-/** 详情页只通过当前职位的申请链接回显职位编号。 */
-function skyverseDetail(id: string): string {
+/** 首屏只回显职位编号，页尾申请入口还区分招聘栏目。 */
+function skyverseDetail(id: string, setting = '4'): string {
   return `<div class="job-details-v">
     <span class="button-x apply-btn-header-x" onclick="javascript:location.href='/req/apply/?id=${id}'">申请职位</span>
+    <div class="top-info-x"><span>发布时间：2024-02-29</span></div>
     <div class="title-x">合成光学算法工程师</div>
     <span class="status-item-y">全职</span><span class="location-x">深圳</span>
     <div class="list-a"><div>职位描述</div><div><p>晶圆光学检测算法开发。</p></div></div>
+    <div class="footer-a">
+      <span class="button-x apply-btn-header-x" onclick="javascript:location.href='/req/apply/?settingId=${setting}&amp;id=${id}'">申请职位</span>
+    </div>
   </div>`;
 }
 
-describe('半导体海内外招聘站（IRC-002、IRC-003）', () => {
+describe('半导体海内外招聘站', () => {
   it.each([
     ['EMC实习生', 'internship'],
     ['实习生（销售业务域）', 'internship'],
@@ -56,18 +60,36 @@ describe('半导体海内外招聘站（IRC-002、IRC-003）', () => {
     expect(selectCategoryIds(adapter, ['研发'])).toEqual(['0', '137429']);
   });
 
-  it('乐鑫三个渠道仅为有期限的官网入口，不调度或假报空列表', () => {
+  it('乐鑫官网三个渠道保留完整项目组合，使用独立列表直接采集', () => {
     const rows = runtime.catalog.filter(({ company }) => company.slug === 'espressif');
     expect(rows).toHaveLength(3);
-    expect(
-      rows.map(({ sources, channel }) => {
-        expect(sources).toHaveLength(0);
-        expect(channel.enabledByDefault).toBe(false);
-        const link = channel.links?.['public-list'];
-        expect(link?.expiresAt).toBe('2027-07-01T00:00:00+08:00');
-        return [...new URL(link?.url ?? '').searchParams.values()];
-      }),
-    ).toEqual([['2569', '2571', '2567'], ['2575', '2577', '2573'], ['2579']]);
+    const queries: Record<string, [string, string][]> = {};
+    for (const { sources, channel } of rows) {
+      expect(channel.enabledByDefault).toBe(true);
+      expect(channel.links).toBeUndefined();
+      const key = 'espressif.' + channel.type;
+      expect(sources).toMatchObject([{ adapterKey: key, supportStatus: 'supported' }]);
+      const { metadata } = runtime.registry.resolve(key, {}).adapter;
+      expect(metadata.capabilities).toMatchObject({ detail: 'inline', transport: 'browser' });
+      const url = new URL(metadata.canonicalEntryUrl);
+      expect(url.origin + url.pathname).toBe(
+        'https://www.espressif.com/zh-hans/join-us/job-search',
+      );
+      queries[channel.type] = [...url.searchParams];
+    }
+    expect(queries).toEqual({
+      intern: [
+        ['field_job_classification_tid[0]', '2569'],
+        ['field_job_classification_tid[1]', '2571'],
+        ['field_job_classification_tid[2]', '2567'],
+      ],
+      campus: [
+        ['field_job_classification_tid[0]', '2575'],
+        ['field_job_classification_tid[1]', '2577'],
+        ['field_job_classification_tid[2]', '2573'],
+      ],
+      social: [['field_job_classification_tid[0]', '2579']],
+    });
   });
 
   it('中科飞测按下一页继续短页，不采集推荐栏，并核对申请编号', async () => {
@@ -85,6 +107,8 @@ describe('半导体海内外招聘站（IRC-002、IRC-003）', () => {
     expect(rows[0]).toMatchObject({
       title: '合成光学算法工程师',
       recruitmentCategory: 'campus',
+      publishedAt: Date.parse('2024-02-28T16:00:00Z'),
+      applyUrl: 'https://job.skyverse.cn/req/apply/?id=1&settingId=4',
       description: '晶圆光学检测算法开发。',
       locations: ['深圳'],
     });
@@ -107,8 +131,36 @@ describe('半导体海内外招聘站（IRC-002、IRC-003）', () => {
 
   it('中科飞测正文容器明确为空可跳过，容器消失仍必须报告异常', () => {
     const empty = skyverseDetail('17').replace('<p>晶圆光学检测算法开发。</p>', '');
-    expect(parseSkyverseDetail(empty, '17')).toMatchObject({ missingOfficialBody: true });
-    expect(() => parseSkyverseDetail(empty.replace('<div></div>', ''), '17')).toThrow();
+    expect(parseSkyverseDetail(empty, '17', 'campus')).toMatchObject({ missingOfficialBody: true });
+    expect(() => parseSkyverseDetail(empty.replace('<div></div>', ''), '17', 'campus')).toThrow();
+  });
+
+  it('中科飞测拒绝错栏和错号投递链接，日期无效时不借用推荐区的日期', () => {
+    const html = skyverseDetail('17', '5');
+    expect(() => parseSkyverseDetail(html, '17', 'social')).toThrow();
+    expect(() =>
+      parseSkyverseDetail(html.replace('&amp;id=17', '&amp;id=27'), '17', 'intern'),
+    ).toThrow();
+    const invalid = html.replace('2024-02-29', '2025-02-29');
+    const extra = '<div class="top-info-a"><span>发布时间：2025-02-28</span></div>';
+    expect(parseSkyverseDetail(invalid + extra, '17', 'intern').publishedAtMs).toBeNull();
+  });
+
+  it('详情给出的独立投递地址也必须属于官网白名单', async () => {
+    const key = 'skyverse.campus';
+    const ctx = context(key, (request) =>
+      skyversePage(Number(new URL(request.url).searchParams.get('page'))),
+    );
+    const { adapter } = runtime.registry.resolve(key, {});
+    const [discovered] = (await discover(key, ctx)).jobs;
+    if (!discovered) throw new Error('缺少测试职位');
+    const detail = {
+      ...parseSkyverseDetail(skyverseDetail('1'), '1', 'campus'),
+      recruitmentCategory: 'campus',
+      detailUrl: discovered.sourceUrl,
+      applyUrl: 'https://outside.example.org/apply',
+    };
+    expect(() => adapter.normalize({ discovered, detail }, ctx)).toThrow('outside official hosts');
   });
 
   it('同一官方编号跨栏目公开发布时保留各自的招聘性质和详情地址', async () => {
@@ -116,7 +168,8 @@ describe('半导体海内外招聘站（IRC-002、IRC-003）', () => {
     for (const channel of ['campus', 'social']) {
       const key = 'skyverse.' + channel;
       const ctx = context(key, (request) => {
-        if (request.url.includes('/details/')) return skyverseDetail('121');
+        if (request.url.includes('/details/'))
+          return skyverseDetail('121', channel === 'campus' ? '4' : '3');
         const html = skyversePage(2).replace('id=2"', 'id=121"').replace('>2</span>', '>1</span>');
         return channel === 'campus'
           ? html
@@ -129,6 +182,10 @@ describe('半导体海内外招聘站（IRC-002、IRC-003）', () => {
     expect(rows.map((row) => new URL(row.detailUrl).searchParams.get('settingId'))).toEqual([
       '4',
       '3',
+    ]);
+    expect(rows.map((row) => row.applyUrl)).toEqual([
+      'https://job.skyverse.cn/req/apply/?id=121&settingId=4',
+      'https://job.skyverse.cn/req/apply/?id=121&settingId=3',
     ]);
   });
 

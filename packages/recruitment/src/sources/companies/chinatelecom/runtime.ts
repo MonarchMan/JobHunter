@@ -4,6 +4,7 @@ import { SourceError, type SourceRequestContext } from '@jobhunter/recruitment/s
 import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import type { CompanySourceRuntime } from '../../catalog/runtime.js';
 import { isPlaceholderAtsBody } from '../../shared/normalization/ats-job-body.js';
+import { parseChinaPublicationTime } from '../../shared/normalization/publication-time.js';
 import {
   createRequiredJsonAdapter,
   parsePublic,
@@ -150,9 +151,11 @@ function createAdapter(channel: 'intern' | 'campus'): ReturnType<typeof createRe
           }).trim() || row.OrgName,
         ...(missing ? { missingOfficialBody: true } : {}),
         detailUrl: searchUrl(row.name, type),
+        publishedAtMs: parseChinaPublicationTime(row.ReleaseTime),
         provenance: {
           description: '$.data.workConcet + $.data.serviceCondition',
           recruitmentCategory: '$.data.details[].RecruitType',
+          publishedAt: '$.data.ReleaseTime (Asia/Shanghai)',
         },
       };
     },

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { SourceError, type JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
 import type { CompanySourceRuntime } from '../../catalog/runtime.js';
 import { isPlaceholderAtsBody } from '../../shared/normalization/ats-job-body.js';
+import { parseChinaPublicationTime } from '../../shared/normalization/publication-time.js';
 import {
   createInlinePagedJsonAdapter,
   inlineBrowserDefaults,
@@ -73,9 +74,11 @@ function createAdapter(key: CmccKey): JobSourceAdapter<Record<string, never>, ne
           ? { missingOfficialBody: true }
           : {}),
         detailUrl: 'https://job.10086.cn/personal/job/detail.html?id=' + row.id,
+        publishedAtMs: parseChinaPublicationTime(row.startTime),
         provenance: {
           description: '$.description + $.dutyCondition',
           recruitmentCategory: '$.type',
+          publishedAt: '$.startTime (Asia/Shanghai)',
         },
       };
     },

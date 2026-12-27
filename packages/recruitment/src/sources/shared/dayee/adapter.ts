@@ -6,6 +6,7 @@ import type { DayeeSite } from '../../catalog/definitions/dayee.js';
 import type { JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
 import type { InlineJobFields } from '../paged-json/adapter.js';
 import { isPlaceholderAtsBody } from '../normalization/ats-job-body.js';
+import { parseChinaPublicationTime } from '../normalization/publication-time.js';
 import {
   canonicalizeJobTaxonomy,
   normalizeJobTaxonomy,
@@ -20,6 +21,8 @@ import {
 
 const direction = z.string().regex(/^0(?:\/\d+)+$/);
 const summary = z.object({
+  id: z.string().optional(),
+  publishDate: z.string().optional(),
   direction: direction.optional(),
   family: z.enum(canonicalJobFamilies).optional(),
 });
@@ -44,6 +47,7 @@ const rowSchema = z.object({
   postTypeName: z.string().nullish(),
   education: z.string().nullish(),
   educationStr: z.string().nullish(),
+  publishDate: z.string().nullish().catch(null),
 });
 /** 大易公开接口采用 form body；业务状态失败不能作为空列表。 */
 async function request(
@@ -152,6 +156,7 @@ export function createDayeeAdapter(
         records: data.pageForm.pageData.map((r) => ({
           id: r.postId,
           category,
+          ...(r.publishDate ? { publishDate: r.publishDate } : {}),
           ...(r.orgCode ? { company: r.company, orgCode: r.orgCode } : {}),
           ...(r.postType && site.direction ? { direction: r.postType } : {}),
           ...(r.postTypeName && site.summaryFamily
@@ -182,6 +187,11 @@ export function createDayeeAdapter(
       const r = { ...detail, company: detail.company ?? listed?.company ?? '' };
       if (!belongs(r))
         throw new SourceError('parse_changed', 'Dayee detail employer or channel differs.');
+      // 招商证券等租户发布北京时间；详情未给出有效日期时，只能取同一发布编号的列表值。
+      const snapshot = summary.safeParse(raw).data;
+      const publishedAtMs =
+        parseChinaPublicationTime(r.publishDate) ??
+        (snapshot?.id === r.postId ? parseChinaPublicationTime(snapshot.publishDate) : null);
       // 部分招聘主体将职责与要求合填在一个字段，仍要求至少有一段官网正文。
       // 已验收的新能源来源保留官网字段原文；既有半导体、汽车来源继续使用纯文本。
       const bodyText = (value: string | null | undefined): string =>
@@ -218,6 +228,7 @@ export function createDayeeAdapter(
           .filter(Boolean)
           .join('\n\n'),
         detailUrl: detailUrl(r.postId),
+        publishedAtMs,
         recruitmentCategory: category,
         locations: location
           ? [location]

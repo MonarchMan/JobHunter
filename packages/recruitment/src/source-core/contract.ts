@@ -31,6 +31,7 @@ export type SourcePageCollectionResponseShape =
   | 'dji-moka'
   | 'moka-public-jobs'
   | 'icbc-jobs'
+  | 'espressif-jobs'
   | 'jcet-sap'
   | 'moka-public-page'
   | 'cmcc-jobs'

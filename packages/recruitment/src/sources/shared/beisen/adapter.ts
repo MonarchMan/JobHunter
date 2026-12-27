@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { convert } from 'html-to-text';
 import { isPlaceholderAtsBody } from '../normalization/ats-job-body.js';
+import { parsePublicationTime } from '../normalization/publication-time.js';
 import { SourceError, type JobSourceAdapter } from '@jobhunter/recruitment/source-contracts';
 import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import type { SourceChannel } from '../../catalog/types.js';
@@ -27,7 +28,7 @@ const jobSchema = z.object({
   Require: z.string().nullish(),
   Kind: optionalText,
   Degree: optionalText,
-  ChangeDate: z.string().nullish(),
+  PostDate: z.unknown().optional(),
 });
 const identitySchema = jobSchema.pick({ Id: true, CategoryId: true });
 const mixedIdentity = identitySchema.extend({
@@ -160,7 +161,6 @@ export function createBeisenManufacturingAdapter(
         (!portal || (row.Duty === undefined && row.Require === undefined))
       )
         throw new SourceError('parse_changed', 'Beisen official job body is missing.');
-      const published = row.ChangeDate ? Date.parse(row.ChangeDate) : NaN;
       return {
         externalJobId: row.Id,
         title: row.JobAdName,
@@ -179,8 +179,8 @@ export function createBeisenManufacturingAdapter(
         educationText: row.Degree,
         detailUrl: detailUrl(row),
         department: row.Org,
-        // 0001-01-01 是北森未设置时间时返回的哨兵值。
-        publishedAtMs: Number.isFinite(published) && published >= 0 ? published : null,
+        // 北森 ChangeDate 表示变更，且可能是 0001 年哨兵值。只使用官网发布字段。
+        publishedAtMs: parsePublicationTime(row.PostDate),
         provenance: {
           description: '$.Duty + $.Require',
           recruitmentCategory: portal?.internRoleSuffix

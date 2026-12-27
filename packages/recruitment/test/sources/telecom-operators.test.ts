@@ -12,7 +12,7 @@ import { offlineSources, samplePage } from './offline-http.js';
 
 const { context, normalized } = offlineSources(createFirstPartySourceComposition());
 
-describe('移远通信的校园混合列表和独立社招（IRC-002、IRC-003）', () => {
+describe('移远通信的校园混合列表和独立社招', () => {
   it.each([
     ['quectel.intern', '实习', 'internship'],
     ['quectel.campus', '全职', 'campus'],
@@ -46,6 +46,7 @@ describe('移远通信的校园混合列表和独立社招（IRC-002、IRC-003�
     recruitmentType: '社会招聘',
     areaName: '上海/常州',
     modifyTime: '2026-11-01 00:00:00',
+    releaseTime: '2026-10-30',
     requirements: null,
   };
   const list = { total: 1, size: 100, current: 1, records: [social] };
@@ -83,10 +84,28 @@ describe('移远通信的校园混合列表和独立社招（IRC-002、IRC-003�
       {
         externalJobId: '1004',
         locations: ['常州', '上海'],
+        publishedAt: Date.parse('2026-10-29T16:00:00Z'),
         detailUrl: 'https://talent.quectel.com/pos-detail?id=1004&jobAddrId=1004&type=2',
       },
     ]);
     expect(jobs[0]?.description).toContain('具备基带研发经验');
+  });
+
+  it.each([
+    ['2026-10-15', Date.parse('2026-10-14T16:00:00Z')],
+    ['2026-02-30', null],
+    [null, null],
+  ] as const)('社招读取发布日期 %s，不使用修改时间', async (releaseTime, expected) => {
+    const key = 'quectel.social';
+    const ctx = context(key, ({ url }) => ({
+      code: 0,
+      success: true,
+      data: url.endsWith('/list')
+        ? { ...list, records: [{ ...social, releaseTime: null }] }
+        : { ...row, releaseTime, description: '硬件开发', requirements: '具备研发经验' },
+    }));
+    const jobs = await normalized(key, ctx);
+    expect(jobs[0]?.publishedAt).toBe(expected);
   });
 
   it('拒绝与社招摘要不一致的详情编号', async () => {
@@ -102,7 +121,7 @@ describe('移远通信的校园混合列表和独立社招（IRC-002、IRC-003�
   });
 });
 
-describe('中国电信的集团渠道与单位校验（IRC-002、IRC-003）', () => {
+describe('中国电信的集团渠道与单位校验', () => {
   const row = {
     PostId: 135,
     PostName: '通信系统研究员/研究工程师',
@@ -157,6 +176,7 @@ describe('中国电信的集团渠道与单位校验（IRC-002、IRC-003）', ()
         recruitmentCategory: category,
         educationText: '博士研究生',
         locations: ['南京市', '上海市'],
+        publishedAt: Date.parse('2026-10-24T16:00:00Z'),
       },
     ]);
     const url = jobs[0]?.detailUrl ?? '';
@@ -186,7 +206,7 @@ describe('中国电信的集团渠道与单位校验（IRC-002、IRC-003）', ()
   });
 });
 
-describe('中国移动按官网按钮翻页（IRC-002、IRC-003）', () => {
+describe('中国移动按官网按钮翻页', () => {
   const query = {
     pageNo: 1,
     pageSize: 20,
@@ -210,6 +230,8 @@ describe('中国移动按官网按钮翻页（IRC-002、IRC-003）', () => {
     description: '',
     dutyCondition: '掌握网络优化方法',
     workType: '02',
+    startTime: '2026-10-29',
+    endTime: '2027-01-29',
   };
   it.each([
     ['cmcc.intern', 3, 'internship', job.id],
@@ -235,6 +257,7 @@ describe('中国移动按官网按钮翻页（IRC-002、IRC-003）', () => {
         educationText: '大学本科',
         detailUrl: 'https://job.10086.cn/personal/job/detail.html?id=' + id,
         description: '掌握网络优化方法',
+        publishedAt: Date.parse('2026-10-28T16:00:00Z'),
       },
     ]);
   });
@@ -299,7 +322,7 @@ describe('中国移动按官网按钮翻页（IRC-002、IRC-003）', () => {
   });
 });
 
-describe('通信模组、无线网络与运营商专业方向（IRC-004）', () => {
+describe('通信模组、无线网络与运营商专业方向', () => {
   it.each([
     ['基带工程师(J12761)', '研发', '基带研发'],
     ['基带实习生', '研发', '基带研发'],

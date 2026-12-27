@@ -1,36 +1,63 @@
 import { defineOfficialPortalCompany } from '../../catalog/definitions/official-portal.js';
-import type { ChannelLinks } from '../../catalog/channel-link.js';
+import type { SourceChannel } from '../../catalog/types.js';
 
-const search = 'https://www.espressif.com/zh-hans/join-us/job-search?';
-const verification = '官网要求人机验证，暂不自动同步。';
+export const host = 'www.espressif.com';
+export const listPath = '/zh-hans/join-us/job-search';
+export const classification = 'field_job_classification_tid';
 
-/** 使用官网导航发布的完整项目组合，不沿用访问者的关键词和城市。链接于复核期限后隐藏。 */
-function listing(label: string, ids: readonly number[]): ChannelLinks {
-  const query = new URLSearchParams();
-  ids.forEach((id, index) => {
-    query.set('field_job_classification_tid[' + String(index) + ']', String(id));
-  });
-  return {
-    'public-list': {
-      label,
-      url: search + query.toString(),
-      expiresAt: '2027-07-01T00:00:00+08:00',
-    },
-  };
+/** 每个投递项目的标签和官网编号必须配对。 */
+export const sections: Record<SourceChannel, Readonly<Record<string, string>>> = {
+  intern: { 日常实习: '2569', 领跑者计划: '2571' },
+  campus: { 校园招聘: '2575', 星光计划: '2577' },
+  social: { 社会招聘: '2579' },
+};
+
+/** 实习和校招的列表还须提交父分类；父分类本身不是独立投递项目。 */
+export function scopeIds(channel: SourceChannel): string[] {
+  const ids = Object.values(sections[channel]);
+  if (channel === 'intern') ids.push('2567');
+  if (channel === 'campus') ids.push('2573');
+  return ids;
 }
 
-/** 乐鑫招聘列表会转到人机验证，未通过完整验收的入口只提供官网链接。 */
+/** 使用固定分类组合生成官网入口，重置时显式清空关键词，不沿用受污染页面的链接。 */
+export function listing(channel: SourceChannel, reset = false): string {
+  const url = new URL(listPath, 'https://' + host);
+  scopeIds(channel).forEach((id, index) => {
+    url.searchParams.set(classification + '[' + String(index) + ']', id);
+  });
+  if (reset) url.searchParams.set('title', '');
+  return url.href;
+}
+
+/** 沿用乐鑫的公司和逻辑渠道身份，三个官网列表各自判断覆盖。 */
 export const companySourceMember = defineOfficialPortalCompany({
   companyId: 857,
   slug: 'espressif',
   name: '乐鑫科技',
   aliases: ['Espressif Systems', 'Espressif', '乐鑫信息科技（上海）股份有限公司'],
   industry: '半导体',
-  portals: [],
-  unavailable: { intern: verification, campus: verification, social: verification },
-  links: {
-    intern: listing('实习招聘职位', [2569, 2571, 2567]),
-    campus: listing('校园招聘职位', [2575, 2577, 2573]),
-    social: listing('社会招聘职位', [2579]),
-  },
+  portals: [
+    {
+      sourceId: 8571,
+      channel: 'intern',
+      recruitmentType: 'campus',
+      supported: true,
+      url: listing('intern'),
+    },
+    {
+      sourceId: 8572,
+      channel: 'campus',
+      recruitmentType: 'campus',
+      supported: true,
+      url: listing('campus'),
+    },
+    {
+      sourceId: 8573,
+      channel: 'social',
+      recruitmentType: 'social',
+      supported: true,
+      url: listing('social'),
+    },
+  ],
 });

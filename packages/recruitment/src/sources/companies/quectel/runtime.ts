@@ -5,6 +5,7 @@ import { officialSyncPageSize } from '../../catalog/official-page-size.js';
 import type { CompanySourceRuntime } from '../../catalog/runtime.js';
 import { createMokaAdapter } from '../../shared/moka/adapter.js';
 import { isPlaceholderAtsBody } from '../../shared/normalization/ats-job-body.js';
+import { parseChinaPublicationTime } from '../../shared/normalization/publication-time.js';
 import { createRequiredJsonAdapter, parsePublic } from '../../shared/required-json/adapter.js';
 import { companySourceMember, social } from './catalog.js';
 
@@ -14,6 +15,7 @@ const identity = z.object({
   id: z.string().regex(/^\d+$/u),
   name: z.string().trim().min(1),
   jobTypeName: z.string().trim().min(1),
+  releaseTime: z.string().nullish().catch(null),
 });
 const listed = identity.extend({
   type: z.literal('2'),
@@ -120,9 +122,14 @@ const socialAdapter = createRequiredJsonAdapter({
         ? { missingOfficialBody: true }
         : {}),
       detailUrl: detailUrl(id),
+      // 列表与详情都可能回显发布日期。modifyTime 仅用于识别变更。
+      publishedAtMs:
+        parseChinaPublicationTime(row.releaseTime) ??
+        parseChinaPublicationTime(summary.releaseTime),
       provenance: {
         description: '$.data.description + $.data.requirements',
         recruitmentCategory: '$.data.records[].recruitmentType',
+        publishedAt: '$.data.releaseTime | $.data.records[].releaseTime (Asia/Shanghai)',
       },
     };
   },

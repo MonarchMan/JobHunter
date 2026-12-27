@@ -111,6 +111,22 @@ describe('semiconductor Moka anonymous browser lifecycle', () => {
     expect(list.diagnostics?.discoveredCount).toBe(2);
   });
 
+  it.each([
+    ['2026-08-31T09:30:07', undefined, '2026-08-31T01:30:07Z'],
+    [undefined, '2026-10-16T17:56:54', '2026-10-16T09:56:54Z'],
+  ])('Moka 回查正文时保留列表或详情的发布时间 %s / %s', async (list, detail, expected) => {
+    const h = harness();
+    h.page.evaluate
+      .mockResolvedValueOnce({
+        jobStats: { orgId: 'cambricon', total: 1 },
+        jobs: [{ ...fixture, jobDescription: null, publishedAt: list }],
+      })
+      .mockResolvedValueOnce({ ...fixture, publishedAt: detail });
+    const result = await h.run();
+    expect(result.pages[0]?.records[0]?.publishedAtMs).toBe(Date.parse(expected));
+    expect(h.page.evaluate).toHaveBeenCalledTimes(2);
+  });
+
   it('隐藏职能只发一次列表请求，不反查职位，探活不携带条件', async () => {
     const h = harness();
     const first = fixture;

@@ -9,6 +9,7 @@ import { host, listPath } from './protocol.js';
 const recordSchema = z.object({
   id: z.string().regex(/^\d{20}$/u),
   title: z.string().min(1),
+  publishedAt: z.number().int().nonnegative().nullish(),
   jobFamily: z.string().min(1),
   department: z.string().min(1),
   description: z.string().min(1),

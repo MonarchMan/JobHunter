@@ -72,6 +72,8 @@ export interface ScriptedAdapterDefinition {
     readonly terminal: boolean;
   };
   readonly jobUrl?: (record: RecordValue, externalJobId: string) => string;
+  /** 仅核实过独立投递地址的官网显式提供，未发布入口时沿用职位详情。 */
+  readonly applyUrl?: (record: RecordValue) => string | null;
   readonly request: (context: {
     readonly categoryId?: string;
     readonly config: ScriptedConfig & { readonly pageSize: number };
@@ -604,6 +606,7 @@ export function createScriptedAdapter(
           input.discovered.sourceUrl,
           definition.hosts,
         );
+        const applyUrl = definition.applyUrl?.(raw);
         const taxonomy = normalizeJobTaxonomy(
           firstText(raw, ['jobFamily', 'jobDirection', 'jobCategory', 'jobType']),
         );
@@ -634,7 +637,9 @@ export function createScriptedAdapter(
             educationText: firstText(raw, ['education', 'degree']),
             description: jobDescription,
             detailUrl: officialJobUrl,
-            applyUrl: officialJobUrl,
+            applyUrl: applyUrl
+              ? canonicalizeOfficialUrl(applyUrl, definition.hosts)
+              : officialJobUrl,
             publishedAt: timestamp === null ? null : utcInstant(timestamp),
           }),
           provenance: {
