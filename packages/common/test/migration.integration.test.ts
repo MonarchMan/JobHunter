@@ -1,3 +1,6 @@
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import * as health from '@jobhunter/common/persistence/health';
 import { periodicConfigProjection } from '../src/persistence/periodic-config.js';
 import { SqliteBackupOperations } from '../src/persistence/backup-operations.js';
 import {
@@ -5,11 +8,8 @@ import {
   withTaskServiceOwnership,
 } from '../src/persistence/task-service-lock.js';
 import { access, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
-import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import * as health from '@jobhunter/common/persistence/health';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { SqliteModelRequestRepository } from '../src/persistence/model-request-repository.js';
 import { modelBillingSchema } from '../src/contracts/model-usage.js';
@@ -17,6 +17,7 @@ import {
   openSqliteDatabase,
   type SqliteDatabaseHandle,
 } from '@jobhunter/common/persistence/connection';
+import { contentHash } from '@jobhunter/common/domain';
 
 // 保留真实迁移行为，同时验证普通重连不会调用执行器。
 vi.mock('drizzle-orm/better-sqlite3/migrator', { spy: true });
@@ -24,55 +25,48 @@ vi.mock('drizzle-orm/better-sqlite3/migrator', { spy: true });
 const dataRoots: Awaited<ReturnType<typeof createTemporaryDataRoot>>[] = [];
 const handles: SqliteDatabaseHandle[] = [];
 
+/** 迁移断言分别读取单值、整行或全部记录，保留 SQLite 返回值形态。 */
+function scalar(db: SqliteDatabaseHandle, sql: string, ...args: unknown[]): unknown {
+  return db.client
+    .prepare(sql)
+    .pluck()
+    .get(...args);
+}
+function selectRow(db: SqliteDatabaseHandle, sql: string, ...args: unknown[]): unknown {
+  return db.client.prepare(sql).get(...args);
+}
+function selectRows(db: SqliteDatabaseHandle, sql: string, ...args: unknown[]): unknown[] {
+  return db.client.prepare(sql).all(...args);
+}
+
 it('upgrades the job publication access path without changing business records', async () => {
-  const root = await createTemporaryDataRoot('jobhunter-job-index-upgrade-');
-  dataRoots.push(root);
-  const folder = await migrationsBefore(root.path, 'before-job-index', 67);
-  const old = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
-  handles.push(old);
+  const old = await openBefore(67);
   old.client.exec("INSERT INTO candidate_profiles VALUES('index-profile','保留的档案',1,1)");
-  expect(
-    old.client
-      .prepare("SELECT name FROM sqlite_master WHERE name='jobs_category_published_page_idx'")
-      .get(),
-  ).toBeUndefined();
-  old.close();
-  const upgraded = openSqliteDatabase({ dataRoot: root.path });
-  handles.push(upgraded);
-  expect(
-    upgraded.client
-      .prepare("SELECT name FROM sqlite_master WHERE name='jobs_category_published_page_idx'")
-      .get(),
-  ).toEqual({ name: 'jobs_category_published_page_idx' });
-  expect(
-    upgraded.client
-      .prepare(
-        `SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN (
-      'jobs_dashboard_recent_idx','tasks_sync_latest_idx','tasks_root_status_idx','tasks_created_type_idx',
-      'job_metadata_profile_content_idx', 'jobs_source_category_status_idx'
-    )`,
-      )
-      .pluck()
-      .get(),
-  ).toBe(6);
-  expect(
-    upgraded.client
-      .prepare("SELECT name FROM pragma_index_info('tasks_detail_batch_idx') ORDER BY seqno")
-      .pluck()
-      .all(),
-  ).toEqual([]);
-  expect(upgraded.client.prepare('SELECT * FROM candidate_profiles').all()).toEqual([
+  const indexes = (db: SqliteDatabaseHandle): unknown[] =>
+    db.client.prepare("SELECT name FROM sqlite_master WHERE type='index'").pluck().all();
+  expect(indexes(old)).not.toContain('jobs_category_published_page_idx');
+  const upgraded = upgrade(old);
+  const names = indexes(upgraded);
+  expect(names).toEqual(
+    expect.arrayContaining([
+      'jobs_category_published_page_idx',
+      'jobs_dashboard_recent_idx',
+      'tasks_sync_latest_idx',
+      'tasks_root_status_idx',
+      'tasks_created_type_idx',
+      'job_metadata_profile_content_idx',
+      'jobs_source_category_status_idx',
+    ]),
+  );
+  expect(names).not.toContain('tasks_detail_batch_idx');
+  expect(selectRows(upgraded, 'SELECT * FROM candidate_profiles')).toEqual([
     { id: 'index-profile', name: '保留的档案', created_at: 1, updated_at: 1 },
   ]);
   expect(upgraded.client.pragma('foreign_key_check')).toEqual([]);
 });
 
 it('moves durable polish suggestions out of diagnostics and disables automatic conversation replay', async () => {
-  const root = await createTemporaryDataRoot('jobhunter-step-upgrade-');
-  dataRoots.push(root);
-  const folder = await migrationsBefore(root.path, 'before-step-recovery', 63);
-  const old = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
-  handles.push(old);
+  const old = await openBefore(63);
   old.client.exec(`
     INSERT INTO candidate_profiles VALUES('profile','候选人',1,1);
     INSERT INTO profile_versions(id,profile_id,version_no,content_hash,is_current,created_at)
@@ -84,40 +78,27 @@ it('moves durable polish suggestions out of diagnostics and disables automatic c
     INSERT INTO tasks(id,task_type,private_state,status,idempotency_key,attempt_count,max_attempts,available_at,created_at)
       VALUES('reply-task','ai.reply','{}','pending','reply',1,3,1,1);
   `);
-  old.close();
-  const upgraded = openSqliteDatabase({ dataRoot: root.path });
-  handles.push(upgraded);
+  const upgraded = upgrade(old);
   expect(
-    upgraded.client
-      .prepare('SELECT id,profile_version_id,result_json FROM resume_polish_suggestions')
-      .get(),
+    selectRow(upgraded, 'SELECT id,profile_version_id,result_json FROM resume_polish_suggestions'),
   ).toEqual({
     id: 'suggestion',
     profile_version_id: 'version',
     result_json: '{"workExperience":null,"projects":[["建议"]]}',
   });
   expect(
-    upgraded.client
-      .prepare("SELECT output_json FROM agent_runs WHERE id='polish-run'")
-      .pluck()
-      .get(),
+    scalar(upgraded, "SELECT output_json FROM agent_runs WHERE id='polish-run'"),
   ).not.toBeNull();
-  expect(upgraded.client.prepare("SELECT status FROM tasks WHERE id='reply-task'").get()).toEqual({
+  expect(selectRow(upgraded, "SELECT status FROM tasks WHERE id='reply-task'")).toEqual({
     status: 'failed',
   });
   upgraded.client.exec("DELETE FROM candidate_profiles WHERE id='profile'");
-  expect(
-    upgraded.client.prepare('SELECT count(*) FROM resume_polish_suggestions').pluck().get(),
-  ).toBe(0);
+  expect(scalar(upgraded, 'SELECT count(*) FROM resume_polish_suggestions')).toBe(0);
   expect(upgraded.client.pragma('foreign_key_check')).toEqual([]);
 });
 
 it('expands profile fields and migrates only the latest answer into durable AI messages', async () => {
-  const root = await createTemporaryDataRoot('jobhunter-ai-upgrade-');
-  dataRoots.push(root);
-  const folder = await migrationsBefore(root.path, 'before-ai-profile', 57);
-  const old = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
-  handles.push(old);
+  const old = await openBefore(57);
   old.client.exec(`
     INSERT INTO candidate_profiles VALUES('profile','候选人',1,1);
     INSERT INTO profile_versions(id,profile_id,version_no,extracted_json,effective_json,locked_paths_json,content_hash,is_current,created_at)
@@ -131,33 +112,28 @@ it('expands profile fields and migrates only the latest answer into durable AI m
     INSERT INTO drill_answer_revisions VALUES('answer-old','question',1,'旧回答','${'e'.repeat(64)}','first',2);
     INSERT INTO drill_answer_revisions VALUES('answer-latest','question',2,'最新回答','${'f'.repeat(64)}','second',3);
   `);
-  old.close();
-  const db = openSqliteDatabase({ dataRoot: root.path });
-  handles.push(db);
-  expect(
-    db.client.prepare('SELECT role,content,sequence FROM ai_messages ORDER BY sequence').all(),
-  ).toEqual([
-    { role: 'assistant', content: '介绍项目', sequence: 1 },
-    { role: 'user', content: '最新回答', sequence: 2 },
-  ]);
-  expect(db.client.prepare('SELECT prompt_id,title FROM ai_sessions').get()).toEqual({
+  const db = upgrade(old);
+  expect(selectRows(db, 'SELECT role,content,sequence FROM ai_messages ORDER BY sequence')).toEqual(
+    [
+      { role: 'assistant', content: '介绍项目', sequence: 1 },
+      { role: 'user', content: '最新回答', sequence: 2 },
+    ],
+  );
+  expect(selectRow(db, 'SELECT prompt_id,title FROM ai_sessions')).toEqual({
     prompt_id: 'cd58e83d-63a2-41c1-ab40-bcefa29cd1b1',
     title: '项目',
   });
   expect(
-    db.client
-      .prepare(
-        'SELECT profile_project_id FROM projects JOIN ai_sessions ON ai_sessions.project_id=projects.id',
-      )
-      .pluck()
-      .get(),
+    scalar(
+      db,
+      'SELECT profile_project_id FROM projects JOIN ai_sessions ON ai_sessions.project_id=projects.id',
+    ),
   ).toBe('profile:project:0');
   expect(
-    db.client
-      .prepare(
-        'SELECT professional_skills,years_of_experience,management_experience FROM profile_versions',
-      )
-      .get(),
+    selectRow(
+      db,
+      'SELECT professional_skills,years_of_experience,management_experience FROM profile_versions',
+    ),
   ).toEqual({
     professional_skills: 'TypeScript',
     years_of_experience: 2,
@@ -174,23 +150,17 @@ it('expands profile fields and migrates only the latest answer into durable AI m
     'drill_answer_revisions',
     'project_knowledge_items',
   ])
-    expect(
-      db.client.prepare('SELECT name FROM sqlite_master WHERE name=?').get(name),
-    ).toBeUndefined();
+    expect(selectRow(db, 'SELECT name FROM sqlite_master WHERE name=?', name)).toBeUndefined();
   expect(
-    db.client.prepare("SELECT name FROM sqlite_master WHERE name='project_dossiers'").get(),
+    selectRow(db, "SELECT name FROM sqlite_master WHERE name='project_dossiers'"),
   ).toBeUndefined();
-  expect(db.client.prepare('SELECT count(*) FROM ai_messages').pluck().get()).toBe(2);
+  expect(scalar(db, 'SELECT count(*) FROM ai_messages')).toBe(2);
   expect(db.client.pragma('foreign_key_check')).toEqual([]);
   expect(db.client.pragma('integrity_check')).toEqual([{ integrity_check: 'ok' }]);
 });
 
 it('migrates research checkpoints into tasks without coupling accepted experiences to task retention', async () => {
-  const root = await createTemporaryDataRoot('jobhunter-research-upgrade-');
-  dataRoots.push(root);
-  const folder = await migrationsBefore(root.path, 'before-research-tasks', 60);
-  const old = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
-  handles.push(old);
+  const old = await openBefore(60);
   old.client.exec(`
     INSERT INTO files(id,kind,name,state,revision,properties_json,created_at,updated_at)
     VALUES('asset','interview_research','bundle.json','accepted',0,'{}',1,1);
@@ -201,60 +171,42 @@ it('migrates research checkpoints into tasks without coupling accepted experienc
     VALUES('experience','asset',1,'community','accepted','research','https://example.com/interview','来源','2026-11-06T00:00:00Z','unverified');
     INSERT INTO interview_question_entries(id,experience_id,sequence_no,question) VALUES('question','experience',1,'如何设计事务？');
   `);
-  old.close();
-  const upgraded = openSqliteDatabase({ dataRoot: root.path });
-  handles.push(upgraded);
+  const upgraded = upgrade(old);
   expect(
-    upgraded.client
-      .prepare(
-        "SELECT status,json_extract(private_state,'$.research.revision') AS revision FROM tasks WHERE id='research'",
-      )
-      .get(),
+    selectRow(
+      upgraded,
+      "SELECT status,json_extract(private_state,'$.research.revision') AS revision FROM tasks WHERE id='research'",
+    ),
   ).toEqual({ status: 'succeeded', revision: 2 });
   expect(
-    upgraded.client
-      .prepare("SELECT name FROM sqlite_master WHERE name='experience_research_requests'")
-      .get(),
+    selectRow(upgraded, "SELECT name FROM sqlite_master WHERE name='experience_research_requests'"),
   ).toBeUndefined();
   upgraded.client.prepare("DELETE FROM tasks WHERE id='research'").run();
   expect(
-    upgraded.client
-      .prepare(
-        "SELECT research_task_id,review_status FROM interview_experiences WHERE id='experience'",
-      )
-      .get(),
+    selectRow(
+      upgraded,
+      "SELECT research_task_id,review_status FROM interview_experiences WHERE id='experience'",
+    ),
   ).toEqual({ research_task_id: null, review_status: 'accepted' });
-  expect(
-    upgraded.client.prepare('SELECT count(*) FROM interview_question_entries').pluck().get(),
-  ).toBe(1);
+  expect(scalar(upgraded, 'SELECT count(*) FROM interview_question_entries')).toBe(1);
   expect(upgraded.client.pragma('foreign_key_check')).toEqual([]);
 });
 
 it('retires unfinished legacy model tasks and removes advice-only recovery inputs', async () => {
-  const root = await createTemporaryDataRoot('jobhunter-analysis-upgrade-');
-  dataRoots.push(root);
-  const folder = await migrationsBefore(root.path, 'before-unified-analysis', 61);
-  const old = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
-  handles.push(old);
+  const old = await openBefore(61);
   old.client
     .exec(`INSERT INTO tasks(id,task_type,private_state,status,idempotency_key,max_attempts,available_at,created_at)
  VALUES('understanding','job.enrich','{}','pending','old-understanding',1,1,1),
  ('advice','match.advise','{}','running','old-advice',1,1,1),
  ('history','match.advise','{}','succeeded','history',1,1,1),
  ('score','match.score-job','{"resumeMatchResultId":"old-match","mode":"llm"}','failed','score',3,1,1);`);
-  old.close();
-  const db = openSqliteDatabase({ dataRoot: root.path });
-  handles.push(db);
-  expect(
-    db.client.prepare("SELECT status FROM tasks WHERE id IN ('understanding','advice')").all(),
-  ).toEqual([{ status: 'cancelled' }, { status: 'cancelled' }]);
-  expect(db.client.prepare("SELECT status FROM tasks WHERE id='history'").pluck().get()).toBe(
-    'succeeded',
+  const db = upgrade(old);
+  expect(selectRows(db, "SELECT status FROM tasks WHERE id IN ('understanding','advice')")).toEqual(
+    [{ status: 'cancelled' }, { status: 'cancelled' }],
   );
+  expect(scalar(db, "SELECT status FROM tasks WHERE id='history'")).toBe('succeeded');
   expect(
-    JSON.parse(
-      String(db.client.prepare("SELECT private_state FROM tasks WHERE id='score'").pluck().get()),
-    ),
+    JSON.parse(String(scalar(db, "SELECT private_state FROM tasks WHERE id='score'"))),
   ).toEqual({ mode: 'llm' });
   expect(db.client.pragma('foreign_key_check')).toEqual([]);
 });
@@ -283,10 +235,7 @@ it('backs up a legacy database without applying pending migrations to the source
 });
 
 it('同一来源完成和失败的历史详情合为一批，保留失败位置和恢复信息', async () => {
-  const root = await createTemporaryDataRoot('jobhunter-detail-upgrade-');
-  dataRoots.push(root);
-  const folder = await migrationsBefore(root.path, 'before-detail-batch', 72);
-  const old = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
+  const old = await openBefore(72);
   const insert = old.client
     .prepare(`INSERT INTO tasks(id,task_type,private_state,status,idempotency_key,attempt_count,available_at,created_at,error_summary)
     VALUES(?,'source.job-detail',?,?,?,1,1,1,?)`);
@@ -298,14 +247,11 @@ it('同一来源完成和失败的历史详情合为一批，保留失败位置�
       id,
       id === 'two' ? '失败' : null,
     );
-  old.close();
-  const upgraded = openSqliteDatabase({ dataRoot: root.path });
-  handles.push(upgraded);
-  const rows = upgraded.client
-    .prepare(
-      "SELECT id,status,private_state,public_state FROM tasks WHERE task_type='source.job-detail'",
-    )
-    .all() as { private_state: string; public_state: string }[];
+  const upgraded = upgrade(old);
+  const rows = selectRows(
+    upgraded,
+    "SELECT id,status,private_state,public_state FROM tasks WHERE task_type='source.job-detail'",
+  ) as { private_state: string; public_state: string }[];
   expect(rows).toMatchObject([{ id: 'one', status: 'failed' }]);
   expect(JSON.parse(rows[0]?.private_state ?? '{}')).toEqual({
     sourceId: 's',
@@ -319,11 +265,7 @@ it('同一来源完成和失败的历史详情合为一批，保留失败位置�
 });
 
 it('合并采集摘要，观察指向主任务，撤销执行权后释放来源', async () => {
-  const root = await createTemporaryDataRoot('jobhunter-scan-task-upgrade-');
-  dataRoots.push(root);
-  const folder = await migrationsBefore(root.path, 'before-scans', 56);
-  const old = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
-  handles.push(old);
+  const old = await openBefore(56);
   old.client.exec(`
     INSERT INTO companies(id,slug,name,aliases_json,enabled,created_at,updated_at) VALUES('company','company','Fixture','[]',1,1,1);
     INSERT INTO source_channels(id,company_id,channel,slug,enabled,created_at,updated_at) VALUES('channel','company','social','fixture-social',1,1,1);
@@ -339,28 +281,21 @@ it('合并采集摘要，观察指向主任务，撤销执行权后释放来源'
     INSERT INTO job_observations(job_id,platform_task_id,observed_at) VALUES('job','parent',3);
     INSERT INTO sync_seen_jobs(sync_run_id,job_id) VALUES('scan','job');
   `);
-  old.close();
-  const db = openSqliteDatabase({ dataRoot: root.path });
-  handles.push(db);
+  const db = upgrade(old);
+  expect(selectRow(db, "SELECT name FROM sqlite_master WHERE name='sync_runs'")).toBeUndefined();
   expect(
-    db.client.prepare("SELECT name FROM sqlite_master WHERE name='sync_runs'").get(),
-  ).toBeUndefined();
-  expect(
-    db.client
-      .prepare(
-        "SELECT parent_task_id,status,json_extract(public_state,'$.scans.source.status') AS scan_status,json_extract(public_state,'$.scans.source.stats.discovered') AS discovered FROM tasks WHERE id='parent'",
-      )
-      .get(),
+    selectRow(
+      db,
+      "SELECT parent_task_id,status,json_extract(public_state,'$.scans.source.status') AS scan_status,json_extract(public_state,'$.scans.source.stats.discovered') AS discovered FROM tasks WHERE id='parent'",
+    ),
   ).toEqual({
     parent_task_id: null,
     status: 'succeeded',
     scan_status: 'partial',
     discovered: 2,
   });
-  expect(db.client.prepare("SELECT attempt_count FROM tasks WHERE id='parent'").pluck().get()).toBe(
-    3,
-  );
-  expect(db.client.prepare('SELECT * FROM job_observations ORDER BY observed_at').all()).toEqual([
+  expect(scalar(db, "SELECT attempt_count FROM tasks WHERE id='parent'")).toBe(3);
+  expect(selectRows(db, 'SELECT * FROM job_observations ORDER BY observed_at')).toEqual([
     { job_id: 'job', task_id: 'parent', observed_at: 2, platform_task_id: null },
     { job_id: 'job', task_id: null, observed_at: 3, platform_task_id: 'parent' },
   ]);
@@ -370,9 +305,11 @@ it('合并采集摘要，观察指向主任务，撤销执行权后释放来源'
     ),
   ).toThrow(/UNIQUE/);
   expect(
-    db.client
-      .prepare('EXPLAIN QUERY PLAN SELECT job_id FROM job_observations WHERE platform_task_id=?')
-      .all('parent')
+    selectRows(
+      db,
+      'EXPLAIN QUERY PLAN SELECT job_id FROM job_observations WHERE platform_task_id=?',
+      'parent',
+    )
       .map((row) => (row as { detail: string }).detail)
       .join(' '),
   ).toContain('job_observations_platform_idx');
@@ -381,10 +318,8 @@ it('合并采集摘要，观察指向主任务，撤销执行权后释放来源'
     .exec(`UPDATE tasks SET status='running',lease_owner='attempt-4',lease_expires_at=100 WHERE id='parent';
     UPDATE job_sources SET active_sync_task_id='parent' WHERE id='source';
     UPDATE tasks SET status='pending',lease_owner=NULL,available_at=4 WHERE id='parent';`);
-  expect(db.client.prepare('SELECT active_sync_task_id FROM job_sources').pluck().get()).toBeNull();
-  expect(
-    db.client.prepare("SELECT count(*) FROM tasks WHERE task_type='source.scan'").pluck().get(),
-  ).toBe(0);
+  expect(scalar(db, 'SELECT active_sync_task_id FROM job_sources')).toBeNull();
+  expect(scalar(db, "SELECT count(*) FROM tasks WHERE task_type='source.scan'")).toBe(0);
   expect(db.client.pragma('integrity_check')).toEqual([{ integrity_check: 'ok' }]);
 });
 
@@ -395,11 +330,7 @@ afterEach(async () => {
 });
 
 it('moves periodic configuration into settings without losing due progress or queued tasks', async () => {
-  const root = await createTemporaryDataRoot('jobhunter-periodic-settings-upgrade-');
-  dataRoots.push(root);
-  const folder = await migrationsBefore(root.path, 'before-periodic', 54);
-  const legacy = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
-  handles.push(legacy);
+  const legacy = await openBefore(54);
   legacy.client.exec(`
     INSERT INTO schedules(id,schedule_key,task_type,payload_json,cron_expression,timezone,
       enabled,next_run_at,last_enqueued_at,created_at,updated_at)
@@ -410,23 +341,18 @@ it('moves periodic configuration into settings without losing due progress or qu
     VALUES('queued-task','fixture.task','{}','pending','schedule:fixture.daily:1000',
       'periodic-id',2,5,1000,10);
   `);
-  legacy.close();
-  const current = openSqliteDatabase({ dataRoot: root.path });
-  handles.push(current);
+  const current = upgrade(legacy);
   expect(
-    current.client.prepare("SELECT name FROM sqlite_master WHERE name = 'schedules'").get(),
+    selectRow(current, "SELECT name FROM sqlite_master WHERE name = 'schedules'"),
   ).toBeUndefined();
   expect(
-    current.client
-      .prepare("SELECT name FROM pragma_table_info('tasks') WHERE name = 'schedule_id'")
-      .get(),
+    selectRow(current, "SELECT name FROM pragma_table_info('tasks') WHERE name = 'schedule_id'"),
   ).toBeUndefined();
   expect(
-    current.client
-      .prepare(
-        `SELECT id, next_run_at, last_enqueued_at, timezone, payload_json FROM ${periodicConfigProjection}`,
-      )
-      .get(),
+    selectRow(
+      current,
+      `SELECT id, next_run_at, last_enqueued_at, timezone, payload_json FROM ${periodicConfigProjection}`,
+    ),
   ).toEqual({
     id: 'periodic-id',
     next_run_at: 2000,
@@ -435,7 +361,7 @@ it('moves periodic configuration into settings without losing due progress or qu
     payload_json: '{"sourceId":"fixture"}',
   });
   expect(
-    current.client.prepare('SELECT id, status, attempt_count, idempotency_key FROM tasks').get(),
+    selectRow(current, 'SELECT id, status, attempt_count, idempotency_key FROM tasks'),
   ).toEqual({
     id: 'queued-task',
     status: 'pending',
@@ -452,10 +378,16 @@ it('checks new databases and explicit verification but avoids full scans on ordi
   const first = await openTestDatabase();
   expect(migrate).toHaveBeenCalledTimes(1);
   expect(integrity).toHaveBeenCalledTimes(1);
+  first.client.exec(
+    "INSERT INTO companies(id,slug,name,aliases_json,enabled,created_at,updated_at) VALUES ('company','fixture','Fixture','[]',1,1,1)",
+  );
+  const count = scalar(first, 'SELECT COUNT(*) FROM __drizzle_migrations');
   first.close();
   const reopened = openSqliteDatabase({ dataRoot: first.dataRoot });
   handles.push(reopened);
   expect(integrity).toHaveBeenCalledTimes(1);
+  expect(scalar(reopened, "SELECT name FROM companies WHERE slug = 'fixture'")).toBe('Fixture');
+  expect(scalar(reopened, 'SELECT COUNT(*) FROM __drizzle_migrations')).toBe(count);
   reopened.close();
   const checked = openSqliteDatabase({ dataRoot: first.dataRoot, checkIntegrity: true });
   handles.push(checked);
@@ -464,38 +396,30 @@ it('checks new databases and explicit verification but avoids full scans on ordi
 });
 
 it('blocks schema upgrades while a service owns the data root and permits its startup migration', async () => {
-  const root = await createTemporaryDataRoot('jobhunter-migration-service-gate-');
-  dataRoots.push(root);
-  const folder = await migrationsBefore(root.path, 'before-task-states', 55);
-  const legacy = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
-  handles.push(legacy);
+  const legacy = await openBefore(55);
   legacy.close();
-  const release = acquireTaskServiceLock(root.path);
+  const release = acquireTaskServiceLock(legacy.dataRoot);
   if (!release) throw new Error('Expected service ownership');
   try {
-    expect(() => openSqliteDatabase({ dataRoot: root.path })).toThrow(
+    expect(() => openSqliteDatabase({ dataRoot: legacy.dataRoot })).toThrow(
       'Database upgrade requires stopping the current Web/CLI host',
     );
-    const unchanged = openSqliteDatabase({ dataRoot: root.path, runMigrations: false });
+    const unchanged = openSqliteDatabase({ dataRoot: legacy.dataRoot, runMigrations: false });
     handles.push(unchanged);
     expect(
-      unchanged.client
-        .prepare("SELECT name FROM pragma_table_info('tasks') WHERE name='payload_json'")
-        .get(),
+      selectRow(unchanged, "SELECT name FROM pragma_table_info('tasks') WHERE name='payload_json'"),
     ).toBeDefined();
     unchanged.close();
-    const owned = withTaskServiceOwnership(root.path, () =>
-      openSqliteDatabase({ dataRoot: root.path }),
+    const owned = withTaskServiceOwnership(legacy.dataRoot, () =>
+      openSqliteDatabase({ dataRoot: legacy.dataRoot }),
     );
     handles.push(owned);
     expect(
-      owned.client
-        .prepare("SELECT name FROM pragma_table_info('tasks') WHERE name='private_state'")
-        .get(),
+      selectRow(owned, "SELECT name FROM pragma_table_info('tasks') WHERE name='private_state'"),
     ).toBeDefined();
     owned.close();
     // 同版本普通客户端仍允许连接，不把日常查询误判为迁移。
-    const query = openSqliteDatabase({ dataRoot: root.path });
+    const query = openSqliteDatabase({ dataRoot: legacy.dataRoot });
     handles.push(query);
     query.close();
   } finally {
@@ -504,11 +428,7 @@ it('blocks schema upgrades while a service owns the data root and permits its st
 });
 
 it('preserves task input, checkpoints and indexed relations when renaming task states', async () => {
-  const root = await createTemporaryDataRoot('jobhunter-task-states-upgrade-');
-  dataRoots.push(root);
-  const folder = await migrationsBefore(root.path, 'before-task-states', 55);
-  const legacy = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
-  handles.push(legacy);
+  const legacy = await openBefore(55);
   const payload = JSON.stringify({ sourceId: 'source', runId: 'scan', externalJobId: 'job' });
   const checkpoint = JSON.stringify({ stage: 'scoring', saved: 4 });
   legacy.client
@@ -518,13 +438,12 @@ it('preserves task input, checkpoints and indexed relations when renaming task s
     VALUES('task','source.job-detail',?,?,'pending','task',2,5,1,1)`,
     )
     .run(payload, checkpoint);
-  legacy.close();
-  const current = openSqliteDatabase({ dataRoot: root.path });
-  handles.push(current);
+  const current = upgrade(legacy);
   expect(
-    current.client
-      .prepare('SELECT private_state,public_state,source_id,source_run_id,attempt_count FROM tasks')
-      .get(),
+    selectRow(
+      current,
+      'SELECT private_state,public_state,source_id,source_run_id,attempt_count FROM tasks',
+    ),
   ).toEqual({
     private_state: payload,
     public_state: checkpoint,
@@ -533,17 +452,16 @@ it('preserves task input, checkpoints and indexed relations when renaming task s
     attempt_count: 2,
   });
   expect(
-    current.client
-      .prepare(
-        "SELECT name FROM pragma_table_info('tasks') WHERE name IN ('payload_json','result_json')",
-      )
-      .all(),
+    selectRows(
+      current,
+      "SELECT name FROM pragma_table_info('tasks') WHERE name IN ('payload_json','result_json')",
+    ),
   ).toEqual([]);
   // 列重命名还必须更新既有 JSON 关系投影触发器，不能只迁移旧行。
   current.client
     .prepare('UPDATE tasks SET private_state = ? WHERE id = ?')
     .run(JSON.stringify({ sourceId: 'next-source', runId: 'next-scan' }), 'task');
-  expect(current.client.prepare('SELECT source_id,source_run_id FROM tasks').get()).toEqual({
+  expect(selectRow(current, 'SELECT source_id,source_run_id FROM tasks')).toEqual({
     source_id: 'next-source',
     source_run_id: 'next-scan',
   });
@@ -560,7 +478,25 @@ async function openTestDatabase(): Promise<SqliteDatabaseHandle> {
   return handle;
 }
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
+/** 以指定编号之前的真实迁移建立独立历史库。 */
+async function openBefore(index: number): Promise<SqliteDatabaseHandle> {
+  const root = await createTemporaryDataRoot('jobhunter-upgrade-');
+  dataRoots.push(root);
+  const migrationsFolder = await migrationsBefore(root.path, 'before', index);
+  const handle = openSqliteDatabase({ dataRoot: root.path, migrationsFolder });
+  handles.push(handle);
+  return handle;
+}
+
+/** 释放旧连接，经正式启动入口升级到当前结构。 */
+function upgrade(previous: SqliteDatabaseHandle): SqliteDatabaseHandle {
+  previous.close();
+  const current = openSqliteDatabase({ dataRoot: previous.dataRoot });
+  handles.push(current);
+  return current;
+}
+
+/** 从真实迁移目录复制指定范围的 SQL 和对应日志。 */
 async function migrationsBefore(
   root: string,
   directoryName: string,
@@ -594,11 +530,7 @@ async function migrationsBefore(
 
 describe('SQLite migrations and capabilities', () => {
   it('migrates populated current job metadata and preserves independent IDs and model reasons', async () => {
-    const root = await createTemporaryDataRoot('job-metadata-migration-');
-    dataRoots.push(root);
-    const folder = await migrationsBefore(root.path, 'before-metadata', 53);
-    const legacy = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
-    handles.push(legacy);
+    const legacy = await openBefore(53);
     legacy.client.exec(`
       INSERT INTO candidate_profiles(id,name,created_at,updated_at) VALUES('p','Fixture',1,1);
       INSERT INTO profile_versions(id,profile_id,version_no,extracted_json,effective_json,content_hash,is_current,created_at) VALUES('pv','p',1,'{}','{}','hash',1,1);
@@ -639,12 +571,11 @@ describe('SQLite migrations and capabilities', () => {
       '[{"ruleId":"preference.role","status":"fail","evidence":[],"explanation":"未命中"},{"ruleId":"qualification.condition","status":"unknown","evidence":[],"explanation":"未设置"},{"ruleId":"preference.location","status":"pass","evidence":[],"explanation":"通过"}]','input',3);
       INSERT INTO match_advices(id,match_result_id,agent_run_id,schema_version,content_hash,result_json,created_at) VALUES('advice','score','agent','schema','hash','{}',4);
     `);
-    legacy.close();
-    const db = openSqliteDatabase({ dataRoot: root.path });
-    handles.push(db);
-    const rows = db.client
-      .prepare('SELECT id,name,value,created_at FROM job_metadata ORDER BY created_at')
-      .all() as { id: string; name: string; value: string; created_at: number }[];
+    const db = upgrade(legacy);
+    const rows = selectRows(
+      db,
+      'SELECT id,name,value,created_at FROM job_metadata ORDER BY created_at',
+    ) as { id: string; name: string; value: string; created_at: number }[];
     expect(rows.map((r) => r.id)).toEqual(['enrich', 'score', 'advice']);
     expect(JSON.parse(rows[1]?.value ?? '{}')).toMatchObject({
       components: [{ dimension: 'role', score: 60, max_score: 100 }],
@@ -653,19 +584,16 @@ describe('SQLite migrations and capabilities', () => {
       model: { score: 80, reasons: ['项目经历匹配'] },
     });
     expect(rows[1]?.value).not.toMatch(/未命中|未设置|matchedEvidence|explanation/);
-    expect(
-      db.client.prepare("SELECT content_id FROM jobs WHERE id='retention-job'").pluck().get(),
-    ).toBe('retention-revision');
+    expect(scalar(db, "SELECT content_id FROM jobs WHERE id='retention-job'")).toBe(
+      'retention-revision',
+    );
     expect(db.client.pragma('foreign_key_check')).toEqual([]);
     db.client.prepare("DELETE FROM jobs WHERE id='retention-job'").run();
-    expect(db.client.prepare('SELECT count(*) FROM job_metadata').pluck().get()).toBe(0);
+    expect(scalar(db, 'SELECT count(*) FROM job_metadata')).toBe(0);
   });
 
   it('merges populated interview storage without losing identities, evidence, children or cascade behavior', async () => {
-    const root = await createTemporaryDataRoot('interview-storage-upgrade-');
-    dataRoots.push(root);
-    const folder = await migrationsBefore(root.path, 'before-compact', 49);
-    const legacy = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
+    const legacy = await openBefore(49);
     // 1、在旧 Schema 建立完整引用链，快照和档案使用不同时间，避免迁移误覆盖。
     legacy.client.exec(`
       INSERT INTO resume_project_snapshots VALUES ('snapshot','profile','version',2,'{"name":"合成项目"}','${'a'.repeat(64)}',10);
@@ -685,24 +613,21 @@ describe('SQLite migrations and capabilities', () => {
       'drill_answer_revisions',
       'project_knowledge_items',
     ];
-    const before = preservedTables.map((table) =>
-      legacy.client.prepare(`SELECT * FROM ${table}`).all(),
-    );
+    const before = preservedTables.map((table) => selectRows(legacy, `SELECT * FROM ${table}`));
     legacy.close();
     // 2、升级只移动存储位置，快照证据 ID、修订号、材料绑定及子表内容均不变。
     const upgraded = openSqliteDatabase({
-      dataRoot: root.path,
-      migrationsFolder: await migrationsBefore(root.path, 'through-compact', 50),
+      dataRoot: legacy.dataRoot,
+      migrationsFolder: await migrationsBefore(legacy.dataRoot, 'through-compact', 50),
     });
     handles.push(upgraded);
     expect(
-      upgraded.client
-        .prepare(
-          "SELECT name FROM sqlite_master WHERE name IN ('resume_project_snapshots','drill_coverage')",
-        )
-        .all(),
+      selectRows(
+        upgraded,
+        "SELECT name FROM sqlite_master WHERE name IN ('resume_project_snapshots','drill_coverage')",
+      ),
     ).toEqual([]);
-    expect(upgraded.client.prepare('SELECT * FROM project_dossiers').get()).toMatchObject({
+    expect(selectRow(upgraded, 'SELECT * FROM project_dossiers')).toMatchObject({
       id: 'dossier',
       snapshot_id: 'snapshot',
       project_index: 2,
@@ -713,7 +638,7 @@ describe('SQLite migrations and capabilities', () => {
       revision: 3,
     });
     const coverage = JSON.parse(
-      upgraded.client.prepare('SELECT coverage_json FROM drill_sessions').pluck().get() as string,
+      scalar(upgraded, 'SELECT coverage_json FROM drill_sessions') as string,
     ) as unknown;
     expect(coverage).toEqual({
       architecture_design: {
@@ -724,50 +649,39 @@ describe('SQLite migrations and capabilities', () => {
       data_metrics: { status: 'unasked', evidenceItemIds: [], updatedAt: 101 },
     });
     for (const [index, table] of preservedTables.entries()) {
-      const after = upgraded.client.prepare(`SELECT * FROM ${table}`).all() as Record<
-        string,
-        unknown
-      >[];
+      const after = selectRows(upgraded, `SELECT * FROM ${table}`) as Record<string, unknown>[];
       if (table === 'drill_sessions') for (const row of after) delete row.coverage_json;
       expect(after).toEqual(before[index]);
     }
     expect(upgraded.client.pragma('foreign_key_check')).toEqual([]);
     // 3、再次打开不重复搬运；删除档案仍级联清理全部问答状态。
     const reopened = openSqliteDatabase({
-      dataRoot: root.path,
-      migrationsFolder: await migrationsBefore(root.path, 'through-compact-reopen', 50),
+      dataRoot: legacy.dataRoot,
+      migrationsFolder: await migrationsBefore(legacy.dataRoot, 'through-compact-reopen', 50),
     });
     handles.push(reopened);
-    expect(reopened.client.prepare('SELECT coverage_json FROM drill_sessions').pluck().get()).toBe(
+    expect(scalar(reopened, 'SELECT coverage_json FROM drill_sessions')).toBe(
       JSON.stringify(coverage),
     );
     reopened.client.prepare("DELETE FROM project_dossiers WHERE id='dossier'").run();
     for (const table of preservedTables)
-      expect(reopened.client.prepare(`SELECT count(*) FROM ${table}`).pluck().get()).toBe(0);
+      expect(scalar(reopened, `SELECT count(*) FROM ${table}`)).toBe(0);
   });
 
   it('rolls back interview storage migration instead of discarding an orphan snapshot', async () => {
-    const root = await createTemporaryDataRoot('interview-storage-orphan-');
-    dataRoots.push(root);
-    const folder = await migrationsBefore(root.path, 'before-compact', 49);
-    const legacy = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
+    const legacy = await openBefore(49);
     legacy.client
       .prepare('INSERT INTO resume_project_snapshots VALUES (?,?,?,?,?,?,?)')
       .run('orphan', 'profile', 'version', 0, '{}', 'a'.repeat(64), 1);
     legacy.close();
-    expect(() => openSqliteDatabase({ dataRoot: root.path })).toThrow();
-    const unchanged = openSqliteDatabase({ dataRoot: root.path, runMigrations: false });
+    expect(() => openSqliteDatabase({ dataRoot: legacy.dataRoot })).toThrow();
+    const unchanged = openSqliteDatabase({ dataRoot: legacy.dataRoot, runMigrations: false });
     handles.push(unchanged);
-    expect(
-      unchanged.client.prepare('SELECT count(*) FROM resume_project_snapshots').pluck().get(),
-    ).toBe(1);
+    expect(scalar(unchanged, 'SELECT count(*) FROM resume_project_snapshots')).toBe(1);
   });
 
   it('moves request snapshots without repricing and removes the duplicate array (USG-011)', async () => {
-    const root = await createTemporaryDataRoot('ledger-upgrade-');
-    dataRoots.push(root);
-    const folder = await migrationsBefore(root.path, 'before-ledger', 48);
-    const legacy = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
+    const legacy = await openBefore(48);
     const billing = modelBillingSchema.parse({
       model: 'synthetic',
       requestedAt: 10,
@@ -795,65 +709,55 @@ describe('SQLite migrations and capabilities', () => {
         `INSERT INTO agent_runs (id,agent_key,agent_version,prompt_version,model_config_hash,input_hash,cache_key,status,started_at,model_usage_json,input_tokens,estimated_cost_micros) VALUES ('old','test','1','1','m','i','c','failed',1,?,100,10)`,
       )
       .run(JSON.stringify([billing, { ...billing, totalCostMicros: null, rates: null }]));
-    const before = legacy.client
-      .prepare('SELECT input_tokens, estimated_cost_micros FROM agent_runs')
-      .get();
+    const before = selectRow(legacy, 'SELECT input_tokens, estimated_cost_micros FROM agent_runs');
     legacy.close();
-    const upgraded = openSqliteDatabase({ dataRoot: root.path });
+    const upgraded = openSqliteDatabase({ dataRoot: legacy.dataRoot });
     expect(
-      upgraded.client.prepare('SELECT input_tokens, estimated_cost_micros FROM agent_runs').get(),
+      selectRow(upgraded, 'SELECT input_tokens, estimated_cost_micros FROM agent_runs'),
     ).toEqual(before);
     expect(
-      upgraded.client
-        .prepare("SELECT name FROM pragma_table_info('agent_runs') WHERE name = 'model_usage_json'")
-        .get(),
+      selectRow(
+        upgraded,
+        "SELECT name FROM pragma_table_info('agent_runs') WHERE name = 'model_usage_json'",
+      ),
     ).toBeUndefined();
     const calls = new SqliteModelRequestRepository(upgraded.client).listForRun('old');
     expect(calls).toMatchObject([billing, { ...billing, totalCostMicros: null, rates: null }]);
     expect(calls.map((call) => call.requestId)).toEqual(['legacy:old:0', 'legacy:old:1']);
     expect(calls[0]?.statusCode).toBeNull();
     upgraded.close();
-    const reopened = openSqliteDatabase({ dataRoot: root.path });
+    const reopened = openSqliteDatabase({ dataRoot: legacy.dataRoot });
     handles.push(reopened);
-    expect(reopened.client.prepare('SELECT count(*) FROM model_requests').pluck().get()).toBe(2);
+    expect(scalar(reopened, 'SELECT count(*) FROM model_requests')).toBe(2);
   });
   it('rolls back the ledger migration when an old snapshot is invalid (USG-011)', async () => {
-    const root = await createTemporaryDataRoot('ledger-rollback-');
-    dataRoots.push(root);
-    const folder = await migrationsBefore(root.path, 'before-ledger', 48);
-    const legacy = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
+    const legacy = await openBefore(48);
     legacy.client.exec(
       `INSERT INTO agent_runs (id,agent_key,agent_version,prompt_version,model_config_hash,input_hash,cache_key,status,started_at,model_usage_json) VALUES ('bad','test','1','1','m','i','c','failed',1,'[{}]')`,
     );
     legacy.close();
-    expect(() => openSqliteDatabase({ dataRoot: root.path })).toThrow();
-    const unchanged = openSqliteDatabase({ dataRoot: root.path, runMigrations: false });
+    expect(() => openSqliteDatabase({ dataRoot: legacy.dataRoot })).toThrow();
+    const unchanged = openSqliteDatabase({ dataRoot: legacy.dataRoot, runMigrations: false });
     handles.push(unchanged);
-    expect(unchanged.client.prepare('SELECT model_usage_json FROM agent_runs').pluck().get()).toBe(
-      '[{}]',
-    );
+    expect(scalar(unchanged, 'SELECT model_usage_json FROM agent_runs')).toBe('[{}]');
     expect(
-      unchanged.client.prepare("SELECT name FROM sqlite_master WHERE name='model_requests'").get(),
+      selectRow(unchanged, "SELECT name FROM sqlite_master WHERE name='model_requests'"),
     ).toBeUndefined();
   });
   it('adds nullable billing details without changing historical run amounts or output', async () => {
-    const root = await createTemporaryDataRoot('billing-upgrade-');
-    dataRoots.push(root);
-    const folder = await migrationsBefore(root.path, 'before-billing', 45);
-    const legacy = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
+    const legacy = await openBefore(45);
     legacy.client.exec(`INSERT INTO agent_runs
       (id,agent_key,agent_version,prompt_version,model_config_hash,input_hash,cache_key,status,output_json,input_tokens,output_tokens,estimated_cost_micros,cost_currency,pricing_version,started_at,finished_at)
       VALUES ('old','test','1.0.0','v1','model','input','cache','succeeded','{"ok":true}',4842,13908,9071,'USD','cache-miss-assumed',1,2)`);
-    const before = legacy.client
-      .prepare('SELECT * FROM agent_runs WHERE id=?')
-      .get('old') as Record<string, unknown>;
-    legacy.close();
-    const upgraded = openSqliteDatabase({ dataRoot: root.path });
-    handles.push(upgraded);
+    const before = selectRow(legacy, 'SELECT * FROM agent_runs WHERE id=?', 'old') as Record<
+      string,
+      unknown
+    >;
+    const upgraded = upgrade(legacy);
     const facts = Object.fromEntries(
       Object.entries(before).filter(([key]) => !['agent_version', 'prompt_version'].includes(key)),
     );
-    expect(upgraded.client.prepare('SELECT * FROM agent_runs WHERE id=?').get('old')).toEqual({
+    expect(selectRow(upgraded, 'SELECT * FROM agent_runs WHERE id=?', 'old')).toEqual({
       ...facts,
       definition_hash: 'historical:old',
       task_id: null,
@@ -862,10 +766,7 @@ describe('SQLite migrations and capabilities', () => {
     });
   });
   it('resets legacy application events and rejects the removed activity type', async () => {
-    const root = await createTemporaryDataRoot('jobhunter-calendar-activity-upgrade-');
-    dataRoots.push(root);
-    const folder = await migrationsBefore(root.path, 'before-calendar-activity-merge', 43);
-    const legacy = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
+    const legacy = await openBefore(43);
     legacy.client
       .prepare(
         `INSERT INTO mail_message_refs (
@@ -905,11 +806,11 @@ describe('SQLite migrations and capabilities', () => {
     legacy.close();
 
     // 1、执行破坏性迁移；2、验证旧事件已清空；3、确认数据库拒绝旧类型。
-    const upgraded = openSqliteDatabase({ dataRoot: root.path });
+    const upgraded = openSqliteDatabase({ dataRoot: legacy.dataRoot });
     handles.push(upgraded);
-    expect(
-      upgraded.client.prepare('SELECT count(*) AS count FROM application_events').get(),
-    ).toEqual({ count: 0 });
+    expect(selectRow(upgraded, 'SELECT count(*) AS count FROM application_events')).toEqual({
+      count: 0,
+    });
     expect(() =>
       upgraded.client
         .prepare(
@@ -927,11 +828,8 @@ describe('SQLite migrations and capabilities', () => {
   });
 
   it('removes historical retry links while preserving tasks and source projections', async () => {
-    const root = await createTemporaryDataRoot('jobhunter-task-projection-');
-    dataRoots.push(root);
-    const folder = await migrationsBefore(root.path, 'before-projection', 32);
     const integrity = vi.spyOn(health, 'assertDatabaseIntegrity');
-    const old = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
+    const old = await openBefore(32);
     const insert = `INSERT INTO tasks
       (id, task_type, payload_json, status, idempotency_key, retry_of_task_id,
        max_attempts, available_at, created_at)
@@ -939,10 +837,8 @@ describe('SQLite migrations and capabilities', () => {
     const payload = JSON.stringify({ sourceId: 'source', runId: 'run' });
     old.client.prepare(insert).run('root', payload, 'root', null);
     old.client.prepare(insert).run('retry', payload, 'retry', 'root');
-    old.close();
-    const current = openSqliteDatabase({ dataRoot: root.path });
+    const current = upgrade(old);
     expect(integrity).toHaveBeenCalledTimes(2);
-    handles.push(current);
     current.client
       .prepare(
         `INSERT INTO tasks
@@ -951,13 +847,11 @@ describe('SQLite migrations and capabilities', () => {
         VALUES (?, 'source.job-detail', ?, 'failed', ?, 0, 0)`,
       )
       .run('retry-again', payload, 'retry-again');
-    const columns = current.client.prepare('PRAGMA table_info(tasks)').all() as { name: string }[];
+    const columns = selectRows(current, 'PRAGMA table_info(tasks)') as { name: string }[];
     expect(columns.map((column) => column.name)).not.toContain('retry_of_task_id');
     expect(columns.map((column) => column.name)).not.toContain('retry_root_task_id');
     expect(columns.map((column) => column.name)).not.toContain('max_attempts');
-    expect(
-      current.client.prepare('SELECT source_id, source_run_id FROM tasks ORDER BY id').all(),
-    ).toEqual(
+    expect(selectRows(current, 'SELECT source_id, source_run_id FROM tasks ORDER BY id')).toEqual(
       Array.from({ length: 3 }, () => ({
         source_id: 'source',
         source_run_id: 'run',
@@ -967,58 +861,33 @@ describe('SQLite migrations and capabilities', () => {
 
   it('initializes the compact final schema with constraints, WAL and foreign keys', async () => {
     const handle = await openTestDatabase();
-    const tables = handle.client
-      .prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name")
-      .all() as { name: string }[];
-    const names = tables.map((row) => row.name);
-    for (const required of [
-      'companies',
-      'source_channels',
-      'job_sources',
-      'files',
-      'entities',
-      'file_entity_mappings',
-      'source_job_details',
-      'events',
-      'jobs',
-      'job_metadata',
-      'job_observations',
-      'candidate_profiles',
-      'agent_runs',
-      'profile_versions',
-      'tasks',
-      'application_settings',
-      'ai_sessions',
-      'ai_messages',
-      'projects',
-      'project_roots',
-      'interview_experiences',
-      'interview_question_entries',
-      'sync_seen_jobs',
-    ]) {
-      expect(names).toContain(required);
-    }
-    for (const removed of [
-      'project_dossiers',
-      'experience_research_requests',
-      'schedules',
-      'job_revisions',
-      'job_enrichments',
-      'match_rulesets',
-      'match_results',
-      'match_advices',
-      'file_artifacts',
-      'raw_job_records',
-      'job_status_events',
-      'resume_documents',
-      'experience_documents',
-      'agent_tool_calls',
-      'sync_item_failures',
-      'operation_audit_events',
-    ]) {
-      expect(names).not.toContain(removed);
-    }
-    expect(names.some((name) => name.startsWith('jobs_fts'))).toBe(false);
+    // 业务基础表由 SQLite doctor 集成用例核验，这里补充其余必需对象和退役结构。
+    const names = handle.client
+      .prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')")
+      .pluck()
+      .all();
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'source_channels',
+        'source_job_details',
+        'job_observations',
+        'application_settings',
+        'sync_seen_jobs',
+      ]),
+    );
+    expect(
+      selectRows(
+        handle,
+        `SELECT name FROM sqlite_master WHERE name IN (
+        'project_dossiers','experience_research_requests','schedules','job_revisions',
+        'job_enrichments','match_rulesets','match_results','match_advices','file_artifacts',
+        'raw_job_records','job_status_events','resume_documents','experience_documents',
+        'agent_tool_calls','sync_item_failures','operation_audit_events'
+      ) OR name LIKE 'jobs_fts%' OR (type='trigger' AND (name LIKE 'jobs_a%' OR name LIKE 'jobs_d%'))`,
+      ),
+    ).toEqual([]);
+    expect(path.resolve(handle.dataRoot)).not.toBe(path.resolve('var'));
+    expect(path.dirname(handle.databasePath)).toBe(path.resolve(handle.dataRoot));
 
     expect(handle.client.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(handle.client.pragma('journal_mode', { simple: true })).toBe('wal');
@@ -1040,39 +909,8 @@ describe('SQLite migrations and capabilities', () => {
     ).toThrow(/unique/iu);
   });
 
-  it('runs a migration only once and preserves existing data', async () => {
-    const first = await openTestDatabase();
-    first.client
-      .prepare(
-        `INSERT INTO companies
-         (id, slug, name, aliases_json, enabled, created_at, updated_at)
-         VALUES (?, ?, ?, '[]', 1, 1, 1)`,
-      )
-      .run('018f0000-0000-7000-8000-000000000001', 'fixture', 'Fixture');
-    const dataRoot = first.dataRoot;
-    const migrationCount = first.client
-      .prepare('SELECT count(*) FROM __drizzle_migrations')
-      .pluck()
-      .get();
-    first.close();
-    handles.splice(handles.indexOf(first), 1);
-
-    const reopened = openSqliteDatabase({ dataRoot });
-    handles.push(reopened);
-    expect(
-      reopened.client.prepare('SELECT name FROM companies WHERE slug = ?').pluck().get('fixture'),
-    ).toBe('Fixture');
-    expect(reopened.client.prepare('SELECT count(*) FROM __drizzle_migrations').pluck().get()).toBe(
-      migrationCount,
-    );
-  });
-
   it('保留四个平台的连接记录，并允许第五个平台初始化第一代连接', async () => {
-    const root = await createTemporaryDataRoot('platform-provider-upgrade-');
-    dataRoots.push(root);
-    const folder = await migrationsBefore(root.path, 'before-platform-connection-keys', 68);
-    const legacy = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
-    handles.push(legacy);
+    const legacy = await openBefore(68);
     legacy.client.exec(`
       INSERT INTO platform_connections (provider_key,generation,status,updated_at) VALUES
         ('boss',7,'available',123), ('zhilian',4,'access_blocked',241),
@@ -1080,36 +918,21 @@ describe('SQLite migrations and capabilities', () => {
     `);
     const readConnections = 'SELECT * FROM platform_connections ORDER BY provider_key';
     const before = legacy.client.prepare(readConnections).all();
-    legacy.close();
-    const upgraded = openSqliteDatabase({ dataRoot: root.path });
-    handles.push(upgraded);
+    const upgraded = upgrade(legacy);
     expect(upgraded.client.prepare(readConnections).all()).toEqual(before);
     const initialize = upgraded.client.prepare(
       "INSERT INTO platform_connections (provider_key,generation,status,updated_at) VALUES (?,1,'disconnected',500)",
     );
     initialize.run('example');
     expect(
-      upgraded.client
-        .prepare("SELECT * FROM platform_connections WHERE provider_key='example'")
-        .get(),
+      selectRow(upgraded, "SELECT * FROM platform_connections WHERE provider_key='example'"),
     ).toEqual({ provider_key: 'example', generation: 1, status: 'disconnected', updated_at: 500 });
     expect(() => initialize.run('bad/key')).toThrow(/CHECK constraint/iu);
     expect(upgraded.client.pragma('foreign_key_check')).toEqual([]);
   });
 
   it('destructively resets legacy cleanup schedule payloads to current defaults', async () => {
-    const dataRoot = await createTemporaryDataRoot('jobhunter-db-cleanup-schedule-upgrade-');
-    dataRoots.push(dataRoot);
-    const legacyMigrations = await migrationsBefore(
-      dataRoot.path,
-      'migrations-before-cleanup-schedule-reset',
-      24,
-    );
-    const legacy = openSqliteDatabase({
-      dataRoot: dataRoot.path,
-      migrationsFolder: legacyMigrations,
-    });
-    handles.push(legacy);
+    const legacy = await openBefore(24);
     legacy.client
       .prepare(
         `INSERT INTO schedules
@@ -1122,17 +945,11 @@ describe('SQLite migrations and capabilities', () => {
         '018f0000-0000-7000-8000-000000000401',
         JSON.stringify({ rawRecordsDays: 7, observationsDays: 8, failedAgentRunsDays: 9 }),
       );
-    legacy.close();
-    handles.splice(handles.indexOf(legacy), 1);
-
-    const upgraded = openSqliteDatabase({ dataRoot: dataRoot.path });
-    handles.push(upgraded);
-    const payload = upgraded.client
-      .prepare(
-        `SELECT payload_json FROM ${periodicConfigProjection} WHERE schedule_key = 'maintenance.cleanup:weekly'`,
-      )
-      .pluck()
-      .get() as string;
+    const upgraded = upgrade(legacy);
+    const payload = scalar(
+      upgraded,
+      `SELECT payload_json FROM ${periodicConfigProjection} WHERE schedule_key = 'maintenance.cleanup:weekly'`,
+    ) as string;
     expect(JSON.parse(payload)).toEqual({
       sourceDetailsDays: 30,
       observationsDays: 90,
@@ -1141,18 +958,7 @@ describe('SQLite migrations and capabilities', () => {
   });
 
   it('destructively projects legacy sync run statistics to the current shape', async () => {
-    const dataRoot = await createTemporaryDataRoot('jobhunter-db-sync-stats-upgrade-');
-    dataRoots.push(dataRoot);
-    const legacyMigrations = await migrationsBefore(
-      dataRoot.path,
-      'migrations-before-sync-stats-reset',
-      25,
-    );
-    const legacy = openSqliteDatabase({
-      dataRoot: dataRoot.path,
-      migrationsFolder: legacyMigrations,
-    });
-    handles.push(legacy);
+    const legacy = await openBefore(25);
     legacy.client.exec(`
       INSERT INTO companies
         (id, slug, name, aliases_json, enabled, created_at, updated_at)
@@ -1175,17 +981,11 @@ describe('SQLite migrations and capabilities', () => {
               'v1', '${'1'.repeat(64)}',
               '{"discovered":3,"created":1,"unchanged":2,"rawStored":3}', 2);
     `);
-    legacy.close();
-    handles.splice(handles.indexOf(legacy), 1);
-
-    const upgraded = openSqliteDatabase({ dataRoot: dataRoot.path });
-    handles.push(upgraded);
-    const payload = upgraded.client
-      .prepare(
-        "SELECT json_extract(public_state,'$.scans.stats-source.stats') FROM tasks WHERE id='stats-run'",
-      )
-      .pluck()
-      .get() as string;
+    const upgraded = upgrade(legacy);
+    const payload = scalar(
+      upgraded,
+      "SELECT json_extract(public_state,'$.scans.stats-source.stats') FROM tasks WHERE id='stats-run'",
+    ) as string;
     expect(JSON.parse(payload)).toEqual({
       discovered: 0,
       created: 0,
@@ -1197,12 +997,10 @@ describe('SQLite migrations and capabilities', () => {
       staled: 0,
       closed: 0,
     });
-    const legacyPayload = upgraded.client
-      .prepare(
-        "SELECT json_extract(public_state,'$.scans.stats-source.stats') FROM tasks WHERE id='stats-run-legacy'",
-      )
-      .pluck()
-      .get() as string;
+    const legacyPayload = scalar(
+      upgraded,
+      "SELECT json_extract(public_state,'$.scans.stats-source.stats') FROM tasks WHERE id='stats-run-legacy'",
+    ) as string;
     expect(JSON.parse(legacyPayload)).toEqual({
       discovered: 3,
       created: 1,
@@ -1217,18 +1015,7 @@ describe('SQLite migrations and capabilities', () => {
   });
 
   it('retains the latest five profile versions and removes obsolete match derivations', async () => {
-    const dataRoot = await createTemporaryDataRoot('jobhunter-db-profile-retention-upgrade-');
-    dataRoots.push(dataRoot);
-    const legacyMigrations = await migrationsBefore(
-      dataRoot.path,
-      'migrations-before-profile-retention',
-      27,
-    );
-    const legacy = openSqliteDatabase({
-      dataRoot: dataRoot.path,
-      migrationsFolder: legacyMigrations,
-    });
-    handles.push(legacy);
+    const legacy = await openBefore(27);
     legacy.client.exec(`
       INSERT INTO candidate_profiles (id, name, created_at, updated_at)
       VALUES ('retention-profile', 'Candidate', 1, 7);
@@ -1277,11 +1064,7 @@ describe('SQLite migrations and capabilities', () => {
       VALUES ('retention-match', 'retention-version-1', 'retention-revision',
               'retention-ruleset', 'eligible', 80, '[]', '[]', 'retention-input-hash', 1);
     `);
-    legacy.close();
-    handles.splice(handles.indexOf(legacy), 1);
-
-    const upgraded = openSqliteDatabase({ dataRoot: dataRoot.path });
-    handles.push(upgraded);
+    const upgraded = upgrade(legacy);
     expect(
       upgraded.client
         .prepare(
@@ -1291,20 +1074,13 @@ describe('SQLite migrations and capabilities', () => {
         .pluck()
         .all(),
     ).toEqual([7, 6, 5, 4, 3]);
-    expect(
-      upgraded.client
-        .prepare("SELECT count(*) FROM job_metadata WHERE id = 'retention-match'")
-        .pluck()
-        .get(),
-    ).toBe(0);
+    expect(scalar(upgraded, "SELECT count(*) FROM job_metadata WHERE id = 'retention-match'")).toBe(
+      0,
+    );
   });
 
   it('migrates existing sync work to one active recruitment channel', async () => {
-    const root = await createTemporaryDataRoot('jobhunter-legacy-channel-');
-    dataRoots.push(root);
-    const folder = await migrationsBefore(root.path, 'before-periodic-settings', 54);
-    const handle = openSqliteDatabase({ dataRoot: root.path, migrationsFolder: folder });
-    handles.push(handle);
+    const handle = await openBefore(54);
     const companyId = '018f0000-0000-7000-8000-000000000901';
     const internChannelId = '018f0000-0000-7000-8200-000000010901';
     const socialChannelId = '018f0000-0000-7000-8200-000000010903';
@@ -1322,8 +1098,6 @@ describe('SQLite migrations and capabilities', () => {
        (id, company_id, channel, slug, enabled, created_at, updated_at)
        VALUES (?, ?, ?, ?, 1, 1, 1)`,
     );
-    insertChannel.run(internChannelId, companyId, 'intern', 'single-channel-fixture-intern');
-    insertChannel.run(socialChannelId, companyId, 'social', 'single-channel-fixture-social');
     const insertSource = handle.client.prepare(
       `INSERT INTO job_sources
        (id, company_id, channel_id, slug, adapter_key, coverage_role, base_url,
@@ -1332,35 +1106,11 @@ describe('SQLite migrations and capabilities', () => {
        VALUES (?, ?, ?, ?, ?, 'required', 'https://example.com', '{}', 'v1', '{}', 1,
                'supported', 'unknown', 1, 1)`,
     );
-    insertSource.run(
-      internSourceId,
-      companyId,
-      internChannelId,
-      'single-channel-fixture-intern',
-      'fixture.intern',
-    );
-    insertSource.run(
-      socialSourceId,
-      companyId,
-      socialChannelId,
-      'single-channel-fixture-social',
-      'fixture.social',
-    );
     const insertSchedule = handle.client.prepare(
       `INSERT INTO schedules
        (id, schedule_key, task_type, payload_json, cron_expression, timezone, enabled,
         next_run_at, created_at, updated_at)
        VALUES (?, ?, 'source.sync', ?, '0 9 * * *', 'Asia/Shanghai', 1, 1, 1, 1)`,
-    );
-    insertSchedule.run(
-      'schedule-intern',
-      `source.sync:${internSourceId}`,
-      JSON.stringify({ sourceId: internSourceId, trigger: 'schedule' }),
-    );
-    insertSchedule.run(
-      'schedule-social',
-      `source.sync:${socialSourceId}`,
-      JSON.stringify({ sourceId: socialSourceId, trigger: 'schedule' }),
     );
     const insertTask = handle.client.prepare(
       `INSERT INTO tasks
@@ -1368,17 +1118,24 @@ describe('SQLite migrations and capabilities', () => {
         available_at, created_at)
        VALUES (?, 'source.sync', ?, 'pending', ?, 3, 1, 1)`,
     );
-    insertTask.run(
-      'task-intern',
-      JSON.stringify({ sourceId: internSourceId, trigger: 'manual' }),
-      'task-intern',
-    );
-    insertTask.run(
-      'task-social',
-      JSON.stringify({ sourceId: socialSourceId, trigger: 'manual' }),
-      'task-social',
-    );
-
+    for (const [type, channelId, sourceId] of [
+      ['intern', internChannelId, internSourceId],
+      ['social', socialChannelId, socialSourceId],
+    ] as const) {
+      const slug = 'single-channel-fixture-' + type;
+      insertChannel.run(channelId, companyId, type, slug);
+      insertSource.run(sourceId, companyId, channelId, slug, 'fixture.' + type);
+      insertSchedule.run(
+        'schedule-' + type,
+        'source.sync:' + sourceId,
+        JSON.stringify({ sourceId, trigger: 'schedule' }),
+      );
+      insertTask.run(
+        'task-' + type,
+        JSON.stringify({ sourceId, trigger: 'manual' }),
+        'task-' + type,
+      );
+    }
     const migration = await readFile(
       new URL('../migrations/legacy/0016_single_active_source_channel.sql', import.meta.url),
       'utf8',
@@ -1386,32 +1143,30 @@ describe('SQLite migrations and capabilities', () => {
     handle.client
       .prepare("DELETE FROM application_settings WHERE key = 'sources.activeChannel'")
       .run();
-    for (const statement of migration.split('--> statement-breakpoint')) {
-      if (statement.trim()) handle.client.exec(statement);
-    }
+    handle.client.exec(migration);
 
     expect(
-      handle.client
-        .prepare("SELECT value_json FROM application_settings WHERE key = 'sources.activeChannel'")
-        .pluck()
-        .get(),
+      scalar(
+        handle,
+        "SELECT value_json FROM application_settings WHERE key = 'sources.activeChannel'",
+      ),
     ).toBe('{"channel":"intern"}');
     expect(
-      handle.client
-        .prepare(
-          `SELECT channel, enabled FROM source_channels
+      selectRows(
+        handle,
+        `SELECT channel, enabled FROM source_channels
            WHERE company_id = ? ORDER BY channel`,
-        )
-        .all(companyId),
+        companyId,
+      ),
     ).toEqual([
       { channel: 'intern', enabled: 1 },
       { channel: 'social', enabled: 0 },
     ]);
-    expect(handle.client.prepare('SELECT id, enabled FROM schedules ORDER BY id').all()).toEqual([
+    expect(selectRows(handle, 'SELECT id, enabled FROM schedules ORDER BY id')).toEqual([
       { id: 'schedule-intern', enabled: 1 },
       { id: 'schedule-social', enabled: 0 },
     ]);
-    expect(handle.client.prepare('SELECT id, status FROM tasks ORDER BY id').all()).toEqual([
+    expect(selectRows(handle, 'SELECT id, status FROM tasks ORDER BY id')).toEqual([
       { id: 'task-intern', status: 'pending' },
       { id: 'task-social', status: 'cancelled' },
     ]);
@@ -1430,33 +1185,14 @@ describe('SQLite migrations and capabilities', () => {
 
     const upgraded = openSqliteDatabase({ dataRoot: dataRoot.path });
     handles.push(upgraded);
-    expect(
-      upgraded.client
-        .prepare("SELECT value FROM legacy_metadata WHERE key = 'fixture'")
-        .pluck()
-        .get(),
-    ).toBe('preserved');
-    expect(
-      upgraded.client
-        .prepare("SELECT count(*) FROM sqlite_master WHERE name = 'jobs'")
-        .pluck()
-        .get(),
-    ).toBe(1);
+    expect(scalar(upgraded, "SELECT value FROM legacy_metadata WHERE key = 'fixture'")).toBe(
+      'preserved',
+    );
+    expect(scalar(upgraded, "SELECT count(*) FROM sqlite_master WHERE name = 'jobs'")).toBe(1);
   });
 
   it('converges an existing 0018 database without losing business files or job provenance', async () => {
-    const dataRoot = await createTemporaryDataRoot('jobhunter-db-storage-upgrade-');
-    dataRoots.push(dataRoot);
-    const legacyMigrations = await migrationsBefore(
-      dataRoot.path,
-      'migrations-before-storage-convergence',
-      19,
-    );
-    const legacy = openSqliteDatabase({
-      dataRoot: dataRoot.path,
-      migrationsFolder: legacyMigrations,
-    });
-    handles.push(legacy);
+    const legacy = await openBefore(19);
     legacy.client.exec(`
       INSERT INTO file_artifacts
         (id, kind, relative_path, media_type, sha256, byte_size, created_at)
@@ -1530,22 +1266,17 @@ describe('SQLite migrations and capabilities', () => {
       VALUES ('status-event', 'job', 'sync', NULL, 'active', 'discovered',
               '{"rawRecordId":"raw","kept":true}', 1);
     `);
-    legacy.close();
-    handles.splice(handles.indexOf(legacy), 1);
-
-    const upgraded = openSqliteDatabase({ dataRoot: dataRoot.path });
-    handles.push(upgraded);
-    expect(upgraded.client.prepare('SELECT id, kind, state FROM files ORDER BY id').all()).toEqual([
+    const upgraded = upgrade(legacy);
+    expect(selectRows(upgraded, 'SELECT id, kind, state FROM files ORDER BY id')).toEqual([
       { id: 'experience-file', kind: 'interview_experience', state: 'accepted' },
       { id: 'resume-file', kind: 'resume', state: 'parsed' },
     ]);
     expect(
-      upgraded.client
-        .prepare(
-          `SELECT file_id, entity_id, parser_version, parse_status
+      selectRows(
+        upgraded,
+        `SELECT file_id, entity_id, parser_version, parse_status
            FROM file_entity_mappings ORDER BY file_id`,
-        )
-        .all(),
+      ),
     ).toEqual([
       {
         file_id: 'experience-file',
@@ -1561,18 +1292,19 @@ describe('SQLite migrations and capabilities', () => {
       },
     ]);
     expect(
-      upgraded.client
-        .prepare('SELECT resume_file_id FROM profile_versions WHERE id = ?')
-        .pluck()
-        .get('profile-version'),
+      scalar(
+        upgraded,
+        'SELECT resume_file_id FROM profile_versions WHERE id = ?',
+        'profile-version',
+      ),
     ).toBe('resume-file');
     expect(
-      upgraded.client
-        .prepare(
-          `SELECT file_id, source_type, review_status, research_task_id, verification_status
+      selectRow(
+        upgraded,
+        `SELECT file_id, source_type, review_status, research_task_id, verification_status
            FROM interview_experiences WHERE id = ?`,
-        )
-        .get('experience'),
+        'experience',
+      ),
     ).toEqual({
       file_id: 'experience-file',
       source_type: 'personal',
@@ -1581,12 +1313,12 @@ describe('SQLite migrations and capabilities', () => {
       verification_status: 'not_applicable',
     });
     expect(
-      upgraded.client
-        .prepare(
-          `SELECT answer, answer_excerpt, topics_json, question_fingerprint
+      selectRow(
+        upgraded,
+        `SELECT answer, answer_excerpt, topics_json, question_fingerprint
            FROM interview_question_entries WHERE id = ?`,
-        )
-        .get('question'),
+        'question',
+      ),
     ).toEqual({
       answer: 'Because.',
       answer_excerpt: null,
@@ -1595,40 +1327,36 @@ describe('SQLite migrations and capabilities', () => {
     });
     expect(
       (
-        upgraded.client.prepare("PRAGMA table_info('interview_question_entries')").all() as {
+        selectRows(upgraded, "PRAGMA table_info('interview_question_entries')") as {
           readonly name: string;
         }[]
       ).some((column) => column.name === 'evidence_excerpt'),
     ).toBe(false);
     expect(
-      upgraded.client
-        .prepare(`SELECT source_payload_hash, source_url FROM jobs WHERE content_id = 'revision'`)
-        .get(),
+      selectRow(
+        upgraded,
+        `SELECT source_payload_hash, source_url FROM jobs WHERE content_id = 'revision'`,
+      ),
     ).toEqual({
       source_payload_hash: 'e'.repeat(64),
       source_url: 'https://example.com/jobs/external-job',
     });
-    expect(
-      upgraded.client
-        .prepare('SELECT job_id FROM job_observations WHERE job_id = ?')
-        .pluck()
-        .get('job'),
-    ).toBe('job');
-    const eventPayload = upgraded.client
-      .prepare("SELECT payload_json FROM events WHERE event_type = 'job.status.changed'")
-      .pluck()
-      .get() as string;
+    expect(scalar(upgraded, 'SELECT job_id FROM job_observations WHERE job_id = ?', 'job')).toBe(
+      'job',
+    );
+    const eventPayload = scalar(
+      upgraded,
+      "SELECT payload_json FROM events WHERE event_type = 'job.status.changed'",
+    ) as string;
     expect(JSON.parse(eventPayload)).toMatchObject({ evidence: { kept: true } });
     expect(eventPayload).not.toContain('rawRecordId');
     expect(
-      upgraded.client
-        .prepare(
-          `SELECT count(*) FROM sqlite_master
+      scalar(
+        upgraded,
+        `SELECT count(*) FROM sqlite_master
            WHERE name IN ('raw_job_records', 'file_artifacts', 'resume_documents',
                           'experience_documents', 'jobs_fts')`,
-        )
-        .pluck()
-        .get(),
+      ),
     ).toBe(0);
     expect(upgraded.client.pragma('foreign_key_check')).toEqual([]);
   });
@@ -1654,15 +1382,13 @@ describe('SQLite migrations and capabilities', () => {
               'v1', '{}', 1, 'supported', 'unknown', 0, 1, 1);
     `);
     expect(
-      handle.client
-        .prepare(
-          `SELECT channel.channel
+      scalar(
+        handle,
+        `SELECT channel.channel
            FROM job_sources source
            JOIN source_channels channel ON channel.id = source.channel_id
            WHERE source.id = 'classification-source'`,
-        )
-        .pluck()
-        .get(),
+      ),
     ).toBe('intern');
   });
 
@@ -1705,9 +1431,7 @@ describe('SQLite migrations and capabilities', () => {
         new URL('../migrations/legacy/0015_logical_source_channels.sql', import.meta.url),
         'utf8',
       );
-      for (const statement of migration.split('--> statement-breakpoint')) {
-        if (statement.trim()) database.exec(statement);
-      }
+      database.exec(migration);
 
       expect(
         database.prepare('SELECT id, channel_id, coverage_role FROM job_sources').get(),
@@ -1742,20 +1466,6 @@ describe('SQLite migrations and capabilities', () => {
     }
   });
 
-  it('does not create FTS tables or synchronization triggers', async () => {
-    const handle = await openTestDatabase();
-    expect(
-      handle.client
-        .prepare(
-          `SELECT count(*) FROM sqlite_master
-           WHERE name LIKE 'jobs_fts%' OR
-             (type = 'trigger' AND (name LIKE 'jobs_a%' OR name LIKE 'jobs_d%'))`,
-        )
-        .pluck()
-        .get(),
-    ).toBe(0);
-  });
-
   it('rolls back a failed transaction without partial rows', async () => {
     const handle = await openTestDatabase();
     const transaction = handle.client.transaction(() => {
@@ -1770,9 +1480,7 @@ describe('SQLite migrations and capabilities', () => {
     });
 
     expect(transaction).toThrow();
-    expect(
-      handle.client.prepare("SELECT count(*) FROM companies WHERE slug = 'rollback'").pluck().get(),
-    ).toBe(0);
+    expect(scalar(handle, "SELECT count(*) FROM companies WHERE slug = 'rollback'")).toBe(0);
   });
 
   it('applies busy_timeout when a second writer is blocked', async () => {
@@ -1796,10 +1504,60 @@ describe('SQLite migrations and capabilities', () => {
       first.client.exec('ROLLBACK');
     }
   });
+});
 
-  it('uses only the configured temporary data root', async () => {
-    const handle = await openTestDatabase();
-    expect(path.resolve(handle.dataRoot)).not.toBe(path.resolve('var'));
-    expect(path.dirname(handle.databasePath)).toBe(path.resolve(handle.dataRoot));
-  });
+it('removes legacy advice references and resume emphasis while retaining text and valid hashes', async () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(
+      'CREATE TABLE match_advices (result_json TEXT, content_hash TEXT); CREATE TABLE agent_runs (agent_key TEXT, output_json TEXT, output_hash TEXT);',
+    );
+    db.function('migration_json_hash', (value: string) =>
+      contentHash(JSON.parse(value) as unknown),
+    );
+    db.function('migration_regexp_replace', (value: string, pattern: string, replacement: string) =>
+      value.replace(new RegExp(pattern, 'gi'), replacement).trim(),
+    );
+    const old = JSON.stringify({
+      highlights: [
+        { text: '项目匹配（ref-1）', references: [{ kind: 'evidence', value: '旧证据' }] },
+      ],
+      gaps: [{ text: '补充 SQL [ref-2, ref-3]', references: ['ref-2'] }],
+      uncertainties: [],
+      resumeEmphasis: ['删除'],
+      preparation: ['准备案例 ref-1'],
+    });
+    db.prepare('INSERT INTO match_advices VALUES (?, ?)').run(old, 'old-hash');
+    db.prepare('INSERT INTO agent_runs VALUES (?, ?, ?)').run('job-advice', old, 'old-hash');
+    db.prepare('INSERT INTO agent_runs VALUES (?, ?, ?)').run('other', old, 'untouched');
+    const sql = await readFile(
+      new URL('../migrations/legacy/0047_remove_advice_references.sql', import.meta.url),
+      'utf8',
+    );
+    db.exec(sql);
+    const expected = {
+      highlights: [{ text: '项目匹配' }],
+      gaps: [{ text: '补充 SQL' }],
+      uncertainties: [],
+      preparation: ['准备案例'],
+    };
+    const advice = db.prepare('SELECT * FROM match_advices').get() as {
+      result_json: string;
+      content_hash: string;
+    };
+    const run = db
+      .prepare("SELECT output_json,output_hash FROM agent_runs WHERE agent_key='job-advice'")
+      .get() as { output_json: string; output_hash: string };
+    expect(JSON.parse(advice.result_json)).toEqual(expected);
+    expect(JSON.parse(run.output_json)).toEqual(expected);
+    const expectedHash = contentHash(expected);
+    expect([advice.content_hash, run.output_hash]).toEqual([expectedHash, expectedHash]);
+    expect(db.prepare("SELECT output_hash FROM agent_runs WHERE agent_key='other'").get()).toEqual({
+      output_hash: 'untouched',
+    });
+    db.exec(sql);
+    expect(db.prepare('SELECT * FROM match_advices').get()).toEqual(advice);
+  } finally {
+    db.close();
+  }
 });

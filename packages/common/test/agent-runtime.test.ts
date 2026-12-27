@@ -1,10 +1,14 @@
+import { MemoryAgentRunStore } from '../../../scripts/test/agent-run-store.js';
 import { assertExamples } from '../../../scripts/test/examples.js';
+import { FakeModelClient } from '../src/models/fake-model-client.js';
 import { createSafeLogger, withLogContext } from '../src/logging/index.js';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
   AgentRunner,
   agentDefinitionHash,
+  canonicalJson,
+  hashCanonical,
   AgentRuntimeError,
   ModelClientError,
   ModelRequestPersistenceError,
@@ -13,153 +17,14 @@ import {
   skillToolId,
   ToolRegistry,
   assertPromptMatchesDefinition,
-  canonicalJson,
   defineAgent,
   evaluateAssertions,
-  hashCanonical,
   runEvaluation,
   sanitizeAgentErrorSummary,
   type AgentDefinition,
-  type AgentRunRecord,
-  type AgentRunStore,
   type ModelClient,
-  type ModelRequest,
   type ModelResponse,
-  type ToolCallRecord,
 } from '../src/agent/index.js';
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
-class MemoryStore implements AgentRunStore {
-  public saveModelRequest(): void {
-    /* 请求落库语义由 SQLite 集成测试覆盖。 */
-  }
-  public restartFailed(cacheKey: string, startedAt: number): AgentRunRecord | null {
-    const previous = [...this.runs.values()].find(
-      (run) => run.cacheKey === cacheKey && (run.status === 'failed' || run.status === 'cancelled'),
-    );
-    if (!previous) return null;
-    this.runs.set(previous.id, {
-      ...previous,
-      status: 'running',
-      startedAt,
-      finishedAt: null,
-      output: null,
-      outputHash: null,
-      errorCategory: null,
-      errorSummary: null,
-    });
-    return previous;
-  }
-  public nextToolSequence(id: string): number {
-    return this.toolCalls.filter((call) => call.agentRunId === id).length;
-  }
-  /** 测试替身保留失败缓存审计。 */
-  public invalidateSucceeded(id: string): void {
-    const record = this.required(id);
-    this.runs.set(id, { ...record, status: 'failed', errorCategory: 'invalid_output' });
-  }
-  public readonly runs = new Map<string, AgentRunRecord>();
-  public readonly toolCalls: ToolCallRecord[] = [];
-
-  public findSucceeded(cacheKey: string): AgentRunRecord | null {
-    return (
-      [...this.runs.values()].find(
-        (run) => run.cacheKey === cacheKey && run.status === 'succeeded',
-      ) ?? null
-    );
-  }
-
-  /** 执行测试替身或时钟的操作。 */
-  public get(id: string): AgentRunRecord | null {
-    return this.runs.get(id) ?? null;
-  }
-
-  /** 执行测试替身或时钟的操作。 */
-  public createRunning(record: AgentRunRecord): void {
-    this.runs.set(record.id, record);
-  }
-
-  /** 执行测试替身或时钟的操作。 */
-  public completeSucceeded(
-    input: Parameters<AgentRunStore['completeSucceeded']>[0],
-  ): ReturnType<AgentRunStore['completeSucceeded']> {
-    const winner = this.findSucceeded(input.cacheKey);
-    if (winner) return { kind: 'race', record: winner };
-    const current = this.required(input.id);
-    const record: AgentRunRecord = {
-      ...current,
-      status: 'succeeded',
-      cacheKey: input.cacheKey,
-      output: input.output,
-      outputHash: input.outputHash,
-      ...input.usage,
-      errorCategory: null,
-      errorSummary: null,
-      finishedAt: input.finishedAt,
-    };
-    this.runs.set(record.id, record);
-    return { kind: 'stored', record };
-  }
-
-  /** 执行测试替身或时钟的操作。 */
-  public completeFailed(input: Parameters<AgentRunStore['completeFailed']>[0]): AgentRunRecord {
-    const current = this.required(input.id);
-    const record: AgentRunRecord = {
-      ...current,
-      status: input.status,
-      errorCategory: input.category,
-      errorSummary: input.summary,
-      ...input.usage,
-      finishedAt: input.finishedAt,
-    };
-    this.runs.set(record.id, record);
-    return record;
-  }
-
-  /** 执行测试替身或时钟的操作。 */
-  public saveToolCall(record: ToolCallRecord): void {
-    this.toolCalls.push(record);
-  }
-
-  /** 测试辅助类的内部实现。 */
-  private required(id: string): AgentRunRecord {
-    const run = this.runs.get(id);
-    if (!run) throw new TypeError('Run not found.');
-    return run;
-  }
-}
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
-type QueuedStep =
-  | ModelResponse
-  | ModelClientError
-  | ((request: ModelRequest, signal: AbortSignal) => Promise<ModelResponse> | ModelResponse);
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
-class QueueModel implements ModelClient {
-  public readonly metadata = {
-    provider: 'test',
-    model: 'queue',
-    config: { temperature: 0 },
-    costCurrency: 'USD',
-    pricingVersion: 'test-v1',
-  };
-  public readonly requests: ModelRequest[] = [];
-  readonly #steps: QueuedStep[];
-
-  /** 执行测试替身或时钟的操作。 */
-  public constructor(steps: readonly QueuedStep[]) {
-    this.#steps = [...steps];
-  }
-
-  public async complete(request: ModelRequest, signal: AbortSignal): Promise<ModelResponse> {
-    this.requests.push(request);
-    const step = this.#steps.shift();
-    if (!step) throw new ModelClientError('configuration', 'No queued response.');
-    if (step instanceof ModelClientError) throw step;
-    return typeof step === 'function' ? step(request, signal) : step;
-  }
-}
 
 const usage = { inputTokens: 3, outputTokens: 2, estimatedCostMicros: 4 };
 const output = (answer: unknown): ModelResponse => ({
@@ -197,7 +62,7 @@ function definition(
 let nextId = 0;
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
-function runner(store: MemoryStore, model: ModelClient, tools?: ToolRegistry): AgentRunner {
+function runner(store: MemoryAgentRunStore, model: ModelClient, tools?: ToolRegistry): AgentRunner {
   let now = 1_000;
   return new AgentRunner({
     store,
@@ -208,6 +73,27 @@ function runner(store: MemoryStore, model: ModelClient, tools?: ToolRegistry): A
   });
 }
 
+const execution = { taskId: 'task-1', stepKey: 'test', resourceKey: 'one' };
+/** 普通调用和可恢复任务共享请求内容，只有后者显式传入执行标识。 */
+function sampleRequest(text: string): {
+  definition: ReturnType<typeof definition>;
+  value: { text: string };
+  signal: AbortSignal;
+} {
+  return { definition: definition(), value: { text }, signal: new AbortController().signal };
+}
+
+const tool = {
+  key: 'lookup',
+  description: 'Read one fixture.',
+  readOnly: true as const,
+  inputSchema: z.object({ id: z.string() }),
+  outputSchema: z.object({ detail: z.string() }),
+  summarizeInput: () => ({ fields: ['id'] }),
+  summarizeOutput: () => ({ fields: ['detail'] }),
+  execute: () => Promise.resolve({ detail: 'sensitive output' }),
+};
+
 describe('agent runtime', () => {
   it('loads only an authorized skill on demand and isolates recovery by its contents', async () => {
     const id = 'interview';
@@ -217,8 +103,8 @@ describe('agent runtime', () => {
       calls: [{ id: 'load', toolKey: key, input: {} }],
       usage,
     };
-    const model = new QueueModel([call, call, output('done'), output('updated')]);
-    const store = new MemoryStore();
+    const model = new FakeModelClient([call, call, output('done'), output('updated')]);
+    const store = new MemoryAgentRunStore();
     const request = {
       definition: definition({ toolIds: [key] }),
       value: { text: 'interview' },
@@ -244,18 +130,14 @@ describe('agent runtime', () => {
   });
 
   it('retains execution failure when persisting the final failed state also fails', async () => {
-    const store = new MemoryStore();
+    const store = new MemoryAgentRunStore();
     const original = new ModelClientError('temporary', 'synthetic model failure', true);
     const persistenceError = new Error('synthetic run audit failure');
     store.completeFailed = () => {
       throw persistenceError;
     };
     await expect(
-      runner(store, new QueueModel([original])).run({
-        definition: definition(),
-        value: { text: 'fixture' },
-        signal: new AbortController().signal,
-      }),
+      runner(store, new FakeModelClient([original])).run(sampleRequest('fixture')),
     ).rejects.toMatchObject({
       category: 'temporary',
       cause: expect.objectContaining({ errors: [original, persistenceError] }) as unknown,
@@ -264,28 +146,23 @@ describe('agent runtime', () => {
   assertExamples([false, true])(
     'preserves tool failures even when failure recording also fails (%s)',
     async (recordFails) => {
-      const store = new MemoryStore();
+      const store = new MemoryAgentRunStore();
       const original = new Error('synthetic tool failure');
       const persistenceError = new Error('synthetic tool audit failure');
       if (recordFails)
         store.saveToolCall = () => {
           throw persistenceError;
         };
-      const model = new QueueModel([
+      const model = new FakeModelClient([
         { kind: 'tool_calls', calls: [{ id: 'call-1', toolKey: 'lookup', input: {} }], usage },
       ]);
-      const tool = {
-        key: 'lookup',
-        description: 'Read a synthetic record.',
-        readOnly: true as const,
+      const failing = {
+        ...tool,
         inputSchema: z.object({}),
-        outputSchema: z.object({}),
-        summarizeInput: () => ({}),
-        summarizeOutput: () => ({}),
         execute: () => Promise.reject(original),
       };
       await expect(
-        runner(store, model, new ToolRegistry([tool])).run({
+        runner(store, model, new ToolRegistry([failing])).run({
           definition: definition({ toolIds: [tool.key] }),
           authorizedToolIds: [tool.key],
           value: { text: 'fixture' },
@@ -300,15 +177,10 @@ describe('agent runtime', () => {
     },
   );
   it('restarts a step whose recovery body was cleared without colliding with its old success', async () => {
-    const store = new MemoryStore();
-    const model = new QueueModel([output('first'), output('fresh')]);
+    const store = new MemoryAgentRunStore();
+    const model = new FakeModelClient([output('first'), output('fresh')]);
     const runtime = runner(store, model);
-    const request = {
-      definition: definition(),
-      value: { text: 'same' },
-      signal: new AbortController().signal,
-      execution: { taskId: 'task-1', stepKey: 'step-1', resourceKey: 'resource-1' },
-    };
+    const request = { ...sampleRequest('same'), execution };
     const first = await runtime.runStep(request);
     store.runs.set(first.run.id, { ...first.run, output: null });
     const result = await runtime.runStep(request);
@@ -318,23 +190,19 @@ describe('agent runtime', () => {
   });
 
   it('isolates recovery by task, step, resource and input', async () => {
-    const store = new MemoryStore();
-    const model = new QueueModel([
-      output('first'),
-      output('task'),
-      output('step'),
-      output('resource'),
-      output('input'),
-    ]);
+    const store = new MemoryAgentRunStore();
+    const model = new FakeModelClient(
+      ['first', 'task', 'step', 'resource', 'input', 'prompt'].map(output),
+    );
     const runtime = runner(store, model);
-    const request = {
-      definition: definition(),
-      value: { text: 'same' },
-      signal: new AbortController().signal,
-      execution: { taskId: 'task-1', stepKey: 'step-1', resourceKey: 'resource-1' },
-    };
+    const request = { ...sampleRequest('same'), execution };
     const first = await runtime.runStep(request);
-    expect((await runtime.runStep(request)).run.id).toBe(first.run.id);
+    const replay = await runtime.runStep(request);
+    expect(first.cacheHit).toBe(false);
+    expect(replay.cacheHit).toBe(true);
+    expect(replay.run.id).toBe(first.run.id);
+    expect(replay.output.answer).toBe('first');
+    expect(model.requests).toHaveLength(1);
     for (const execution of [
       { ...request.execution, taskId: 'task-2' },
       { ...request.execution, stepKey: 'step-2' },
@@ -347,19 +215,19 @@ describe('agent runtime', () => {
     expect((await runtime.runStep({ ...request, value: { text: 'changed' } })).run.id).not.toBe(
       first.run.id,
     );
-    expect(model.requests).toHaveLength(5);
-    expect(store.runs.size).toBe(5);
+    const next = await runtime.runStep({
+      ...request,
+      definition: definition({ systemPrompt: 'Changed prompt content.' }),
+    });
+    expect(next.run.cacheKey).not.toBe(first.run.cacheKey);
+    expect(model.requests).toHaveLength(6);
+    expect(store.runs.size).toBe(6);
   });
 
   it('reuses the failed ID and accumulates billable failed attempts', async () => {
-    const store = new MemoryStore();
-    const runtime = runner(store, new QueueModel([output(42), output(42), output('ok')]));
-    const request = {
-      definition: definition(),
-      value: { text: 'retry-priced' },
-      signal: new AbortController().signal,
-      execution: { taskId: 'task-1', stepKey: 'test', resourceKey: 'one' },
-    };
+    const store = new MemoryAgentRunStore();
+    const runtime = runner(store, new FakeModelClient([output(42), output(42), output('ok')]));
+    const request = { ...sampleRequest('retry-priced'), execution };
     await expect(runtime.runStep(request)).rejects.toMatchObject({ category: 'invalid_output' });
     const failed = [...store.runs.values()][0];
     const succeeded = await runtime.runStep(request);
@@ -371,20 +239,30 @@ describe('agent runtime', () => {
   });
 
   it('never recovers ordinary calls and stores only their output hashes', async () => {
-    const store = new MemoryStore();
+    const store = new MemoryAgentRunStore();
     const runtime = runner(
       store,
-      new QueueModel([output(42), output(42), output('ok'), output('new')]),
+      new FakeModelClient([output(42), output(42), output('ok'), output('new')]),
     );
     const request = {
       definition: definition(),
-      value: { text: 'private' },
+      value: { text: 'private-resume-body@example.com' },
       signal: new AbortController().signal,
     };
     await expect(runtime.run(request)).rejects.toThrow();
     const failedId = [...store.runs.keys()][0];
-    expect((await runtime.run(request)).run.id).not.toBe(failedId);
-    expect((await runtime.run(request)).output.answer).toBe('new');
+    const first = await runtime.run(request);
+    const second = await runtime.run(request);
+    expect(first.run.id).not.toBe(failedId);
+    expect(first.output.answer).toBe('ok');
+    expect(second.output.answer).toBe('new');
+    for (const call of [first, second]) {
+      expect(call.cacheHit).toBe(false);
+      expect(call.run.outputHash).toMatch(/^[a-f0-9]{64}$/u);
+    }
+    const persisted = JSON.stringify([...store.runs.values()]);
+    expect(persisted).not.toContain('private-resume-body@example.com');
+    expect(persisted).not.toContain('supplied input');
     expect(store.runs.size).toBe(3);
     expect([...store.runs.values()].every((record) => record.output === null)).toBe(true);
   });
@@ -411,8 +289,8 @@ describe('agent runtime', () => {
     const lines: string[] = [];
     const logger = createSafeLogger({ stderr: { write: (line) => lines.push(line) } });
     const runtime = runner(
-      new MemoryStore(),
-      new QueueModel([
+      new MemoryAgentRunStore(),
+      new FakeModelClient([
         {
           ...unparsed('private-body'),
           usage: { ...usage, billing: { ...base, requestId: 'rejected' } },
@@ -420,23 +298,14 @@ describe('agent runtime', () => {
         output('ok'),
       ]),
     );
-    await withLogContext(
-      {},
-      () =>
-        runtime.run({
-          definition: definition(),
-          value: { text: 'test' },
-          signal: new AbortController().signal,
-        }),
-      logger,
-    );
+    await withLogContext({}, () => runtime.run(sampleRequest('test')), logger);
     await logger.close();
     const rejected = lines.find((line) => line.includes('model.output.rejected'));
     expect(rejected).toContain('"modelRequestId":"rejected"');
     expect(lines.join('')).not.toContain('private-body');
   });
   it('keeps ledger failure terminal when the Agent timeout fires first', async () => {
-    const model = new QueueModel([
+    const model = new FakeModelClient([
       (_request, signal) =>
         new Promise<ModelResponse>((_resolve, reject) => {
           signal.addEventListener(
@@ -449,7 +318,7 @@ describe('agent runtime', () => {
         }),
     ]);
     await expect(
-      runner(new MemoryStore(), model).run({
+      runner(new MemoryAgentRunStore(), model).run({
         definition: definition({ limits: { ...definition().limits, timeoutMs: 10 } }),
         value: { text: 'test' },
         signal: new AbortController().signal,
@@ -463,8 +332,8 @@ describe('agent runtime', () => {
     const failure = new ModelClientError('temporary', 'unavailable', true);
     failure.usage = { ...usage, billingCalls: [{ ...base, requestId: 'failed' }] };
     const runtime = runner(
-      new MemoryStore(),
-      new QueueModel([
+      new MemoryAgentRunStore(),
+      new FakeModelClient([
         {
           ...output('ok'),
           usage: {
@@ -479,16 +348,7 @@ describe('agent runtime', () => {
       ]),
     );
     const call = (): Promise<unknown> =>
-      withLogContext(
-        {},
-        () =>
-          runtime.run({
-            definition: definition(),
-            value: { text: 'private-input' },
-            signal: new AbortController().signal,
-          }),
-        logger,
-      );
+      withLogContext({}, () => runtime.run(sampleRequest('private-input')), logger);
     await call();
     await expect(call()).rejects.toBe(failure);
     await logger.close();
@@ -505,7 +365,7 @@ describe('agent runtime', () => {
   it.each(['transport', 'validation'])(
     'preserves %s alongside a failed ledger update',
     async (phase) => {
-      const store = new MemoryStore();
+      const store = new MemoryAgentRunStore();
       const storage = new Error('write failed');
       let writes = 0;
       store.saveModelRequest = () => {
@@ -513,15 +373,11 @@ describe('agent runtime', () => {
       };
       const transport = new ModelClientError('temporary', 'connection lost', true);
       transport.usage = { ...usage, billing: { ...base, requestId: 'req' } };
-      const model = new QueueModel([
+      const model = new FakeModelClient([
         phase === 'transport' ? transport : { ...output(42), usage: transport.usage },
       ]);
       const failure: unknown = await runner(store, model)
-        .run({
-          definition: definition(),
-          value: { text: 'test' },
-          signal: new AbortController().signal,
-        })
+        .run(sampleRequest('test'))
         .catch((error: unknown) => error);
       expect(failure).toMatchObject({
         category: 'storage',
@@ -539,7 +395,7 @@ describe('agent runtime', () => {
     },
   );
   it('sums independently priced calls across a repair without losing unknown cache counts', async () => {
-    const store = new MemoryStore();
+    const store = new MemoryAgentRunStore();
     const second = {
       ...base,
       requestedAt: Date.parse('2026-10-30T04:00:01Z'),
@@ -548,7 +404,7 @@ describe('agent runtime', () => {
       pricingVersion: 'off-peak',
       period: 'off-peak' as const,
     };
-    const model = new QueueModel([
+    const model = new FakeModelClient([
       {
         kind: 'unparsed_output',
         text: 'invalid JSON',
@@ -560,23 +416,14 @@ describe('agent runtime', () => {
         usage: { ...usage, estimatedCostMicros: 2, billing: second },
       },
     ]);
-    const result = await runner(store, model).run({
-      definition: definition(),
-      value: { text: 'test' },
-      signal: new AbortController().signal,
-    });
+    const result = await runner(store, model).run(sampleRequest('test'));
     expect(result.run.estimatedCostMicros).toBe(5);
     expect(result.run.billingCalls).toMatchObject([base, second]);
     expect(result.run.pricingVersion).toBe('peak,off-peak');
   });
-  it('defines agents without manually maintained versions', () => {
-    expect(definition()).not.toHaveProperty('version');
-    expect(definition()).not.toHaveProperty('promptVersion');
-  });
-
   it('repairs business validation before caching and rejects bad cached output', async () => {
-    const store = new MemoryStore();
-    const model = new QueueModel([output('bad'), output('valid'), output('valid')]);
+    const store = new MemoryAgentRunStore();
+    const model = new FakeModelClient([output('bad'), output('valid'), output('valid')]);
     const runtime = runner(store, model);
     const checked = definition({
       validateOutput: (value) => {
@@ -604,8 +451,8 @@ describe('agent runtime', () => {
   });
 
   it('shares one repair budget between schema and business failures', async () => {
-    const store = new MemoryStore();
-    const model = new QueueModel([output(42), output('bad')]);
+    const store = new MemoryAgentRunStore();
+    const model = new FakeModelClient([output(42), output('bad')]);
     const runtime = runner(store, model);
     await expect(
       runtime.run({
@@ -621,194 +468,80 @@ describe('agent runtime', () => {
     expect(model.requests).toHaveLength(2);
     expect([...store.runs.values()].map((run) => run.status)).toEqual(['failed']);
   });
-  it('canonicalizes input and hashes object key order consistently', () => {
+  it('isolates schemas and execution limits by content without a version bump', () => {
     expect(canonicalJson({ b: 2, a: { y: 1, x: 0 } })).toBe('{"a":{"x":0,"y":1},"b":2}');
     expect(hashCanonical({ b: 2, a: 1 })).toBe(hashCanonical({ a: 1, b: 2 }));
-  });
-
-  it('uses only successful versioned cache entries', async () => {
-    const store = new MemoryStore();
-    const model = new QueueModel([output('first')]);
-    const runtime = runner(store, model);
-    const signal = new AbortController().signal;
-
-    const first = await runtime.runStep({
-      definition: definition(),
-      value: { text: 'hello' },
-      signal,
-      execution: { taskId: 'task-1', stepKey: 'test', resourceKey: 'one' },
-    });
-    const replay = await runtime.runStep({
-      definition: definition(),
-      value: { text: 'hello' },
-      signal,
-      execution: { taskId: 'task-1', stepKey: 'test', resourceKey: 'one' },
-    });
-
-    expect(first.cacheHit).toBe(false);
-    expect(replay.cacheHit).toBe(true);
-    expect(replay.output.answer).toBe('first');
-    expect(model.requests).toHaveLength(1);
-    expect(store.runs).toHaveLength(1);
-  });
-
-  it('persists only the validated output hash for ordinary calls', async () => {
-    const store = new MemoryStore();
-    const model = new QueueModel([output('first'), output('second')]);
-    const runtime = runner(store, model);
-    const sensitive = definition();
-    const request = {
-      definition: sensitive,
-      value: { text: 'private mail body' },
-      signal: new AbortController().signal,
-    };
-
-    const first = await runtime.run(request);
-    const second = await runtime.run(request);
-
-    expect(first.output.answer).toBe('first');
-    expect(second.output.answer).toBe('second');
-    expect(first.cacheHit).toBe(false);
-    expect(second.cacheHit).toBe(false);
-    expect(model.requests).toHaveLength(2);
-    expect([...store.runs.values()]).toHaveLength(2);
-    for (const record of store.runs.values()) {
-      expect(record.output).toBeNull();
-      expect(record.outputHash).toMatch(/^[a-f0-9]{64}$/u);
-    }
-  });
-
-  it('changes the cache key when prompt content changes', async () => {
-    const store = new MemoryStore();
-    const model = new QueueModel([output('one'), output('two')]);
-    const runtime = runner(store, model);
-    const signal = new AbortController().signal;
-    const first = await runtime.runStep({
-      definition: definition(),
-      value: { text: 'same' },
-      signal,
-      execution: { taskId: 'task-1', stepKey: 'test', resourceKey: 'one' },
-    });
-    const second = await runtime.runStep({
-      definition: definition({ systemPrompt: 'Changed prompt content.' }),
-      value: { text: 'same' },
-      signal,
-      execution: { taskId: 'task-1', stepKey: 'test', resourceKey: 'one' },
-    });
-    expect(second.run.cacheKey).not.toBe(first.run.cacheKey);
-    expect(model.requests).toHaveLength(2);
-  });
-
-  it('isolates schemas and execution limits by content without a version bump', () => {
     const original = agentDefinitionHash(definition());
-    expect(agentDefinitionHash(definition())).toBe(original);
-    expect(
-      agentDefinitionHash(
-        definition({ outputSchema: z.object({ answer: z.string().min(5) }).strict() }),
-      ),
-    ).not.toBe(original);
-    expect(
-      agentDefinitionHash(
-        definition({ inputSchema: z.object({ text: z.string().min(5) }).strict() }),
-      ),
-    ).not.toBe(original);
-    expect(
-      agentDefinitionHash(definition({ limits: { ...definition().limits, maxSteps: 4 } })),
-    ).not.toBe(original);
+    for (const change of [
+      { outputSchema: z.object({ answer: z.string().min(5) }).strict() },
+      { inputSchema: z.object({ text: z.string().min(5) }).strict() },
+      { limits: { ...definition().limits, maxSteps: 4 } },
+    ])
+      expect(agentDefinitionHash(definition(change))).not.toBe(original);
   });
 
   it('retains a failed run and permits the same cache key to succeed later', async () => {
-    const store = new MemoryStore();
-    const failedModel = new QueueModel([
+    const store = new MemoryAgentRunStore();
+    const failedModel = new FakeModelClient([
       new ModelClientError('rate_limited', 'Rate limited.', true),
     ]);
     await expect(
-      runner(store, failedModel).runStep({
-        definition: definition(),
-        value: { text: 'retry' },
-        signal: new AbortController().signal,
-        execution: { taskId: 'task-1', stepKey: 'test', resourceKey: 'one' },
-      }),
+      runner(store, failedModel).runStep({ ...sampleRequest('retry'), execution }),
     ).rejects.toMatchObject({ category: 'rate_limited', retryable: true });
 
-    const success = await runner(store, new QueueModel([output('ok')])).runStep({
-      definition: definition(),
-      value: { text: 'retry' },
-      signal: new AbortController().signal,
-      execution: { taskId: 'task-1', stepKey: 'test', resourceKey: 'one' },
+    const success = await runner(store, new FakeModelClient([output('ok')])).runStep({
+      ...sampleRequest('retry'),
+      execution,
     });
     expect(success.output.answer).toBe('ok');
     expect([...store.runs.values()].map((run) => run.status)).toEqual(['succeeded']);
   });
 
-  it('repairs invalid structured output exactly once without tools', async () => {
-    const store = new MemoryStore();
-    const model = new QueueModel([output(42), output('repaired')]);
-    const result = await runner(store, model).run({
-      definition: definition(),
-      value: { text: 'repair' },
-      signal: new AbortController().signal,
-    });
+  it.each(['schema', 'json'])('repairs malformed %s once without tools', async (kind) => {
+    const model = new FakeModelClient([
+      kind === 'schema' ? output(42) : unparsed('not json'),
+      output('repaired'),
+    ]);
+    const result = await runner(new MemoryAgentRunStore(), model).run(sampleRequest('repair'));
     expect(result.output.answer).toBe('repaired');
     expect(model.requests).toHaveLength(2);
+    expect(model.requests[1]?.tools).toEqual([]);
     expect(model.requests[1]?.repair).toBeDefined();
-    expect(model.requests[1]?.tools).toEqual([]);
-  });
-
-  it('uses the same single repair budget for non-JSON model content', async () => {
-    const store = new MemoryStore();
-    const model = new QueueModel([unparsed('not json'), output('repaired')]);
-    const result = await runner(store, model).run({
-      definition: definition(),
-      value: { text: 'repair invalid json' },
-      signal: new AbortController().signal,
-    });
-
-    expect(result.output.answer).toBe('repaired');
-    expect(model.requests).toHaveLength(2);
-    expect(model.requests[1]?.repair).toEqual({
-      invalidOutput: 'not json',
-      validationSummary: '<root>: invalid_json',
-    });
-    expect(model.requests[1]?.tools).toEqual([]);
+    if (kind === 'json')
+      expect(model.requests[1]?.repair).toEqual({
+        invalidOutput: 'not json',
+        validationSummary: '<root>: invalid_json',
+      });
   });
 
   it('fails after one repair when the repaired response is still not JSON', async () => {
-    const store = new MemoryStore();
-    const model = new QueueModel([unparsed('first invalid'), unparsed('second invalid')]);
+    const store = new MemoryAgentRunStore();
+    const model = new FakeModelClient([unparsed('first invalid'), unparsed('second invalid')]);
 
-    await expect(
-      runner(store, model).run({
-        definition: definition(),
-        value: { text: 'bounded repair' },
-        signal: new AbortController().signal,
-      }),
-    ).rejects.toMatchObject({ category: 'invalid_output' });
+    await expect(runner(store, model).run(sampleRequest('bounded repair'))).rejects.toMatchObject({
+      category: 'invalid_output',
+    });
     expect(model.requests).toHaveLength(2);
   });
 
   it('rejects a tool that is not in the definition whitelist', async () => {
-    const store = new MemoryStore();
-    const model = new QueueModel([
+    const store = new MemoryAgentRunStore();
+    const model = new FakeModelClient([
       {
         kind: 'tool_calls',
         calls: [{ id: 'call-1', toolKey: 'shell', input: {} }],
         usage,
       },
     ]);
-    await expect(
-      runner(store, model).run({
-        definition: definition(),
-        value: { text: 'tool' },
-        signal: new AbortController().signal,
-      }),
-    ).rejects.toMatchObject({ category: 'tool_error' });
+    await expect(runner(store, model).run(sampleRequest('tool'))).rejects.toMatchObject({
+      category: 'tool_error',
+    });
     expect(store.toolCalls).toHaveLength(0);
   });
 
   it('repairs with tool evidence under per-response output limits and records only redacted summaries', async () => {
-    const store = new MemoryStore();
-    const model = new QueueModel([
+    const store = new MemoryAgentRunStore();
+    const model = new FakeModelClient([
       {
         kind: 'tool_calls',
         calls: [{ id: 'call-1', toolKey: 'lookup', input: { id: 'secret-id' } }],
@@ -818,16 +551,6 @@ describe('agent runtime', () => {
       output(42),
       output('done'),
     ]);
-    const tool = {
-      key: 'lookup',
-      description: 'Read one fixture.',
-      readOnly: true as const,
-      inputSchema: z.object({ id: z.string() }),
-      outputSchema: z.object({ detail: z.string() }),
-      summarizeInput: () => ({ fields: ['id'] }),
-      summarizeOutput: () => ({ fields: ['detail'] }),
-      execute: () => Promise.resolve({ detail: 'sensitive output' }),
-    };
     await runner(store, model, new ToolRegistry([tool])).run({
       definition: definition({
         toolIds: [tool.key],
@@ -861,19 +584,9 @@ describe('agent runtime', () => {
 
   it('isolates both tool visibility and step recovery by call authorization', async () => {
     const tools = new ToolRegistry();
-    const tool = {
-      key: 'lookup',
-      description: 'Read a synthetic record.',
-      readOnly: true,
-      inputSchema: z.object({ id: z.string() }).strict(),
-      outputSchema: z.object({ id: z.string() }),
-      summarizeInput: () => ({}),
-      summarizeOutput: () => ({}),
-      execute: (value: { id: string }) => Promise.resolve(value),
-    };
     tools.register(tool);
     tools.register({ ...tool, key: 'other' });
-    const model = new QueueModel([
+    const model = new FakeModelClient([
       output('authorized'),
       {
         kind: 'tool_calls',
@@ -881,7 +594,7 @@ describe('agent runtime', () => {
         usage,
       },
     ]);
-    const store = new MemoryStore();
+    const store = new MemoryAgentRunStore();
     const runtime = runner(store, model, tools);
     const request = {
       definition: definition({ toolIds: ['lookup'] }),
@@ -902,18 +615,13 @@ describe('agent runtime', () => {
       calls: [{ id: 'call', toolKey: 'lookup', input: { id: 'x' } }],
       usage,
     };
-    const tool = {
-      key: 'lookup',
-      description: 'Read.',
-      readOnly: true as const,
-      inputSchema: z.object({ id: z.string() }),
-      outputSchema: z.object({ value: z.string() }),
-      summarizeInput: () => ({}),
-      summarizeOutput: () => ({}),
-      execute: () => Promise.resolve({ value: 'x' }),
-    };
+
     await expect(
-      runner(new MemoryStore(), new QueueModel([call, call]), new ToolRegistry([tool])).run({
+      runner(
+        new MemoryAgentRunStore(),
+        new FakeModelClient([call, call]),
+        new ToolRegistry([tool]),
+      ).run({
         definition: definition({
           toolIds: [tool.key],
           limits: { ...definition().limits, maxSteps: 2 },
@@ -932,88 +640,55 @@ describe('agent runtime', () => {
       usage: { ...usage, estimatedCostMicros: 101 },
     };
     await expect(
-      runner(new MemoryStore(), new QueueModel([costly])).run({
-        definition: definition(),
-        value: { text: 'cost' },
-        signal: new AbortController().signal,
-      }),
+      runner(new MemoryAgentRunStore(), new FakeModelClient([costly])).run(sampleRequest('cost')),
     ).rejects.toMatchObject({ category: 'budget_exceeded' });
   });
 
-  it('enforces cancellation and timeout while preserving classified run records', async () => {
-    const waitingStep = (_request: ModelRequest, signal: AbortSignal): Promise<ModelResponse> =>
-      new Promise((_resolve, reject) => {
-        signal.addEventListener(
-          'abort',
-          () => {
-            reject(new ModelClientError('cancelled', 'Cancelled.'));
-          },
-          { once: true },
-        );
-      });
-
-    const cancelledStore = new MemoryStore();
+  it.each(['cancelled', 'timeout'])('persists %s with no billed usage', async (category) => {
+    const store = new MemoryAgentRunStore();
     const controller = new AbortController();
-    const cancelled = runner(cancelledStore, new QueueModel([waitingStep])).run({
-      definition: definition(),
-      value: { text: 'cancel' },
+    const model = new FakeModelClient([
+      (_request, signal) =>
+        new Promise<ModelResponse>((_, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              reject(new ModelClientError('cancelled', 'Cancelled.'));
+            },
+            { once: true },
+          );
+        }),
+    ]);
+    const call = runner(store, model).run({
+      definition: definition({ limits: { ...definition().limits, timeoutMs: 20 } }),
+      value: { text: category },
       signal: controller.signal,
     });
-    controller.abort();
-    await expect(cancelled).rejects.toMatchObject({ category: 'cancelled' });
-    expect([...cancelledStore.runs.values()][0]?.status).toBe('cancelled');
-
-    const timeoutStore = new MemoryStore();
-    await expect(
-      runner(timeoutStore, new QueueModel([waitingStep])).run({
-        definition: definition({ limits: { ...definition().limits, timeoutMs: 20 } }),
-        value: { text: 'timeout' },
-        signal: new AbortController().signal,
-      }),
-    ).rejects.toMatchObject({ category: 'timeout', retryable: true });
-    expect([...timeoutStore.runs.values()][0]).toMatchObject({
-      status: 'failed',
-      errorCategory: 'timeout',
+    if (category === 'cancelled') controller.abort();
+    await expect(call).rejects.toMatchObject({
+      category,
+      ...(category === 'timeout' ? { retryable: true } : {}),
     });
-    // 未发生模型调用的取消/超时运行成本是 0
-    expect([...cancelledStore.runs.values()][0]).toMatchObject({
-      status: 'cancelled',
-      inputTokens: 0,
-      outputTokens: 0,
-      estimatedCostMicros: 0,
-      pricingVersion: 'no-calls',
-    });
-    expect([...timeoutStore.runs.values()][0]).toMatchObject({
-      estimatedCostMicros: 0,
-      pricingVersion: 'no-calls',
-    });
+    expect([...store.runs.values()]).toMatchObject([
+      {
+        status: category === 'cancelled' ? 'cancelled' : 'failed',
+        errorCategory: category,
+        inputTokens: 0,
+        outputTokens: 0,
+        estimatedCostMicros: 0,
+        pricingVersion: 'no-calls',
+      },
+    ]);
   });
-
-  it('does not persist input or prompt content in run records', async () => {
-    const store = new MemoryStore();
-    const secret = 'private-resume-body@example.com';
-    await runner(store, new QueueModel([output('ok')])).run({
-      definition: definition(),
-      value: { text: secret },
-      signal: new AbortController().signal,
-    });
-    expect(JSON.stringify([...store.runs.values()])).not.toContain(secret);
-    expect(JSON.stringify([...store.runs.values()])).not.toContain('supplied input');
-  });
-
   it('redacts secrets from persisted model error summaries', async () => {
-    const store = new MemoryStore();
+    const store = new MemoryAgentRunStore();
     await expect(
       runner(
         store,
-        new QueueModel([
+        new FakeModelClient([
           new ModelClientError('temporary', 'Bearer abc123 api_key=top-secret', true),
         ]),
-      ).run({
-        definition: definition(),
-        value: { text: 'safe input' },
-        signal: new AbortController().signal,
-      }),
+      ).run(sampleRequest('safe input')),
     ).rejects.toMatchObject({ category: 'temporary' });
     const persisted = JSON.stringify([...store.runs.values()]);
     expect(persisted).not.toContain('abc123');
@@ -1047,13 +722,6 @@ describe('registries and evaluation primitives', () => {
         { path: '/role', operator: 'exists' },
       ]),
     ).toEqual([]);
-  });
-
-  it('exposes classified runtime errors', () => {
-    expect(new AgentRuntimeError('temporary', 'Temporary.', true)).toMatchObject({
-      category: 'temporary',
-      retryable: true,
-    });
   });
 
   it('reports provider, schema and quality failures without dropping failed cases', async () => {

@@ -1,9 +1,6 @@
-import { assertExamples } from '../../../../scripts/test/examples.js';
-import { readFile } from 'node:fs/promises';
-import { parseId } from '@jobhunter/common/domain';
+import { createContext, checkSource, readSample, checkBrowserPages } from './offline-http.js';
 import {
   collectDiscovery,
-  defineSourceContractSuite,
   type DiscoverContext,
   type SourcePageCollection,
 } from '@jobhunter/recruitment/source-contracts';
@@ -21,11 +18,7 @@ import {
   type KuaishouKey,
 } from '../../src/sources/index.js';
 
-const fixtureText = await readFile(
-  new URL('./fixtures/kuaishou/jobs.json', import.meta.url),
-  'utf8',
-);
-const fixtures = JSON.parse(fixtureText) as Record<string, unknown>[];
+const fixtures = (await readSample('kuaishou/jobs.json')) as Record<string, unknown>[];
 const keys = Object.keys(kuaishouDefinitions) as KuaishouKey[];
 const dictionaries = {
   workLocation: [{ code: 'beijing', name: '北京' }],
@@ -79,14 +72,7 @@ function collection(key: KuaishouKey): SourcePageCollection {
 /** 注入离线采集，不允许裸 HTTP 或真实页面访问。 */
 function context(key: KuaishouKey, value = collection(key)): DiscoverContext<KuaishouConfig> {
   return {
-    companyId: parseId('018f0000-0000-7000-8000-000000000116', 'Company'),
-    sourceId: parseId('018f0000-0000-7000-8000-000000000250', 'JobSource'),
-    requestId: key,
-    config: kuaishouConfigSchema.parse({ pageSize: 1 }),
-    cursor: null,
-    signal: new AbortController().signal,
-    timeoutMs: 1000,
-    http: { request: () => Promise.reject(new Error('No offline HTTP.')) },
+    ...createContext(key, kuaishouConfigSchema.parse({ pageSize: 1 }))(),
     page: {
       snapshot: () => Promise.reject(new Error('No offline navigation.')),
       collect: vi.fn().mockResolvedValue(value),
@@ -101,26 +87,18 @@ describe('Kuaishou physical source contracts (SWT-009..011)', () => {
       const ctx = context(key);
       const first = collection(key).pages[0]?.records[0];
       if (!first) throw new Error('Missing fixture.');
-      const discovered = {
-        externalJobId: String(first.id),
-        sourceUrl: `${kuaishouSite(key).detail}${String(first.id)}`,
-        raw: first,
-      };
-      for (const test of defineSourceContractSuite(() => createKuaishouAdapter(key), {
-        context: ctx,
-        expectedExternalJobIds: [String(first.id), '900000001'],
-        expectedCoverage: 'complete',
-        normalizationCases: [{ discovered, detail: null }],
-        fixtureText,
-      }))
-        await test.run();
-      const normalized = await adapter.normalize({ discovered, detail: null }, ctx);
-      expect(normalized.job.recruitmentCategory).toBe(
+      const { job } = await checkSource(
+        () => createKuaishouAdapter(key),
+        ctx,
+        [String(first.id), '900000001'],
+        fixtures,
+      );
+      expect(job.recruitmentCategory).toBe(
         key.includes('intern') ? 'internship' : key === 'kuaishou.social' ? 'social' : 'campus',
       );
-      expect(normalized.job.locations).toContain('北京');
-      expect(normalized.job.description).toBe('工作职责\n合成测试职责\n\n工作要求\n合成测试要求');
-      expect(normalized.job.publishedAt).toBeNull();
+      expect(job.locations).toContain('北京');
+      expect(job.description).toBe('工作职责\n合成测试职责\n\n工作要求\n合成测试要求');
+      expect(job.publishedAt).toBeNull();
       expect((await adapter.healthCheck(ctx)).status).toBe('healthy');
       expect(ctx.page?.collect).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -136,62 +114,12 @@ describe('Kuaishou physical source contracts (SWT-009..011)', () => {
       });
       expect((await adapter.healthCheck(without)).errorCategory).toBe('access_blocked');
     });
-    assertExamples(['duplicate', 'short', 'missing', 'total', 'page'])(
-      `${key} checks actual pagination for %s`,
-      async (kind) => {
-        const original = collection(key);
-        const first = original.pages[0];
-        const last = original.pages[1];
-        if (!first || !last) throw new Error('Missing fixture.');
-        const pages =
-          kind === 'missing'
-            ? [last]
-            : [
-                first,
-                {
-                  ...last,
-                  ...(kind === 'duplicate' ? { records: first.records } : {}),
-                  ...(kind === 'short' ? { records: [] } : {}),
-                  ...(kind === 'total' ? { total: 3 } : {}),
-                  ...(kind === 'page' ? { page: 1 } : {}),
-                },
-              ];
-        expect(
-          (
-            await collectDiscovery(
-              createKuaishouAdapter(key).discover(context(key, { ...original, pages })),
-            )
-          ).completion.coverage,
-        ).toBe(kind === 'missing' || kind === 'page' ? 'partial' : 'complete');
-      },
-    );
-    it(`${key} preserves sampled coverage and verified zero`, () => {
-      expect(
-        validateKuaishouCollection(
-          {
-            ...collection(key),
-            coverage: 'partial',
-            diagnostics: { reason: 'sampled_pages', retryable: false },
-          },
-          key,
-          1,
-        ).coverage,
-      ).toBe('partial');
-      expect(
-        validateKuaishouCollection(
-          {
-            coverage: 'complete',
-            pages: [
-              { page: 1, records: [], total: 0, url: kuaishouSite(key).entry, capturedAt: 0 },
-            ],
-          },
-          key,
-          1,
-        ).coverage,
-      ).toBe('complete');
-      expect(() =>
-        validateKuaishouCollection({ coverage: 'complete', pages: [] }, key, 1),
-      ).toThrow();
+
+    it(`${key} checks actual pagination, sampling and verified zero`, () => {
+      checkBrowserPages(
+        collection(key),
+        (value) => validateKuaishouCollection(value, key, 1).coverage,
+      );
     });
   }
 

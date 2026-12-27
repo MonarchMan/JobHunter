@@ -1,5 +1,5 @@
 import { parseCandidateProfile } from '@jobhunter/user/contracts';
-import { parseId, utcInstant } from '@jobhunter/common/domain';
+import { parseId, utcInstant, contentHash } from '@jobhunter/common/domain';
 import { parseNormalizedJob } from '@jobhunter/recruitment/contracts/domain';
 import { describe, expect, it } from 'vitest';
 import {
@@ -14,6 +14,7 @@ import {
   sortMatches,
   type DeterministicMatchInput,
 } from '../src/index.js';
+import { buildMatchAdviceIdentity, buildMatchIdentity } from '../src/domain/index.js';
 
 const profile = parseCandidateProfile({
   targetRoles: ['Agent 开发'],
@@ -122,39 +123,19 @@ describe('eligibility and deterministic scoring', () => {
 });
 
 describe('current recommendation filtering and stable sorting', () => {
+  const active = {
+    jobStatus: 'active' as const,
+    filterStatus: 'eligible' as const,
+    totalScore: 80,
+    publishedAt: null,
+    lastSeenAt: 20,
+  };
+  const recent = { ...active, publishedAt: 30, lastSeenAt: 30 };
   const items = [
-    {
-      jobId: 'job-b',
-      jobStatus: 'active' as const,
-      filterStatus: 'eligible' as const,
-      totalScore: 80,
-      publishedAt: null,
-      lastSeenAt: 20,
-    },
-    {
-      jobId: 'job-a',
-      jobStatus: 'active' as const,
-      filterStatus: 'eligible' as const,
-      totalScore: 80,
-      publishedAt: null,
-      lastSeenAt: 20,
-    },
-    {
-      jobId: 'job-closed',
-      jobStatus: 'closed' as const,
-      filterStatus: 'eligible' as const,
-      totalScore: 99,
-      publishedAt: 30,
-      lastSeenAt: 30,
-    },
-    {
-      jobId: 'job-excluded',
-      jobStatus: 'active' as const,
-      filterStatus: 'excluded' as const,
-      totalScore: 90,
-      publishedAt: 30,
-      lastSeenAt: 30,
-    },
+    { ...active, jobId: 'job-b' },
+    { ...active, jobId: 'job-a' },
+    { ...recent, jobId: 'job-closed', jobStatus: 'closed' as const, totalScore: 99 },
+    { ...recent, jobId: 'job-excluded', filterStatus: 'excluded' as const, totalScore: 90 },
   ];
 
   it('defaults to active non-excluded jobs and uses job ID as the final tie-breaker', () => {
@@ -196,21 +177,21 @@ describe('job advice Agent', () => {
     gaps: [],
     preparation: ['准备架构案例。'],
   };
-  it('uses the versioned reference-free schema', () => {
+  it('validates current advice before storing and after reading', () => {
+    expect(parseStoredJobAdvice(output)).toEqual(output);
+    expect(() => parseStoredJobAdvice({ ...output, highlights: [{ text: 123 }] })).toThrow();
     expect(parseJobAdviceOutput(output)).toEqual(output);
   });
   it('rejects stored references, resume emphasis and inline reference IDs', () => {
-    expect(() => parseJobAdviceOutput({ ...output, uncertainties: [] })).toThrow();
-    expect(() => parseJobAdviceOutput({ ...output, resumeEmphasis: [] })).toThrow();
-    expect(() =>
-      parseJobAdviceOutput({
-        ...output,
-        highlights: [{ text: '匹配', references: ['ref-1'] }],
-      }),
-    ).toThrow();
-    expect(() =>
-      parseJobAdviceOutput({ ...output, gaps: [{ text: '待补充（ref-1）' }] }),
-    ).toThrow();
+    for (const invalid of [
+      { uncertainties: [] },
+      { resumeEmphasis: [] },
+      { highlights: [{ text: '匹配', references: ['ref-1'] }] },
+      { gaps: [{ text: '待补充（ref-1）' }] },
+    ]) {
+      expect(() => parseStoredJobAdvice({ ...output, ...invalid })).toThrow();
+      expect(() => parseJobAdviceOutput({ ...output, ...invalid })).toThrow();
+    }
   });
 });
 
@@ -264,5 +245,39 @@ describe('matching golden-case evaluation', () => {
 
   it('uses independent factual annotations instead of assuming valid JSON is factual', () => {
     expect(evaluateMatchingGoldenCase(matchingGoldenCase(false)).adviceFactConsistencyRate).toBe(0);
+  });
+});
+
+describe('match identity', () => {
+  const common = {
+    profileVersionId: parseId('018f0000-0000-7000-8000-000000000005', 'ProfileVersion'),
+    jobRevisionId: parseId('018f0000-0000-7000-8000-000000000004', 'JobRevision'),
+    rulesetId: parseId('018f0000-0000-7000-8000-000000000007', 'MatchRuleset'),
+    rulesetHash: contentHash({ conditionWeight: 'equal' }),
+    modelUsed: false,
+  };
+
+  it('distinguishes base and enrichment-aware matches', () => {
+    const base = buildMatchIdentity({ ...common, usesEnrichment: false });
+    const enriched = buildMatchIdentity({
+      ...common,
+      usesEnrichment: true,
+      jobEnrichmentId: parseId('018f0000-0000-7000-8000-000000000006', 'JobEnrichment'),
+    });
+    expect(base.jobEnrichmentId).toBeNull();
+    expect(base.inputHash).not.toBe(enriched.inputHash);
+  });
+
+  it('rejects incomplete enrichment identity and keeps advice identity separate', () => {
+    expect(() => buildMatchIdentity({ ...common, usesEnrichment: true })).toThrow(
+      /enrichment usage/,
+    );
+    const advice = buildMatchAdviceIdentity({
+      matchResultId: parseId('018f0000-0000-7000-8000-000000000008', 'MatchResult'),
+      agentRunId: parseId('018f0000-0000-7000-8000-000000000009', 'AgentRun'),
+      definitionHash: contentHash({ prompt: 'test' }),
+      modelConfigHash: contentHash({ model: 'fake' }),
+    });
+    expect(advice).toHaveLength(64);
   });
 });

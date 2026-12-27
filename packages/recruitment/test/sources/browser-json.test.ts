@@ -1,4 +1,8 @@
+import { readSample, offlineSources } from './offline-http.js';
+import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
 import {
+  meituanListResponseSchema,
+  neteaseListSchema,
   browserListMethod,
   buildBrowserPageRequest,
   collectBrowserList,
@@ -34,6 +38,56 @@ function request(responseShape: SourceJsonResponseShape): SourcePageCollectionRe
 const template = { url: 'https://example.org/api/jobs', body: {}, headers: {} };
 
 describe('浏览器 JSON 企业协议', () => {
+  it.each([
+    ['netease.intern', 'netease/mixed/page-1.json', 'https://hr.163.com/job-list.html'],
+    ['meituan.intern', 'meituan/list-page-1.json', 'https://zhaopin.meituan.com/web/campus'],
+  ] as const)('%s 跨页重复只计实收编号，禁止据此推断下架', async (key, file, url) => {
+    const sample = await readSample(file);
+    const netease = key === 'netease.intern';
+    const schema = netease ? neteaseListSchema : meituanListResponseSchema;
+    const rows = schema.parse(sample).data.list.slice(0, netease ? 1 : 2);
+    const duplicate = rows.at(-1);
+    if (!duplicate) throw new Error('缺少实习职位样本');
+    const expectedCount = rows.length + 1;
+    const offline = offlineSources(createFirstPartySourceComposition());
+    const { jobs, complete } = await offline.discover(key, {
+      ...offline.context(key, undefined, netease ? {} : { pageSize: 2 }),
+      page: {
+        snapshot: () => Promise.reject(new Error('意外的页面导航')),
+        collect(request) {
+          if (netease) expect(request.minimumRequestIntervalMs).toBe(5000);
+          else expect(request.pageSize).toBe(2);
+          return Promise.resolve({
+            coverage: 'complete',
+            pages: [rows, [duplicate]].map((records, index) => ({
+              page: index + 1,
+              url,
+              records,
+              total: expectedCount,
+              capturedAt: index,
+            })),
+            diagnostics: {
+              reason: null,
+              retryable: false,
+              expectedCount,
+              discoveredCount: rows.length,
+              expectedPages: 2,
+              fetchedPages: 2,
+              duplicateIds: 1,
+              totalChanged: false,
+              absenceReliable: false,
+            },
+          });
+        },
+      },
+    });
+    expect(jobs).toHaveLength(rows.length);
+    expect(complete).toMatchObject({
+      coverage: 'complete',
+      discoveredCount: rows.length,
+      diagnostics: { reason: null, duplicateIds: 1, absenceReliable: false },
+    });
+  });
   it('华为重放分页保留实习场景，B 站同步两个职类字段且不附加城市', () => {
     const body = { jobType: 'CR', recruitmentType: ['INTERN'], recruitScenarioTag: 'CAMPUS' };
     const ids = ['JFC1', 'JFC10'];

@@ -1,12 +1,11 @@
-import { assertExamples } from '../../../../scripts/test/examples.js';
-import { readFile } from 'node:fs/promises';
-import { parseId } from '@jobhunter/common/domain';
 import {
-  collectDiscovery,
-  defineSourceContractSuite,
-  type DiscoverContext,
-  type SourceHttpResponse,
-} from '@jobhunter/recruitment/source-contracts';
+  createContext,
+  checkSource,
+  readSample,
+  sampleClient,
+  checkHttpPages,
+} from './offline-http.js';
+import { collectDiscovery, type DiscoverContext } from '@jobhunter/recruitment/source-contracts';
 import { describe, it, expect } from 'vitest';
 import {
   createCtripAdapter,
@@ -23,8 +22,10 @@ import {
   type CtripJob,
 } from '../../src/sources/index.js';
 
-const text = await readFile(new URL('./fixtures/ctrip/jobs.json', import.meta.url), 'utf8');
-const fixture = JSON.parse(text) as Record<'social' | 'intern' | 'campus', CtripJob>;
+const fixture = (await readSample('ctrip/jobs.json')) as Record<
+  'social' | 'intern' | 'campus',
+  CtripJob
+>;
 /** 合成公开响应，不存储真实 JD 或任何会话内容。 */
 function envelope(records: unknown[], total = records.length): unknown {
   return { retCode: '201', retValue: { total, recruitJobAdList: records } };
@@ -34,28 +35,17 @@ function context(
   key: CtripKey,
   response?: (page: number) => unknown,
 ): DiscoverContext<CtripConfig> {
-  return {
-    companyId: parseId('018f0000-0000-7000-8000-000000000119', 'Company'),
-    sourceId: parseId('018f0000-0000-7000-8000-000000000258', 'JobSource'),
-    requestId: key,
-    config: ctripConfigSchema.parse({}),
-    cursor: null,
-    signal: new AbortController().signal,
-    timeoutMs: 1000,
-    http: {
-      request: (request) => {
-        const body = JSON.parse(request.body ?? '{}') as { pager: { index: string } };
-        return Promise.resolve({
-          status: 200,
-          url: request.url,
-          headers: new Headers(),
-          body: response
-            ? response(Number(body.pager.index))
-            : envelope([fixture[ctripSites[key].channel]]),
-        } as SourceHttpResponse<never>);
-      },
-    },
-  };
+  return createContext(
+    key,
+    ctripConfigSchema.parse({}),
+  )(
+    sampleClient((request) => {
+      const body = JSON.parse(request.body ?? '{}') as { pager: { index: string } };
+      return response
+        ? response(Number(body.pager.index))
+        : envelope([fixture[ctripSites[key].channel]]);
+    }),
+  );
 }
 /** 生成不同稳定 ID 的分页样本，避免真实网络依赖。 */
 function rows(start: number, count: number): CtripJob[] {
@@ -67,20 +57,6 @@ function rows(start: number, count: number): CtripJob[] {
 describe('Ctrip production protocol (SWT-018)', () => {
   for (const key of Object.keys(ctripSites) as CtripKey[]) {
     const job = fixture[ctripSites[key].channel];
-    const discovered = {
-      externalJobId: job.fromId,
-      sourceUrl: ctripUrl(key, job.fromId),
-      raw: job,
-    };
-    assertExamples(
-      defineSourceContractSuite(() => createCtripAdapter(key), {
-        context: context(key),
-        expectedExternalJobIds: [job.fromId],
-        expectedCoverage: 'complete',
-        normalizationCases: [{ discovered, detail: null }],
-        fixtureText: text,
-      }),
-    )(`${key}: shared source contract ($name)`, (test) => test.run());
     it(`${key}: uses official filters, stable URLs and language preference only`, async () => {
       const ctx = context(key);
       const categoryIds = ['JFG_22', 'JFG_65'];
@@ -103,7 +79,12 @@ describe('Ctrip production protocol (SWT-018)', () => {
         'Content-Type': 'application/json;charset=UTF-8',
         Cookie: 'language=zh-CN',
       });
-      const normalized = await createCtripAdapter(key).normalize({ discovered, detail: null }, ctx);
+      const normalized = await checkSource(
+        () => createCtripAdapter(key),
+        ctx,
+        [job.fromId],
+        fixture,
+      );
       expect(normalized.job.recruitmentCategory).toBe(
         ctripSites[key].channel === 'intern' ? 'internship' : ctripSites[key].channel,
       );
@@ -113,48 +94,13 @@ describe('Ctrip production protocol (SWT-018)', () => {
       expect(parseCtripDetail(envelope([job]), key, job.fromId)).toEqual(job);
     });
   }
-  assertExamples([
-    ['complete', 201, (p: number) => envelope(rows((p - 1) * 100, p === 3 ? 1 : 100), 201), null],
-    ['complete', 201, (p: number) => envelope(rows((p - 1) * 100, p === 3 ? 0 : 100), 201), null],
-    [
-      'partial',
-      201,
-      (p: number) => envelope(rows(0, p === 3 ? 1 : 100), 201),
-      'pagination_not_advanced',
-    ],
-    [
-      'complete',
-      201,
-      (p: number) => envelope(rows((p - 1) * 100, p === 3 ? 1 : 100), p === 1 ? 201 : 202),
-      null,
-    ],
-  ] as const)('pagination %s / %s / %s / %s', async (coverage, _total, response, reason) => {
-    const result = await collectDiscovery(
-      createCtripAdapter('ctrip.social').discover(context('ctrip.social', response)),
-    );
-    expect(result.completion).toMatchObject({ coverage, diagnostics: { reason } });
-  });
-  assertExamples([2, 3])(
-    'samples at most %s pages including first and last, never complete',
-    async (maximumPages) => {
-      const requested: number[] = [];
-      const ctx = context('ctrip.social', (p) => {
-        requested.push(p);
-        return envelope(rows((p - 1) * 100, p === 6 ? 7 : 100), 507);
-      });
-      const result = await collectDiscovery(
-        createCtripAdapter('ctrip.social').discover({
-          ...ctx,
-          config: ctripConfigSchema.parse({ maximumPages, pageSampling: 'first-last' }),
-        }),
-      );
-      expect(requested).toEqual(maximumPages === 2 ? [1, 6] : [1, 3, 6]);
-      expect(result.completion).toMatchObject({
-        coverage: 'partial',
-        diagnostics: { reason: 'sampled_pages', duplicateIds: 0, totalChanged: false },
-      });
-    },
-  );
+
+  it('验证分页偏移、末页和首尾采样', () =>
+    checkHttpPages(
+      createCtripAdapter('ctrip.social'),
+      (response) => context('ctrip.social', response),
+      (start, count, total) => envelope(rows(start, count), total),
+    ));
   it('bounds sequential requests and checks health with first page only', async () => {
     const calls: number[] = [];
     const ctx = context('ctrip.social', (p) => {

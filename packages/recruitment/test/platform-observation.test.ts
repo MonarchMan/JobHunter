@@ -1,10 +1,11 @@
 import { assertExamples } from '../../../scripts/test/examples.js';
-import { expect, it, vi } from 'vitest';
+import { expect, it, vi, describe } from 'vitest';
 import { SystemIdGenerator, parseId, utcInstant } from '@jobhunter/common/domain';
 import { observePlatformRound } from '@jobhunter/recruitment/platform-application/platform-observation';
 import { platformFailure } from '@jobhunter/recruitment/platform-application/platform-progress';
 import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
 import type { TaskRecord } from '@jobhunter/common/tasks';
+import { presentBatchProgress } from '../src/diagnostics/task-progress.js';
 
 /** 合成任务记录只用于本地时钟和隔离测试，不访问浏览器。 */
 function task(provider: string, status: TaskRecord['status'], round = 0): TaskRecord {
@@ -194,4 +195,48 @@ it('错误投影不输出动态文本、未知原因和非整数业务码', () =
     platformFailure(new PlatformError('parse_changed', null, 'detail_identity'), false),
   ).toMatchObject({ reason: 'detail_identity' });
   expect(platformFailure(error, true)).toMatchObject({ category: 'cancelled', reason: null });
+});
+
+describe('批量任务进度投影', () => {
+  it('总数来自冻结输入，成功和失败均计入已处理，重复及批次外项目不计入', () => {
+    expect(
+      presentBatchProgress(
+        'match.score-batch',
+        { jobRevisionIds: ['a', 'b', 'c'] },
+        {
+          items: [
+            { jobRevisionId: 'a', status: 'succeeded', result: { private: 'secret' } },
+            { jobRevisionId: 'b', status: 'failed' },
+            { jobRevisionId: 'a', status: 'succeeded' },
+            { jobRevisionId: 'outside', status: 'succeeded' },
+          ],
+        },
+      ),
+    ).toEqual({ total: 3, processed: 2 });
+  });
+
+  it('新批次和重试未发布本次检查点时均显示零进度', () => {
+    expect(presentBatchProgress('match.score-batch', { jobRevisionIds: ['a'] }, null)).toEqual({
+      total: 1,
+      processed: 0,
+    });
+    expect(
+      presentBatchProgress(
+        'match.score-batch',
+        {
+          jobRevisionIds: ['a', 'b'],
+          progress: { items: [{ jobRevisionId: 'a', status: 'succeeded' }] },
+        },
+        null,
+      ),
+    ).toEqual({ total: 2, processed: 0 });
+  });
+
+  it('普通任务和无效批次不伪造进度', () => {
+    expect(presentBatchProgress('source.sync', {}, null)).toBeNull();
+    expect(presentBatchProgress('match.score-batch', { jobRevisionIds: [] }, null)).toBeNull();
+    expect(
+      presentBatchProgress('match.score-batch', { jobRevisionIds: ['a', 'a'] }, null),
+    ).toBeNull();
+  });
 });

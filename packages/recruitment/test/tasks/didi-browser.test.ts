@@ -1,4 +1,3 @@
-import { assertExamples } from '../../../../scripts/test/examples.js';
 import { chromium, type Browser, type Page, type Response } from 'playwright';
 import { createSourcePageClient } from '@jobhunter/recruitment/tasks/browser-source';
 import type {
@@ -10,12 +9,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collectDidiMoka } from '../../src/sources/companies/didi/browser.js';
 
 vi.mock('node:timers/promises', () => ({ setTimeout: vi.fn().mockResolvedValue(undefined) }));
-/** 释放每个合成样本独立使用的夹具状态。 */
-function resetExampleFixture(): void {
+afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-}
-afterEach(resetExampleFixture);
+});
 
 /** 合成官网响应，不使用网络或真实会话。 */
 function harness(overrides: Partial<SourcePageCollectionRequest> = {}): {
@@ -236,7 +233,7 @@ describe('Didi original browser lifecycle (SWT-014)', () => {
     await expect(wrong.run()).rejects.toMatchObject({ category: 'parse_changed' });
     expect(wrong.page.goto).not.toHaveBeenCalled();
   });
-  assertExamples(['didi.intern', 'didi.campus', 'didi.campus.elite'] as const, resetExampleFixture)(
+  it.each(['didi.intern', 'didi.campus', 'didi.campus.elite'] as const)(
     '%s uses the fixed client and exact site parameters',
     async (key) => {
       const post = vi.fn().mockResolvedValue({});

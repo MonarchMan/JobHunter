@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
   mkdir,
@@ -11,7 +12,6 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import {
   associateBrowserFailure,
@@ -21,8 +21,12 @@ import {
   withPlatformResponseDiagnostics,
 } from '../src/platform/application/response-diagnostics.js';
 import { writePlatformResponseLog } from '../src/platform/persistence/response-log.js';
+import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
+import { connectPlatformProfileSearch } from '../src/platform/application/platform-profile-search.js';
+import { assertExamples } from '../../../scripts/test/examples.js';
+import { skippedJobFields } from '../src/platform/application/platform-job-log.js';
 
-it('HTML 失败仅保留安全摘要，成功时不写日志', async () => {
+it('HTML 失败仅保留安全摘要，成功时不写日志', async ({ signal }) => {
   const root = await mkdtemp(path.join(tmpdir(), 'platform-response-'));
   const directory = path.join(root, 'logs', 'platform-responses');
   const body = '<html>\n<script>window.data={"lid":"private-link"}</script>\n</html>';
@@ -30,14 +34,14 @@ it('HTML 失败仅保留安全摘要，成功时不写日志', async () => {
   const write = vi.fn(writePlatformResponseLog.bind(null, root, 'fixture-task', 'liepin'));
   try {
     await withPlatformResponseDiagnostics(async () => {
-      await discardPlatformResponse(new Response('success'), new AbortController().signal);
+      await discardPlatformResponse(new Response('success'), signal);
     }, write);
     expect(write).not.toHaveBeenCalled();
     await expect(
       withPlatformResponseDiagnostics(async () => {
         await discardPlatformResponse(
           new Response(body, { status: 403, headers: { 'set-cookie': 'private=fixture' } }),
-          new AbortController().signal,
+          signal,
         );
         throw failure;
       }, write),
@@ -162,4 +166,72 @@ it('不误记上一条正文，并保留作用域外浏览器产生的失败正�
     withPlatformResponseDiagnostics(() => Promise.reject(browserFailure), write),
   ).rejects.toBe(browserFailure);
   expect(write).toHaveBeenCalledWith({ status: 200, body: '{"code":37}' });
+});
+
+it('同一批次的后续关键词本地失败时不记录上一词成功响应', async ({ signal }) => {
+  const failure = new PlatformError('session_unavailable', null, 'next_page_control_unavailable');
+  const write = vi.fn().mockResolvedValue(undefined);
+  const session = await connectPlatformProfileSearch(
+    {
+      connect: ({ search }) =>
+        Promise.resolve({
+          readNext: () => {
+            if (search?.keyword === '第二词') return Promise.reject(failure);
+            platformResponseText(new Response(), [Buffer.from('{"status":"ok"}')]);
+            return Promise.resolve({ candidates: [], hasMore: false });
+          },
+          readDetail: vi.fn(),
+          disconnect: vi.fn(),
+        }),
+    },
+    { profileVersionId: 'fixture', keywords: ['第一词', '第二词'] },
+    {},
+    signal,
+  );
+  await expect(withPlatformResponseDiagnostics(() => session.readNext(signal), write)).rejects.toBe(
+    failure,
+  );
+  expect(write).not.toHaveBeenCalled();
+  session.disconnect();
+});
+
+// 预期值独立列举所有公开路径，不能从实现反推链接。
+assertExamples([
+  ['boss', 'A~1', 'https://www.zhipin.com/job_detail/A~1.html'],
+  ['zhilian', 'Z-1', 'https://www.zhaopin.com/jobdetail/Z-1.htm'],
+  ['zhilian', 'Z_2', 'https://xiaoyuan.zhaopin.com/job/Z_2'],
+  ['51job', '123', 'https://jobs.51job.com/shanghai/123.html'],
+  ['51job', '456', 'https://campus.51job.com/example/job.html'],
+  ['liepin', 'job:321', 'https://www.liepin.com/job/321.shtml'],
+  ['liepin', 'a:12', 'https://www.liepin.com/a/12.shtml'],
+  ['liepin', 'lptjob:45', 'https://www.liepin.com/lptjob/45'],
+] as const)('%s 日志只保留公开职位 %s 及无参数链接', (provider, externalJobId, detailUrl) => {
+  const fields = { externalJobId, title: '实习生', company: '某公司' };
+  const job = {
+    ...fields,
+    sourceUrl: detailUrl + '?lid=private&securityId=temporary#hidden',
+    description: '正文',
+    securityId: 'private',
+    cookie: 'cookie',
+  };
+  expect(skippedJobFields(provider, job)).toEqual({ ...fields, detailUrl });
+});
+
+assertExamples([
+  ['boss', 'B1', 'https://user:password@www.zhipin.com/job_detail/B1.html'],
+  ['boss', 'B1', 'https://www.zhipin.com.evil.example/job_detail/B1.html'],
+  ['boss', 'B1', 'https://www.zhipin.com/job_detail/B2.html'],
+  ['zhilian', 'Z1', 'https://www.zhipin.com/job_detail/Z1.html'],
+  ['zhilian', 'Z1', 'https://www.zhaopin.com/jobdetail/Z1.htm/private'],
+  ['51job', '123', 'http://jobs.51job.com/shanghai/123.html'],
+  ['51job', '123', 'https://jobs.51job.com/shanghai/999.html'],
+  ['51job', '123', undefined],
+  ['liepin', 'job:123', 'https://www.liepin.com/a/123.shtml'],
+  ['liepin', 'a:123', 'javascript:alert(1)'],
+] as const)('%s 未核实的链接留空并保留职位 %s', (provider, externalJobId, sourceUrl) => {
+  const fields = { externalJobId, title: '测试工程师', company: '某公司' };
+  expect(skippedJobFields(provider, { ...fields, sourceUrl })).toEqual({
+    ...fields,
+    detailUrl: null,
+  });
 });

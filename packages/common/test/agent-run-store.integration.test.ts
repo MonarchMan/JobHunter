@@ -1,37 +1,57 @@
 import type { AgentRunRecord, AgentRunUsage } from '@jobhunter/common/agent';
-import { createTemporaryDataRoot } from '@jobhunter/common/testing';
-import { afterEach, describe, expect, it } from 'vitest';
-import {
-  openSqliteDatabase,
-  type SqliteDatabaseHandle,
-} from '@jobhunter/common/persistence/connection';
+import { database } from './fixtures/database.js';
+import { describe, expect, it } from 'vitest';
+import type { SqliteDatabaseHandle } from '@jobhunter/common/persistence/connection';
 import { SqliteAgentRunStore } from '@jobhunter/common/persistence/agent-runs';
 import { SqliteTaskRepository } from '../src/persistence/task-repository.js';
-import { parseId, utcInstant } from '../src/domain/index.js';
+import { parseId, utcInstant, contentHash } from '../src/domain/index.js';
 import { withTaskExecution } from '../src/tasks/contracts/execution-scope.js';
 import { calculateBilling } from './fixtures/calculate-model-billing.js';
+import { ModelPriceSettings } from '../src/config/pricing-settings.js';
+import { modelBillingSchema, type ModelBilling } from '../src/contracts/model-usage.js';
+import { SqliteModelRequestRepository } from '../src/persistence/model-request-repository.js';
+import { backfillModelRequestPricing } from '../src/usage/repricing.js';
 
-const resources: {
-  readonly root: Awaited<ReturnType<typeof createTemporaryDataRoot>>;
-  readonly handle: SqliteDatabaseHandle;
-}[] = [];
-
-afterEach(async () => {
-  for (const resource of resources.splice(0)) {
-    resource.handle.close();
-    await resource.root.cleanup();
-  }
+const nullableBilling = calculateBilling({
+  model: 'deepseek-flash',
+  baseUrl: 'https://api.deepseek.com',
+  requestedAt: Date.parse('2026-10-30T14:00:00Z'),
+  currency: 'USD',
+  inputTokens: 10,
+  outputTokens: 5,
+  cacheReadTokens: null,
+  cacheWriteTokens: null,
+  uncachedInputTokens: null,
 });
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
+/** 模拟重复处理同一缓存键，保留每次独立的运行 ID。 */
+function complete(
+  store: SqliteAgentRunStore,
+  id: string,
+  output: object,
+  finishedAt: number,
+): ReturnType<SqliteAgentRunStore['completeSucceeded']> {
+  return store.completeSucceeded({
+    id,
+    cacheKey: 'cache-key',
+    output,
+    outputHash: contentHash(output),
+    usage,
+    finishedAt,
+  });
+}
 async function setup(): Promise<{
   readonly handle: SqliteDatabaseHandle;
   readonly store: SqliteAgentRunStore;
+  ledger: SqliteModelRequestRepository;
+  prices: ModelPriceSettings;
 }> {
-  const root = await createTemporaryDataRoot('jobhunter-agent-run-');
-  const handle = openSqliteDatabase({ dataRoot: root.path });
-  resources.push({ root, handle });
-  return { handle, store: new SqliteAgentRunStore(handle.client) };
+  const handle = await database();
+  return {
+    handle,
+    ledger: new SqliteModelRequestRepository(handle.client),
+    prices: new ModelPriceSettings(handle.dataRoot),
+    store: new SqliteAgentRunStore(handle.client),
+  };
 }
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
@@ -131,17 +151,7 @@ describe('SQLite agent run store', () => {
         execution: { taskId, stepKey: 'step', resourceKey: 'resource' },
       });
     });
-    const billing = calculateBilling({
-      model: 'deepseek-flash',
-      baseUrl: 'https://api.deepseek.com',
-      requestedAt: Date.parse('2026-10-30T14:00:00Z'),
-      currency: 'USD',
-      inputTokens: 10,
-      outputTokens: 5,
-      cacheReadTokens: null,
-      cacheWriteTokens: null,
-      uncachedInputTokens: null,
-    });
+    const billing = nullableBilling;
     store.saveModelRequest('orphan', { id: 'orphan-http', state: 'completed', billing });
     store.createRunning({
       ...running('completed', 'success-key'),
@@ -184,27 +194,9 @@ describe('SQLite agent run store', () => {
       estimatedCostMicros: billing.totalCostMicros,
     });
     expect(() =>
-      withTaskExecution(identity, () =>
-        store.completeSucceeded({
-          id: 'orphan',
-          cacheKey: 'cache-key',
-          output: { answer: 'late' },
-          outputHash: 'a'.repeat(64),
-          usage,
-          finishedAt: 1003,
-        }),
-      ),
+      withTaskExecution(identity, () => complete(store, 'orphan', { answer: 'late' }, 1003)),
     ).toThrow('JOBHUNTER_TASK_EXECUTION_LOST');
-    withTaskExecution(next, () =>
-      store.completeSucceeded({
-        id: 'orphan',
-        cacheKey: 'cache-key',
-        output: { answer: 'recover' },
-        outputHash: 'a'.repeat(64),
-        usage,
-        finishedAt: 1004,
-      }),
-    );
+    withTaskExecution(next, () => complete(store, 'orphan', { answer: 'recover' }, 1004));
     handle.client.prepare("UPDATE tasks SET status='failed' WHERE id=?").run(taskId);
     expect(store.get('orphan')?.output).toEqual({ answer: 'recover' });
     handle.client.prepare("UPDATE tasks SET status='running' WHERE id=?").run(taskId);
@@ -243,6 +235,7 @@ describe('SQLite agent run store', () => {
       usage,
       finishedAt: 2,
     });
+    expect(store.findSucceeded('cache-key')).toBeNull();
     expect(store.restartFailed('cache-key', 3)?.id).toBe('retry');
     expect(store.restartFailed('cache-key', 4)).toBeNull();
     expect(store.nextToolSequence('retry')).toBe(1);
@@ -252,30 +245,14 @@ describe('SQLite agent run store', () => {
       finishedAt: null,
       errorSummary: null,
     });
-    store.completeSucceeded({
-      id: 'retry',
-      cacheKey: 'cache-key',
-      output: { ok: true },
-      outputHash: 'c'.repeat(64),
-      usage,
-      finishedAt: 5,
-    });
+    expect(complete(store, 'retry', { ok: true }, 5).kind).toBe('stored');
+    expect(store.findSucceeded('cache-key')?.output).toEqual({ ok: true });
     expect(handle.client.prepare('SELECT COUNT(*) FROM agent_runs').pluck().get()).toBe(1);
   });
   it('persists nullable per-request cache details and leaves legacy rows without invented data', async () => {
     const { store, handle } = await setup();
     store.createRunning(running('billing'));
-    const billing = calculateBilling({
-      model: 'deepseek-flash',
-      baseUrl: 'https://api.deepseek.com',
-      requestedAt: Date.parse('2026-10-30T14:00:00Z'),
-      currency: 'USD',
-      inputTokens: 10,
-      outputTokens: 5,
-      cacheReadTokens: null,
-      cacheWriteTokens: null,
-      uncachedInputTokens: null,
-    });
+    const billing = nullableBilling;
     store.completeSucceeded({
       id: 'billing',
       cacheKey: 'cache-key',
@@ -298,14 +275,7 @@ describe('SQLite agent run store', () => {
   it('invalidates a bad success without deleting its audit and allows a new winner', async () => {
     const { store } = await setup();
     store.createRunning(running('invalid'));
-    store.completeSucceeded({
-      id: 'invalid',
-      cacheKey: 'cache-key',
-      output: { bad: true },
-      outputHash: 'c'.repeat(64),
-      usage,
-      finishedAt: 2,
-    });
+    complete(store, 'invalid', { bad: true }, 2);
     store.invalidateSucceeded('invalid');
     expect(store.findSucceeded('cache-key')).toBeNull();
     expect(store.get('invalid')).toMatchObject({
@@ -314,64 +284,14 @@ describe('SQLite agent run store', () => {
       inputTokens: 10,
     });
     store.createRunning(running('valid'));
-    expect(
-      store.completeSucceeded({
-        id: 'valid',
-        cacheKey: 'cache-key',
-        output: { valid: true },
-        outputHash: 'd'.repeat(64),
-        usage,
-        finishedAt: 3,
-      }).kind,
-    ).toBe('stored');
+    expect(complete(store, 'valid', { valid: true }, 3).kind).toBe('stored');
   });
-  it('allows failure then success for the same cache key and only caches success', async () => {
-    const { handle, store } = await setup();
-    store.createRunning(running('run-failed'));
-    store.completeFailed({
-      id: 'run-failed',
-      status: 'failed',
-      category: 'rate_limited',
-      summary: 'Rate limited.',
-      usage,
-      finishedAt: 2,
-    });
-    expect(store.findSucceeded('cache-key')).toBeNull();
-
-    store.createRunning(running('run-success'));
-    const success = store.completeSucceeded({
-      id: 'run-success',
-      cacheKey: 'cache-key',
-      output: { skills: ['TypeScript'] },
-      outputHash: 'e'.repeat(64),
-      usage,
-      finishedAt: 3,
-    });
-    expect(success.kind).toBe('stored');
-    expect(store.findSucceeded('cache-key')?.output).toEqual({ skills: ['TypeScript'] });
-    expect(handle.client.prepare('SELECT count(*) FROM agent_runs').pluck().get()).toBe(2);
-  });
-
   it('resolves concurrent successful completion to the existing cache winner', async () => {
     const { handle, store } = await setup();
     store.createRunning(running('run-one'));
     store.createRunning(running('run-two'));
-    store.completeSucceeded({
-      id: 'run-one',
-      cacheKey: 'cache-key',
-      output: { winner: 1 },
-      outputHash: 'f'.repeat(64),
-      usage,
-      finishedAt: 2,
-    });
-    const race = store.completeSucceeded({
-      id: 'run-two',
-      cacheKey: 'cache-key',
-      output: { winner: 2 },
-      outputHash: '0'.repeat(64),
-      usage,
-      finishedAt: 3,
-    });
+    complete(store, 'run-one', { winner: 1 }, 2);
+    const race = complete(store, 'run-two', { winner: 2 }, 3);
 
     expect(race).toMatchObject({ kind: 'race', record: { id: 'run-one', output: { winner: 1 } } });
     expect(
@@ -409,5 +329,175 @@ describe('SQLite agent run store', () => {
       inputSummary: { profileIdPresent: true },
       outputSummary: { skillCount: 3 },
     });
+  });
+});
+
+function billing(id: string, overrides: Partial<ModelBilling> = {}): ModelBilling {
+  return modelBillingSchema.parse({
+    requestId: id,
+    application: 'JobHunter',
+    provider: 'gateway.test',
+    model: 'unknown-model',
+    requestedAt: Date.parse('2026-12-17T08:10:08.168Z'),
+    inputTokens: 1000,
+    outputTokens: 100,
+    cacheReadTokens: 200,
+    cacheWriteTokens: 0,
+    uncachedInputTokens: 800,
+    inputCostMicros: null,
+    outputCostMicros: null,
+    cacheReadCostMicros: null,
+    cacheWriteCostMicros: null,
+    totalCostMicros: null,
+    currency: 'USD',
+    pricingVersion: 'unpriced',
+    period: 'unknown',
+    precision: 'unpriced',
+    rates: null,
+    ...overrides,
+  });
+}
+
+describe('model request pricing backfill', () => {
+  it('backfills catalog prices once and refreshes run totals without changing snapshots', async () => {
+    const { store, ledger, prices } = await setup();
+    store.createRunning({
+      ...running('catalog-run', 'catalog-run'),
+      agentKey: 'repricing-fixture',
+      pricingVersion: 'unpriced',
+    });
+    ledger.save('catalog-run', {
+      id: 'catalog-target',
+      state: 'completed',
+      billing: billing('catalog-target', { model: 'DeepSeek-V4.1-Flash-1214' }),
+    });
+    ledger.save('catalog-run', {
+      id: 'known-snapshot',
+      state: 'completed',
+      billing: billing('known-snapshot', {
+        inputTokens: 10,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        uncachedInputTokens: 10,
+        inputCostMicros: 50,
+        outputCostMicros: 0,
+        cacheReadCostMicros: 0,
+        cacheWriteCostMicros: 0,
+        totalCostMicros: 50,
+        pricingVersion: 'stored-snapshot',
+        period: 'fixed',
+        precision: 'reported',
+      }),
+    });
+    ledger.save('catalog-run', {
+      id: 'known-free',
+      state: 'completed',
+      billing: billing('known-free', {
+        inputCostMicros: 0,
+        outputCostMicros: 0,
+        cacheReadCostMicros: 0,
+        cacheWriteCostMicros: 0,
+        totalCostMicros: 0,
+        pricingVersion: 'free-zero',
+        period: 'fixed',
+        precision: 'reported',
+      }),
+    });
+    ledger.save('catalog-run', {
+      id: 'no-usage',
+      state: 'completed',
+      billing: billing('no-usage', {
+        inputTokens: null,
+        outputTokens: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        uncachedInputTokens: null,
+      }),
+    });
+
+    expect(backfillModelRequestPricing(ledger, prices)).toBe(1);
+    expect(backfillModelRequestPricing(ledger, prices)).toBe(0);
+    const calls = new Map(ledger.listForRun('catalog-run').map((call) => [call.requestId, call]));
+    expect(calls.get('catalog-target')).toMatchObject({
+      inputCostMicros: 240,
+      outputCostMicros: 120,
+      cacheReadCostMicros: 1,
+      totalCostMicros: 361,
+      precision: 'reported',
+    });
+    expect(calls.get('catalog-target')?.pricingVersion).toContain('gateway-reference-cc-switch');
+    expect(calls.get('known-snapshot')).toMatchObject({
+      totalCostMicros: 50,
+      pricingVersion: 'stored-snapshot',
+    });
+    expect(calls.get('known-free')).toMatchObject({
+      totalCostMicros: 0,
+      pricingVersion: 'free-zero',
+    });
+    expect(calls.get('no-usage')).toMatchObject({
+      totalCostMicros: null,
+      precision: 'unpriced',
+    });
+    expect(store.get('catalog-run')).toMatchObject({
+      estimatedCostMicros: 411,
+    });
+    expect(store.get('catalog-run')?.pricingVersion).not.toBe('unpriced');
+  });
+
+  it('uses a saved override for only the matching case-insensitive scope', async () => {
+    const { store, ledger, prices } = await setup();
+    store.createRunning({
+      ...running('custom-run', 'custom-run'),
+      agentKey: 'repricing-fixture',
+      pricingVersion: 'unpriced',
+    });
+    store.createRunning({
+      ...running('other-run', 'other-run'),
+      agentKey: 'repricing-fixture',
+      pricingVersion: 'unpriced',
+    });
+    ledger.save('custom-run', {
+      id: 'custom-target',
+      state: 'completed',
+      billing: billing('custom-target', {
+        model: 'Custom-Model',
+        inputTokens: 100,
+        outputTokens: 10,
+        cacheReadTokens: 0,
+        uncachedInputTokens: 100,
+      }),
+    });
+    ledger.save('other-run', {
+      id: 'other-target',
+      state: 'completed',
+      billing: billing('other-target', { provider: 'other.test', model: 'other-model' }),
+    });
+    prices.save({
+      provider: 'gateway.test',
+      model: 'custom-model',
+      currency: 'USD',
+      rates: { inputPrice: 2, outputPrice: 4, cacheReadPrice: 0, cacheWritePrice: 0 },
+    });
+
+    expect(
+      backfillModelRequestPricing(ledger, prices, {
+        provider: 'gateway.test',
+        model: 'CUSTOM-MODEL',
+        currency: 'USD',
+      }),
+    ).toBe(1);
+    expect(ledger.listForRun('custom-run')[0]).toMatchObject({
+      inputCostMicros: 200,
+      outputCostMicros: 40,
+      totalCostMicros: 240,
+      precision: 'reported',
+    });
+    expect(store.get('custom-run')?.estimatedCostMicros).toBe(240);
+    expect(ledger.listForRun('other-run')[0]).toMatchObject({
+      totalCostMicros: null,
+      precision: 'unpriced',
+    });
+    expect(store.get('other-run')?.estimatedCostMicros).toBeNull();
+    expect(backfillModelRequestPricing(ledger, prices)).toBe(0);
   });
 });

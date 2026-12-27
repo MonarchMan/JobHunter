@@ -95,32 +95,6 @@ describe('model request telemetry (USG-006)', () => {
       expect(sent).toBe(1);
     },
   );
-  it('keeps completion ledger failures associated with the request without resending', async () => {
-    let sent = 0;
-    const original = Object.assign(new Error('synthetic completion write failed'), {
-      code: 'SQLITE_FULL',
-    });
-    const client = new OpenAiCompatibleModelClient({
-      ...config,
-      fetchImplementation: () => {
-        sent++;
-        return Promise.resolve(stream(openAiFrames()));
-      },
-    });
-    await expect(
-      client.complete(request, new AbortController().signal, {
-        save(record) {
-          if (record.state === 'completed') throw original;
-        },
-      }),
-    ).rejects.toMatchObject({
-      category: 'storage',
-      phase: 'completed',
-      requestId: expect.any(String) as unknown,
-      cause: original,
-    });
-    expect(sent).toBe(1);
-  });
   assertExamples([OpenAiCompatibleModelClient, AnthropicModelClient])(
     'preserves the network cause through model wrapping',
     async (Client) => {
@@ -131,6 +105,7 @@ describe('model request telemetry (USG-006)', () => {
       await expect(client.complete(request, new AbortController().signal)).rejects.toMatchObject({
         category: 'temporary',
         cause: original,
+        usage: { billingCalls: [{ statusCode: null, transportError: 'network' }] },
       });
     },
   );
@@ -147,33 +122,36 @@ describe('model request telemetry (USG-006)', () => {
       });
     },
   );
-  it('does not dispatch or retry when the request-start ledger write fails (USG-009)', async () => {
-    let sent = 0;
-    const client = new OpenAiCompatibleModelClient({
-      ...config,
-      fetchImplementation: () => {
-        sent++;
-        return Promise.resolve(stream(openAiFrames()));
-      },
-    });
-    const original = Object.assign(new Error('synthetic database failure'), {
-      code: 'SQLITE_CONSTRAINT',
-    });
-    await expect(
-      client.complete(request, new AbortController().signal, {
-        save() {
-          throw original;
+  it.each(['running', 'completed'] as const)(
+    'does not resend after %s ledger failure',
+    async (phase) => {
+      const original = Object.assign(new Error('synthetic database failure'), {
+        code: phase === 'running' ? 'SQLITE_CONSTRAINT' : 'SQLITE_FULL',
+      });
+      let sent = 0;
+      const client = new OpenAiCompatibleModelClient({
+        ...config,
+        fetchImplementation: () => {
+          sent++;
+          return Promise.resolve(stream(openAiFrames()));
         },
-      }),
-    ).rejects.toMatchObject({
-      category: 'storage',
-      retryable: false,
-      cause: original,
-      requestId: expect.any(String) as unknown,
-      phase: 'running',
-    });
-    expect(sent).toBe(0);
-  });
+      });
+      await expect(
+        client.complete(request, new AbortController().signal, {
+          save(record) {
+            if (record.state === phase) throw original;
+          },
+        }),
+      ).rejects.toMatchObject({
+        category: 'storage',
+        retryable: false,
+        phase,
+        requestId: expect.any(String) as unknown,
+        cause: original,
+      });
+      expect(sent).toBe(phase === 'running' ? 0 : 1);
+    },
+  );
   it('measures effective first content, generation speed and host without leaking credentials', async () => {
     const clock = { value: 1000 };
     const deltas: string[] = [];
@@ -284,27 +262,6 @@ describe('model request telemetry (USG-006)', () => {
       },
     });
   });
-  it('preserves separate format negotiation attempts and keeps nonstream latency unknown', async () => {
-    let count = 0;
-    const client = new OpenAiCompatibleModelClient({
-      ...config,
-      fetchImplementation: () =>
-        Promise.resolve(
-          ++count === 1
-            ? new Response('unsupported format', { status: 400 })
-            : new Response(
-                JSON.stringify({
-                  choices: [{ message: { content: '{"ok":true}' } }],
-                  usage: { prompt_tokens: 1, completion_tokens: 1 },
-                }),
-              ),
-        ),
-    });
-    const result = await client.complete(request, new AbortController().signal);
-    expect(result.usage.billingCalls?.map((call) => call.statusCode)).toEqual([400, 200]);
-    expect(result.usage.billing).toMatchObject({ firstTokenMs: null, outputTokensPerSecond: null });
-    expect(result.usage.billingCalls?.[0]?.inputTokens).toBeNull();
-  });
   it('falls back once when the endpoint explicitly rejects streaming', async () => {
     const bodies: unknown[] = [];
     const client = new OpenAiCompatibleModelClient({
@@ -323,24 +280,28 @@ describe('model request telemetry (USG-006)', () => {
     expect(bodies[1]).not.toHaveProperty('stream');
     expect(result.usage.billingCalls).toHaveLength(2);
   });
-  assertExamples([401, 429, 500])(
-    'retains HTTP %s without persisting the upstream body',
-    async (status) => {
-      const client = new OpenAiCompatibleModelClient({
+  it.each([
+    [OpenAiCompatibleModelClient, 401, 'invalid_auth', false],
+    [OpenAiCompatibleModelClient, 429, 'rate_limited', true],
+    [AnthropicModelClient, 429, 'rate_limited', true],
+    [OpenAiCompatibleModelClient, 500, 'temporary', true],
+  ] as const)(
+    'classifies %s HTTP %i without retaining the upstream body',
+    async (Client, status, category, retryable) => {
+      const client = new Client({
         ...config,
         fetchImplementation: () => Promise.resolve(new Response('secret body', { status })),
       });
-      try {
-        await client.complete(request, new AbortController().signal);
-        throw new Error('Expected failure');
-      } catch (error) {
-        expect(error).toBeInstanceOf(ModelClientError);
-        expect((error as ModelClientError).usage?.billingCalls?.[0]).toMatchObject({
-          statusCode: status,
-          provider: 'api.example.test',
-        });
-        expect(JSON.stringify(error)).not.toContain('secret body');
-      }
+      const error: unknown = await client
+        .complete(request, new AbortController().signal)
+        .catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(ModelClientError);
+      expect(error).toMatchObject({
+        category,
+        retryable,
+        usage: { billingCalls: [{ statusCode: status, provider: 'api.example.test' }] },
+      });
+      expect(JSON.stringify(error)).not.toContain('secret body');
     },
   );
   it('rejects truncated streams and records a failed 200 response rather than successful output', async () => {
@@ -370,15 +331,12 @@ describe('model request telemetry (USG-006)', () => {
       });
     }
   });
-  it('captures network failures and cancellation without inventing an HTTP status', async () => {
+  it('captures cancellation without inventing an HTTP status', async () => {
     const client = new OpenAiCompatibleModelClient({
       ...config,
       fetchImplementation: () => Promise.reject(new TypeError('network')),
     });
-    await expect(client.complete(request, new AbortController().signal)).rejects.toMatchObject({
-      category: 'temporary',
-      usage: { billingCalls: [{ statusCode: null, transportError: 'network' }] },
-    });
+
     const controller = new AbortController();
     controller.abort();
     await expect(client.complete(request, controller.signal)).rejects.toMatchObject({

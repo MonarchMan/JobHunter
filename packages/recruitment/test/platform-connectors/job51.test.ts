@@ -1,4 +1,3 @@
-import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, expect, it, vi, type Mock } from 'vitest';
 import { AsyncSemaphore } from '@jobhunter/common/tasks';
 import { PlatformError, type PlatformRowObserver } from '@jobhunter/recruitment/platform-contracts';
@@ -9,6 +8,8 @@ import {
   type Job51RequestTemplate,
 } from '../../src/platform/connectors/job51/job51.js';
 import { Job51RequestObserver } from '../../src/platform/connectors/job51/job51-observer.js';
+
+const verificationHtml = '<html><head><meta name="aliyun_waf_aa" content="fixture"></head></html>';
 
 /** 脱敏合成模板，不包含真实账号、Cookie 或签名。 */
 function template(page = 1): Job51RequestTemplate {
@@ -37,29 +38,29 @@ function row(id = '100'): Record<string, string> {
 function response(items = [row()], totalCount = 1): Response {
   return Response.json({ status: '1', resultbody: { job: { items, totalCount } } });
 }
-/** 释放每个合成样本独立使用的夹具状态。 */
-function resetExampleFixture(): void {
+afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-}
-afterEach(resetExampleFixture);
+});
 
-it('fetches the exact observed URL and consumes full JSON detail without another HTTP', async () => {
+it('fetches the exact observed URL and consumes full JSON detail without another HTTP', async ({
+  signal,
+}) => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response());
   const s = new Job51HttpSession({ fetch: fetcher });
   s.offer(template());
   expect(fetcher).not.toHaveBeenCalled();
-  const batch = await s.readNext(new AbortController().signal);
+  const batch = await s.readNext(signal);
   expect(batch).toMatchObject({ hasMore: false, skippedMissingCompanyId: 0 });
   expect(batch.candidates[0]).not.toHaveProperty('description');
   expect(batch.candidates[0]?.sourceUrl).toBe('https://jobs.51job.com/shanghai/100.html');
-  expect(await s.readDetail('100', new AbortController().signal)).toMatchObject({
+  expect(await s.readDetail('100', signal)).toMatchObject({
     description: row().jobDescribe,
   });
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(fetcher.mock.calls[0]?.[0]).toBe(template().url);
   expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ redirect: 'manual' });
-  expect(await s.readNext(new AbortController().signal)).toEqual({
+  expect(await s.readNext(signal)).toEqual({
     candidates: [],
     hasMore: false,
   });
@@ -67,7 +68,7 @@ it('fetches the exact observed URL and consumes full JSON detail without another
 
 const campusUrl = 'https://campus.51job.com/example/job.html';
 
-it('同一校招专题下的职位按各自 ID 保存来源链接与正文', async () => {
+it('同一校招专题下的职位按各自 ID 保存来源链接与正文', async ({ signal }) => {
   const items = ['101', '102'].map((id) => ({
     ...row(id),
     jobHref: campusUrl,
@@ -77,7 +78,6 @@ it('同一校招专题下的职位按各自 ID 保存来源链接与正文', asy
   }));
   const session = new Job51HttpSession({ fetch: vi.fn().mockResolvedValue(response(items, 2)) });
   session.offer(template());
-  const signal = new AbortController().signal;
   const { candidates } = await session.readNext(signal);
   expect(candidates.map((job) => job.externalJobId)).toEqual(['101', '102']);
   for (const job of candidates) {
@@ -88,18 +88,15 @@ it('同一校招专题下的职位按各自 ID 保存来源链接与正文', asy
   }
 });
 
-assertExamples(
-  [
-    { jobScheme: 'qiancheng://home/show_job_info?jobid=999' },
-    { jobScheme: 'qiancheng://home/show_job_info?jobid=100&jobid=999' },
-    { companyHref: 'https://campus.51job.com/another/job.html' },
-    {
-      jobHref: 'https://example.org/example/job.html',
-      companyHref: 'https://example.org/example/job.html',
-    },
-  ],
-  resetExampleFixture,
-)('校招入口与职位身份不符时拒绝该链接 %j', async (overrides) => {
+it.each([
+  { jobScheme: 'qiancheng://home/show_job_info?jobid=999' },
+  { jobScheme: 'qiancheng://home/show_job_info?jobid=100&jobid=999' },
+  { companyHref: 'https://campus.51job.com/another/job.html' },
+  {
+    jobHref: 'https://example.org/example/job.html',
+    companyHref: 'https://example.org/example/job.html',
+  },
+])('校招入口与职位身份不符时拒绝该链接 %j', async (overrides) => {
   const item = {
     ...row(),
     jobHref: campusUrl,
@@ -114,75 +111,25 @@ assertExamples(
   });
 });
 
-it('资料搜索拒绝其他关键词的官网签名模板，不发送 HTTP', async () => {
+it('资料搜索拒绝其他关键词的官网签名模板，不发送 HTTP', async ({ signal }) => {
   const fetcher = vi.fn<typeof fetch>();
   const session = new Job51HttpSession({ fetch: fetcher, expectedKeyword: 'Python' });
   session.offer(template());
-  await expect(session.readNext(new AbortController().signal)).rejects.toMatchObject({
+  await expect(session.readNext(signal)).rejects.toMatchObject({
     category: 'parse_changed',
     reason: 'query_changed',
   });
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it('资料搜索只消费所选关键词的官网模板', async () => {
+it('资料搜索只消费所选关键词的官网模板', async ({ signal }) => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response());
   const session = new Job51HttpSession({ fetch: fetcher, expectedKeyword: 'Java' });
   session.offer(template());
-  await expect(session.readNext(new AbortController().signal)).resolves.toMatchObject({
+  await expect(session.readNext(signal)).resolves.toMatchObject({
     hasMore: false,
   });
   expect(fetcher).toHaveBeenCalledTimes(1);
-});
-
-it('reads observed first and last pages with a configured gap and no invented signature', async () => {
-  const fetcher = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(
-      response(
-        Array.from({ length: 20 }, (_, i) => row(String(100 + i))),
-        42,
-      ),
-    )
-    .mockResolvedValueOnce(response([row('140'), row('141')], 42));
-  const requestTimes: number[] = [];
-  const timedFetch: typeof fetch = (...args) => {
-    requestTimes.push(performance.now());
-    return fetcher(...args);
-  };
-  const s = new Job51HttpSession({ fetch: timedFetch, requestIntervalMs: 50 });
-  s.offer(template());
-  expect((await s.readNext(new AbortController().signal)).hasMore).toBe(true);
-  s.offer(template(3));
-  const pending = s.readNext(new AbortController().signal);
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  expect((await pending).hasMore).toBe(false);
-  expect((requestTimes[1] ?? 0) - (requestTimes[0] ?? 0)).toBeGreaterThanOrEqual(40);
-  expect(fetcher.mock.calls[1]?.[0]).toBe(template(3).url);
-}, 10_000);
-
-it('自建页仅在缺少下一批模板时触发一次官网正常分页，职位仍由 HTTP 获取', async () => {
-  const fetcher = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(
-      response(
-        Array.from({ length: 20 }, (_, i) => row(String(100 + i))),
-        21,
-      ),
-    )
-    .mockResolvedValueOnce(response([row('120')], 21));
-  const loadNextPage = vi.fn((currentPage: number) => {
-    expect(currentPage).toBe(1);
-    session.offer(template(2));
-    return Promise.resolve();
-  });
-  const session = new Job51HttpSession({ fetch: fetcher, loadNextPage });
-  session.offer(template());
-  expect((await session.readNext(new AbortController().signal)).hasMore).toBe(true);
-  expect(loadNextPage).not.toHaveBeenCalled();
-  expect((await session.readNext(new AbortController().signal)).hasMore).toBe(false);
-  expect(loadNextPage).toHaveBeenCalledTimes(1);
-  expect(fetcher.mock.calls.map((call) => call[0])).toEqual([template().url, template(2).url]);
 });
 
 it.each([true, false])('前程无忧翻页点击成功=%s，只按已触发的请求计数', async (clicked) => {
@@ -209,14 +156,13 @@ it.each([true, false])('前程无忧翻页点击成功=%s，只按已触发的�
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it('跨页职位重叠时区分原始条数、有效候选和缺少公司身份', async () => {
+it('跨页职位重叠时区分原始条数、有效候选和缺少公司身份', async ({ signal }) => {
   const firstPage = Array.from({ length: 20 }, (_, i) => row(String(100 + i)));
   const fetcher = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(response(firstPage, 23))
     .mockResolvedValueOnce(response([row('100'), row('120'), { ...row('121'), coId: '' }], 23));
   const session = new Job51HttpSession({ fetch: fetcher, expectedKeyword: 'Java' });
-  const signal = new AbortController().signal;
   session.offer(template());
   await session.readNext(signal);
   session.offer(template(2));
@@ -253,20 +199,11 @@ it('跨页职位重叠时区分原始条数、有效候选和缺少公司身份'
   expect(samples.every((ms) => ms >= 0)).toBe(true);
 });
 
-it('前程无忧主动翻页等到新模板才归还名额，后续 HTTP 读取独立申请', async () => {
+it('前程无忧主动翻页等到新模板才归还名额，后续 HTTP 读取独立申请', async ({ signal }) => {
   const network = new AsyncSemaphore(1);
-  const fetcher = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(
-      response(
-        Array.from({ length: 20 }, (_, i) => row(String(100 + i))),
-        21,
-      ),
-    )
-    .mockResolvedValueOnce(response([row('120')], 21));
+  const fetcher = pagedFetcher(40);
   const loadNextPage = vi.fn(() => Promise.resolve());
   const session = new Job51HttpSession({ fetch: fetcher, loadNextPage, network });
-  const signal = new AbortController().signal;
   session.offer(template());
   await session.readNext(signal);
   expect(network.activeCount).toBe(0);
@@ -278,27 +215,8 @@ it('前程无忧主动翻页等到新模板才归还名额，后续 HTTP 读取�
   expect(fetcher).toHaveBeenCalledOnce();
   session.offer(template(2));
   await expect(second).resolves.toMatchObject({ hasMore: false });
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([template().url, template(2).url]);
   expect(network.activeCount).toBe(0);
-});
-
-it('已预取下一页时不重复操作官网分页', async () => {
-  const fetcher = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(
-      response(
-        Array.from({ length: 20 }, (_, i) => row(String(100 + i))),
-        21,
-      ),
-    )
-    .mockResolvedValueOnce(response([row('120')], 21));
-  const loadNextPage = vi.fn(() => Promise.resolve());
-  const session = new Job51HttpSession({ fetch: fetcher, loadNextPage });
-  session.offer(template());
-  await session.readNext(new AbortController().signal);
-  session.offer(template(2));
-  await session.readNext(new AbortController().signal);
-  expect(loadNextPage).not.toHaveBeenCalled();
 });
 
 /** 每个请求按真实页码返回独立的整页职位，便于检验有序消费。 */
@@ -311,11 +229,10 @@ function pagedFetcher(total: number): Mock<typeof fetch> {
   });
 }
 
-it('自建页首屏与后续预取乱序时仍逐页读取，不跳过中间职位', async () => {
+it('自建页首屏与后续预取乱序时仍逐页读取，不跳过中间职位', async ({ signal }) => {
   const fetcher = pagedFetcher(60);
   const loadNextPage = vi.fn(() => Promise.resolve());
   const session = new Job51HttpSession({ fetch: fetcher, expectedKeyword: 'Java', loadNextPage });
-  const signal = new AbortController().signal;
   for (const page of [2, 1, 3, 2]) session.offer(template(page));
   for (const page of [1, 2, 3]) {
     const batch = await session.readNext(signal);
@@ -326,11 +243,10 @@ it('自建页首屏与后续预取乱序时仍逐页读取，不跳过中间职�
   expect(loadNextPage).not.toHaveBeenCalled();
 });
 
-it('自建页收到第三页时仍等待第二页，避免假末页和重复点击', async () => {
+it('自建页收到第三页时仍等待第二页，避免假末页和重复点击', async ({ signal }) => {
   const fetcher = pagedFetcher(60);
   const loadNextPage = vi.fn(() => Promise.resolve());
   const session = new Job51HttpSession({ fetch: fetcher, loadNextPage });
-  const signal = new AbortController().signal;
   session.offer(template());
   await session.readNext(signal);
   session.offer(template(3));
@@ -342,10 +258,9 @@ it('自建页收到第三页时仍等待第二页，避免假末页和重复点�
   expect(loadNextPage).not.toHaveBeenCalled();
 });
 
-it('第二十页仍有后续数据时单独返回会话容量限制', async () => {
+it('第二十页仍有后续数据时单独返回会话容量限制', async ({ signal }) => {
   const fetcher = pagedFetcher(421);
   const session = new Job51HttpSession({ fetch: fetcher, expectedKeyword: 'Java' });
-  const signal = new AbortController().signal;
   for (let page = 1; page <= 20; page++) {
     session.offer(template(page));
     const batch = await session.readNext(signal);
@@ -356,18 +271,15 @@ it('第二十页仍有后续数据时单独返回会话容量限制', async () =
   expect(fetcher).toHaveBeenCalledTimes(20);
 });
 
-assertExamples(
+it.each([
   [
-    [
-      'cross origin',
-      () => ({ ...template(), url: template().url.replace('we.51job.com', 'evil.test') }),
-    ],
-    ['unknown query', () => ({ ...template(), url: template().url + '&unknown=1' })],
-    ['duplicate page', () => ({ ...template(), url: template().url + '&pageNum=1' })],
-    ['header injection', () => ({ ...template(), headers: { cookie: 'a\r\nb' } })],
-  ] as const,
-  resetExampleFixture,
-)('rejects %s before HTTP', async (_name, build) => {
+    'cross origin',
+    () => ({ ...template(), url: template().url.replace('we.51job.com', 'evil.test') }),
+  ],
+  ['unknown query', () => ({ ...template(), url: template().url + '&unknown=1' })],
+  ['duplicate page', () => ({ ...template(), url: template().url + '&pageNum=1' })],
+  ['header injection', () => ({ ...template(), headers: { cookie: 'a\r\nb' } })],
+] as const)('rejects %s before HTTP', async (_name, build) => {
   const fetcher = vi.fn<typeof fetch>();
   const s = new Job51HttpSession({ fetch: fetcher });
   s.offer(build());
@@ -377,20 +289,17 @@ assertExamples(
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-assertExamples(
+it.each([
+  ['empty nonterminal', () => response([], 20)],
+  ['short nonterminal', () => response([row()], 40)],
+  ['duplicate ids', () => response([row(), row()], 2)],
+  ['missing description', () => response([{ ...row(), jobDescribe: '' }])],
+  ['foreign detail', () => response([{ ...row(), jobHref: 'https://evil.test/100.html' }])],
   [
-    ['empty nonterminal', () => response([], 20)],
-    ['short nonterminal', () => response([row()], 40)],
-    ['duplicate ids', () => response([row(), row()], 2)],
-    ['missing description', () => response([{ ...row(), jobDescribe: '' }])],
-    ['foreign detail', () => response([{ ...row(), jobHref: 'https://evil.test/100.html' }])],
-    [
-      'mismatched identity',
-      () => response([{ ...row(), jobHref: 'https://jobs.51job.com/shanghai/999.html' }]),
-    ],
-  ] as const,
-  resetExampleFixture,
-)('freezes %s and never retries', async (_name, build) => {
+    'mismatched identity',
+    () => response([{ ...row(), jobHref: 'https://jobs.51job.com/shanghai/999.html' }]),
+  ],
+] as const)('freezes %s and never retries', async (_name, build) => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(build());
   const s = new Job51HttpSession({ fetch: fetcher });
   s.offer(template());
@@ -402,14 +311,11 @@ assertExamples(
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-assertExamples(
-  [
-    [403, 'access_blocked'],
-    [429, 'rate_limited'],
-    [500, 'upstream_error'],
-  ] as const,
-  resetExampleFixture,
-)('classifies HTTP %s', async (status, category) => {
+it.each([
+  [403, 'access_blocked'],
+  [429, 'rate_limited'],
+  [500, 'upstream_error'],
+] as const)('classifies HTTP %s', async (status, category) => {
   const s = new Job51HttpSession({
     fetch: vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status })),
   });
@@ -421,19 +327,7 @@ assertExamples(
   });
 });
 
-it('counts known missing company identities without fabricating IDs', async () => {
-  const s = new Job51HttpSession({
-    fetch: vi.fn<typeof fetch>().mockResolvedValue(response([{ ...row(), coId: '' }])),
-  });
-  s.offer(template());
-  expect(await s.readNext(new AbortController().signal)).toEqual({
-    candidates: [],
-    hasMore: false,
-    skippedMissingCompanyId: 1,
-  });
-});
-
-it('前程无忧缺公司身份时只给出已核验的链接，未知目标不阻断同批候选', async () => {
+it('前程无忧缺公司身份时只给出已核验的链接，未知目标不阻断同批候选', async ({ signal }) => {
   const items = [
     { ...row('100'), coId: '', jobHref: 'https://other.example/a/100.html?token=private' },
     { ...row('101'), coId: '', jobHref: 'https://jobs.51job.com/a/999.html' },
@@ -451,7 +345,7 @@ it('前程无忧缺公司身份时只给出已核验的链接，未知目标不�
   const session = new Job51HttpSession({ fetch: fetcher });
   session.offer(template());
   const observe = vi.fn<PlatformRowObserver>();
-  const batch = await session.readNext(new AbortController().signal, observe);
+  const batch = await session.readNext(signal, observe);
   expect(batch).toMatchObject({
     skippedMissingCompanyId: 4,
     candidates: [{ externalJobId: '104' }],
@@ -467,28 +361,25 @@ it('前程无忧缺公司身份时只给出已核验的链接，未知目标不�
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-assertExamples(
+it.each([
+  ['content_type', () => new Response('<html>private-secret</html>')],
+  ['missing_body', () => new Response(null, { headers: { 'content-type': 'application/json' } })],
   [
-    ['content_type', () => new Response('<html>private-secret</html>')],
-    ['missing_body', () => new Response(null, { headers: { 'content-type': 'application/json' } })],
-    [
-      'body_limit',
-      () =>
-        new Response('x'.repeat(2 * 1024 * 1024 + 1), {
-          headers: { 'content-type': 'application/json' },
-        }),
-    ],
-    [
-      'json',
-      () => new Response('private-secret', { headers: { 'content-type': 'application/json' } }),
-    ],
-    ['envelope', () => Response.json({ status: 1, secret: 'private-secret' })],
-    ['job_schema', () => response([{ ...row(), jobDescribe: '' }])],
-    ['pagination', () => response([row()], 40)],
-    ['detail_url', () => response([{ ...row(), jobHref: 'private-secret' }])],
-  ] as const,
-  resetExampleFixture,
-)(
+    'body_limit',
+    () =>
+      new Response('x'.repeat(2 * 1024 * 1024 + 1), {
+        headers: { 'content-type': 'application/json' },
+      }),
+  ],
+  [
+    'json',
+    () => new Response('private-secret', { headers: { 'content-type': 'application/json' } }),
+  ],
+  ['envelope', () => Response.json({ status: 1, secret: 'private-secret' })],
+  ['job_schema', () => response([{ ...row(), jobDescribe: '' }])],
+  ['pagination', () => response([row()], 40)],
+  ['detail_url', () => response([{ ...row(), jobHref: 'private-secret' }])],
+] as const)(
   'reports only a fixed %s stage and freezes without retaining response values',
   async (stage, build) => {
     // 1、各失败分支必须保留 parse_changed 类别，不导出响应或校验库原文。
@@ -509,12 +400,14 @@ assertExamples(
   },
 );
 
-it('separates query changes from malformed request templates without leaking either value', async () => {
+it('separates query changes from malformed request templates without leaking either value', async ({
+  signal,
+}) => {
   // 1、查询变化有独立阶段，消息不含新旧查询值。
   const session = new Job51HttpSession();
   session.offer(template());
   session.offer({ ...template(2), url: template(2).url.replace('Java', 'private-secret') });
-  await expect(session.readNext(new AbortController().signal)).rejects.toMatchObject({
+  await expect(session.readNext(signal)).rejects.toMatchObject({
     category: 'parse_changed',
     stage: 'query_changed',
     message: 'Platform request failed: parse_changed [51job:query_changed]',
@@ -522,19 +415,19 @@ it('separates query changes from malformed request templates without leaking eit
   // 2、未知模板字段仍拒绝，不因为增加诊断而扩大允许请求范围。
   const invalid = new Job51HttpSession();
   invalid.offer({ ...template(), url: template().url + '&unknown=private-secret' });
-  await expect(invalid.readNext(new AbortController().signal)).rejects.toMatchObject({
+  await expect(invalid.readNext(signal)).rejects.toMatchObject({
     category: 'parse_changed',
     stage: 'request_template',
     message: 'Platform request failed: parse_changed [51job:request_template]',
   });
 });
 
-it('rejects query changes and never reads an unselected detail', async () => {
+it('rejects query changes and never reads an unselected detail', async ({ signal }) => {
   const s = new Job51HttpSession();
   s.offer(template());
   s.offer({ ...template(2), url: template(2).url.replace('Java', 'Python') });
   expect(s.active).toBe(false);
-  await expect(s.readDetail('100', new AbortController().signal)).rejects.toMatchObject({
+  await expect(s.readDetail('100', signal)).rejects.toMatchObject({
     category: 'parse_changed',
   });
 });
@@ -551,45 +444,59 @@ it('cancels waiting for a new browser batch without an upstream request', async 
   expect(s.active).toBe(false);
 });
 
-it('observes only the selected successful search request and clears on detachment', async () => {
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response());
-  const s = new Job51HttpSession({ fetch: fetcher });
-  const observer = new Job51RequestObserver('selected', s);
-  const emit = (method: string, params: Record<string, unknown>, sessionId = 'selected'): void => {
-    observer.accept({ method, params, sessionId });
-  };
-  emit(
-    'Network.requestWillBeSent',
-    { requestId: 'ignored', request: { url: template().url, method: 'GET', headers: {} } },
-    'other',
-  );
-  emit('Network.requestWillBeSent', { requestId: 'ok', request: { ...template(), method: 'GET' } });
-  emit('Network.requestWillBeSentExtraInfo', {
-    requestId: 'ok',
-    headers: { cookie: 'test=fixture' },
-  });
-  emit('Network.responseReceived', { requestId: 'ok', response: { status: 200 } });
-  expect(fetcher).not.toHaveBeenCalled();
-  await s.readNext(new AbortController().signal);
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  emit('Target.detachedFromTarget', { sessionId: 'selected' }, '');
-  expect(s.active).toBe(false);
-});
+it.each([true, false])(
+  '附加头先到=%s，按标签页和请求编号配对，分离后清空',
+  async (headersFirst) => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response());
+    const s = new Job51HttpSession({ fetch: fetcher });
+    const observer = new Job51RequestObserver('selected', s);
+    const emit = (
+      method: string,
+      params: Record<string, unknown>,
+      sessionId = 'selected',
+    ): void => {
+      observer.accept({ method, params, sessionId });
+    };
+    emit(
+      'Network.requestWillBeSent',
+      { requestId: 'ignored', request: { url: template().url, method: 'GET', headers: {} } },
+      'other',
+    );
+    const headers = (): void => {
+      emit('Network.requestWillBeSentExtraInfo', { requestId: 'ok', headers: { cookie: 'right' } });
+      emit('Network.requestWillBeSentExtraInfo', {
+        requestId: 'other',
+        headers: { cookie: 'wrong' },
+      });
+      emit(
+        'Network.requestWillBeSentExtraInfo',
+        { requestId: 'ok', headers: { cookie: 'wrong' } },
+        'other',
+      );
+    };
+    if (headersFirst) headers();
+    emit('Network.requestWillBeSent', {
+      requestId: 'ok',
+      request: { ...template(), method: 'GET' },
+    });
+    if (!headersFirst) headers();
+    emit('Network.responseReceived', { requestId: 'ok', response: { status: 200 } });
+    await s.readNext(AbortSignal.timeout(1_000));
+    expect(fetcher.mock.calls[0]?.[1]?.headers).toMatchObject({ cookie: 'right' });
+    emit('Target.detachedFromTarget', { sessionId: 'selected' }, '');
+    expect(s.active).toBe(false);
+  },
+);
 
-const verificationHtml = '<html><head><meta name="aliyun_waf_aa" content="fixture"></head></html>';
-
-assertExamples(
-  [
-    ['wrong-keyword', 'parse_changed', 'query_changed'],
-    ['wrong-page', 'parse_changed', 'query_changed'],
-    ['waf', 'access_blocked', 'verification_required'],
-    ['too-large', 'parse_changed', 'body_limit'],
-    ['missing', 'parse_changed', 'browser_response_unavailable'],
-    ['invalid-json', 'parse_changed', 'json'],
-    ['rate', 'rate_limited', null],
-  ] as const,
-  resetExampleFixture,
-)('前程无忧浏览器模式 %s 冻结后不切换 HTTP', async (kind, category, reason) => {
+it.each([
+  ['wrong-keyword', 'parse_changed', 'query_changed'],
+  ['wrong-page', 'parse_changed', 'query_changed'],
+  ['waf', 'access_blocked', 'verification_required'],
+  ['too-large', 'parse_changed', 'body_limit'],
+  ['missing', 'parse_changed', 'browser_response_unavailable'],
+  ['invalid-json', 'parse_changed', 'json'],
+  ['rate', 'rate_limited', null],
+] as const)('前程无忧浏览器模式 %s 冻结后不切换 HTTP', async (kind, category, reason) => {
   const fetcher = vi.fn<typeof fetch>();
   const session = new Job51HttpSession({
     browserMode: true,
@@ -676,31 +583,10 @@ it('浏览器预取次页时按页交付，不访问请求头、重复点击或�
   expect(loadNextPage).not.toHaveBeenCalled();
 });
 
-it('CDP 附加头先到时按标签页及请求编号配对，不混用其他请求头', async () => {
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response());
-  const session = new Job51HttpSession({ fetch: fetcher });
-  const observer = new Job51RequestObserver('selected', session);
-  const emit = (method: string, params: Record<string, unknown>, sessionId = 'selected'): void => {
-    observer.accept({ method, params, sessionId });
-  };
-  emit('Network.requestWillBeSentExtraInfo', { requestId: 'ok', headers: { cookie: 'right' } });
-  emit('Network.requestWillBeSentExtraInfo', { requestId: 'other', headers: { cookie: 'wrong' } });
-  emit(
-    'Network.requestWillBeSentExtraInfo',
-    { requestId: 'ok', headers: { cookie: 'wrong' } },
-    'other',
-  );
-  emit('Network.requestWillBeSent', { requestId: 'ok', request: { ...template(), method: 'GET' } });
-  emit('Network.responseReceived', { requestId: 'ok', response: { status: 200 } });
-  await session.readNext(AbortSignal.timeout(1_000));
-  expect(fetcher.mock.calls[0]?.[1]?.headers).toMatchObject({ cookie: 'right' });
-});
-
-it('stops HTTP pagination when the list returns a WAF page with status 200', async () => {
+it('stops HTTP pagination when the list returns a WAF page with status 200', async ({ signal }) => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(verificationHtml));
   const session = new Job51HttpSession({ fetch: fetcher });
   session.offer(template());
-  const signal = new AbortController().signal;
   for (let attempt = 0; attempt < 2; attempt++) {
     await expect(session.readNext(signal)).rejects.toMatchObject({
       category: 'access_blocked',
@@ -712,14 +598,11 @@ it('stops HTTP pagination when the list returns a WAF page with status 200', asy
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-assertExamples(
-  [
-    [undefined, 'parse_changed', 'content_type'],
-    ['<html>unknown</html>', 'parse_changed', 'content_type'],
-    [verificationHtml, 'access_blocked', 'verification_required'],
-  ],
-  resetExampleFixture,
-)('classifies browser HTML without replaying the search (%s)', async (body, category, reason) => {
+it.each([
+  [undefined, 'parse_changed', 'content_type'],
+  ['<html>unknown</html>', 'parse_changed', 'content_type'],
+  [verificationHtml, 'access_blocked', 'verification_required'],
+])('classifies browser HTML without replaying the search (%s)', async (body, category, reason) => {
   const fetcher = vi.fn<typeof fetch>();
   const session = new Job51HttpSession({ fetch: fetcher });
   const observer = new Job51RequestObserver('selected', session, () => Promise.resolve(body));

@@ -1,14 +1,15 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
 import { describe, expect, it } from 'vitest';
-import { parseId } from '@jobhunter/common/domain';
-import {
-  AdapterRegistry,
-  type DiscoveryEvent,
-  type SourcePageCollection,
+import type {
+  SourceHealth,
+  SourcePageCollectionPage,
+  SourcePageCollectionRequest,
+  DiscoveryEvent,
+  SourcePageCollection,
 } from '@jobhunter/recruitment/source-contracts';
-import { createProtocolRuntime } from '../../src/sources/catalog/protocol-runtime.js';
-import { companySourceMember as pine } from '../../src/sources/companies/pine/catalog.js';
-import { companySourceMember as waterdrop } from '../../src/sources/companies/waterdrop/catalog.js';
+import { companySourceMember as papegames } from '../../src/sources/companies/papegames/catalog.js';
+import { offlineSources, createContext, readDiscovery, samplePage } from './offline-http.js';
+import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
 import { createFeishuChannelAdapter } from '../../src/sources/shared/feishu/adapter.js';
 import { autoFixtures } from '../fixtures/smart-auto.js';
 
@@ -18,26 +19,21 @@ const types = {
   social: { id: '101', name: '正式', parent: { id: '1', name: '社招' } },
 } as const;
 
+const base = createContext('nio.intern', {});
 /** 合成两页混合门户：完整校招与空正文实习；总数保持原始门户口径。 */
 function collection(): { -readonly [K in keyof SourcePageCollection]: SourcePageCollection[K] } {
   return {
     coverage: 'complete',
     pages: [
-      {
-        page: 1,
-        url: autoFixtures.feishu.detailUrl,
-        total: 2,
-        capturedAt: 0,
-        records: [{ ...autoFixtures.feishu, recruit_type: types.campus }],
-      },
-      {
-        page: 2,
-        url: autoFixtures.feishu.detailUrl,
-        total: 2,
-        capturedAt: 0,
-        records: [{ ...autoFixtures.feishu, id: '90002', description: '', requirement: '' }],
-      },
-    ],
+      { ...autoFixtures.feishu, recruit_type: types.campus },
+      { ...autoFixtures.feishu, id: '90002', description: '', requirement: '' },
+    ].map((row, index) => ({
+      page: index + 1,
+      url: autoFixtures.feishu.detailUrl,
+      total: 2,
+      capturedAt: 0,
+      records: [row],
+    })),
   };
 }
 
@@ -49,7 +45,8 @@ async function discover(
   probe?: { slug: string; urls: string[]; direction?: 'category' | 'functionCategory' },
 ): Promise<{
   complete: Extract<DiscoveryEvent, { type: 'complete' }>;
-  jobs: Extract<DiscoveryEvent, { type: 'job' }>[];
+  jobs: Awaited<ReturnType<typeof readDiscovery>>['jobs'];
+  adapter: ReturnType<typeof createFeishuChannelAdapter>;
 }> {
   const adapter = createFeishuChannelAdapter({
     company: { slug: probe?.slug ?? 'nio', name: '测试企业' },
@@ -57,17 +54,11 @@ async function discover(
     channel,
     entryUrl: 'https://nio.jobs.feishu.cn/campus/position/list?project=123&limit=100',
   });
-  const events: DiscoveryEvent[] = [];
-  for await (const event of adapter.discover({
-    companyId: parseId('018f0000-0000-7000-8000-000000000121', 'Company'),
-    sourceId: parseId('018f0000-0000-7000-8000-000000000300', 'JobSource'),
-    requestId: 'coverage-test',
-    cursor: null,
+
+  const result = await readDiscovery(adapter, {
+    ...base(),
     ...(probe ? { categoryIds: ['1234', '5678'] } : {}),
-    signal: new AbortController().signal,
-    timeoutMs: 1000,
     config: adapter.configSchema.parse({}),
-    http: { request: () => Promise.reject(new Error('Unexpected HTTP')) },
     page: {
       snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
       collect: (request) => {
@@ -75,52 +66,31 @@ async function discover(
         return fail ? Promise.reject(new Error('portal failed')) : Promise.resolve(data);
       },
     },
-  }))
-    events.push(event);
-  const complete = events.find((event) => event.type === 'complete');
-  if (!complete) throw new Error('Missing completion');
-  return { complete, jobs: events.filter((event) => event.type === 'job') };
+  });
+  return { adapter, ...result };
 }
 
 describe('Feishu logical channel coverage (AUTO-011)', () => {
+  const runtime = createFirstPartySourceComposition();
+  const offline = offlineSources(runtime);
+  /** 使用真实企业注册的适配器，回放单页混合职位并提取分流后的官方 ID。 */
+  async function read(key: string, rows: Record<string, unknown>[]): Promise<string[]> {
+    const { metadata } = runtime.registry.resolve(key, {});
+    const url = metadata.canonicalEntryUrl;
+    const records = rows.map((row, index) => ({
+      ...autoFixtures.feishu,
+      id: String(index + 1),
+      detailUrl: url.replace(/list$/u, String(index + 1) + '/detail'),
+      ...row,
+    }));
+
+    const { jobs } = await offline.discover(key, {
+      ...offline.context(key),
+      page: samplePage(() => records),
+    });
+    return jobs.map((job) => job.externalJobId);
+  }
   it('水滴社招门户的实习性质优先于社招父类，磐松只在性质缺失时按项目分流', async () => {
-    const registry = new AdapterRegistry();
-    for (const member of [pine, waterdrop])
-      for (const register of Object.values(createProtocolRuntime(member).adapters))
-        register(registry);
-    /** 使用真实企业注册的适配器，回放单页混合职位并提取分流后的官方 ID。 */
-    async function read(key: string, rows: Record<string, unknown>[]): Promise<string[]> {
-      const { adapter, config, metadata } = registry.resolve(key, {});
-      const url = metadata.canonicalEntryUrl;
-      const records = rows.map((row, index) => ({
-        ...autoFixtures.feishu,
-        id: String(index + 1),
-        detailUrl: url.replace(/list$/u, String(index + 1) + '/detail'),
-        ...row,
-      }));
-      const results: string[] = [];
-      for await (const event of adapter.discover({
-        companyId: parseId('018f0000-0000-7000-8000-000000000601', 'Company'),
-        sourceId: parseId('018f0000-0000-7000-8000-000000002201', 'JobSource'),
-        requestId: 'finance-coverage',
-        config,
-        cursor: null,
-        signal: new AbortController().signal,
-        timeoutMs: 1000,
-        http: { request: () => Promise.reject(new Error('Unexpected HTTP')) },
-        page: {
-          snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
-          collect: () =>
-            Promise.resolve({
-              coverage: 'complete',
-              pages: [{ page: 1, url, records, total: records.length, capturedAt: 0 }],
-            }),
-        },
-      })) {
-        if (event.type === 'job') results.push(event.job.externalJobId);
-      }
-      return results;
-    }
     const social = [
       { recruit_type: { ...types.social, id: '301', name: '实习' } },
       { recruit_type: types.social, title: '带教实习生的全职岗位' },
@@ -140,6 +110,35 @@ describe('Feishu logical channel coverage (AUTO-011)', () => {
       category: 'parse_changed',
     });
     await expect(read('pine.social', campus)).rejects.toMatchObject({ category: 'parse_changed' });
+  });
+
+  it('库洛以官方项目区分实习与校招，拒绝未识别项目', async () => {
+    const rows = ['日常实习生招聘', '2027届秋季校园招聘'].map((name) => ({
+      recruit_type: null,
+      job_subject: { name: { zh_cn: name } },
+    }));
+    await expect(read('kurogame.intern', rows)).resolves.toEqual(['1']);
+    await expect(read('kurogame.campus', rows)).resolves.toEqual(['2']);
+    await expect(
+      read('kurogame.campus', [
+        { recruit_type: null, job_subject: { name: { zh_cn: '新设项目' } } },
+      ]),
+    ).rejects.toThrow(/project/);
+  });
+  it('叠纸日常实习和寒假实习分别从社招与校招入口读取，两个分区都需覆盖', () => {
+    const sources = papegames.catalog.find((row) => row.channel.type === 'intern')?.sources;
+    expect(sources).toMatchObject([
+      {
+        adapterKey: 'papegames.intern',
+        baseUrl: 'https://career.papegames.com/campus/position/list',
+        coverageRole: 'required',
+      },
+      {
+        adapterKey: 'papegames.intern.social',
+        baseUrl: 'https://career.papegames.com/social/position/list',
+        coverageRole: 'required',
+      },
+    ]);
   });
 
   it.each([
@@ -171,7 +170,7 @@ describe('Feishu logical channel coverage (AUTO-011)', () => {
     for (const channel of ['intern', 'campus'] as const) {
       const result = await discover(channel, data);
       expect(result.jobs).toHaveLength(1);
-      expect(result.jobs[0]?.job.skip).toBeUndefined();
+      expect(result.jobs[0]?.skip).toBeUndefined();
       expect(result.complete.coverage).toBe('complete');
     }
     expect((await discover('social', data)).jobs).toEqual([]);
@@ -179,26 +178,23 @@ describe('Feishu logical channel coverage (AUTO-011)', () => {
   it('tracks missing bodies without downgrading either channel or rewriting totals', async () => {
     const data = collection();
     const original = structuredClone(data);
-    expect((await discover('campus', data)).complete).toMatchObject({
-      coverage: 'complete',
-      pages: 2,
-      discoveredCount: 1,
-      diagnostics: { reason: null, absenceReliable: true },
-    });
-    const intern = await discover('intern', data);
-    expect(intern.complete).toMatchObject({
-      coverage: 'complete',
-      discoveredCount: 1,
-      diagnostics: { reason: null, absenceReliable: true },
-    });
-    expect(intern.jobs).toMatchObject([
-      {
-        job: {
-          externalJobId: '90002',
-          skip: { reason: 'missing_official_body', recruitmentCategory: 'internship' },
-        },
-      },
-    ]);
+
+    for (const channel of ['campus', 'intern'] as const) {
+      const { jobs, complete } = await discover(channel, data);
+      expect(complete).toMatchObject({
+        coverage: 'complete',
+        pages: 2,
+        discoveredCount: 1,
+        diagnostics: { reason: null, absenceReliable: true },
+      });
+      if (channel === 'intern')
+        expect(jobs).toMatchObject([
+          {
+            externalJobId: '90002',
+            skip: { reason: 'missing_official_body', recruitmentCategory: 'internship' },
+          },
+        ]);
+    }
     expect(data).toEqual(original);
   });
 
@@ -216,7 +212,16 @@ describe('Feishu logical channel coverage (AUTO-011)', () => {
         discoveredCount: 2,
         diagnostics: { reason: null, absenceReliable: true },
       });
-      expect(result.jobs.filter(({ job }) => job.skip)).toHaveLength(1);
+      const [valid, skipped] = result.jobs;
+      if (!valid || !skipped) throw new Error('缺少飞书混合正文样本');
+      expect(skipped.skip?.reason).toBe('missing_official_body');
+      const ctx = { ...base(), config: result.adapter.configSchema.parse({}) };
+      const { job } = await result.adapter.normalize({ discovered: valid, detail: null }, ctx);
+      expect(job.locations).toEqual(['合成城市']);
+      expect(job.description).toContain('掌握合成训练流程');
+      await expect(
+        result.adapter.normalize({ discovered: skipped, detail: null }, ctx),
+      ).rejects.toThrow();
       const other = channel === 'campus' ? 'intern' : 'campus';
       expect((await discover(other, data)).complete).toMatchObject({
         coverage: 'complete',
@@ -280,5 +285,98 @@ describe('Feishu logical channel coverage (AUTO-011)', () => {
 
   it('propagates request failures instead of producing a complete empty channel', async () => {
     await expect(discover('campus', collection(), true)).rejects.toThrow('portal failed');
+  });
+});
+
+const entryUrl = 'https://example.jobs.feishu.cn/intern/position/list';
+const redirected = 'https://example.jobs.feishu.cn/social/position/list';
+
+/** 即使浏览器按请求入口生成了看似正确的详情链接，也须核对列表实际落地页。 */
+function page(url: string, number = 1): SourcePageCollectionPage {
+  return {
+    url,
+    page: number,
+    capturedAt: 0,
+    total: 1,
+    records: [
+      {
+        id: String(number),
+        title: '软件开发',
+        recruit_type: null,
+        job_subject: { name: { zh_cn: '暑期实习' } },
+        description: '负责客户端开发',
+        detailUrl: `https://example.jobs.feishu.cn/intern/position/${String(number)}/detail`,
+      },
+    ],
+  };
+}
+
+/** 同一组样本用于流式发现和探针，探针按约定直接返回页面。 */
+function fixture(
+  mode: 'portal' | 'subject',
+  pages: SourcePageCollectionPage[],
+): {
+  events: DiscoveryEvent[];
+  health: () => Promise<SourceHealth>;
+  discover: () => Promise<void>;
+} {
+  const adapter = createFeishuChannelAdapter({
+    company: { slug: 'example', name: '合成企业' },
+    channel: 'intern',
+    entryUrl,
+    ...(mode === 'portal'
+      ? { portalCategory: 'internship' as const }
+      : { subjects: new Map([['暑期实习', 'internship']] as const) }),
+  });
+  const context = {
+    ...base(),
+    config: adapter.configSchema.parse({}),
+    page: {
+      snapshot: () => Promise.reject(new Error('Unexpected snapshot')),
+      async collect(request: SourcePageCollectionRequest) {
+        if (request.onPage) for (const current of pages) await request.onPage(current);
+        return { coverage: 'complete' as const, pages: request.onPage ? [] : pages };
+      },
+    },
+  };
+  const events: DiscoveryEvent[] = [];
+  return {
+    events,
+    health: () => adapter.healthCheck(context),
+    async discover() {
+      for await (const event of adapter.discover(context)) events.push(event);
+    },
+  };
+}
+
+describe('飞书招聘门户归属', () => {
+  it.each(['portal', 'subject'] as const)('同域跨分区中止 %s 分流且探针不报健康', async (mode) => {
+    const run = fixture(mode, [page(redirected)]);
+    await expect(run.discover()).rejects.toMatchObject({ category: 'parse_changed' });
+    expect(run.events).toEqual([]);
+    await expect(run.health()).resolves.toMatchObject({
+      status: 'unhealthy',
+      errorCategory: 'parse_changed',
+    });
+  });
+
+  it('第二页跳转到其他分区的空列表不能作为完整覆盖', async () => {
+    const run = fixture('portal', [page(entryUrl), { ...page(redirected, 2), records: [] }]);
+    await expect(run.discover()).rejects.toMatchObject({ category: 'parse_changed' });
+    expect(run.events.map((event) => event.type)).toEqual(['job', 'page']);
+  });
+
+  it('没有页面证据时不能把缺失响应当作空列表', async () => {
+    await expect(fixture('portal', []).discover()).rejects.toMatchObject({
+      category: 'parse_changed',
+    });
+  });
+
+  it('保留原分区时允许列表追加筛选、页码和末尾斜杠', async () => {
+    const run = fixture('subject', [page(entryUrl + '/?category=123&page=1')]);
+    await run.discover();
+    expect(run.events[0]).toMatchObject({ type: 'job', category: 'internship' });
+    expect(run.events.at(-1)).toMatchObject({ type: 'complete', coverage: 'complete' });
+    await expect(run.health()).resolves.toMatchObject({ status: 'healthy' });
   });
 });

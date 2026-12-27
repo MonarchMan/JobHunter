@@ -18,7 +18,7 @@ export default defineConfig({
     { name: 'pages', testMatch: pageChecks, workers: 1 },
     { name: 'flows', testIgnore: pageChecks, workers: 1 },
   ],
-  // 开发夹具首次访问会编译页面和 API；超时预算不作为导航性能断言。
+  // 超时预算涵盖跨页流程，不作为导航性能断言。
   timeout: 90_000,
   expect: { timeout: 15_000 },
   reporter: [['line'], ['./test/browser/cleanup-reporter.ts', { runId }]],
@@ -37,6 +37,7 @@ export default defineConfig({
     command: `"${process.execPath}" node_modules/tsx/dist/cli.mjs test/browser/fixture-server.ts`,
     url: `${address.baseURL}/api/dashboard`,
     reuseExistingServer: false,
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 5000 },
     env: {
       PLAYWRIGHT_FIXTURE_PORT: address.port,
       JOBHUNTER_BROWSER_TEST_RUN_ID: runId,

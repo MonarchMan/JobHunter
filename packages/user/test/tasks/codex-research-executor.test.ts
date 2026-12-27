@@ -3,7 +3,7 @@ import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { afterEach, describe, expect, it } from 'vitest';
+import { onTestFinished, describe, expect, it } from 'vitest';
 import {
   ClaudeCodeResearchExecutor,
   CodexLocalResearchExecutor,
@@ -11,14 +11,13 @@ import {
   type CodexResearchSpawn,
   type CodexResearchSpawnOptions,
 } from '@jobhunter/user/tasks/codex-research-executor';
-import { researchBrief } from '../fixtures/research-brief.js';
+import { researchBrief, researchInput, researchBundle } from '../fixtures/research-brief.js';
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 interface SpawnCapture {
   readonly command: string;
   readonly args: readonly string[];
   readonly options: CodexResearchSpawnOptions;
-  readonly child: FakeChild;
   prompt: string;
   schema: unknown;
 }
@@ -38,18 +37,10 @@ class FakeChild extends EventEmitter implements CodexResearchChildProcess {
   }
 }
 
-const temporaryRoots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(
-    temporaryRoots.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
-  );
-});
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
+/** 每次启动使用新的隔离工作区。 */
 async function temporaryRoot(): Promise<string> {
   const directory = await mkdtemp(path.join(tmpdir(), 'jobhunter-codex-executor-test-'));
-  temporaryRoots.push(directory);
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }
 
@@ -66,47 +57,21 @@ function input(
   overrides: Partial<Parameters<CodexLocalResearchExecutor['execute']>[0]> = {},
 ): Parameters<CodexLocalResearchExecutor['execute']>[0] {
   return {
-    requestId: '018f0000-0000-7000-8000-000000000024',
-    requestFingerprint: 'a'.repeat(64),
+    ...researchInput,
     brief: { ...researchBrief, maxSources: 1 },
-    prompt: 'Research public interview experiences and return JSON.',
     outputSchema: { type: 'object', additionalProperties: false },
-    collectionPlan: {
-      version: 'community-browser-collection@v2',
-      queries: ['大模型算法 面经 面试 技术问题'],
-      priorityQueryCount: 0,
-      relevanceTerms: ['大模型算法', '大模型'],
-      maximumSources: 1,
-    },
-    browserPolicy: {
-      allowedDomains: [],
-      blockedDomains: [],
-      maximumSearches: 5,
-      maximumPages: 10,
-      maximumReadCalls: 20,
-      maximumPageCharacters: 60_000,
-      maximumTotalCharacters: 300_000,
-      navigationTimeoutMs: 20_000,
-    },
-    maximumOutputBytes: 1_024,
+    collectionPlan: { ...researchInput.collectionPlan, maximumSources: 1 },
+    maximumOutputBytes: 1024,
     timeoutMs: 2_000,
     ...overrides,
   };
 }
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
-function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
-  let resolvePromise: () => void = () => undefined;
-  const promise = new Promise<void>((resolve) => {
-    resolvePromise = resolve;
-  });
-  return { promise, resolve: resolvePromise };
-}
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
+/** 模拟 Codex 读写隔离文件和 Claude 使用标准输出的两种交付方式。 */
 function successfulSpawn(
   bundleText: string,
   onCapture: (capture: SpawnCapture) => void,
+  diagnostic = '',
 ): CodexResearchSpawn {
   return (command, args, options) => {
     const child = new FakeChild();
@@ -114,7 +79,6 @@ function successfulSpawn(
       command,
       args: [...args],
       options,
-      child,
       prompt: '',
       schema: null,
     };
@@ -123,12 +87,14 @@ function successfulSpawn(
     });
     child.stdin.once('finish', () => {
       void (async () => {
-        capture.schema = JSON.parse(
-          await readFile(argumentAfter(args, '--output-schema'), 'utf8'),
-        ) as unknown;
-        await writeFile(argumentAfter(args, '--output-last-message'), bundleText, 'utf8');
-        child.stdout.end('final response captured');
-        child.stderr.end();
+        if (args.includes('--output-schema')) {
+          capture.schema = JSON.parse(
+            await readFile(argumentAfter(args, '--output-schema'), 'utf8'),
+          ) as unknown;
+          await writeFile(argumentAfter(args, '--output-last-message'), bundleText, 'utf8');
+          child.stdout.end('final response captured');
+        } else child.stdout.end(bundleText);
+        child.stderr.end(diagnostic);
         onCapture(capture);
         child.emit('exit', 0, null);
       })().catch((error: unknown) => {
@@ -139,81 +105,11 @@ function successfulSpawn(
   };
 }
 
-/** 模拟只通过 stdout 返回最终 JSON 的 Claude Code 进程。 */
-function successfulClaudeSpawn(
-  output: string,
-  onCapture: (capture: SpawnCapture) => void,
-): CodexResearchSpawn {
-  return (command, args, options) => {
-    const child = new FakeChild();
-    const capture: SpawnCapture = {
-      command,
-      args: [...args],
-      options,
-      child,
-      prompt: '',
-      schema: null,
-    };
-    child.stdin.on('data', (chunk: Buffer) => {
-      capture.prompt += chunk.toString('utf8');
-    });
-    child.stdin.once('finish', () => {
-      child.stdout.end(output);
-      child.stderr.end();
-      onCapture(capture);
-      child.emit('exit', 0, null);
-    });
-    return child;
-  };
-}
-
-const browserSourceUrl = 'https://interviews.nowcoder.com/discuss/123456';
-const browserQuestion = 'SFT 训练不稳定时如何排查和优化？';
-
-function browserBundle(
-  answerExcerpt: string | null = null,
-  questionText = browserQuestion,
-  sourceUrl = browserSourceUrl,
-  experienceSourceUrl = sourceUrl,
-): string {
-  const retrievedAt = '2026-08-30T08:00:00.000Z';
-  return JSON.stringify({
-    schemaVersion: 'community-research-bundle@v2',
-    requestFingerprint: 'a'.repeat(64),
-    generatedAt: retrievedAt,
-    sources: [
-      {
-        url: sourceUrl,
-        title: '大模型算法面试经验',
-        publishedAt: null,
-        retrievedAt,
-      },
-    ],
-    experiences: [
-      {
-        company: null,
-        role: '大模型算法',
-        stage: null,
-        occurredAt: null,
-        sourceUrl: experienceSourceUrl,
-        questions: [
-          {
-            text: questionText,
-            answerExcerpt,
-            topics: ['SFT'],
-          },
-        ],
-      },
-    ],
-    warnings: [],
-  });
-}
-
+const bundle = JSON.stringify(researchBundle());
 describe('CodexLocalResearchExecutor', () => {
   it('uses the constrained command, stdin prompt, minimal environment and isolated files', async () => {
     const root = await temporaryRoot();
     let capture: SpawnCapture | null = null;
-    const bundle = JSON.stringify({ requestFingerprint: 'a'.repeat(64), experiences: [] });
     const executor = new CodexLocalResearchExecutor({
       command: '/fixture/codex',
       temporaryRoot: root,
@@ -250,60 +146,35 @@ describe('CodexLocalResearchExecutor', () => {
       'never',
       '--config',
       'shell_environment_policy.inherit=none',
-      '--disable',
-      'apps',
-      '--disable',
-      'auth_elicitation',
-      '--disable',
-      'browser_use',
-      '--disable',
-      'browser_use_external',
-      '--disable',
-      'browser_use_full_cdp_access',
-      '--disable',
-      'computer_use',
-      '--disable',
-      'goals',
-      '--disable',
-      'guardian_approval',
-      '--disable',
-      'hooks',
-      '--disable',
-      'image_generation',
-      '--disable',
-      'in_app_browser',
-      '--disable',
-      'in_app_chat',
-      '--disable',
-      'in_app_dictation',
-      '--disable',
-      'in_app_updates',
-      '--disable',
-      'multi_agent',
-      '--disable',
-      'plugin_sharing',
-      '--disable',
-      'plugins',
-      '--disable',
-      'remote_plugin',
-      '--disable',
-      'shell_snapshot',
-      '--disable',
-      'shell_tool',
-      '--disable',
-      'skill_mcp_dependency_install',
-      '--disable',
-      'skill_search',
-      '--disable',
-      'tool_call_mcp_elicitation',
-      '--disable',
-      'tool_suggest',
-      '--disable',
-      'unified_exec',
-      '--disable',
-      'view_image',
-      '--disable',
-      'workspace_dependencies',
+      ...[
+        'apps',
+        'auth_elicitation',
+        'browser_use',
+        'browser_use_external',
+        'browser_use_full_cdp_access',
+        'computer_use',
+        'goals',
+        'guardian_approval',
+        'hooks',
+        'image_generation',
+        'in_app_browser',
+        'in_app_chat',
+        'in_app_dictation',
+        'in_app_updates',
+        'multi_agent',
+        'plugin_sharing',
+        'plugins',
+        'remote_plugin',
+        'shell_snapshot',
+        'shell_tool',
+        'skill_mcp_dependency_install',
+        'skill_search',
+        'tool_call_mcp_elicitation',
+        'tool_suggest',
+        'unified_exec',
+        'view_image',
+        'workspace_dependencies',
+      ].flatMap((feature) => ['--disable', feature]),
       'exec',
       '--ephemeral',
       '--skip-git-repo-check',
@@ -375,47 +246,34 @@ describe('CodexLocalResearchExecutor', () => {
     await expect(access(directory)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('fails closed when Codex cannot enforce the required restricted configuration', async () => {
-    const root = await temporaryRoot();
+  it.each([
+    [
+      'error: unknown feature shell_tool',
+      2,
+      'Codex CLI does not support the required restricted research configuration.',
+    ],
+    [
+      'failed to open state DB: attempt to write a readonly database',
+      1,
+      'Codex CLI cannot access its local authentication or state directory.',
+    ],
+  ] as const)('rejects unsafe local configuration %s', async (stderr, exit, message) => {
     const executor = new CodexLocalResearchExecutor({
-      temporaryRoot: root,
+      temporaryRoot: await temporaryRoot(),
       spawn: () => {
         const child = new FakeChild();
         child.stdin.resume();
         queueMicrotask(() => {
           child.stdout.end();
-          child.stderr.end('error: unknown feature shell_tool');
-          child.emit('exit', 2, null);
+          child.stderr.end(stderr);
+          child.emit('exit', exit, null);
         });
         return child;
       },
     });
-
     await expect(executor.execute(input(), new AbortController().signal)).rejects.toMatchObject({
       category: 'invalid_config',
-      message: 'Codex CLI does not support the required restricted research configuration.',
-    });
-  });
-
-  it('reports an inaccessible Codex state directory as a local configuration error', async () => {
-    const root = await temporaryRoot();
-    const executor = new CodexLocalResearchExecutor({
-      temporaryRoot: root,
-      spawn: () => {
-        const child = new FakeChild();
-        child.stdin.resume();
-        queueMicrotask(() => {
-          child.stdout.end();
-          child.stderr.end('failed to open state DB: attempt to write a readonly database');
-          child.emit('exit', 1, null);
-        });
-        return child;
-      },
-    });
-
-    await expect(executor.execute(input(), new AbortController().signal)).rejects.toMatchObject({
-      category: 'invalid_config',
-      message: 'Codex CLI cannot access its local authentication or state directory.',
+      message,
     });
   });
 
@@ -440,135 +298,71 @@ describe('CodexLocalResearchExecutor', () => {
     await expect(access(directory)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('terminates the process group on cancellation and escalates to SIGKILL', async () => {
-    const root = await temporaryRoot();
-    const child = new FakeChild();
-    const signals: NodeJS.Signals[] = [];
-    let launched: (() => void) | null = null;
-    const started = new Promise<void>((resolve) => {
-      launched = resolve;
-    });
-    const executor = new CodexLocalResearchExecutor({
-      temporaryRoot: root,
-      terminationGraceMs: 5,
-      spawn: () => {
-        launched?.();
-        return child;
+  it.each([
+    ['cancel', 'SIGKILL', { category: 'cancelled' }],
+    ['cancel', 'SIGTERM', { category: 'cancelled' }],
+    [
+      'timeout',
+      'SIGKILL',
+      { category: 'temporary', message: 'Codex research execution timed out.' },
+    ],
+    [
+      'diagnostics',
+      'SIGTERM',
+      {
+        category: 'permanent',
+        message: 'Codex research process diagnostic output exceeded the configured size limit.',
       },
-      signalProcess: (_process, signal) => {
-        signals.push(signal);
-        if (signal === 'SIGKILL') queueMicrotask(() => child.emit('exit', null, 'SIGKILL'));
-      },
-    });
-    const controller = new AbortController();
-    const execution = executor.execute(input(), controller.signal);
-    await started;
-    controller.abort();
-
-    await expect(execution).rejects.toMatchObject({ category: 'cancelled' });
-    expect(signals).toEqual(['SIGTERM', 'SIGKILL']);
-  });
-
-  it('still sends SIGKILL to a detached POSIX process group after its leader exits on SIGTERM', async () => {
-    const root = await temporaryRoot();
-    const child = new FakeChild();
-    const signals: NodeJS.Signals[] = [];
-    const started = deferred();
-    const executor = new CodexLocalResearchExecutor({
-      temporaryRoot: root,
-      platform: 'darwin',
-      terminationGraceMs: 5,
-      spawn: () => {
-        started.resolve();
-        return child;
-      },
-      signalProcess: (_process, signal) => {
-        signals.push(signal);
-        if (signal === 'SIGTERM') queueMicrotask(() => child.emit('exit', null, 'SIGTERM'));
-      },
-    });
-    const controller = new AbortController();
-    const execution = executor.execute(input(), controller.signal);
-    await started.promise;
-    controller.abort();
-
-    await expect(execution).rejects.toMatchObject({ category: 'cancelled' });
-    expect(signals).toEqual(['SIGTERM', 'SIGKILL']);
-  });
-
-  it('times out and kills a process that does not stop after SIGTERM', async () => {
-    const root = await temporaryRoot();
-    const child = new FakeChild();
-    const signals: NodeJS.Signals[] = [];
-    const executor = new CodexLocalResearchExecutor({
-      temporaryRoot: root,
-      terminationGraceMs: 5,
-      spawn: () => child,
-      signalProcess: (_process, signal) => {
-        signals.push(signal);
-        if (signal === 'SIGKILL') queueMicrotask(() => child.emit('exit', null, 'SIGKILL'));
-      },
-    });
-
-    await expect(
-      executor.execute(input({ timeoutMs: 10 }), new AbortController().signal),
-    ).rejects.toMatchObject({
-      category: 'temporary',
-      message: 'Codex research execution timed out.',
-    });
-    expect(signals).toEqual(['SIGTERM', 'SIGKILL']);
-  });
-
-  it('bounds captured diagnostic output and terminates on hard-limit overflow', async () => {
-    const root = await temporaryRoot();
-    const child = new FakeChild();
-    const signals: NodeJS.Signals[] = [];
-    const executor = new CodexLocalResearchExecutor({
-      temporaryRoot: root,
-      platform: 'darwin',
-      diagnosticLimitBytes: 8,
-      terminationGraceMs: 5,
-      spawn: () => {
-        queueMicrotask(() => {
-          child.stderr.write('sensitive-diagnostic-that-must-not-be-returned');
-        });
-        return child;
-      },
-      signalProcess: (_process, signal) => {
-        signals.push(signal);
-        if (signal === 'SIGTERM') queueMicrotask(() => child.emit('exit', null, 'SIGTERM'));
-      },
-    });
-
-    await expect(executor.execute(input(), new AbortController().signal)).rejects.toMatchObject({
-      category: 'permanent',
-      message: 'Codex research process diagnostic output exceeded the configured size limit.',
-    });
-    expect(signals).toEqual(['SIGTERM', 'SIGKILL']);
-  });
-
+    ],
+  ] as const)(
+    'kills the whole process group on %s even if the leader exits on %s',
+    async (trigger, exitOn, error) => {
+      const child = new FakeChild();
+      const signals: NodeJS.Signals[] = [];
+      const started = Promise.withResolvers<undefined>();
+      const executor = new CodexLocalResearchExecutor({
+        temporaryRoot: await temporaryRoot(),
+        platform: 'darwin',
+        diagnosticLimitBytes: 8,
+        terminationGraceMs: 5,
+        spawn: () => {
+          started.resolve(undefined);
+          return child;
+        },
+        signalProcess: (_process, signal) => {
+          signals.push(signal);
+          if (signal === exitOn)
+            queueMicrotask(() => {
+              child.emit('exit', null, signal);
+            });
+        },
+      });
+      const controller = new AbortController();
+      const execution = executor.execute(
+        input(trigger === 'timeout' ? { timeoutMs: 10 } : {}),
+        controller.signal,
+      );
+      await started.promise;
+      if (trigger === 'cancel') controller.abort();
+      if (trigger === 'diagnostics')
+        child.stderr.write('sensitive-diagnostic-that-must-not-be-returned');
+      await expect(execution).rejects.toMatchObject(error);
+      expect(signals).toEqual(['SIGTERM', 'SIGKILL']);
+    },
+  );
   it('keeps only a bounded diagnostic excerpt without stopping a successful process', async () => {
     const root = await temporaryRoot();
     const diagnostic = 'x'.repeat(70 * 1024);
-    const bundle = JSON.stringify({ requestFingerprint: 'a'.repeat(64), experiences: [] });
     const executor = new CodexLocalResearchExecutor({
       temporaryRoot: root,
-      spawn: (command, args, options) => {
-        const child = new FakeChild();
-        child.stdin.once('finish', () => {
-          void (async () => {
-            await writeFile(argumentAfter(args, '--output-last-message'), bundle, 'utf8');
-            child.stderr.end(diagnostic);
-            child.stdout.end();
-            child.emit('exit', 0, null);
-          })().catch((error: unknown) => {
-            child.emit('error', error instanceof Error ? error : new Error('Fixture failed.'));
-          });
-        });
-        expect(command).toBe('codex');
-        expect(options.cwd).toContain('jobhunter-codex-research-');
-        return child;
-      },
+      spawn: successfulSpawn(
+        bundle,
+        ({ command, options }) => {
+          expect(command).toBe('codex');
+          expect(options.cwd).toContain('jobhunter-codex-research-');
+        },
+        diagnostic,
+      ),
     });
 
     await expect(executor.execute(input(), new AbortController().signal)).resolves.toMatchObject({
@@ -579,16 +373,14 @@ describe('CodexLocalResearchExecutor', () => {
 
   it('allows only one Codex research process across executor instances in a Worker', async () => {
     const root = await temporaryRoot();
-    const children: FakeChild[] = [];
     const launches: { readonly args: readonly string[]; readonly child: FakeChild }[] = [];
-    const firstStarted = deferred();
-    const secondStarted = deferred();
+    const firstStarted = Promise.withResolvers<undefined>();
+    const secondStarted = Promise.withResolvers<undefined>();
     const spawn: CodexResearchSpawn = (_command, args) => {
       const child = new FakeChild();
-      children.push(child);
       launches.push({ args: [...args], child });
-      if (launches.length === 1) firstStarted.resolve();
-      if (launches.length === 2) secondStarted.resolve();
+      if (launches.length === 1) firstStarted.resolve(undefined);
+      if (launches.length === 2) secondStarted.resolve(undefined);
       child.stdin.resume();
       return child;
     };
@@ -606,28 +398,18 @@ describe('CodexLocalResearchExecutor', () => {
     });
     expect(launches).toHaveLength(1);
 
-    const firstLaunch = launches[0];
-    if (!firstLaunch) throw new Error('Expected the first Codex process.');
-    await writeFile(
-      argumentAfter(firstLaunch.args, '--output-last-message'),
-      JSON.stringify({ result: 1 }),
-      'utf8',
-    );
-    firstLaunch.child.emit('exit', 0, null);
-    await first;
-    await secondStarted.promise;
-    expect(launches).toHaveLength(2);
-
-    const secondLaunch = launches[1];
-    if (!secondLaunch) throw new Error('Expected the second Codex process.');
-    await writeFile(
-      argumentAfter(secondLaunch.args, '--output-last-message'),
-      JSON.stringify({ result: 2 }),
-      'utf8',
-    );
-    secondLaunch.child.emit('exit', 0, null);
-    await second;
-    expect(children).toHaveLength(2);
+    for (const [index, execution] of [first, second].entries()) {
+      if (index === 1) await secondStarted.promise;
+      expect(launches).toHaveLength(index + 1);
+      const launch = launches[index];
+      if (!launch) throw new Error('Expected Codex process');
+      await writeFile(
+        argumentAfter(launch.args, '--output-last-message'),
+        JSON.stringify({ result: index + 1 }),
+      );
+      launch.child.emit('exit', 0, null);
+      await execution;
+    }
   });
 });
 
@@ -635,7 +417,7 @@ describe('ClaudeCodeResearchExecutor', () => {
   it('只开放网页工具并接受单层 JSON 围栏', async () => {
     const root = await temporaryRoot();
     let capture: SpawnCapture | null = null;
-    const bundle = browserBundle();
+
     const executor = new ClaudeCodeResearchExecutor({
       command: '/fixture/claude',
       temporaryRoot: root,
@@ -646,7 +428,7 @@ describe('ClaudeCodeResearchExecutor', () => {
         LANG: 'en_US.UTF-8',
         API_KEY: 'must-not-be-inherited',
       },
-      spawn: successfulClaudeSpawn(`\`\`\`json\n${bundle}\n\`\`\``, (value) => {
+      spawn: successfulSpawn(`\`\`\`json\n${bundle}\n\`\`\``, (value) => {
         capture = value;
       }),
     });

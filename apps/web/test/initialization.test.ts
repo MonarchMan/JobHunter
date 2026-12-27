@@ -1,18 +1,16 @@
-import { assertExamples } from '../../../scripts/test/examples.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { processSingleton } from '../src/server/process-singleton.js';
 import { register } from '../instrumentation.js';
+import { createRetryableSingleton } from '../src/server/retryable-singleton.js';
 
 const mocked = vi.hoisted(() => ({ getWebQueries: vi.fn(), warmDevelopmentRoutes: vi.fn() }));
 vi.mock('../src/server/web-queries.js', () => mocked);
 vi.mock('../src/server/dev-route-warmup.js', () => mocked);
 
-/** 释放每个合成样本独立使用的夹具状态。 */
-function resetExampleFixture(): void {
+afterEach(() => {
   vi.unstubAllEnvs();
   vi.clearAllMocks();
-}
-afterEach(resetExampleFixture);
+});
 
 /** 构造正式 Node 宿主环境；不提供真实数据目录或连接数据库。 */
 function productionEnvironment(): void {
@@ -24,15 +22,12 @@ function productionEnvironment(): void {
 }
 
 describe('production Web initialization', () => {
-  assertExamples(
-    [
-      ['NEXT_RUNTIME', 'edge'],
-      ['TASK_HOST_TOKEN', ''],
-      ['NEXT_PHASE', 'phase-production-build'],
-      ['JOBHUNTER_BROWSER_TEST_RUN_ID', 'fixture'],
-    ],
-    resetExampleFixture,
-  )('does not initialize the application for %s=%s', async (name, value) => {
+  it.each([
+    ['NEXT_RUNTIME', 'edge'],
+    ['TASK_HOST_TOKEN', ''],
+    ['NEXT_PHASE', 'phase-production-build'],
+    ['JOBHUNTER_BROWSER_TEST_RUN_ID', 'fixture'],
+  ])('does not initialize the application for %s=%s', async (name, value) => {
     productionEnvironment();
     vi.stubEnv(name, value);
     await register();
@@ -83,5 +78,26 @@ describe('production Web initialization', () => {
     expect(await pending).toBe(value);
     expect(first).toHaveBeenCalledOnce();
     expect(other).not.toHaveBeenCalled();
+  });
+});
+
+describe('Web initialization recovery', () => {
+  it('coalesces concurrent attempts, backs off failures and retains success', async () => {
+    let now = 0;
+    const value = {};
+    const factory = vi
+      .fn<() => Promise<object>>()
+      .mockRejectedValueOnce(new Error('temporary failure'))
+      .mockResolvedValue(value);
+    const get = createRetryableSingleton(factory, () => now);
+    const first = get();
+    expect(get()).toBe(first);
+    await expect(first).rejects.toThrow('temporary failure');
+    await expect(get()).rejects.toThrow('temporary failure');
+    expect(factory).toHaveBeenCalledTimes(1);
+    now = 1000;
+    expect(await get()).toBe(value);
+    expect(await get()).toBe(value);
+    expect(factory).toHaveBeenCalledTimes(2);
   });
 });

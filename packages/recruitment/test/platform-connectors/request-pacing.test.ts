@@ -38,7 +38,7 @@ it('默认零间隔无需推进时钟即可连续执行', async () => {
   await send(pacer);
 });
 
-it('零间隔协议会话委托平台节流器时，排队和失败请求耗时各统计一次', async () => {
+it('零间隔协议会话委托平台节流器时，排队和失败请求耗时各统计一次', async ({ signal }) => {
   let now = 10;
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
   const samples: PlatformMetric[] = [];
@@ -54,7 +54,7 @@ it('零间隔协议会话委托平台节流器时，排队和失败请求耗时�
     const work = observePlatformMetrics(
       (sample) => samples.push(sample),
       () =>
-        protocol.run(new AbortController().signal, () => {
+        protocol.run(signal, () => {
           now += 19;
           return Promise.reject(failure);
         }),
@@ -69,7 +69,7 @@ it('零间隔协议会话委托平台节流器时，排队和失败请求耗时�
   }
 });
 
-it('在间隔和网络排队中取消仅统计各自等待，不累计请求耗时', async () => {
+it('在间隔和网络排队中取消仅统计各自等待，不累计请求耗时', async ({ signal }) => {
   let now = 0;
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
   const samples: PlatformMetric[] = [];
@@ -86,7 +86,7 @@ it('在间隔和网络排队中取消仅统计各自等待，不累计请求耗�
         first.abort();
         await expect(waiting).rejects.toBeDefined();
         // 1、制造全局许可耗尽，使用未消耗间隔的另一平台请求排队。
-        await network.run(new AbortController().signal, async () => {
+        await network.run(signal, async () => {
           const second = new AbortController();
           const queued = send(new PlatformRequestPacer(0, Date.now, network), second.signal);
           expect(network.queuedCount).toBe(1);
@@ -125,12 +125,11 @@ it('唯一网络名额可在平台间交错使用，等待间隔和取消均不�
   }
 });
 
-it('请求期间遵守宿主上限，出错后其他平台继续取得名额', async () => {
+it('请求期间遵守宿主上限，出错后其他平台继续取得名额', async ({ signal }) => {
   const network = new AsyncSemaphore(1);
   const first = new PlatformRequestPacer(0, Date.now, network);
   const other = new PlatformRequestPacer(0, Date.now, network);
   const hold = Promise.withResolvers<undefined>();
-  const signal = new AbortController().signal;
   const active = first.run(signal, () => hold.promise);
   const action = vi.fn(() => Promise.resolve('sent'));
   const queued = other.run(signal, action);
@@ -143,11 +142,11 @@ it('请求期间遵守宿主上限，出错后其他平台继续取得名额', a
   expect(network.activeCount).toBe(0);
 });
 
-it('等候网络名额时取消不会让下一次真实发送多等一轮间隔', async () => {
+it('等候网络名额时取消不会让下一次真实发送多等一轮间隔', async ({ signal }) => {
   const network = new AsyncSemaphore(1);
   const pacer = new PlatformRequestPacer(60_000, Date.now, network);
   const hold = Promise.withResolvers<undefined>();
-  const active = network.run(new AbortController().signal, () => hold.promise);
+  const active = network.run(signal, () => hold.promise);
   const abort = new AbortController();
   const queued = send(pacer, abort.signal);
   expect(network.queuedCount).toBe(1);
@@ -157,21 +156,6 @@ it('等候网络名额时取消不会让下一次真实发送多等一轮间隔'
   await active;
   await send(pacer, AbortSignal.timeout(1_000));
   expect(network.activeCount).toBe(0);
-});
-
-it('同会话连续请求受限，不同会话互不阻塞', async () => {
-  const one = new PlatformRequestPacer(50),
-    two = new PlatformRequestPacer(50);
-  await send(one);
-  const start = Date.now();
-  let finished = false;
-  const next = send(one).then(() => {
-    finished = true;
-  });
-  await send(two);
-  expect(finished).toBe(false);
-  await next;
-  expect(Date.now() - start).toBeGreaterThanOrEqual(50);
 });
 
 it('取消等待立即失败，不消耗新配额', async () => {

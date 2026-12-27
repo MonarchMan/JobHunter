@@ -1,4 +1,3 @@
-import type { CandidateProfileData } from '@jobhunter/user/domain';
 import { assertPromptMatchesDefinition } from '@jobhunter/common/agent';
 import { describe, expect, it } from 'vitest';
 import {
@@ -14,6 +13,11 @@ import {
   resumePolishPrompt,
   toCandidateProfile,
 } from '../src/resume/index.js';
+import {
+  mergeProfileVersion,
+  parseCandidateProfile,
+  type CandidateProfileData,
+} from '../src/domain/index.js';
 
 const encoder = new TextEncoder();
 const emptyPreferences: CandidateProfileData['preferences'] = {
@@ -135,39 +139,26 @@ describe('rule-first resume profile extraction', () => {
 });
 
 describe('resume profile Agent boundary schema', () => {
-  it('keeps prompt, Agent and output schema versions consistent', () => {
-    expect(() => {
-      assertPromptMatchesDefinition(resumeProfilePrompt, resumeProfileAgentDefinition);
-    }).not.toThrow();
-  });
-
+  const empty = {
+    targetRoles: [],
+    education: [],
+    workExperience: [],
+    projects: [],
+    professionalSkills: [],
+    domains: [],
+    yearsOfExperience: null,
+    managementExperience: null,
+  };
   it('accepts evidence-backed facts while keeping user preferences out of Agent output', () => {
+    assertPromptMatchesDefinition(resumeProfilePrompt, resumeProfileAgentDefinition);
     const extracted = 'TypeScript 与 RAG Agent 应用开发经验';
-    const start = extracted.indexOf('TypeScript');
-    const end = start + 'TypeScript'.length;
+    const fact = {
+      value: extracted,
+      confidence: 0.95,
+      evidenceRefs: [{ start: 0, end: extracted.length, summary: '完整技能描述' }],
+    };
     const output = parseResumeProfileAgentOutput(
-      {
-        targetRoles: [
-          {
-            value: 'Agent 开发',
-            confidence: 0.9,
-            evidenceRefs: [{ start, end, summary: 'TypeScript 项目技能' }],
-          },
-        ],
-        education: [],
-        workExperience: [],
-        projects: [],
-        professionalSkills: [
-          {
-            value: extracted,
-            confidence: 0.95,
-            evidenceRefs: [{ start: 0, end: extracted.length, summary: '完整技能描述' }],
-          },
-        ],
-        domains: [],
-        yearsOfExperience: null,
-        managementExperience: null,
-      },
+      { ...empty, targetRoles: [{ ...fact, value: 'Agent 开发' }], professionalSkills: [fact] },
       extracted,
     );
     expect(toCandidateProfile(output, emptyPreferences).skills).toEqual([]);
@@ -194,6 +185,7 @@ describe('resume profile Agent boundary schema', () => {
       ],
     });
     const input = {
+      ...empty,
       basicInfo: {
         name: fact('测试候选人', '候选人姓名'),
         phone: fact('13800000000', '候选人电话'),
@@ -201,14 +193,6 @@ describe('resume profile Agent boundary schema', () => {
         location: null,
         website: null,
       },
-      targetRoles: [],
-      education: [],
-      workExperience: [],
-      projects: [],
-      professionalSkills: [],
-      domains: [],
-      yearsOfExperience: null,
-      managementExperience: null,
     };
     const output = parseResumeProfileAgentOutput(input, extracted);
     expect(toCandidateProfile(output, emptyPreferences).basicInfo).toEqual({
@@ -218,30 +202,15 @@ describe('resume profile Agent boundary schema', () => {
       location: null,
       website: null,
     });
-    // 2、联系方式与其他事实共用证据范围校验，禁止越界引用。
-    expect(() =>
-      parseResumeProfileAgentOutput(
-        {
-          ...input,
-          basicInfo: {
-            ...input.basicInfo,
-            email: {
-              ...input.basicInfo.email,
-              evidenceRefs: [{ start: 0, end: 999, summary: '候选人邮箱' }],
-            },
-          },
-        },
-        extracted,
-      ),
-    ).toThrow(/range exceeds/);
-    // 3、旧输出缺少基础信息时保留全空语义，不根据其他事实猜测。
-    const withoutBasicInfo = { ...input, basicInfo: undefined };
-    expect(
-      toCandidateProfile(
-        parseResumeProfileAgentOutput(withoutBasicInfo, extracted),
-        emptyPreferences,
-      ).basicInfo,
-    ).toEqual({
+    expect(() => parseResumeProfileAgentOutput(input, extracted.slice(0, -1))).toThrow(
+      /range exceeds/,
+    );
+    // 简历缺少基本信息时不能从其他事实推断。
+    const missing = toCandidateProfile(
+      parseResumeProfileAgentOutput(empty, extracted),
+      emptyPreferences,
+    );
+    expect(missing.basicInfo).toEqual({
       name: null,
       phone: null,
       email: null,
@@ -249,36 +218,11 @@ describe('resume profile Agent boundary schema', () => {
       website: null,
     });
   });
-
-  it('rejects facts whose evidence points outside the extracted resume', () => {
-    expect(() =>
-      parseResumeProfileAgentOutput(
-        {
-          targetRoles: [
-            {
-              value: 'Agent 开发',
-              confidence: 0.9,
-              evidenceRefs: [{ start: 0, end: 999, summary: '越界' }],
-            },
-          ],
-          education: [],
-          workExperience: [],
-          projects: [],
-          professionalSkills: [],
-          domains: [],
-          yearsOfExperience: null,
-          managementExperience: null,
-        },
-        '短文本',
-      ),
-    ).toThrow(/range exceeds/);
-  });
-
   it('requires the model to output completed education dates', () => {
     const extracted = '某大学 计算机科学 2020年9月';
     const output = parseResumeProfileAgentOutput(
       {
-        targetRoles: [],
+        ...empty,
         education: [
           {
             institution: '某大学',
@@ -290,12 +234,6 @@ describe('resume profile Agent boundary schema', () => {
             evidenceRefs: [{ start: 0, end: extracted.length, summary: '教育经历' }],
           },
         ],
-        workExperience: [],
-        projects: [],
-        professionalSkills: [],
-        domains: [],
-        yearsOfExperience: null,
-        managementExperience: null,
       },
       extracted,
     );
@@ -345,5 +283,127 @@ describe('resume polish Agent boundary schema', () => {
     expect(() =>
       parseResumePolishAgentOutput({ workExperience: null, projects: [] }, input),
     ).toThrow(/does not match source section/);
+  });
+});
+
+/** 构造测试输入或执行断言的辅助逻辑。 */
+function profile(overrides: Record<string, unknown> = {}): CandidateProfileData {
+  return parseCandidateProfile({
+    targetRoles: ['Agent 开发', '大模型应用'],
+    preferences: {
+      locations: ['北京'],
+      companySizes: ['large'],
+      employmentTypes: ['全职'],
+      excludedTerms: [],
+      remoteAccepted: null,
+    },
+    education: [],
+    workExperience: [],
+    projects: [],
+    skills: [
+      {
+        name: 'TypeScript',
+        level: 'proficient',
+        evidence: [{ source: 'resume', quote: 'TypeScript 项目经验' }],
+      },
+    ],
+    domains: ['大模型应用'],
+    yearsOfExperience: 3,
+    managementExperience: false,
+    ...overrides,
+  });
+}
+
+describe('profile version merge', () => {
+  it('校验平台条件的完整性和月薪边界，清空规则保留其他求职偏好', () => {
+    const previous = profile();
+    expect(previous.preferences).not.toHaveProperty('platformFilters');
+    const filters = {
+      blockedCompanies: ['甲公司', '乙公司'],
+      excludedTitleTerms: ['外包', '销售'],
+      recruitmentCategories: ['campus', 'internship'],
+      minMonthlySalary: 8000,
+      maxMonthlySalary: null,
+    };
+    const save = (platformFilters: unknown): ReturnType<typeof mergeProfileVersion> =>
+      mergeProfileVersion(null, previous, [], { preferences: { platformFilters } });
+    const saved = save(filters);
+    expect(saved.effective.preferences.platformFilters).toEqual(filters);
+    expect(
+      save({
+        ...filters,
+        blockedCompanies: ['乙公司', '甲公司'],
+        excludedTitleTerms: ['销售', '外包'],
+        recruitmentCategories: ['internship', 'campus'],
+      }).contentHash,
+    ).toBe(saved.contentHash);
+    for (const invalid of [
+      { blockedCompanies: ['甲公司'] },
+      { ...filters, blockedCompanies: [' '] },
+      { ...filters, recruitmentCategories: ['全职'] },
+      { ...filters, minMonthlySalary: -1 },
+      { ...filters, maxMonthlySalary: 9999.5 },
+      { ...filters, maxMonthlySalary: 7999 },
+    ]) {
+      expect(() => save(invalid)).toThrow();
+    }
+    expect(() => save({ ...filters, minMonthlySalary: 0, maxMonthlySalary: 0 })).not.toThrow();
+    const empty = {
+      blockedCompanies: [],
+      excludedTitleTerms: [],
+      recruitmentCategories: [],
+      minMonthlySalary: null,
+      maxMonthlySalary: null,
+    };
+    const cleared = mergeProfileVersion(null, saved.effective, [], {
+      preferences: { platformFilters: empty },
+    });
+    expect(cleared.effective.preferences).toEqual({
+      ...previous.preferences,
+      platformFilters: empty,
+    });
+    expect(cleared.contentHash).not.toBe(saved.contentHash);
+  });
+
+  it('keeps intended roles optional and independent from job categories', () => {
+    const legacy = profile({ targetRoles: ['研发'] });
+    expect(legacy.intendedRoles).toBeUndefined();
+    expect(legacy).not.toHaveProperty('intendedRoles');
+    const corrected = mergeProfileVersion(null, legacy, [], {
+      intendedRoles: [' 算法工程师 ', 'Agent 开发工程师'],
+    });
+    expect(corrected.effective.targetRoles).toEqual(['研发']);
+    expect(corrected.effective.intendedRoles).toEqual(['算法工程师', 'Agent 开发工程师']);
+    const reordered = mergeProfileVersion(null, legacy, [], {
+      intendedRoles: ['Agent 开发工程师', '算法工程师'],
+    });
+    expect(reordered.contentHash).toBe(corrected.contentHash);
+    const locked = mergeProfileVersion(corrected.effective, legacy, ['/intendedRoles']);
+    expect(locked.ignoredLockedPaths).toEqual([]);
+    expect(locked.effective.intendedRoles).toEqual(corrected.effective.intendedRoles);
+    expect(() => profile({ intendedRoles: [' '] })).toThrow();
+    expect(() => profile({ intendedRoles: '算法工程师' })).toThrow();
+  });
+
+  it('preserves parent and child locked paths while updating unlocked fields', () => {
+    const previous = profile();
+    const extracted = profile({
+      targetRoles: ['大模型算法'],
+      preferences: { ...previous.preferences, locations: ['上海'] },
+      yearsOfExperience: 4,
+    });
+    const merged = mergeProfileVersion(previous, extracted, ['/preferences/locations']);
+    expect(merged.effective.preferences.locations).toEqual(['北京']);
+    expect(merged.effective.targetRoles).toEqual(['大模型算法']);
+    expect(merged.effective.yearsOfExperience).toBe(4);
+
+    const parentLocked = mergeProfileVersion(previous, extracted, ['/preferences']);
+    expect(parentLocked.effective.preferences).toEqual(previous.preferences);
+  });
+
+  it('reports missing lock paths without corrupting the extracted profile', () => {
+    const merged = mergeProfileVersion(profile(), profile(), ['/preferences/not-present']);
+    expect(merged.ignoredLockedPaths).toEqual(['/preferences/not-present']);
+    expect(merged.effective).toEqual(profile());
   });
 });

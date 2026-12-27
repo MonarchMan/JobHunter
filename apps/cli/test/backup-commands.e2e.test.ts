@@ -3,43 +3,7 @@ import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { appendFile } from 'node:fs/promises';
 import path from 'node:path';
 import { vi, describe, expect, it } from 'vitest';
-import { runLocalCli, type CliIo } from '../src/index.js';
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
-function memoryIo(): { readonly io: CliIo; readonly stdout: string[]; readonly stderr: string[] } {
-  const stdout: string[] = [];
-  const stderr: string[] = [];
-  return {
-    stdout,
-    stderr,
-    io: {
-      stdout: { write: (value) => void stdout.push(value) },
-      stderr: { write: (value) => void stderr.push(value) },
-    },
-  };
-}
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
-async function command(
-  dataRoot: string,
-  argv: readonly string[],
-): Promise<{
-  readonly exitCode: number;
-  readonly body: Record<string, unknown>;
-  readonly stderr: string;
-}> {
-  const output = memoryIo();
-  const exitCode = await runLocalCli({
-    argv: ['--json', '--data-root', dataRoot, ...argv],
-    io: output.io,
-    environment: {},
-  });
-  return {
-    exitCode,
-    body: JSON.parse(output.stdout.join('')) as Record<string, unknown>,
-    stderr: output.stderr.join(''),
-  };
-}
+import { command } from './fixtures/cli.js';
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 function companyCount(dataRoot: string): number {

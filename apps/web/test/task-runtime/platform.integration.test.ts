@@ -1,106 +1,146 @@
+import { cleanupParticipants } from '../../src/server/maintenance-participants.js';
+import { SqliteCleanupRepository } from '@jobhunter/common/persistence/cleanup';
 import { scanTaskProjection } from '@jobhunter/recruitment/persistence/scan-task-sql';
-import { SqliteRecruitmentCleanupParticipant } from '@jobhunter/recruitment/persistence/cleanup-participant';
-import { SqliteUserAgentReferenceReader } from '@jobhunter/user/persistence/agent-reference-reader';
-import { SqliteProfileDerivedDataManager } from '@jobhunter/matching/persistence/profile-derived-data-manager';
 import { randomUUID } from 'node:crypto';
-import {
-  BossPlatformService,
-  bossResultSchema,
-  createBossPlatformTaskHandler,
-} from '@jobhunter/recruitment/platform-application/platforms';
-import {
-  HandlerRegistry,
-  TaskService,
-  ScheduleService,
-  RetryPolicy,
-  WorkerEngine,
-} from '@jobhunter/common/tasks';
-import { WebBossService } from '@jobhunter/recruitment/platform-application/web-platforms';
-import { SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
-import { createTemporaryDataRoot } from '@jobhunter/common/testing';
 import { expect, it, vi } from 'vitest';
-import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
+import {
+  PlatformBrowsingService,
+  createPlatformTaskHandler,
+} from '@jobhunter/recruitment/platform-application/platforms';
+import { HandlerRegistry, TaskService } from '@jobhunter/common/tasks';
+import { WebPlatformService } from '@jobhunter/recruitment/platform-application/web-platforms';
+import { SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
+import {
+  PlatformError,
+  platformDefinitions,
+  type PlatformProviderKey,
+} from '@jobhunter/recruitment/platform-contracts';
 import { SqlitePlatformRepository } from '@jobhunter/recruitment/persistence/platform-repository';
 import { SqliteTaskRepository } from '@jobhunter/common/persistence/tasks';
-import { SqliteCleanupRepository } from '@jobhunter/common/persistence/cleanup';
 
-it('connects, reads and saves into permanent jobs without official synchronization', async () => {
-  const root = await createTemporaryDataRoot('boss-flow-');
-  const db = openSqliteDatabase({ dataRoot: root.path });
-  const repository = new SqlitePlatformRepository(db.client);
-  const detail = {
-    externalJobId: 'job1',
-    externalCompanyId: 'brand~~',
-    title: '开发工程师',
-    company: '测试公司',
-    city: '上海',
-    salary: '20-30K',
-    experience: '3年',
-    education: '本科',
-    sourceUrl: 'https://www.zhipin.com/job_detail/job1.html',
-    description: '开发与维护业务系统。',
-  };
-  let disconnected = 0;
-  const service = new BossPlatformService(
-    {
-      connect() {
-        return Promise.resolve({
-          readNext() {
-            const { description: _description, ...candidate } = detail;
-            void _description;
-            return Promise.resolve({ candidates: [candidate], hasMore: false });
-          },
-          readDetail() {
-            return Promise.resolve(detail);
-          },
-          disconnect() {
-            disconnected++;
-          },
-        });
-      },
-    },
-    repository,
-    () => 1000,
-  );
-  const signal = new AbortController().signal;
-  // 1、使用真实迁移和租约任务，只有连接替身，不访问用户浏览器。
-  const task = (): string => {
-    const id = new SystemIdGenerator().generate();
-    db.client
-      .prepare(
-        "INSERT INTO tasks(id,task_type,private_state,status,idempotency_key,available_at,created_at,lease_expires_at) VALUES (?,'platform.boss','{}','running',?,0,0,10000)",
-      )
-      .run(id, id);
-    return id;
-  };
+import { testDatabase } from '../fixtures/database.js';
+import type { PlatformJobDetail } from '@jobhunter/recruitment/platform-contracts';
+it('isolates four providers with identical external IDs, task keys and generations', async () => {
+  const db = await testDatabase();
+  const ids = new SystemIdGenerator();
+  const services: PlatformBrowsingService[] = [];
   try {
-    const connection = await service.execute(
-      { action: 'connect', portFile: '/unused/DevToolsActivePort', targetId: 'target' },
-      task(),
-      signal,
+    const registry = new HandlerRegistry();
+    const tasks = new TaskService(
+      { queue: new SqliteTaskRepository(db.client), clock: { now: () => utcInstant(1000) }, ids },
+      registry,
     );
-    const generation = connection.generation;
-    await expect(
-      service.execute({ action: 'next', generation: generation + 1 }, task(), signal),
-    ).rejects.toThrow();
-    expect(disconnected).toBe(0);
+    const token = randomUUID();
+    const rows: {
+      key: PlatformProviderKey;
+      repository: SqlitePlatformRepository;
+      service: PlatformBrowsingService;
+      jobId: string;
+      taskId: string;
+      disconnect: ReturnType<typeof vi.fn>;
+      detail: PlatformJobDetail;
+      web: WebPlatformService;
+    }[] = [];
+    // 1、四个真实仓储／任务域共享数据库，但连接器为离线替身。
+    for (const key of Object.keys(platformDefinitions) as PlatformProviderKey[]) {
+      const repository = new SqlitePlatformRepository(db.client, key);
+      const detail = {
+        externalJobId: 'same-job',
+        externalCompanyId: 'same-brand',
+        company: '同名公司',
+        title: '测试工程师',
+        city: '上海',
+        salary: '',
+        experience: '',
+        education: '',
+        sourceUrl: `${platformDefinitions[key].baseUrl}/fixture`,
+        description: '这是测试职位正文。',
+      };
+      const disconnect = vi.fn();
+      const service = new PlatformBrowsingService(
+        {
+          connect: () =>
+            Promise.resolve({
+              disconnect,
+              readNext: () =>
+                key === 'boss'
+                  ? Promise.reject(new PlatformError('access_blocked', 37))
+                  : Promise.resolve({ candidates: [detail], hasMore: true }),
+              readDetail: () => Promise.resolve(detail),
+            }),
+        },
+        repository,
+        () => 1000,
+      );
+      services.push(service);
+      registry.register(createPlatformTaskHandler(key, service));
+      const web = new WebPlatformService(repository, tasks, key);
+      // 同时指定关键词与标签必须在任务写入前失败，同一令牌仍能提交合法命令。
+      expect(() =>
+        web.mutate({
+          command: { action: 'connect', targetId: key, search: { keyword: '工程师' } },
+          idempotencyToken: token,
+        }),
+      ).toThrow('个人资料、关键词和指定标签只能选择一种');
+      expect(web.snapshot().task).toBeNull();
+      const mutation = {
+        command: {
+          action: 'connect' as const,
+          portFile: '/fixture',
+          targetId: key,
+          ...(key === 'liepin' ? { acquisitionMode: 'http' as const } : {}),
+        },
+        idempotencyToken: token,
+      };
+      const taskId = web.mutate(mutation).taskId;
+      expect(web.mutate(mutation)).toMatchObject({ taskId, kind: 'idempotent' });
+      expect(web.snapshot().task?.id).toBe(taskId);
+      const signal = new AbortController().signal;
+      const connection = await service.execute(mutation.command, taskId, signal);
+      expect(connection.generation).toBe(1);
+      await expect(
+        service.execute({ action: 'next', generation: 2 }, taskId, signal),
+      ).rejects.toThrow();
+      expect(disconnect).not.toHaveBeenCalled();
+      db.client
+        .prepare("UPDATE tasks SET status='running',lease_expires_at=10000 WHERE id=?")
+        .run(taskId);
+      const command = { action: 'detail', generation: 1, externalJobId: 'same-job' } as const;
+      const saved = await service.execute(command, taskId, signal);
+      if (!saved.jobId) throw new Error('Missing saved job');
+      expect((await service.execute(command, taskId, signal)).jobId).toBe(saved.jobId);
+      db.client
+        .prepare("UPDATE tasks SET status='succeeded',private_state=?,public_state=? WHERE id=?")
+        .run(JSON.stringify(command), JSON.stringify(saved), taskId);
+      rows.push({ key, repository, service, jobId: saved.jobId, taskId, disconnect, web, detail });
+    }
+    expect(new Set(rows.map((row) => row.jobId)).size).toBe(4);
+    for (const row of rows) {
+      expect(row.web.snapshot().task?.id).toBe(row.taskId);
+      expect(row.web.snapshot()).not.toHaveProperty('saved');
+    }
+    expect(db.client.prepare('SELECT count(DISTINCT company_id) FROM jobs').pluck().get()).toBe(4);
     expect(
-      (await service.execute({ action: 'next', generation }, task(), signal)).candidates,
-    ).toHaveLength(1);
-    expect(db.client.prepare('SELECT count(*) FROM jobs').pluck().get()).toBe(1);
-    const first = await service.execute(
-      { action: 'detail', generation, externalJobId: 'job1' },
-      task(),
-      signal,
-    );
-    const second = await service.execute(
-      { action: 'detail', generation, externalJobId: 'job1' },
-      task(),
-      signal,
-    );
-    expect(second.jobId).toBe(first.jobId);
-    expect(db.client.prepare('SELECT count(*) FROM jobs').pluck().get()).toBe(1);
-    expect(db.client.prepare(`SELECT count(*) FROM jobs`).pluck().get()).toBe(1);
+      db.client.prepare('SELECT count(DISTINCT concurrency_key) FROM tasks').pluck().get(),
+    ).toBe(4);
+    expect(db.client.prepare(`SELECT count(*) FROM jobs`).pluck().get()).toBe(4);
+    expect(db.client.prepare(`SELECT count(*) FROM ${scanTaskProjection}`).pluck().get()).toBe(0);
+    expect(db.client.prepare('SELECT sum(missing_count) FROM jobs').pluck().get()).toBe(0);
+    expect(
+      db.client
+        .prepare('SELECT count(*) FROM jobs WHERE last_interacted_at IS NOT NULL')
+        .pluck()
+        .get(),
+    ).toBe(0);
+    const [boss, zhilian] = rows;
+    if (!boss || !zhilian) throw new Error('Missing provider');
+    // 2、即使另一个平台任务持有有效租约，也不得借它写入当前来源。
+    db.client.prepare("UPDATE tasks SET status='running' WHERE id=?").run(boss.taskId);
+    expect(() => zhilian.repository.save(zhilian.detail, 1, boss.taskId, 1000)).toThrow();
+    expect(() => boss.repository.save(boss.detail, 1, boss.taskId, 20000)).toThrow();
+    db.client.prepare('UPDATE tasks SET cancel_requested_at=1 WHERE id=?').run(boss.taskId);
+    expect(() => boss.repository.save(boss.detail, 1, boss.taskId, 1000)).toThrow();
+    db.client.prepare('UPDATE tasks SET cancel_requested_at=NULL WHERE id=?').run(boss.taskId);
     expect(
       db.client
         .prepare(
@@ -108,86 +148,38 @@ it('connects, reads and saves into permanent jobs without official synchronizati
         )
         .pluck()
         .get(),
-    ).toBe(3);
-    expect(db.client.prepare(`SELECT count(*) FROM ${scanTaskProjection}`).pluck().get()).toBe(0);
-    expect(db.client.prepare('SELECT missing_count FROM jobs').pluck().get()).toBe(0);
-    // 2、取消、租约过期与重启均不能写入或复用内存会话。
-    const cancelled = task();
-    db.client.prepare('UPDATE tasks SET cancel_requested_at=1 WHERE id=?').run(cancelled);
-    expect(() => repository.save(detail, generation, cancelled, 1000)).toThrow();
-    expect(() => repository.save(detail, generation, task(), 20000)).toThrow();
-    service.close();
-    await expect(service.execute({ action: 'next', generation }, task(), signal)).rejects.toThrow();
-    expect(db.client.pragma('foreign_key_check')).toEqual([]);
+    ).toBe(rows.length);
+    const { participants, references } = cleanupParticipants(db.client);
     expect(
-      new SqliteCleanupRepository(
-        db.client,
-        [new SqliteRecruitmentCleanupParticipant(db.client)],
-        [
-          new SqliteUserAgentReferenceReader(db.client),
-          new SqliteProfileDerivedDataManager(db.client),
-        ],
-      ).listCandidates({
+      new SqliteCleanupRepository(db.client, participants, references).listCandidates({
         observationsBefore: utcInstant(20000),
         sourceDetailsBefore: utcInstant(20000),
         agentRunsBefore: utcInstant(20000),
       }),
     ).toEqual([]);
-    // 3、再通过真实队列与 Worker 引擎执行连接、列表、详情，核验持久任务结果。
-    db.client.prepare("UPDATE tasks SET status='succeeded'").run();
-    const queue = new SqliteTaskRepository(db.client);
-    const registry = new HandlerRegistry();
-    registry.register(createBossPlatformTaskHandler(service));
-    const dependencies = {
-      queue,
-      clock: { now: () => utcInstant(1000) },
-      ids: new SystemIdGenerator(),
-    };
-    const tasks = new TaskService(dependencies, registry);
-    const web = new WebBossService(repository, tasks);
-    const worker = new WorkerEngine({
-      queue,
-      registry,
-      clock: dependencies.clock,
-      retryPolicy: new RetryPolicy({ next: () => 0.5 }),
-      scheduleService: new ScheduleService(dependencies, registry),
-      options: { workerId: 'boss-test' },
-    });
-    try {
-      let liveGeneration = 0;
-      for (const action of ['connect', 'next', 'detail'] as const) {
-        const payload =
-          action === 'connect'
-            ? { action, portFile: '/unused/DevToolsActivePort', targetId: 'target' }
-            : action === 'next'
-              ? { action, generation: liveGeneration }
-              : { action, generation: liveGeneration, externalJobId: 'job1' };
-        const mutation = { command: payload, idempotencyToken: randomUUID() };
-        const submitted = web.mutate(mutation);
-        expect(web.mutate(mutation)).toEqual({ ...submitted, kind: 'idempotent' });
-        expect(web.snapshot().task?.status).toBe('pending');
-        expect(await worker.runOnce('platform.boss')).toBe(true);
-        const result = tasks
-          .list({ taskType: 'platform.boss' })
-          .find((item) => item.id === submitted.taskId);
-        expect(result?.status).toBe('succeeded');
-        liveGeneration = bossResultSchema.parse(result?.result).generation;
-      }
-      const history = vi.spyOn(tasks, 'list');
-      expect(web.snapshot().batch).toMatchObject({ status: 'available', savedCount: 1 });
-      expect(web.snapshot().batch).not.toHaveProperty('candidates');
-      expect(web.snapshot()).not.toHaveProperty('saved');
-      expect(history).not.toHaveBeenCalled();
-      expect(JSON.stringify(web.snapshot())).not.toContain('/unused');
-      service.initialize();
-      expect(web.snapshot().connection?.status).toBe('disconnected');
-      expect(web.snapshot().batch).toBeNull();
-    } finally {
-      await worker.shutdown();
-    }
+
+    // 3、失败、断开和重启初始化只影响本平台。
+    const signal = new AbortController().signal;
+    await expect(
+      boss.service.execute({ action: 'next', generation: 1 }, boss.taskId, signal),
+    ).rejects.toMatchObject({ category: 'access_blocked' });
+    expect(zhilian.repository.snapshot()).toMatchObject({ generation: 1, status: 'available' });
+    await boss.service.execute({ action: 'disconnect', generation: 1 }, boss.taskId, signal);
+    boss.service.initialize();
+    expect(zhilian.disconnect).not.toHaveBeenCalled();
+    db.client.prepare("UPDATE tasks SET status='running' WHERE id=?").run(zhilian.taskId);
+    expect(
+      (await zhilian.service.execute({ action: 'next', generation: 1 }, zhilian.taskId, signal))
+        .candidates,
+    ).toHaveLength(1);
+    expect(zhilian.repository.snapshot()?.generation).toBe(1);
+    expect(db.client.pragma('foreign_key_check')).toEqual([]);
+    const history = vi.spyOn(tasks, 'list');
+    expect(JSON.stringify(zhilian.web.snapshot())).not.toContain('/fixture');
+    expect(history).not.toHaveBeenCalled();
   } finally {
-    service.close();
-    db.close();
-    await root.cleanup();
+    services.forEach((service) => {
+      service.close();
+    });
   }
 });

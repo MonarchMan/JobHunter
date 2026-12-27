@@ -1,16 +1,29 @@
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 
-/** 夹具身份只在独立临时数据目录的开发服务中启用，普通应用绝不伪装测试服务。 */
+/** 仅由本轮测试编译注入，普通生产构建和独立 Node 进程均未定义。 */
+declare const __BROWSER_FIXTURE_ID__: string;
+
+const runIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** 构建前拒绝非本轮目录，防止清空日常开发或生产产物。 */
+export function assertBrowserBuildDirectory(environment: NodeJS.ProcessEnv): void {
+  const id = environment.JOBHUNTER_BROWSER_TEST_RUN_ID;
+  if (!id || !runIdPattern.test(id) || environment.NEXT_DIST_DIR !== `.next-browser-fixture-${id}`)
+    throw new Error('Invalid browser fixture build directory');
+}
+
+/** 夹具身份只对独立临时数据目录生效，普通生产服务即使继承测试环境变量也不能启用。 */
 export function browserFixtureIdentity(environment: NodeJS.ProcessEnv): string | null {
   // 1、随机身份、运行模式和临时目录三者同时满足才返回非敏感标识。
   const id = environment.JOBHUNTER_BROWSER_TEST_RUN_ID;
   const root = environment.DATA_ROOT;
   if (
     !id ||
-    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) ||
+    !runIdPattern.test(id) ||
     !root ||
-    environment.NODE_ENV === 'production'
+    (environment.NODE_ENV === 'production' &&
+      (typeof __BROWSER_FIXTURE_ID__ === 'undefined' || __BROWSER_FIXTURE_ID__ !== id))
   )
     return null;
   if (

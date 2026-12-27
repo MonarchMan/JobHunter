@@ -1,10 +1,10 @@
+import path from 'node:path';
 import type { RevisionSnapshot } from '../../src/data-revisions.js';
 import { taskServiceRequestSchema } from '../../src/tasks/host/host-bridge-protocol.js';
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, access, rename, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { fork, type ChildProcess } from 'node:child_process';
+import { fork, type ChildProcess, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startTaskHostBridge } from '../../src/tasks/host/host-bridge.js';
 import { requestTaskService } from '../../src/tasks/host/host-bridge-client.js';
@@ -13,7 +13,25 @@ import {
   acquireTaskServiceLock,
   readTaskHostOwner,
 } from '../../src/persistence/task-service-lock.js';
+import { createTemporaryDataRoot } from '@jobhunter/common/testing';
+import { openSqliteDatabase } from '../../src/persistence/connection.js';
+import { createBackup, planRestoreBackup, restoreBackup } from '../../src/persistence/backup.js';
+import { once } from 'node:events';
 
+/** 模拟只响应宿主关闭信号的空闲运行时。 */
+function waitForShutdown(signal: AbortSignal): Promise<void> {
+  return signal.aborted
+    ? Promise.resolve()
+    : new Promise((resolve) => {
+        signal.addEventListener(
+          'abort',
+          () => {
+            resolve();
+          },
+          { once: true },
+        );
+      });
+}
 const roots: string[] = [];
 const services: { close(): Promise<void>; finished: Promise<void> }[] = [];
 it('keeps owner diagnostics separate from the authoritative process lock', async () => {
@@ -59,18 +77,7 @@ async function fixture(): Promise<{
       createRuntime: () => {
         assembled++;
         return {
-          run: (signal: AbortSignal) =>
-            new Promise<void>((resolve) => {
-              if (signal.aborted) resolve();
-              else
-                signal.addEventListener(
-                  'abort',
-                  () => {
-                    resolve();
-                  },
-                  { once: true },
-                );
-            }),
+          run: waitForShutdown,
           request: (_method: string, value: unknown) => value,
           close: () => {
             closed++;
@@ -110,31 +117,16 @@ describe('host command bridge lifecycle', () => {
   });
   it('allows explicit configuration replacement only after executor cleanup releases ownership', async () => {
     const f = await fixture();
-    let releaseCleanup: () => void = () => undefined;
-    let cleanupStarted: () => void = () => undefined;
-    const cleanup = new Promise<void>((resolve) => {
-      releaseCleanup = resolve;
-    });
-    const started = new Promise<void>((resolve) => {
-      cleanupStarted = resolve;
-    });
+    const cleanup = Promise.withResolvers<undefined>();
+    const started = Promise.withResolvers<undefined>();
     const service = await startTaskHostBridge({
       ...f.input,
       createRuntime: () => ({
-        run: (signal) =>
-          new Promise<void>((resolve) => {
-            signal.addEventListener(
-              'abort',
-              () => {
-                resolve();
-              },
-              { once: true },
-            );
-          }),
+        run: waitForShutdown,
         request: () => null,
         close: () => {
-          cleanupStarted();
-          return cleanup;
+          started.resolve(undefined);
+          return cleanup.promise;
         },
       }),
     });
@@ -145,12 +137,12 @@ describe('host command bridge lifecycle', () => {
       stopped = true;
     });
     try {
-      await started;
+      await started.promise;
       await delay(150);
       expect(stopped).toBe(false);
       expect(await f.start()).toBeNull();
     } finally {
-      releaseCleanup();
+      cleanup.resolve(undefined);
       await stopping;
     }
     expect(stopped).toBe(true);
@@ -277,3 +269,132 @@ it('rejects the removed remote daemon shutdown command', () => {
     }).success,
   ).toBe(false);
 });
+
+it('keeps service startup excluded throughout restore, including the directory replacement gap', async () => {
+  const root = await createTemporaryDataRoot('jobhunter-restore-service-');
+  const source = openSqliteDatabase({ dataRoot: path.join(root.path, 'source') });
+  const target = path.join(root.path, 'target');
+  const backup = path.join(root.path, 'backup');
+  const start = (): ReturnType<typeof startTaskHostBridge> =>
+    startTaskHostBridge({
+      dataRoot: target,
+      configuration: 'fixture',
+      createRuntime: () => ({
+        run: waitForShutdown,
+        request: () => null,
+        close: () => Promise.resolve(),
+      }),
+    });
+  let service: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    source.client
+      .prepare("INSERT INTO application_settings VALUES('fixture','\"original\"','v1',1)")
+      .run();
+    await createBackup(source, backup);
+    source.close();
+    openSqliteDatabase({ dataRoot: target }).close();
+    const plan = await planRestoreBackup(backup, target);
+    service = await start();
+    await expect(planRestoreBackup(backup, target)).rejects.toThrow(
+      'stopping the current Web/CLI host',
+    );
+    await expect(restoreBackup(backup, target, plan.confirmationToken)).rejects.toThrow(
+      'stopping the current Web/CLI host',
+    );
+    await service?.close();
+    const release = acquireTaskServiceLock(target);
+    if (!release) throw new Error('Expected maintenance ownership');
+    const moved = path.join(root.path, 'moved');
+    try {
+      await rename(target, moved);
+      expect(await start()).toBeNull();
+      await expect(access(target)).rejects.toThrow();
+      await rename(moved, target);
+    } finally {
+      release();
+    }
+    const currentPlan = await planRestoreBackup(backup, target);
+    await restoreBackup(backup, target, currentPlan.confirmationToken);
+    const restored = openSqliteDatabase({ dataRoot: target });
+    try {
+      expect(
+        restored.client
+          .prepare("SELECT value_json FROM application_settings WHERE key='fixture'")
+          .pluck()
+          .get(),
+      ).toBe('"original"');
+      expect(restored.client.pragma('integrity_check')).toEqual([{ integrity_check: 'ok' }]);
+    } finally {
+      restored.close();
+    }
+    service = await start();
+    expect(service).not.toBeNull();
+  } finally {
+    await service?.close();
+    source.close();
+    await root.cleanup();
+  }
+});
+
+it.each(['graceful', 'forced'] as const)(
+  'stops all task threads and releases ownership after %s host exit',
+  async (mode) => {
+    const root = await createTemporaryDataRoot('jobhunter-thread-host-');
+    const child = spawn(
+      process.execPath,
+      [
+        '--conditions=development',
+        '--import',
+        'tsx',
+        fileURLToPath(new URL('../fixtures/thread-host-main.ts', import.meta.url)),
+        root.path,
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true },
+    );
+    let errors = '';
+    child.stderr?.on('data', (chunk: Buffer) => {
+      errors += chunk.toString();
+    });
+    const exited = new Promise<void>((resolve) => {
+      child.once('exit', () => {
+        resolve();
+      });
+    });
+    try {
+      const deadline = Date.now() + 75_000;
+      while (Date.now() < deadline) {
+        if (child.exitCode !== null) throw new Error(`Fixture failed: ${errors}`);
+        if ((await readFile(path.join(root.path, 'ticks.txt'), 'utf8').catch(() => '')).length >= 2)
+          break;
+        await delay(25);
+      }
+      const identity: unknown = JSON.parse(
+        await readFile(path.join(root.path, 'executor.json'), 'utf8'),
+      );
+      expect(identity).toMatchObject({ pid: child.pid, isMainThread: false });
+      expect(identity).toHaveProperty('threadId', expect.any(Number));
+      const duplicate = acquireTaskServiceLock(root.path);
+      duplicate?.();
+      expect(duplicate).toBeNull();
+      const snapshot = once(child, 'message', { signal: AbortSignal.timeout(3000) });
+      child.send('revision');
+      await expect(snapshot.then(([value]) => value as unknown)).resolves.toMatchObject({
+        revisions: { profiles: 1 },
+      });
+      if (mode === 'graceful') child.send('shutdown');
+      else child.kill('SIGKILL');
+      await exited;
+      const count = (await readFile(path.join(root.path, 'ticks.txt'), 'utf8')).length;
+      await delay(200);
+      expect((await readFile(path.join(root.path, 'ticks.txt'), 'utf8')).length).toBe(count);
+      const release = acquireTaskServiceLock(root.path);
+      expect(release).not.toBeNull();
+      release?.();
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await exited;
+      await root.cleanup();
+    }
+  },
+  90_000,
+);

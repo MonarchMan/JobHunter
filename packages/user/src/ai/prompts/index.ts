@@ -57,8 +57,17 @@ export interface AiPromptStore {
   clearLegacy(): void;
   exclusive<T>(fn: () => T): T;
 }
+const promptError = Symbol.for('jobhunter.user.PromptError');
+
 /** 仅允许向客户端展示预定义的提示词错误。 */
-export class PromptError extends Error {}
+export class PromptError extends Error {
+  readonly [promptError] = true;
+
+  /** 同一进程共享提示词服务，各路由独立打包后不共享错误构造函数。 */
+  static override [Symbol.hasInstance](error: unknown): boolean {
+    return error instanceof Error && promptError in error;
+  }
+}
 /** 随包分发的模板，首次使用时复制到用户目录。 */
 type Role = z.infer<typeof role>;
 interface Templates {

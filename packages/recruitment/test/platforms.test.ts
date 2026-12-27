@@ -99,7 +99,7 @@ it('共享连接回调只记录原始租约清理结果，不串入其他平台�
   expect(other.mock.calls).toEqual([['closed']]);
 });
 
-it('平台任务包装入库异常时保留日志所需的原始 cause', async () => {
+it('平台任务包装入库异常时保留日志所需的原始 cause', async ({ signal }) => {
   const failure = new Error('fixture storage error');
   const handler = createPlatformTaskHandler('51job', {
     execute: vi.fn().mockRejectedValue(failure),
@@ -107,7 +107,7 @@ it('平台任务包装入库异常时保留日志所需的原始 cause', async (
   const result = handler.execute(
     {
       taskId: parseId(new SystemIdGenerator().generate(), 'Task'),
-      signal: new AbortController().signal,
+      signal: signal,
       clock: { now: () => utcInstant(1000) },
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
       services: {},
@@ -117,20 +117,15 @@ it('平台任务包装入库异常时保留日志所需的原始 cause', async (
   await expect(result).rejects.toHaveProperty('cause', failure);
 });
 
-it('正常 Worker 领取不套用手动重连策略', () => {
-  const handler = createBossPlatformTaskHandler({ execute: vi.fn() });
-  expect(handler.retryPayload).toBeUndefined();
-  expect(handler.manualRetryPayload?.({ action: 'acquire', generation: 1 }, null)).toEqual({
-    action: 'acquire',
-    generation: 1,
-    reconnect: true,
-  });
-});
-
 assertExamples(['boss', 'zhilian', '51job', 'liepin'] as const)(
   '%s 的失败获取任务手动重试显式重连',
   (provider) => {
-    const handler = createPlatformTaskHandler(provider, { execute: vi.fn() });
+    const service = { execute: vi.fn() };
+    const handler =
+      provider === 'boss'
+        ? createBossPlatformTaskHandler(service)
+        : createPlatformTaskHandler(provider, service);
+    expect(handler.retryPayload).toBeUndefined();
     expect(handler.manualRetryPayload?.({ action: 'acquire', generation: 1 }, null)).toEqual({
       action: 'acquire',
       generation: 1,
@@ -250,11 +245,13 @@ it('验证页与非 JSON 响应类型给出明确且不猜测正文的恢复提�
 
 /** 批次测试的可观察端口，用于验证请求和提交顺序。 */
 interface BatchFixture {
+  service: BossPlatformService;
   repository: Omit<PlatformRepository, 'recordProgress' | 'setStatus'> & {
     recordProgress: Mock<PlatformRepository['recordProgress']>;
     setStatus: Mock<PlatformRepository['setStatus']>;
   };
   session: {
+    onDisconnected?: NonNullable<PlatformSession['onDisconnected']>;
     detailEvidence?: NonNullable<PlatformSession['detailEvidence']>;
     discardDetail?: NonNullable<PlatformSession['discardDetail']>;
     release?: NonNullable<PlatformSession['release']>;
@@ -366,7 +363,26 @@ function batchFixture(
       'task',
       controller.signal,
     );
-  return { repository, session, save, controller, events, detail, connect, next, resume, acquire };
+  return {
+    service,
+    repository,
+    session,
+    save,
+    controller,
+    events,
+    detail,
+    connect,
+    next,
+    resume,
+    acquire,
+  };
+}
+
+/** 预先取得第一代连接，后续调用共享同一个会话。 */
+async function connectedBatch(...args: Parameters<typeof batchFixture>): Promise<BatchFixture> {
+  const f = batchFixture(...args);
+  await f.connect();
+  return f;
 }
 
 assertExamples([10, 15] as const)('每轮 %i 批续采重排不漏项且容量耗尽重置', async (limit) => {
@@ -632,10 +648,7 @@ it('单条详情强制重新读取，开始前清除旧证据', async () => {
   const f = batchFixture();
   const invalidated = vi.fn();
   f.repository.invalidateDetail = invalidated;
-  const service = new BossPlatformService(
-    { connect: () => Promise.resolve(f.session) },
-    f.repository,
-  );
+  const { service } = f;
   const signal = f.controller.signal;
   await service.execute({ action: 'connect' }, 'connect', signal);
   await service.execute({ action: 'detail', generation: 1, externalJobId: '1' }, 'single', signal);
@@ -715,8 +728,7 @@ assertExamples([
   [new PlatformJobPaused(), { skippedPaused: 1, skipped: 0 }, undefined],
   [new PlatformCompanyIdentityUnavailable(), { skipped: 1 }, 1],
 ] as const)('跳过不可保存的单条详情并继续后续候选 %#', async (error, skipped, missing) => {
-  const f = batchFixture();
-  await f.connect();
+  const f = await connectedBatch();
   f.session.readDetail.mockImplementation((id) =>
     id === '2' ? Promise.reject(error) : Promise.resolve(f.detail(id)),
   );
@@ -930,10 +942,7 @@ it('整页身份冲突不误报先前的跳过项，日志写入失败不影响�
       warn: vi.fn(),
       error: vi.fn(),
     };
-    const service = new BossPlatformService(
-      { connect: () => Promise.resolve(f.session) },
-      f.repository,
-    );
+    const { service } = f;
     f.session.readNext.mockImplementation((_, observe) => {
       observe?.(f.detail('anonymous'), 1, 'missing_company');
       if (failed) return Promise.reject(new PlatformError('parse_changed'));
@@ -970,10 +979,7 @@ it('末项跳过日志期间取消不推进批次或宣告成功', async () => {
     }),
     error: vi.fn(),
   };
-  const service = new BossPlatformService(
-    { connect: () => Promise.resolve(f.session) },
-    f.repository,
-  );
+  const { service } = f;
   await expect(
     service.execute({ action: 'acquire', generation: 0 }, 'task', f.controller.signal, logger),
   ).rejects.toThrow();
@@ -985,10 +991,7 @@ it('末项跳过日志期间取消不推进批次或宣告成功', async () => {
 it('恢复任务沿用原始序号，不重复记录此前已处理的匿名卡片', async () => {
   const f = batchFixture();
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-  const service = new BossPlatformService(
-    { connect: () => Promise.resolve(f.session) },
-    f.repository,
-  );
+  const { service } = f;
   const signal = f.controller.signal;
   f.session.readNext.mockImplementation((_, observe) => {
     const candidates = [f.detail('1'), f.detail('3')] as const;
@@ -1034,10 +1037,7 @@ it('日志经过真实线程通道、宿主和查询脱敏后，批次耗时及�
   const worker = createThreadLogger(channel.port, 'info');
   const logger = worker.child({ taskType: 'platform.boss', attempt: 1, parentTaskId: null });
   const f = batchFixture();
-  const service = new BossPlatformService(
-    { connect: () => Promise.resolve(f.session) },
-    f.repository,
-  );
+  const { service } = f;
   f.session.readNext.mockImplementation((_, observe) => {
     recordPlatformRequest('list');
     recordPlatformTiming('queueMs', 7);
@@ -1124,10 +1124,7 @@ assertExamples(interruptions)('中断原因与终态仅各记录一次 %s', asyn
         : new PlatformError('access_blocked', 37, 'verification_required'),
     );
   });
-  const service = new BossPlatformService(
-    { connect: () => Promise.resolve(f.session) },
-    f.repository,
-  );
+  const { service } = f;
   await expect(
     service.execute({ action: 'acquire', generation: 0 }, 'task', f.controller.signal, logger),
   ).rejects.toBeInstanceOf(PlatformError);
@@ -1184,33 +1181,19 @@ it('隔离过正文异常后仍须停止身份冲突，不能误用上一条的�
   expect(f.save).not.toHaveBeenCalled();
 });
 
-it('旧失败任务手动重试不能关闭后续健康代次', async () => {
-  const fixture = batchFixture();
-  await fixture.connect();
-  await fixture.connect();
-  fixture.session.disconnect.mockClear();
-  await expect(fixture.acquire(1, true)).rejects.toMatchObject({
-    category: 'session_unavailable',
-  });
-  expect(fixture.session.disconnect).not.toHaveBeenCalled();
-  expect(fixture.repository.generation()).toBe(2);
-  await expect(fixture.next()).resolves.toMatchObject({ status: 'available' });
-});
-
-it('持久代次已被其他连接替换时拒绝旧重试', async () => {
-  const fixture = batchFixture();
-  await fixture.connect();
-  fixture.repository.reset(Date.now());
-  fixture.session.disconnect.mockClear();
-  await expect(fixture.acquire(1, true)).rejects.toMatchObject({
-    category: 'session_unavailable',
-  });
-  expect(fixture.session.disconnect).not.toHaveBeenCalled();
+it.each(['reconnect', 'reset'])('换代后旧任务不得关闭当前连接 %s', async (mode) => {
+  const f = await connectedBatch();
+  if (mode === 'reconnect') await f.connect();
+  else f.repository.reset(Date.now());
+  f.session.disconnect.mockClear();
+  await expect(f.acquire(1, true)).rejects.toMatchObject({ category: 'session_unavailable' });
+  expect(f.session.disconnect).not.toHaveBeenCalled();
+  expect(f.repository.generation()).toBe(2);
+  if (mode === 'reconnect') await expect(f.next()).resolves.toMatchObject({ status: 'available' });
 });
 
 it('当前代次失败后显式重连获取，不沿用冻结会话', async () => {
-  const fixture = batchFixture();
-  await fixture.connect();
+  const fixture = await connectedBatch();
   fixture.session.readNext.mockRejectedValueOnce(new PlatformError('parse_changed'));
   await expect(fixture.acquire()).rejects.toMatchObject({ category: 'parse_changed' });
   await expect(fixture.acquire(1, true)).resolves.toMatchObject({
@@ -1222,8 +1205,7 @@ it('当前代次失败后显式重连获取，不沿用冻结会话', async () =
 });
 
 it('上下文观察回调保留当前任务进度，更新后才同任务继续', async () => {
-  const f = batchFixture();
-  await f.connect();
+  const f = await connectedBatch();
   f.session.readDetail.mockRejectedValueOnce(recoverableDetail(901));
   f.session.resume.mockImplementation((_signal, options) => {
     expect(options?.waitForChange).toBe(true);
@@ -1248,25 +1230,31 @@ it('上下文观察回调保留当前任务进度，更新后才同任务继续'
   expect(f.session.readNext).toHaveBeenCalledTimes(1);
 });
 
-assertExamples(['context_unchanged', 'resume_expired', 'auth_binding_changed'])(
-  '恢复 %s 保留原始脱敏请求摘要',
-  async (reason) => {
-    const f = batchFixture();
-    await f.connect();
-    const original = recoverableDetail();
-    original.message +=
-      ' [boss:http:detail;request=6;priorCode0=5;check=seed+name+ts;browserState=unknown]';
-    f.session.readDetail.mockRejectedValueOnce(original);
-    f.session.resume.mockRejectedValueOnce(new PlatformError('session_unavailable', null, reason));
-    await expect(f.next()).rejects.toMatchObject({
-      message: `${original.message} [recovery=${reason}]`,
-    });
-  },
-);
+assertExamples([
+  'context_unchanged',
+  'resume_expired',
+  'auth_binding_changed',
+  'context_read_failed',
+])('恢复 %s 保留诊断，不重复请求', async (reason) => {
+  const f = await connectedBatch();
+  const original = recoverableDetail();
+  original.message +=
+    ' [boss:http:detail;request=6;priorCode0=5;check=seed+name+ts;browserState=unknown]';
+  f.session.readDetail.mockRejectedValueOnce(original);
+  f.session.resume.mockRejectedValueOnce(new PlatformError('session_unavailable', null, reason));
+  await expect(f.next()).rejects.toMatchObject({
+    message: `${original.message} [recovery=${reason}]`,
+    ...(reason === 'resume_expired'
+      ? {}
+      : { reason, businessCode: reason === 'context_unchanged' ? 37 : null }),
+  });
+  expect(f.session.readDetail).toHaveBeenCalledTimes(1);
+  expect(f.session.resume).toHaveBeenCalledOnce();
+  expect(f.save).not.toHaveBeenCalled();
+});
 
 it('明确验证即使附带恢复上下文也不会自动恢复或发出下一条请求', async () => {
-  const f = batchFixture();
-  await f.connect();
+  const f = await connectedBatch();
   f.session.readDetail.mockRejectedValueOnce(
     new PlatformError('access_blocked', 37, 'verification_required', undefined, 'check_context'),
   );
@@ -1275,18 +1263,12 @@ it('明确验证即使附带恢复上下文也不会自动恢复或发出下一�
   expect(f.session.readDetail).toHaveBeenCalledTimes(1);
 });
 
-it('仅调试模式可复核非验证上下文并同任务续跑，不重抓已提交职位', async () => {
-  const f = batchFixture();
-  await f.connect();
+it('调试模式恢复不重抓已提交职位', async () => {
+  const f = await connectedBatch();
   f.session.resume.mockResolvedValue(undefined);
-  let blocked = false;
-  f.session.readDetail.mockImplementation((id) => {
-    if (id === '2' && !blocked) {
-      blocked = true;
-      return Promise.reject(recoverableDetail());
-    }
-    return Promise.resolve(f.detail(id));
-  });
+  f.session.readDetail
+    .mockResolvedValueOnce(f.detail('1'))
+    .mockRejectedValueOnce(recoverableDetail());
   await expect(f.next()).resolves.toMatchObject({ savedCount: 3, progress: { resumeCount: 1 } });
   expect(f.session.readDetail.mock.calls.map(([id]) => id)).toEqual(['1', '2', '2', '3']);
   expect(f.save.mock.calls.map(([job]) => job.externalJobId)).toEqual(['1', '2', '3']);
@@ -1294,40 +1276,8 @@ it('仅调试模式可复核非验证上下文并同任务续跑，不重抓已�
   expect(f.session.resume).toHaveBeenCalledTimes(1);
   expect(f.session.disconnect).not.toHaveBeenCalled();
 });
-
-assertExamples(['context_unchanged', 'context_read_failed', 'auth_binding_changed'])(
-  '上下文检查 %s 不重新请求职位，诊断保留具体原因',
-  async (reason) => {
-    const f = batchFixture();
-    await f.connect();
-    f.session.readDetail.mockRejectedValue(recoverableDetail());
-    f.session.resume.mockRejectedValue(new PlatformError('session_unavailable', null, reason));
-    await expect(f.next()).rejects.toMatchObject({
-      reason,
-      businessCode: reason === 'context_unchanged' ? 37 : null,
-    });
-    expect(f.session.readDetail).toHaveBeenCalledTimes(1);
-    expect(f.session.resume).toHaveBeenCalledTimes(1);
-    expect(f.save).not.toHaveBeenCalled();
-  },
-);
-
-it('自动恢复最多五次，额度耗尽不再检查或请求，保留累计次数', async () => {
-  const f = batchFixture();
-  await f.connect();
-  f.session.readDetail.mockRejectedValue(recoverableDetail());
-  f.session.resume.mockResolvedValue(undefined);
-  await expect(f.next()).rejects.toMatchObject({ businessCode: 37 });
-  expect(f.session.resume).toHaveBeenCalledTimes(5);
-  expect(f.session.readDetail).toHaveBeenCalledTimes(6);
-  expect(f.repository.recordProgress.mock.calls.at(-1)?.[2]).toMatchObject({ resumeCount: 5 });
-  await expect(f.resume()).rejects.toThrow();
-  expect(f.session.resume).toHaveBeenCalledTimes(5);
-});
-
 it('跨候选累计恢复次数，不因当前详情成功而重置预算', async () => {
-  const f = batchFixture();
-  await f.connect();
+  const f = await connectedBatch();
   const attempts = new Map<string, number>();
   f.session.resume.mockResolvedValue(undefined);
   f.session.readDetail.mockImplementation((id) => {
@@ -1349,11 +1299,12 @@ it('跨候选累计恢复次数，不因当前详情成功而重置预算', asyn
     saved: 2,
     currentExternalJobId: '3',
   });
+  await expect(f.resume()).rejects.toThrow();
+  expect(f.session.resume).toHaveBeenCalledTimes(5);
 });
 
 it('自动与显式恢复共享五次预算，未更新检查不占额度', async () => {
-  const f = batchFixture();
-  await f.connect();
+  const f = await connectedBatch();
   f.session.readDetail.mockRejectedValue(recoverableDetail());
   f.session.resume
     .mockResolvedValue(undefined)
@@ -1362,6 +1313,9 @@ it('自动与显式恢复共享五次预算，未更新检查不占额度', asyn
     .mockRejectedValueOnce(new PlatformError('session_unavailable', null, 'context_unchanged'));
   await expect(f.next()).rejects.toMatchObject({ reason: 'context_unchanged', businessCode: 37 });
   await expect(f.resume()).rejects.toMatchObject({ businessCode: 37 });
+  await expect(f.resume('resume-task', 'extra')).rejects.toMatchObject({
+    category: 'session_unavailable',
+  });
   expect(f.session.resume).toHaveBeenCalledTimes(6);
   expect(f.session.readDetail).toHaveBeenCalledTimes(6);
   expect(f.repository.recordProgress.mock.calls.at(-1)?.[2]).toMatchObject({ resumeCount: 5 });
@@ -1371,8 +1325,7 @@ assertExamples(['cancelled', 'generation_changed', 'expired'] as const)(
   '上下文校验过程中 %s 时禁止自动续跑',
   async (mode) => {
     let now = 1000;
-    const f = batchFixture(() => now);
-    await f.connect();
+    const f = await connectedBatch(() => now);
     f.session.readDetail.mockRejectedValue(recoverableDetail());
     f.session.resume.mockImplementation(() => {
       if (mode === 'cancelled') f.controller.abort();
@@ -1389,8 +1342,7 @@ assertExamples(['cancelled', 'generation_changed', 'expired'] as const)(
 assertExamples(['network_error', 'parse_changed', 'access_blocked'] as const)(
   '插件未标记的 %s 不触发自动或手动恢复',
   async (category) => {
-    const f = batchFixture();
-    await f.connect();
+    const f = await connectedBatch();
     f.session.readDetail.mockRejectedValue(new PlatformError(category, 37));
     await expect(f.next()).rejects.toMatchObject({ category });
     await expect(f.resume()).rejects.toMatchObject({ category: 'session_unavailable' });
@@ -1399,8 +1351,7 @@ assertExamples(['network_error', 'parse_changed', 'access_blocked'] as const)(
 );
 
 it('平台详情 302 保留已提交职位与固定重定向原因且不自动重试', async () => {
-  const fixture = batchFixture();
-  await fixture.connect();
+  const fixture = await connectedBatch();
   fixture.session.readDetail.mockImplementation((id) =>
     id === '3'
       ? Promise.reject(
@@ -1420,15 +1371,6 @@ it('平台详情 302 保留已提交职位与固定重定向原因且不自动�
       evidence: { httpStatus: 302 },
     },
   });
-});
-
-it('列表 37 不触发详情恢复路径', async () => {
-  const f = batchFixture();
-  await f.connect();
-  f.session.readNext.mockRejectedValue(new PlatformError('access_blocked', 37));
-  await expect(f.next()).rejects.toMatchObject({ businessCode: 37 });
-  expect(f.session.resume).not.toHaveBeenCalled();
-  expect(f.session.readDetail).not.toHaveBeenCalled();
 });
 
 it('日常获取结束等待页面释放，下一轮使用新的页面代次', async () => {
@@ -1451,8 +1393,7 @@ it('日常获取结束等待页面释放，下一轮使用新的页面代次', a
 });
 
 it('日常获取拒绝旧代次，37 冻结后不能通过自动连接重置工作集', async () => {
-  const fixture = batchFixture();
-  await fixture.connect();
+  const fixture = await connectedBatch();
   await expect(fixture.acquire(99)).rejects.toBeInstanceOf(PlatformError);
   expect(fixture.session.readNext).not.toHaveBeenCalled();
   const failure = recoverableDetail();
@@ -1469,25 +1410,10 @@ it('日常获取拒绝旧代次，37 冻结后不能通过自动连接重置工�
   expect(fixture.repository.generation()).toBe(1);
 });
 
-it('显式重试可替换冻结会话及过期代次，普通获取仍拒绝', async () => {
-  // 1、模拟第二次列表等待失败，避免用安全验证自动化来恢复。
-  const fixture = batchFixture();
-  await fixture.acquire();
-  fixture.session.readNext.mockRejectedValueOnce(
-    new PlatformError('session_unavailable', null, 'list_response_timeout'),
-  );
-  await expect(fixture.acquire()).rejects.toBeInstanceOf(PlatformError);
-  await expect(fixture.acquire()).rejects.toBeInstanceOf(PlatformError);
-  // 2、用户显式重试创建新连接但仍以相同任务身份记录结果。
-  await expect(fixture.acquire(99, true)).resolves.toMatchObject({ savedCount: 3, generation: 3 });
-  expect(fixture.session.disconnect).toHaveBeenCalledTimes(3);
-});
-
-it('首页 HTTP 查询传入连接且活动批次拒绝悄悄替换查询', async () => {
+it('首页 HTTP 查询传入连接且活动批次拒绝悄悄替换查询', async ({ signal }) => {
   const fixture = batchFixture();
   const provider = { connect: vi.fn().mockResolvedValue(fixture.session) };
   const service = new BossPlatformService(provider, fixture.repository);
-  const signal = new AbortController().signal;
   const search = { keyword: '研发', city: '' };
   await service.execute({ action: 'acquire', generation: 0, search }, 'home', signal);
   expect(provider.connect).toHaveBeenCalledWith({ action: 'connect', search }, signal);
@@ -1512,7 +1438,7 @@ it('首页 HTTP 查询传入连接且活动批次拒绝悄悄替换查询', asyn
   service.close();
 });
 
-it('页面歧义先返回选择结果，确认后才读取一批；连接异常不发列表请求', async () => {
+it('页面歧义先返回选择结果，确认后才读取一批；连接异常不发列表请求', async ({ signal }) => {
   const fixture = batchFixture();
   const provider = {
     connect: vi
@@ -1526,7 +1452,6 @@ it('页面歧义先返回选择结果，确认后才读取一批；连接异常�
       .mockResolvedValue(fixture.session),
   };
   const service = new BossPlatformService(provider, fixture.repository);
-  const signal = new AbortController().signal;
   await expect(
     service.execute({ action: 'acquire', generation: 0 }, 'choose', signal),
   ).resolves.toMatchObject({
@@ -1556,46 +1481,9 @@ it('页面歧义先返回选择结果，确认后才读取一批；连接异常�
   expect(fixture.session.readNext).toHaveBeenCalledTimes(1);
 });
 
-it('显式恢复只处理未提交候选，原列表和已保存详情不再请求', async () => {
-  const fixture = batchFixture();
-  await fixture.connect();
-  fixture.session.readDetail.mockImplementation((id) =>
-    id === '2' ? Promise.reject(recoverableDetail()) : Promise.resolve(fixture.detail(id)),
-  );
-  await expect(fixture.next()).rejects.toMatchObject({ businessCode: 37 });
-  fixture.session.resume.mockRejectedValueOnce(
-    new PlatformError('session_unavailable', null, 'context_unchanged'),
-  );
-  await expect(fixture.resume()).rejects.toMatchObject({ reason: 'context_unchanged' });
-  expect(fixture.session.readDetail).toHaveBeenCalledTimes(2);
-  fixture.session.readDetail.mockImplementation((id) => Promise.resolve(fixture.detail(id)));
-  await expect(fixture.resume()).resolves.toMatchObject({
-    savedCount: 2,
-    resumedFromTaskId: 'task',
-    candidates: [{ externalJobId: '2' }, { externalJobId: '3' }],
-  });
-  expect(fixture.session.readNext).toHaveBeenCalledTimes(1);
-  expect(fixture.session.readDetail.mock.calls.map(([id]) => id)).toEqual(['1', '2', '2', '3']);
-  expect(fixture.save.mock.calls.map(([job]) => job.externalJobId)).toEqual(['1', '2', '3']);
-  await expect(fixture.resume()).rejects.toMatchObject({ category: 'session_unavailable' });
-});
-
-it('恢复再次失败后拒绝旧任务引用，换代不能继续旧批次', async () => {
-  const fixture = batchFixture();
-  await fixture.connect();
-  fixture.session.readDetail.mockRejectedValue(recoverableDetail());
-  await expect(fixture.next()).rejects.toThrow();
-  await expect(fixture.resume()).rejects.toThrow();
-  await expect(fixture.resume()).rejects.toMatchObject({ category: 'session_unavailable' });
-  expect(fixture.session.resume).toHaveBeenCalledTimes(3);
-  await fixture.connect();
-  await expect(fixture.resume()).rejects.toMatchObject({ category: 'session_unavailable' });
-});
-
 assertExamples(['expired', 'cancelled'] as const)('恢复 %s 时不请求剩余详情', async (mode) => {
   let now = 1000;
-  const fixture = batchFixture(() => now);
-  await fixture.connect();
+  const fixture = await connectedBatch(() => now);
   fixture.session.readDetail.mockRejectedValue(recoverableDetail());
   await expect(fixture.next()).rejects.toThrow();
   if (mode === 'expired') now += 600_000;
@@ -1620,13 +1508,17 @@ it('恢复命令必须引用稳定任务 ID 并明确确认官网正常', () => 
 });
 
 it('多段恢复仅补剩余职位，每条只提交一次，不重复读取列表', async () => {
-  const f = batchFixture();
-  await f.connect();
+  const f = await connectedBatch();
   let blocked = '2';
   f.session.readDetail.mockImplementation((id) =>
     id === blocked ? Promise.reject(recoverableDetail()) : Promise.resolve(f.detail(id)),
   );
   await expect(f.next()).rejects.toThrow();
+  f.session.resume.mockRejectedValueOnce(
+    new PlatformError('session_unavailable', null, 'context_unchanged'),
+  );
+  await expect(f.resume()).rejects.toMatchObject({ reason: 'context_unchanged' });
+  expect(f.session.readDetail).toHaveBeenCalledTimes(2);
   blocked = '3';
   await expect(f.resume('task', 'r1')).rejects.toThrow();
   await expect(f.resume('task', 'stale')).rejects.toThrow();
@@ -1637,33 +1529,14 @@ it('多段恢复仅补剩余职位，每条只提交一次，不重复读取列�
   });
   expect(f.session.readNext).toHaveBeenCalledTimes(1);
   expect(f.session.readDetail.mock.calls.map(([id]) => id)).toEqual(['1', '2', '2', '3', '3']);
-  expect(f.save.mock.calls.map(([job]) => job.externalJobId)).toEqual(['1', '2', '3']);
-});
-
-it('五次恢复耗尽后拒绝第六次，未更新检查不消耗有效次数', async () => {
-  const f = batchFixture();
   await f.connect();
-  f.session.readDetail.mockRejectedValue(recoverableDetail());
-  await expect(f.next()).rejects.toThrow();
-  f.session.resume.mockRejectedValueOnce(
-    new PlatformError('session_unavailable', null, 'context_unchanged'),
-  );
-  await expect(f.resume()).rejects.toThrow();
-  let source = 'task';
-  for (let i = 1; i <= 5; i++) {
-    const id = `r${String(i)}`;
-    await expect(f.resume(source, id)).rejects.toThrow();
-    source = id;
-  }
-  await expect(f.resume(source, 'r6')).rejects.toThrow();
-  expect(f.session.readDetail).toHaveBeenCalledTimes(6);
-  expect(f.session.resume).toHaveBeenCalledTimes(11);
+  await expect(f.resume('r1', 'stale')).rejects.toMatchObject({ category: 'session_unavailable' });
+  expect(f.save.mock.calls.map(([job]) => job.externalJobId)).toEqual(['1', '2', '3']);
 });
 
 it('恢复不能延长原批次十分钟期限', async () => {
   let now = 1000;
-  const f = batchFixture(() => now);
-  await f.connect();
+  const f = await connectedBatch(() => now);
   f.session.readDetail.mockRejectedValue(recoverableDetail());
   await expect(f.next()).rejects.toThrow();
   now += 590000;
@@ -1674,8 +1547,7 @@ it('恢复不能延长原批次十分钟期限', async () => {
 });
 
 it('恢复中的网络错误不能继续沿用 37 恢复链', async () => {
-  const f = batchFixture();
-  await f.connect();
+  const f = await connectedBatch();
   f.session.readDetail.mockRejectedValueOnce(recoverableDetail());
   await expect(f.next()).rejects.toThrow();
   f.session.readDetail.mockRejectedValueOnce(new PlatformError('network_error'));
@@ -1708,30 +1580,8 @@ it('显式浏览器模式透传给连接端口，省略时不改变历史命令'
   expect(legacy).not.toHaveProperty('acquisitionMode');
 });
 
-it('automatically saves one complete batch in serial order without reading another page', async () => {
-  const fixture = batchFixture();
-  await fixture.connect();
-  expect(await fixture.next()).toMatchObject({ savedCount: 3, hasMore: true });
-  expect(fixture.events).toEqual([
-    'detail:1',
-    'save:1',
-    'detail:2',
-    'save:2',
-    'detail:3',
-    'save:3',
-  ]);
-  expect(fixture.session.readNext).toHaveBeenCalledTimes(1);
-  expect(fixture.repository.recordProgress).toHaveBeenLastCalledWith(
-    'task',
-    1,
-    expect.objectContaining({ stage: 'complete', total: 3, processed: 3, saved: 3, failure: null }),
-    expect.any(Number),
-  );
-});
-
 it('stops after a detail failure, retains committed jobs and freezes retries without closing CDP', async () => {
-  const fixture = batchFixture();
-  await fixture.connect();
+  const fixture = await connectedBatch();
   fixture.session.readDetail.mockImplementation((id) => {
     if (id === '2') return Promise.reject(new PlatformError('parse_changed'));
     return Promise.resolve(fixture.detail(id));
@@ -1756,26 +1606,23 @@ it('stops after a detail failure, retains committed jobs and freezes retries wit
   );
 });
 
-it('详情请求前记录稳定身份，成功后清除检查点且拒绝 URL 和凭据字段', async () => {
-  const fixture = batchFixture();
-  await fixture.connect();
-  fixture.session.readDetail.mockImplementation((id) => {
-    expect(fixture.repository.recordProgress.mock.lastCall?.[2]).toMatchObject({
-      stage: 'detail',
-      currentExternalJobId: id,
-    });
-    return Promise.resolve(fixture.detail(id));
+it('按序逐条保存，完成后清除断点，拒绝带凭据的身份', async () => {
+  const f = await connectedBatch();
+  const { progress, ...result } = await f.next();
+  expect(result).toMatchObject({ savedCount: 3, hasMore: true });
+  expect(f.events).toEqual(['detail:1', 'save:1', 'detail:2', 'save:2', 'detail:3', 'save:3']);
+  expect(f.session.readNext).toHaveBeenCalledOnce();
+  expect(progress).toMatchObject({
+    stage: 'complete',
+    total: 3,
+    processed: 3,
+    saved: 3,
+    failure: null,
   });
-  const result = await fixture.next();
-  expect(result.progress).not.toHaveProperty('currentExternalJobId');
-  const progress = result.progress;
-  for (const id of ['job:1981234567', 'a:80123456'])
-    expect(
-      platformProgressSchema.safeParse({ ...progress, currentExternalJobId: id }).success,
-    ).toBe(true);
-  expect(
-    platformProgressSchema.safeParse({ ...progress, currentExternalJobId: 'abc_12-~' }).success,
-  ).toBe(true);
+  expect(progress).not.toHaveProperty('currentExternalJobId');
+  const validId = (currentExternalJobId: string): boolean =>
+    platformProgressSchema.safeParse({ ...progress, currentExternalJobId }).success;
+  for (const id of ['job:1981234567', 'a:80123456', 'abc_12-~']) expect(validId(id)).toBe(true);
   for (const id of [
     '',
     'https://www.zhipin.com/job_detail/id.html?securityId=secret',
@@ -1787,9 +1634,7 @@ it('详情请求前记录稳定身份，成功后清除检查点且拒绝 URL �
     'job:123:456',
     'x'.repeat(513),
   ])
-    expect(
-      platformProgressSchema.safeParse({ ...progress, currentExternalJobId: id }).success,
-    ).toBe(false);
+    expect(validId(id)).toBe(false);
   expect(platformProgressSchema.safeParse({ ...progress, securityId: 'secret' }).success).toBe(
     false,
   );
@@ -1800,37 +1645,23 @@ it('断线更新当前代次，旧连接通知和显式关闭不污染新连接'
   const fixture = batchFixture();
   const listeners: (() => void)[] = [];
   const unsubscribe = vi.fn();
-  const provider = {
-    connect: () =>
-      Promise.resolve({
-        ...fixture.session,
-        onDisconnected: (listener: () => void) => {
-          listeners.push(listener);
-          return unsubscribe;
-        },
-      }),
+  fixture.session.onDisconnected = (listener) => {
+    listeners.push(listener);
+    return unsubscribe;
   };
-  const service = new BossPlatformService(provider, fixture.repository);
-  const command = {
-    action: 'connect' as const,
-    portFile: '/fixture/DevToolsActivePort',
-    targetId: 'test',
-  };
-  await service.execute(command, 'first', fixture.controller.signal);
+  await fixture.connect();
   listeners[0]?.();
   expect(fixture.repository.setStatus).toHaveBeenLastCalledWith(
     1,
     'unavailable',
     expect.any(Number),
   );
-  await service.execute(command, 'second', fixture.controller.signal);
+  await fixture.connect();
   expect(unsubscribe).toHaveBeenCalledTimes(1);
   listeners[0]?.();
   expect(fixture.repository.setStatus).toHaveBeenLastCalledWith(2, 'connected', expect.any(Number));
-  await expect(
-    service.execute({ action: 'next', generation: 2 }, 'next', fixture.controller.signal),
-  ).resolves.toMatchObject({ savedCount: 3 });
-  service.close();
+  await expect(fixture.next()).resolves.toMatchObject({ savedCount: 3 });
+  fixture.service.close();
   listeners[1]?.();
   expect(fixture.repository.setStatus).toHaveBeenLastCalledWith(
     2,
@@ -1841,26 +1672,11 @@ it('断线更新当前代次，旧连接通知和显式关闭不污染新连接'
 
 it('订阅时已经断线不能宣称连接成功', async () => {
   const fixture = batchFixture();
-  const service = new BossPlatformService(
-    {
-      connect: () =>
-        Promise.resolve({
-          ...fixture.session,
-          onDisconnected: (listener: () => void) => {
-            listener();
-            return () => undefined;
-          },
-        }),
-    },
-    fixture.repository,
-  );
-  await expect(
-    service.execute(
-      { action: 'connect', portFile: '/fixture/DevToolsActivePort', targetId: 'test' },
-      'task',
-      fixture.controller.signal,
-    ),
-  ).rejects.toMatchObject({ category: 'session_unavailable' });
+  fixture.session.onDisconnected = (listener) => {
+    listener();
+    return () => undefined;
+  };
+  await expect(fixture.connect()).rejects.toMatchObject({ category: 'session_unavailable' });
   expect(fixture.repository.setStatus).toHaveBeenLastCalledWith(
     1,
     'unavailable',
@@ -1921,8 +1737,7 @@ assertExamples(['list', 'detail'] as const)(
 assertExamples(['cancel', 'generation'] as const)(
   'rejects a late detail after %s before saving or requesting more',
   async (mode) => {
-    const fixture = batchFixture();
-    await fixture.connect();
+    const fixture = await connectedBatch();
     fixture.session.readDetail.mockImplementation((id) => {
       if (mode === 'cancel') fixture.controller.abort();
       else fixture.repository.reset(0);
@@ -1934,43 +1749,22 @@ assertExamples(['cancel', 'generation'] as const)(
   },
 );
 
-it('retains CDP after request failure, freezes actions, and closes on explicit disconnect or shutdown', async () => {
-  let generation = 0;
-  const repository: PlatformRepository = {
-    reset: () => ++generation,
-    generation: () => generation,
-    setStatus: vi.fn(),
-    save: () => 'unused',
-    recordProgress: vi.fn(),
-  };
-  const disconnect = vi.fn();
-  const readNext = vi.fn().mockRejectedValue(new PlatformError('access_blocked', 37));
-  const provider = { connect: vi.fn().mockResolvedValue({ disconnect, readNext }) };
-  const service = new BossPlatformService(provider, repository);
-  const signal = new AbortController().signal;
-  const connect = {
-    action: 'connect' as const,
-    portFile: '/profile/DevToolsActivePort',
-    targetId: 'valid',
-  };
-  // 1、失败后只冻结，不释放授权或自动重连，重复调用不再访问上游。
-  await service.execute(connect, 'task', signal);
-  await expect(
-    service.execute({ action: 'next', generation }, 'task', signal),
-  ).rejects.toMatchObject({ category: 'access_blocked' });
-  await expect(
-    service.execute({ action: 'next', generation }, 'task', signal),
-  ).rejects.toMatchObject({ category: 'session_unavailable' });
-  expect(readNext).toHaveBeenCalledTimes(1);
-  expect(provider.connect).toHaveBeenCalledTimes(1);
-  expect(disconnect).not.toHaveBeenCalled();
-  // 2、用户断开、替换及 Worker 退出均释放连接；重复 close 无额外操作。
-  await service.execute({ action: 'disconnect', generation }, 'task', signal);
-  expect(disconnect).toHaveBeenCalledTimes(1);
-  await service.execute(connect, 'task', signal);
-  await service.execute(connect, 'task', signal);
-  expect(disconnect).toHaveBeenCalledTimes(2);
+it('列表被拦截后冻结，只有显式断开、替换或退出才释放授权', async () => {
+  const f = await connectedBatch();
+  const { session, service } = f;
+  session.readNext.mockRejectedValue(new PlatformError('access_blocked', 37));
+  await expect(f.next()).rejects.toMatchObject({ category: 'access_blocked', businessCode: 37 });
+  await expect(f.next()).rejects.toMatchObject({ category: 'session_unavailable' });
+  expect(session.readNext).toHaveBeenCalledOnce();
+  expect(session.resume).not.toHaveBeenCalled();
+  expect(session.readDetail).not.toHaveBeenCalled();
+  expect(session.disconnect).not.toHaveBeenCalled();
+  await service.execute({ action: 'disconnect', generation: 1 }, 'task', f.controller.signal);
+  expect(session.disconnect).toHaveBeenCalledOnce();
+  await f.connect();
+  await f.connect();
+  expect(session.disconnect).toHaveBeenCalledTimes(2);
   service.close();
   service.close();
-  expect(disconnect).toHaveBeenCalledTimes(3);
+  expect(session.disconnect).toHaveBeenCalledTimes(3);
 });

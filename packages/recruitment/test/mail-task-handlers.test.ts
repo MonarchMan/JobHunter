@@ -1,23 +1,27 @@
 import { assertExamples } from '../../../scripts/test/examples.js';
 import { contentHash, parseId, utcInstant, type TaskId } from '@jobhunter/common/domain';
 import type { RecruitmentMailClassification } from '@jobhunter/recruitment/domain';
-import type {
-  ExternalMailMessage,
-  MailboxConfig,
-  MailboxConnector,
-} from '@jobhunter/recruitment/mail-contracts';
-import { MailConnectorError } from '@jobhunter/recruitment/mail-contracts';
-import { recruitmentMailPolicyVersion } from '../src/mail/application/mail-task-handlers.js';
-import { describe, expect, it, vi } from 'vitest';
 import {
+  type ExternalMailMessage,
+  type MailboxConfig,
+  type MailboxConnector,
+  MailConnectorError,
+  type MailboxRuntimeState,
+} from '@jobhunter/recruitment/mail-contracts';
+import {
+  recruitmentMailPolicyVersion,
   createMailboxSyncTaskHandler,
   MailClassificationService,
   type RecruitmentMailClassificationPort,
   type RecruitmentMailMessageRef,
   type RecruitmentMailProcessingRepository,
 } from '../src/mail/application/mail-task-handlers.js';
+import { describe, expect, it, vi } from 'vitest';
 import type { RecruitmentMailClassificationResult } from '../src/mail/application/mail-classifier.js';
-import type { MailSyncService } from '../src/mail/application/mail-sync-service.js';
+import {
+  MailSyncService,
+  type MailRuntimeStatePort,
+} from '../src/mail/application/mail-sync-service.js';
 import type { TaskHandlerContext } from '@jobhunter/common/tasks';
 
 const mailbox: MailboxConfig = {
@@ -131,40 +135,27 @@ function classification(
   };
 }
 
-/** 记录分类阶段的持久化副作用，不模拟数据库实现细节。 */
-class RecordingRepository implements RecruitmentMailProcessingRepository {
-  public listPendingReferences(
-    mailboxKey: string,
-    afterId: string,
-  ): readonly RecruitmentMailMessageRef[] {
-    void mailboxKey;
-    void afterId;
-    return [];
-  }
-
-  public readonly updates: Parameters<
-    RecruitmentMailProcessingRepository['updateMessageStatus']
-  >[0][] = [];
-  public readonly events: Parameters<
-    RecruitmentMailProcessingRepository['appendAcceptedApplicationEvent']
-  >[0][] = [];
-
-  public findMessageRef(id: string): RecruitmentMailMessageRef | null {
-    return id === pendingMessage.id ? { ...pendingMessage } : null;
-  }
-
-  public updateMessageStatus(
-    input: Parameters<RecruitmentMailProcessingRepository['updateMessageStatus']>[0],
-  ): void {
-    this.updates.push(input);
-  }
-
-  public appendAcceptedApplicationEvent(
-    input: Parameters<RecruitmentMailProcessingRepository['appendAcceptedApplicationEvent']>[0],
-  ): boolean {
-    this.events.push(input);
-    return true;
-  }
+/** 每个场景记录分类状态与提交事件，保留端口的真实参数类型。 */
+type Repo = RecruitmentMailProcessingRepository;
+type RecordingRepo = Repo & {
+  updates: Parameters<Repo['updateMessageStatus']>[0][];
+  events: Parameters<Repo['appendAcceptedApplicationEvent']>[0][];
+};
+function recordingRepository(): RecordingRepo {
+  const updates: Parameters<Repo['updateMessageStatus']>[0][] = [];
+  const events: Parameters<Repo['appendAcceptedApplicationEvent']>[0][] = [];
+  const repository: Repo = {
+    listPendingReferences: () => [],
+    findMessageRef: (id) => (id === pendingMessage.id ? { ...pendingMessage } : null),
+    updateMessageStatus(input) {
+      updates.push(input);
+    },
+    appendAcceptedApplicationEvent(input) {
+      events.push(input);
+      return true;
+    },
+  };
+  return Object.assign(repository, { updates, events });
 }
 
 /** 创建只返回正文的连接器；发现和健康检查不属于本处理器测试范围。 */
@@ -191,20 +182,31 @@ function connector(): MailboxConnector {
 /** 稳定的内部引用 ID 计算替身，避免测试接触持久化哈希细节。 */
 const messageRefIdOf = (): string => 'message-ref-1';
 
+const payload = { mailboxKey: mailbox.mailboxKey };
+const configs = { list: () => Promise.resolve([mailbox]) };
+
+/** 按场景提供扫描和分类端口，默认无积压。 */
+function syncHandler(
+  sync: MailSyncService['sync'],
+  classification: Partial<Pick<MailClassificationService, 'pending' | 'classifyOne'>> = {},
+  enabled = true,
+): ReturnType<typeof createMailboxSyncTaskHandler> {
+  return createMailboxSyncTaskHandler({
+    configs: { list: () => Promise.resolve([{ ...mailbox, enabled }]) },
+    connectorFor: connector,
+    service: { sync } as MailSyncService,
+    classification: { pending: () => [], ...classification } as MailClassificationService,
+  });
+}
+
 describe('mailbox sync task handler', () => {
   it('distinguishes temporary scan errors from revoked authorization', async () => {
     const sync = vi
       .fn<MailSyncService['sync']>()
       .mockRejectedValueOnce(new MailConnectorError('network_temporary', 'offline'))
       .mockRejectedValueOnce(new MailConnectorError('authentication_required', 'invalid_grant'));
-    const handler = createMailboxSyncTaskHandler({
-      configs: { list: () => Promise.resolve([mailbox]) },
-      connectorFor: connector,
-      service: { sync } as unknown as MailSyncService,
-      classification: { pending: () => [] } as unknown as MailClassificationService,
-    });
-    const run = (): ReturnType<typeof handler.execute> =>
-      handler.execute(context(), { mailboxKey: mailbox.mailboxKey });
+    const handler = syncHandler(sync);
+    const run = (): ReturnType<typeof handler.execute> => handler.execute(context(), payload);
     await expect(run()).rejects.toMatchObject({ category: 'network_temporary' });
     await expect(run()).rejects.toMatchObject({
       category: 'invalid_config',
@@ -213,7 +215,7 @@ describe('mailbox sync task handler', () => {
   });
 
   assertExamples(['backlog', 'page'])('isolates a missing message from the %s', async (origin) => {
-    const repository = new RecordingRepository();
+    const repository = recordingRepository();
     const missing = pendingMessage;
     const next = { ...message, externalMessageKey: 'INBOX:1:3' };
     const mail = connector();
@@ -224,7 +226,6 @@ describe('mailbox sync task handler', () => {
       origin === 'backlog' && !after ? [missing] : [],
     );
     const classify = vi.fn().mockResolvedValue(classification());
-    const configs = { list: () => Promise.resolve([mailbox]) };
     const connectorFor = (): ReturnType<typeof connector> => mail;
     const service = new MailClassificationService({
       configs,
@@ -239,7 +240,7 @@ describe('mailbox sync task handler', () => {
       async (_config, _connector, _ref, _signal, control) => {
         if (!control) throw new Error('Missing page control');
         await control.processPage(origin === 'page' ? [missing, next] : [next]);
-        control.onPageCommitted?.({ lastUid: 3 });
+        control.onPageCommitted?.({ INBOX: { lastUid: 3 } });
         return { pages: 1, messages: 1, cursor: null };
       },
     );
@@ -252,15 +253,20 @@ describe('mailbox sync task handler', () => {
       service: { sync } as unknown as MailSyncService,
       classification: service,
     });
-    await expect(
-      handler.execute({ ...taskContext, checkpoint }, { mailboxKey: mailbox.mailboxKey }),
-    ).resolves.toMatchObject({ pages: 1, classified: 1 });
+    expect(handler.taskType).toBe('mailbox.sync@v1');
+    expect(handler.concurrencyKey?.(payload)).toBe('mailbox-sync:mailbox-1');
+    await expect(handler.execute({ ...taskContext, checkpoint }, payload)).resolves.toMatchObject({
+      pages: 1,
+      classified: 1,
+    });
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(sync.mock.calls[0]?.[0]).toMatchObject(payload);
     expect(repository.updates).toMatchObject([
       { id: missing.id, status: 'ignored' },
       { id: 'next-ref', status: 'accepted' },
     ]);
     expect(classify).toHaveBeenCalledOnce();
-    expect(checkpoint).toHaveBeenCalledWith({ completedCursors: [{ lastUid: 3 }] });
+    expect(checkpoint).toHaveBeenCalledWith({ completedCursors: [{ INBOX: { lastUid: 3 } }] });
     expect(warn).toHaveBeenCalledWith('mailbox.messages_unavailable', { unavailable: 1 });
   });
 
@@ -274,18 +280,11 @@ describe('mailbox sync task handler', () => {
         return { pages: 1, messages: 1, cursor: null };
       },
     );
-    const handler = createMailboxSyncTaskHandler({
-      configs: { list: () => Promise.resolve([mailbox]) },
-      connectorFor: () => connector(),
-      service: { sync } as unknown as MailSyncService,
-      classification: {
-        pending: (_key: string, after: string) => (after ? [] : [{ ...message, id: 'old' }]),
-        classifyOne,
-      } as unknown as MailClassificationService,
+    const handler = syncHandler(sync, {
+      pending: (_key, after) => (after ? [] : [{ ...pendingMessage, id: 'old' }]),
+      classifyOne,
     });
-    await expect(handler.execute(context(), { mailboxKey: mailbox.mailboxKey })).rejects.toBe(
-      failure,
-    );
+    await expect(handler.execute(context(), payload)).rejects.toBe(failure);
     expect(classifyOne).toHaveBeenCalledTimes(2);
     expect(classifyOne.mock.calls[0]?.[0]).toMatchObject({
       taskId: context().taskId,
@@ -293,127 +292,59 @@ describe('mailbox sync task handler', () => {
     });
     // 1、发现阶段有失败时 processPage 必须向上传播，不能提交该页游标。
     classifyOne.mockRejectedValue(failure);
-    await expect(handler.execute(context(), { mailboxKey: mailbox.mailboxKey })).rejects.toBe(
-      failure,
-    );
+    await expect(handler.execute(context(), payload)).rejects.toBe(failure);
   });
 
-  it('scopes a task to a single mailbox and runs page classification inline', async () => {
-    const sync = vi
-      .fn<MailSyncService['sync']>()
-      .mockImplementation((_config, _connector, _credentialRef, signal, control) => {
-        void signal;
-        // 模拟一页两封引用的同步过程：保存后由控制钩子分类并落检查点。
-        void control?.processPage([
-          { ...message },
-          { ...message, externalMessageKey: 'INBOX:1:3' },
-        ]);
-        control?.onPageCommitted?.({ INBOX: { lastUid: 20 } });
-        return Promise.resolve({ pages: 1, messages: 2, cursor: null });
-      });
-    const checkpoints: unknown[] = [];
-    const controller = new AbortController();
-    const base = context(controller);
-    const handler = createMailboxSyncTaskHandler({
-      configs: { list: () => Promise.resolve([mailbox]) },
-      connectorFor: () => connector(),
-      service: { sync } as unknown as MailSyncService,
-      classification: {
-        pending: () => [],
-        classifyOne: () => Promise.resolve('accepted'),
-      } as unknown as MailClassificationService,
-    });
-
-    const output = await handler.execute(
-      { ...base, checkpoint: (value) => checkpoints.push(value) },
-      { mailboxKey: mailbox.mailboxKey },
-    );
-
-    expect(handler.taskType).toBe('mailbox.sync@v1');
-    expect(handler.concurrencyKey?.({ mailboxKey: mailbox.mailboxKey })).toBe(
-      'mailbox-sync:mailbox-1',
-    );
-    expect(sync).toHaveBeenCalledTimes(1);
-    expect(sync.mock.calls[0]?.[0]).toMatchObject({ mailboxKey: mailbox.mailboxKey });
-    expect(output).toMatchObject({ mailboxKey: mailbox.mailboxKey, pages: 1, messages: 2 });
-    expect(checkpoints).toHaveLength(1);
-  });
-
-  it('rejects a payload without a mailbox key', () => {
-    const handler = createMailboxSyncTaskHandler({
-      configs: { list: () => Promise.resolve([mailbox]) },
-      connectorFor: () => connector(),
-      service: { sync: vi.fn() } as unknown as MailSyncService,
-      classification: {
-        pending: () => [],
-        classifyOne: () => Promise.resolve(null),
-      } as unknown as MailClassificationService,
-    });
-
+  it('校验邮箱键，禁用邮箱不发起扫描', async () => {
+    const sync = vi.fn();
+    const handler = syncHandler(sync, {}, false);
     expect(() => handler.payloadSchema.parse({})).toThrow();
-    expect(() => handler.payloadSchema.parse({ mailboxKey: mailbox.mailboxKey })).not.toThrow();
-  });
-
-  it('fails with invalid_config when the mailbox is disabled or unknown', async () => {
-    const handler = createMailboxSyncTaskHandler({
-      configs: { list: () => Promise.resolve([{ ...mailbox, enabled: false }]) },
-      connectorFor: () => connector(),
-      service: { sync: vi.fn() } as unknown as MailSyncService,
-      classification: {
-        pending: () => [],
-        classifyOne: () => Promise.resolve(null),
-      } as unknown as MailClassificationService,
+    expect(handler.payloadSchema.parse(payload)).toMatchObject(payload);
+    await expect(handler.execute(context(), payload)).rejects.toMatchObject({
+      category: 'invalid_config',
     });
-
-    await expect(
-      handler.execute(context(), { mailboxKey: mailbox.mailboxKey }),
-    ).rejects.toMatchObject({ category: 'invalid_config' });
+    expect(sync).not.toHaveBeenCalled();
   });
 });
 
-/** 使用固定分类端口运行单邮件分类，便于验证事件提交门槛。 */
-async function execute(result: RecruitmentMailClassificationResult): Promise<{
-  output: Awaited<ReturnType<MailClassificationService['classifyOne']>>;
-  repository: RecordingRepository;
-}> {
-  const repository = new RecordingRepository();
-  const classifier: RecruitmentMailClassificationPort = { classify: () => Promise.resolve(result) };
+/** 复用单封邮件的身份、引用和时钟。 */
+function classificationRun(
+  classify: RecruitmentMailClassificationPort['classify'],
+  controller = new AbortController(),
+): { repository: RecordingRepo; run: () => ReturnType<MailClassificationService['classifyOne']> } {
+  const repository = recordingRepository();
   const service = new MailClassificationService({
-    configs: { list: () => Promise.resolve([mailbox]) },
-    connectorFor: () => connector(),
-    classifier,
+    configs,
+    connectorFor: connector,
+    classifier: { classify },
     repository,
     messageRefIdOf,
     createId: () => 'event-1',
   });
-  const output = await service.classifyOne({
-    reference: message,
-    signal: new AbortController().signal,
-    now: () => 1_760_000_100_000,
-  });
-  return { output, repository };
+  const run = (): ReturnType<MailClassificationService['classifyOne']> =>
+    service.classifyOne({
+      taskId: context().taskId,
+      reference: message,
+      signal: controller.signal,
+      now: () => 1_760_000_100_000,
+    });
+  return { run, repository };
+}
+
+/** 用固定模型输出验证日程与申请归属。 */
+async function execute(result: RecruitmentMailClassificationResult): Promise<{
+  output: Awaited<ReturnType<MailClassificationService['classifyOne']>>;
+  repository: RecordingRepo;
+}> {
+  const { run, repository } = classificationRun(() => Promise.resolve(result));
+  return { output: await run(), repository };
 }
 
 describe('mail classification service', () => {
   it('persists model failures for replay and scopes each message version', async () => {
-    const repository = new RecordingRepository();
     const classify = vi.fn().mockRejectedValue(new Error('temporary'));
-    const service = new MailClassificationService({
-      configs: { list: () => Promise.resolve([mailbox]) },
-      connectorFor: () => connector(),
-      classifier: { classify },
-      repository,
-      messageRefIdOf,
-      createId: () => 'event',
-    });
-    await expect(
-      service.classifyOne({
-        taskId: context().taskId,
-        reference: message,
-        signal: context().signal,
-        now: () => 100,
-      }),
-    ).rejects.toThrow();
+    const { repository, run } = classificationRun(classify);
+    await expect(run()).rejects.toThrow();
     expect(repository.updates[0]).toMatchObject({
       status: 'failed',
       classifierVersion: recruitmentMailPolicyVersion,
@@ -454,46 +385,24 @@ describe('mail classification service', () => {
     expect(repository.updates[0]?.status).toBe('accepted');
   });
 
-  it('derives a stable application identity for an accepted schedule without an external key', async () => {
-    const { output, repository } = await execute(classification({ applicationKey: null }));
-
-    expect(output).toBe('accepted');
-    expect(repository.events).toHaveLength(1);
-    expect(repository.events[0]).toMatchObject({
-      externalApplicationKeyHash: null,
-      companyName: '示例科技',
-      roleTitle: '后端工程师',
-    });
-    expect(repository.events[0]?.applicationId).toBe(
-      `mail-app-${contentHash({
-        mailboxKey: mailbox.mailboxKey,
-        identityKind: 'schedule_company_role',
-        companyName: '示例科技',
-        roleTitle: '后端工程师',
-      }).slice(0, 40)}`,
-    );
-    expect(repository.updates[0]?.status).toBe('accepted');
-  });
-
-  it('keeps an explicit schedule when its mail template omits the role title', async () => {
+  it.each(['后端工程师', null])('无外部申请编号时按日程及职位 %s 归属', async (roleTitle) => {
     const { output, repository } = await execute(
-      classification({ applicationKey: null, roleTitle: null }),
+      classification({ applicationKey: null, roleTitle }),
     );
-
+    const identity = roleTitle
+      ? { identityKind: 'schedule_company_role', companyName: '示例科技', roleTitle }
+      : { identityKind: 'schedule_message', messageRefId: 'message-ref-1' };
     expect(output).toBe('accepted');
-    expect(repository.events).toHaveLength(1);
-    expect(repository.events[0]).toMatchObject({
-      companyName: '示例科技',
-      roleTitle: '未知',
-      externalApplicationKeyHash: null,
-    });
-    expect(repository.events[0]?.applicationId).toBe(
-      `mail-app-${contentHash({
-        mailboxKey: mailbox.mailboxKey,
-        identityKind: 'schedule_message',
-        messageRefId: 'message-ref-1',
-      }).slice(0, 40)}`,
-    );
+    expect(repository.events).toMatchObject([
+      {
+        companyName: '示例科技',
+        roleTitle: roleTitle ?? '未知',
+        externalApplicationKeyHash: null,
+        applicationId:
+          'mail-app-' + contentHash({ mailboxKey: mailbox.mailboxKey, ...identity }).slice(0, 40),
+      },
+    ]);
+    expect(repository.updates[0]?.status).toBe('accepted');
   });
 
   it('keeps a non-schedule result without an external application key for review', async () => {
@@ -530,60 +439,68 @@ describe('mail classification service', () => {
   });
 
   it('skips a reference already committed under the current policy', async () => {
-    const repository = new RecordingRepository();
+    const classify = vi.fn();
+    const { repository, run } = classificationRun(classify);
     repository.findMessageRef = () => ({
       ...message,
       id: 'message-ref-1',
       processingStatus: 'accepted',
       lastClassifierVersion: recruitmentMailPolicyVersion,
     });
-    const classifier: RecruitmentMailClassificationPort = {
-      classify: () => Promise.reject(new Error('must not be called')),
-    };
-    const service = new MailClassificationService({
-      configs: { list: () => Promise.resolve([mailbox]) },
-      connectorFor: () => connector(),
-      classifier,
-      repository,
-      messageRefIdOf,
-      createId: () => 'event-1',
-    });
-
-    const output = await service.classifyOne({
-      reference: message,
-      signal: new AbortController().signal,
-      now: () => 1_760_000_100_000,
-    });
-
-    expect(output).toBeNull();
+    expect(await run()).toBeNull();
+    expect(classify).not.toHaveBeenCalled();
     expect(repository.events).toEqual([]);
     expect(repository.updates).toEqual([]);
   });
 
   it('maps an aborted classification to a cancelled task', async () => {
     const controller = new AbortController();
-    const repository = new RecordingRepository();
-    const service = new MailClassificationService({
-      configs: { list: () => Promise.resolve([mailbox]) },
-      connectorFor: () => connector(),
-      classifier: {
-        classify: () => {
-          controller.abort();
-          return Promise.reject(new Error('sensitive provider error'));
-        },
-      },
-      repository,
-      messageRefIdOf,
-      createId: () => 'event-1',
+    const { run, repository } = classificationRun(() => {
+      controller.abort();
+      return Promise.reject(new Error('sensitive provider error'));
+    }, controller);
+    await expect(run()).rejects.toMatchObject({
+      category: 'cancelled',
+      message: 'Mailbox task was cancelled.',
     });
-
-    await expect(
-      service.classifyOne({
-        reference: message,
-        signal: controller.signal,
-        now: () => 1_760_000_100_000,
-      }),
-    ).rejects.toMatchObject({ category: 'cancelled', message: 'Mailbox task was cancelled.' });
     expect(repository.updates).toEqual([]);
+  });
+});
+
+it.each([29, 31])('上次同步距今 %i 天时按回溯窗口决定是否复用游标', async (days) => {
+  const now = 1_800_000_000_000;
+  const lastSuccessAt = now - days * 86_400_000;
+  const source = connector();
+  const state: MailboxRuntimeState = {
+    generation: 2,
+    connectorVersion: source.metadata.version,
+    cursor: { folders: { INBOX: { lastUid: 10 } } },
+    lastSuccessAt,
+    lastFailureAt: null,
+    lastErrorCategory: null,
+    updatedAt: lastSuccessAt,
+  };
+  const write = vi.fn<MailRuntimeStatePort['write']>();
+  const runtime: MailRuntimeStatePort = { read: () => Promise.resolve(state), write };
+  const service = new MailSyncService(
+    { saveMessageRefs: () => Promise.resolve() },
+    runtime,
+    () => now,
+  );
+  source.discoverChanges = async function* (_context, request) {
+    expect(request).toMatchObject({ cursor: days > 30 ? null : state.cursor, lookbackDays: 30 });
+    yield await Promise.resolve({
+      messages: [],
+      nextCursor: { folders: { INBOX: { lastUid: 20 } } },
+      hasMore: false,
+    });
+  };
+  await service.sync(mailbox, source, mailbox.credentialRef);
+  expect(write.mock.lastCall?.[1]).toMatchObject({
+    generation: 3,
+    connectorVersion: source.metadata.version,
+    lastSuccessAt: now,
+    lastErrorCategory: null,
+    updatedAt: now,
   });
 });

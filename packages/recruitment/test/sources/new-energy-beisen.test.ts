@@ -1,47 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { parseId } from '@jobhunter/common/domain';
-import {
-  AdapterRegistry,
-  type DiscoverContext,
-  type SourceHttpResponse,
-  type SourceHttpRequest,
-} from '@jobhunter/recruitment/source-contracts';
-import { createProtocolRuntime } from '../../src/sources/catalog/protocol-runtime.js';
-import { companySourceMember as sunwoda } from '../../src/sources/companies/sunwoda/catalog.js';
-import { companySourceRuntime as cxtc } from '../../src/sources/companies/cxtc/runtime.js';
-import { companySourceRuntime as wanxiang } from '../../src/sources/companies/wanxiang/runtime.js';
-import { companySourceMember as qingtao } from '../../src/sources/companies/qingtao/catalog.js';
 import { manufacturingFixtures } from '../fixtures/smart-manufacturing.js';
 import { createBeisenManufacturingAdapter } from '../../src/sources/shared/beisen/adapter.js';
+import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
+import { offlineSources, readDiscovery, sampleClient } from './offline-http.js';
 
-const registry = new AdapterRegistry();
-for (const company of [
-  createProtocolRuntime(sunwoda),
-  cxtc,
-  wanxiang,
-  createProtocolRuntime(qingtao),
-])
-  for (const register of Object.values(company.adapters)) register(registry);
-
-/** 通过实际注册入口归一化完全合成的两种门户响应。 */
-const context: DiscoverContext<unknown> = {
-  companyId: parseId('018f0000-0000-7000-8000-000000000200', 'Company'),
-  sourceId: parseId('018f0000-0000-7000-8000-000000000601', 'JobSource'),
-  requestId: 'fixture',
-  signal: new AbortController().signal,
-  timeoutMs: 1000,
-  config: {},
-  cursor: null,
-  http: {
-    request: <T>() =>
-      Promise.resolve({
-        body: { Code: 200, Count: 0, Data: [] },
-        status: 200,
-        url: 'https://sunwodacampus.zhiye.com',
-        headers: new Headers(),
-      } as SourceHttpResponse<T>),
-  },
-};
+const runtime = createFirstPartySourceComposition();
+const { registry } = runtime;
+const offline = offlineSources(runtime);
+const context = offline.context('sunwoda.campus', () => ({ Code: 200, Count: 0, Data: [] }));
 
 describe('新能源官网招聘协议', () => {
   it('北森直接按静态编号查询，未声明的门户不携带分类', async () => {
@@ -56,17 +22,10 @@ describe('新能源官网招聘协议', () => {
       ...context,
       config: {},
       categoryIds: ['7'],
-      http: {
-        request: <T>(r: SourceHttpRequest): Promise<SourceHttpResponse<T>> => {
-          bodies.push(JSON.parse(r.body ?? '{}'));
-          return Promise.resolve({
-            status: 200,
-            url: r.url,
-            headers: new Headers(),
-            body: { Code: 200, Data: [], Count: 0 } as T,
-          });
-        },
-      },
+      http: sampleClient((r) => {
+        bodies.push(JSON.parse(r.body ?? '{}'));
+        return { Code: 200, Data: [], Count: 0 };
+      }),
     };
     for await (const event of adapter.discover(ctx)) expect(event.type).not.toBe('job');
     expect(bodies[0]).toMatchObject({ Category: ['2'], KeyWords: '' });
@@ -104,28 +63,21 @@ describe('新能源官网招聘协议', () => {
       Require: '1',
     };
     const records = [first, blank, meaningful, numbered];
-    const sourceContext = {
-      ...context,
-      http: {
-        request: <T>() =>
-          Promise.resolve({
-            status: 200,
-            url: adapter.metadata.canonicalEntryUrl,
-            headers: new Headers(),
-            body: { Code: 200, Count: records.length, Data: records },
-          } as SourceHttpResponse<T>),
-      },
-    };
-    const events = [];
-    for await (const event of adapter.discover(sourceContext)) events.push(event);
-    const jobs = events.flatMap((event) => (event.type === 'job' ? [event.job] : []));
+    const { jobs, complete } = await readDiscovery(
+      adapter,
+      offline.context('sunwoda.campus', () => ({
+        Code: 200,
+        Count: records.length,
+        Data: records,
+      })),
+    );
     expect(jobs.map((job) => [job.externalJobId, job.skip?.reason])).toEqual([
       [first.Id, 'missing_official_body'],
       [blank.Id, 'missing_official_body'],
       [meaningful.Id, undefined],
       [numbered.Id, 'missing_official_body'],
     ]);
-    expect(events.at(-1)).toMatchObject({
+    expect(complete).toMatchObject({
       type: 'complete',
       coverage: 'complete',
       discoveredCount: 4,

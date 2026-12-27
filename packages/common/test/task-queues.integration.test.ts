@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { SystemIdGenerator, utcInstant } from '@jobhunter/common/domain';
-import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
+import { database } from './fixtures/database.js';
 import { SqliteTaskRepository } from '@jobhunter/common/persistence/tasks';
-import { createTemporaryDataRoot, SeededRandom } from '@jobhunter/common/testing';
+import { SeededRandom } from '@jobhunter/common/testing';
 import {
   HandlerRegistry,
   RetryPolicy,
@@ -29,9 +29,8 @@ async function fixture(
   engine: WorkerEngine;
   close(): Promise<void>;
 }> {
-  const root = await createTemporaryDataRoot('jobhunter-logical-queues-');
-  const database = openSqliteDatabase({ dataRoot: root.path });
-  const queue = new SqliteTaskRepository(database.client);
+  const db = await database();
+  const queue = new SqliteTaskRepository(db.client);
   const clock = { now: () => utcInstant(1_000) };
   const dependencies = { queue, clock, ids: new SystemIdGenerator() };
   const engine = new WorkerEngine({
@@ -56,11 +55,7 @@ async function fixture(
     queue,
     engine,
     tasks: new TaskService(dependencies, registry, engine),
-    async close(): Promise<void> {
-      await engine.shutdown();
-      database.close();
-      await root.cleanup();
-    },
+    close: () => engine.shutdown(),
   };
 }
 
@@ -99,31 +94,21 @@ for (const pooled of [false, true]) {
     const reservations: string[] = [];
     let active = 0;
     let maximum = 0;
-    register(
-      registry,
-      'a',
-      async () => {
-        started.push('a');
-        maximum = Math.max(maximum, ++active);
-        try {
-          await release.promise;
-        } finally {
-          active--;
-        }
-      },
-      'shared',
-    );
-    register(
-      registry,
-      'b',
-      () => {
-        started.push('b');
-        maximum = Math.max(maximum, ++active);
-        active--;
-        return Promise.resolve();
-      },
-      'shared',
-    );
+    for (const type of ['a', 'b'])
+      register(
+        registry,
+        type,
+        async () => {
+          started.push(type);
+          maximum = Math.max(maximum, ++active);
+          try {
+            if (type === 'a') await release.promise;
+          } finally {
+            active--;
+          }
+        },
+        'shared',
+      );
     register(registry, 'outside', () => {
       started.push('outside');
       return Promise.resolve();
@@ -144,10 +129,7 @@ for (const pooled of [false, true]) {
     const f = await fixture(registry, {}, pooled ? executor : undefined);
     let running: Promise<void> | undefined;
     try {
-      enqueue(f.tasks, 'a');
-      enqueue(f.tasks, 'a');
-      enqueue(f.tasks, 'b');
-      enqueue(f.tasks, 'outside');
+      for (const type of ['a', 'a', 'b', 'outside']) enqueue(f.tasks, type);
       running = f.engine.run();
       await expect.poll(() => started, { interval: 10 }).toEqual(['a', 'outside']);
       expect(f.queue.summary(utcInstant(1_000))).toMatchObject({ running: 1, pending: 2 });
@@ -223,15 +205,7 @@ describe('共享队列额度与释放', () => {
   it('队列总额度和成员类型额度同时生效，取消后名额可复用', async () => {
     const registry = new HandlerRegistry();
     const release = Promise.withResolvers<undefined>();
-    for (const type of ['a', 'b'])
-      register(
-        registry,
-        type,
-        async () => {
-          await release.promise;
-        },
-        'shared',
-      );
+    for (const type of ['a', 'b']) register(registry, type, () => release.promise, 'shared');
     const f = await fixture(registry, {
       taskQueueConcurrency: { shared: 2 },
       taskTypeConcurrency: { a: 1, b: 2 },
@@ -241,9 +215,7 @@ describe('共享队列额度与释放', () => {
       const a = enqueue(f.tasks, 'a').task;
       // 先领取要取消的任务，避免同一毫秒入队的两条任务按随机 ID 决定先后。
       executions.push(f.engine.runOnce('a'));
-      enqueue(f.tasks, 'a');
-      enqueue(f.tasks, 'b');
-      enqueue(f.tasks, 'b');
+      for (const type of ['a', 'b', 'b']) enqueue(f.tasks, type);
       expect(await f.engine.runOnce('a')).toBe(false);
       executions.push(f.engine.runOnce('b'));
       expect(await f.engine.runOnce('b')).toBe(false);
@@ -263,26 +235,18 @@ describe('共享队列额度与释放', () => {
 
   it('退避重试、永久失败均释放共享名额，保留原类型重试策略', async () => {
     const registry = new HandlerRegistry();
-    register(
-      registry,
-      'temporary',
-      () => Promise.reject(new TaskExecutionError('network_temporary', 'temporary')),
-      'shared',
-    );
-    register(
-      registry,
-      'permanent',
-      () => Promise.reject(new TaskExecutionError('permanent', 'permanent')),
-      'shared',
-    );
-    register(
-      registry,
-      'ok',
-      async () => {
-        /* 成功。 */
-      },
-      'shared',
-    );
+    for (const type of ['temporary', 'permanent'] as const) {
+      register(
+        registry,
+        type,
+        () =>
+          Promise.reject(
+            new TaskExecutionError(type === 'temporary' ? 'network_temporary' : 'permanent', type),
+          ),
+        'shared',
+      );
+    }
+    register(registry, 'ok', () => Promise.resolve(), 'shared');
     const f = await fixture(registry);
     try {
       const temporary = enqueue(f.tasks, 'temporary').task;
@@ -302,22 +266,7 @@ describe('共享队列额度与释放', () => {
 
   it('无容量的 affinity 不阻塞组内其他类型，领取异常不泄漏预留', async () => {
     const registry = new HandlerRegistry();
-    register(
-      registry,
-      'a',
-      async () => {
-        /* 成功。 */
-      },
-      'shared',
-    );
-    register(
-      registry,
-      'b',
-      async () => {
-        /* 成功。 */
-      },
-      'shared',
-    );
+    for (const type of ['a', 'b']) register(registry, type, () => Promise.resolve(), 'shared');
     let blockA = true;
     let reserved = 0;
     const executor: TaskExecutionPort = {
@@ -356,17 +305,8 @@ describe('共享队列额度与释放', () => {
   it('类型并发覆盖不能放大共享队列默认额度，独立队列仍沿用既有额度', async () => {
     const registry = new HandlerRegistry();
     const release = Promise.withResolvers<undefined>();
-    register(
-      registry,
-      'grouped',
-      async () => {
-        await release.promise;
-      },
-      'shared',
-    );
-    register(registry, 'solo', async () => {
-      await release.promise;
-    });
+    register(registry, 'grouped', () => release.promise, 'shared');
+    register(registry, 'solo', () => release.promise);
     const f = await fixture(registry, { taskTypeConcurrency: { grouped: 4, solo: 2 } });
     const executions: Promise<boolean>[] = [];
     try {

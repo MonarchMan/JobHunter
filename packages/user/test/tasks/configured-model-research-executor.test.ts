@@ -1,13 +1,10 @@
 import { AgentRunner, ModelClientError } from '@jobhunter/common/agent';
 import type { ModelRequest } from '@jobhunter/common/agent';
-import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
+import { openUserFixture } from '../fixtures/database.js';
 import { SqliteAgentRunStore } from '@jobhunter/common/persistence/agent-runs';
 import type { CommunityResearchBundle } from '@jobhunter/user/domain';
 import { FakeModelClient } from '@jobhunter/common/models';
-import type { ExternalResearchInput, ExternalResearchOutput } from '@jobhunter/user/ports/index';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import type { ExternalResearchOutput } from '@jobhunter/user/ports/index';
 import { describe, expect, it } from 'vitest';
 import {
   finalizeBrowserResearchBundle,
@@ -15,37 +12,15 @@ import {
 } from '@jobhunter/user/tasks/research-browser-evidence';
 import { ConfiguredModelResearchExecutor } from '@jobhunter/user/tasks/configured-model-research-executor';
 import type { ResearchBrowserGateway } from '@jobhunter/user/tasks/research-browser-gateway';
-import { researchBrief } from '../fixtures/research-brief.js';
+import {
+  researchBrief,
+  researchInput,
+  researchBundle,
+  sourceUrl,
+  question,
+  retrievedAt,
+} from '../fixtures/research-brief.js';
 import type { ResearchReview } from '@jobhunter/user/tasks/configured-research-context';
-
-const sourceUrl = 'https://www.nowcoder.com/discuss/123456';
-const question = 'SFT 训练不稳定时如何排查和优化？';
-const retrievedAt = '2026-09-29T08:00:00.000Z';
-
-/** 构造配置模型输出的标准研究包。 */
-function researchBundle(
-  questionText = question,
-  answerExcerpt: string | null = null,
-  topics: string[] = ['SFT'],
-): CommunityResearchBundle {
-  return {
-    schemaVersion: 'community-research-bundle@v2',
-    requestFingerprint: 'a'.repeat(64),
-    generatedAt: retrievedAt,
-    sources: [{ url: sourceUrl, title: '模型标题', publishedAt: null, retrievedAt }],
-    experiences: [
-      {
-        company: null,
-        role: '大模型算法',
-        stage: null,
-        occurredAt: null,
-        sourceUrl,
-        questions: [{ text: questionText, answerExcerpt, topics }],
-      },
-    ],
-    warnings: [],
-  } as const;
-}
 
 /** 构造本次采集的瞬时来源与正文回溯记录。 */
 function researchTrace(bodyText = `面试问题：${question}`): readonly BrowserResearchTraceEntry[] {
@@ -101,33 +76,6 @@ function gateway(onClose: () => void, url = sourceUrl, text = question): Researc
   };
 }
 
-const researchInput: ExternalResearchInput = {
-  requestId: '018f0000-0000-7000-8000-000000000024',
-  requestFingerprint: 'a'.repeat(64),
-  brief: researchBrief,
-  prompt: '研究公开面经并输出 JSON。',
-  outputSchema: { type: 'object' },
-  collectionPlan: {
-    version: 'community-browser-collection@v2',
-    queries: ['大模型算法 面经'],
-    priorityQueryCount: 0,
-    relevanceTerms: ['大模型算法'],
-    maximumSources: 2,
-  },
-  browserPolicy: {
-    allowedDomains: [],
-    blockedDomains: [],
-    maximumSearches: 3,
-    maximumPages: 5,
-    maximumReadCalls: 5,
-    maximumPageCharacters: 40_000,
-    maximumTotalCharacters: 80_000,
-    navigationTimeoutMs: 20_000,
-  },
-  maximumOutputBytes: 2 * 1024 * 1024,
-  timeoutMs: 15 * 60_000,
-};
-
 /** 在独立的临时账本中执行完整研究流程；两轮只使用内存响应和合成网页。 */
 async function executeResearch(
   outputs: readonly unknown[],
@@ -139,9 +87,7 @@ async function executeResearch(
   closeCount: number;
   requests: readonly ModelRequest[];
 }> {
-  const dataRoot = await mkdtemp(path.join(tmpdir(), 'jobhunter-configured-research-test-'));
-  const database = openSqliteDatabase({ dataRoot });
-  let sequence = 0;
+  const { handle, ids } = await openUserFixture(1);
   let closeCount = 0;
   const model = new FakeModelClient(
     outputs.map((output) =>
@@ -155,9 +101,9 @@ async function executeResearch(
     ),
   );
   const runner = new AgentRunner({
-    store: new SqliteAgentRunStore(database.client),
+    store: new SqliteAgentRunStore(handle.client),
     model,
-    createId: () => `018f0000-0000-7000-8000-${String(++sequence).padStart(12, '0')}`,
+    createId: () => ids.generate(),
     now: () => Date.parse(retrievedAt),
   });
   const executor = new ConfiguredModelResearchExecutor(runner, {
@@ -167,19 +113,14 @@ async function executeResearch(
     },
   });
 
-  try {
-    const result = await executor.execute(input, new AbortController().signal);
+  const result = await executor.execute(input, new AbortController().signal);
 
-    return {
-      result,
-      bundle: JSON.parse(result.bundleText) as CommunityResearchBundle,
-      closeCount,
-      requests: model.requests,
-    };
-  } finally {
-    database.close();
-    await rm(dataRoot, { recursive: true, force: true });
-  }
+  return {
+    result,
+    bundle: JSON.parse(result.bundleText) as CommunityResearchBundle,
+    closeCount,
+    requests: model.requests,
+  };
 }
 
 describe('ConfiguredModelResearchExecutor', () => {

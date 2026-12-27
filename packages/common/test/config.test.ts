@@ -2,7 +2,7 @@ import { assertExamples } from '../../../scripts/test/examples.js';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import {
   loadRuntimeAppConfig,
   hasConfiguredModel,
@@ -15,39 +15,49 @@ import {
 import { resolveModelPricing } from '../src/config/model-pricing.js';
 import { saveEditableSettings } from '../src/config/editable-settings.js';
 
+/** 每个配置测试持有独立工作区，用例结束后清理，不接触本机配置。 */
+async function workspace(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'jobhunter-config-'));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  return root;
+}
+
+const bootstrap = resolveBootstrapConfig({ cwd: 'C:/workspace', environment: {} });
+
+/** 注入合成环境，避免继承运行机器上的密钥和覆盖值。 */
+function fromEnv(environment: Record<string, string> = {}): ReturnType<typeof resolveAppConfig> {
+  return resolveAppConfig({ bootstrap, environment });
+}
+
 describe('工作区启动参数与数据目录 TOML 配置', () => {
   it('独立保存官网间隔，校验边界并保护启动环境覆盖值', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'jobhunter-official-'));
+    const root = await workspace();
     const input = { workspaceRoot: root, environment: {} };
     const group = 'officialCollection';
-    try {
-      expect(() => resolveRuntimeText(input, 'OFFICIAL_REQUEST_INTERVAL_MS=500', '')).toThrow(
-        'config.toml',
-      );
-      const saved = saveEditableSettings(input, {
-        group: 'collection',
-        batches: 2,
-        intervalMs: 500,
-      });
-      expect(saved.officialIntervalMs).toBe(0);
-      expect(saveEditableSettings(input, { group, intervalMs: 30125 })).toMatchObject({
-        officialIntervalMs: 30125,
-        intervalMs: 500,
-      });
-      for (const intervalMs of [-1, 0.5, 60001]) {
-        expect(() => saveEditableSettings(input, { group, intervalMs })).toThrow();
-      }
-      expect(() =>
-        saveEditableSettings(
-          { ...input, environment: { OFFICIAL_REQUEST_INTERVAL_MS: '60000' } },
-          { group, intervalMs: 0 },
-        ),
-      ).toThrow('启动环境');
-      expect((await loadRuntimeAppConfig(input)).officialRequestIntervalMs.value).toBe(30125);
-      expect(saveEditableSettings(input, { group, intervalMs: 0 }).officialIntervalMs).toBe(0);
-    } finally {
-      await rm(root, { recursive: true, force: true });
+    expect(() => resolveRuntimeText(input, 'OFFICIAL_REQUEST_INTERVAL_MS=500', '')).toThrow(
+      'config.toml',
+    );
+    const saved = saveEditableSettings(input, {
+      group: 'collection',
+      batches: 2,
+      intervalMs: 500,
+    });
+    expect(saved.officialIntervalMs).toBe(0);
+    expect(saveEditableSettings(input, { group, intervalMs: 30125 })).toMatchObject({
+      officialIntervalMs: 30125,
+      intervalMs: 500,
+    });
+    for (const intervalMs of [-1, 0.5, 60001]) {
+      expect(() => saveEditableSettings(input, { group, intervalMs })).toThrow();
     }
+    expect(() =>
+      saveEditableSettings(
+        { ...input, environment: { OFFICIAL_REQUEST_INTERVAL_MS: '60000' } },
+        { group, intervalMs: 0 },
+      ),
+    ).toThrow('启动环境');
+    expect((await loadRuntimeAppConfig(input)).officialRequestIntervalMs.value).toBe(30125);
+    expect(saveEditableSettings(input, { group, intervalMs: 0 }).officialIntervalMs).toBe(0);
   });
 
   it('模板可直接加载，指定的间隔和价格分别接受标量覆盖', async () => {
@@ -79,100 +89,85 @@ describe('工作区启动参数与数据目录 TOML 配置', () => {
   });
 
   it('reloads edited settings without moving an existing credential to a new model service', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'jobhunter-settings-'));
+    const root = await workspace();
     const input = { workspaceRoot: root, environment: {} };
-    try {
-      await writeFile(join(root, '.env'), 'API_KEY=old-secret\nDATA_ROOT=./custom\n');
-      await mkdir(join(root, 'custom'));
-      const file = join(root, 'custom', 'config.toml');
-      await writeFile(
-        file,
-        '[platform.requestIntervalMsByProvider]\nliepin = 1750 # keep\n[worker]\nmaxConcurrentNetworkTasks = 4 # retained\n',
-      );
-      const change = {
-        group: 'model',
-        baseUrl: 'https://models.example.test/v1',
-        model: 'example',
-      };
-      expect(() => saveEditableSettings(input, change)).toThrow('重新配置密钥');
-      const saved = saveEditableSettings(input, { ...change, apiKey: 'new-#secret' });
-      expect(JSON.stringify(saved)).not.toContain('secret');
-      saveEditableSettings(input, { group: 'collection', batches: 2, intervalMs: 500 });
-      expect(() =>
-        saveEditableSettings(
-          { ...input, environment: { API_KEY: 'external-secret' } },
-          { ...change, baseUrl: 'http://localhost:9000', apiKey: 'new-key' },
-        ),
-      ).toThrow();
-      saveEditableSettings(input, { group: 'worker', concurrency: 10 });
-      saveEditableSettings(input, { group: 'browser', browser: 'edge' });
-      const contents = await readFile(file, 'utf8');
-      expect(contents).not.toContain('secret');
-      expect(contents).toContain('maxConcurrentNetworkTasks = 10 # retained');
-      expect(contents).toContain('liepin = 1750 # keep');
-      expect(await readFile(join(root, '.env'), 'utf8')).not.toContain(change.baseUrl);
-      const config = await loadRuntimeAppConfig(input);
-      expect(config.worker.maxConcurrentNetworkTasks.value).toBe(10);
-      expect(config.platforms.browser?.value).toBe('edge');
-      expect(config.model.apiKey.value?.reveal()).toBe('new-#secret');
-      expect(config.model.baseUrl.value).toBe(change.baseUrl);
-      expect(config.platforms.batchesPerRun.value).toBe(2);
-      expect(config.platforms.requestIntervalMsByProvider.value.liepin).toBe(1750);
-      saveEditableSettings(input, {
-        group: 'providerIntervals',
-        intervals: { liepin: null, boss: 1000, '51job': 1500 },
-      });
-      const intervals = (await loadRuntimeAppConfig(input)).platforms.requestIntervalMsByProvider
-        .value;
-      expect(intervals).toEqual({ boss: 1000, '51job': 1500 });
-      expect(await readFile(file, 'utf8')).not.toContain('liepin = 1750');
-      saveEditableSettings(input, { group: 'providerIntervals', intervals: { '51job': null } });
-      expect(
-        (await loadRuntimeAppConfig(input)).platforms.requestIntervalMsByProvider.value,
-      ).toEqual({ boss: 1000 });
-      expect(() =>
-        saveEditableSettings(
-          { ...input, environment: { PLATFORM_REQUEST_INTERVAL_MS_BOSS: '2000' } },
-          { group: 'providerIntervals', intervals: { boss: null } },
-        ),
-      ).toThrow('启动环境');
-      saveEditableSettings(input, { group: 'mail', modelMode: 'configured' });
-      expect((await loadRuntimeAppConfig(input)).mail.classification.modelMode.value).toBe(
-        'configured',
-      );
-      saveEditableSettings(input, { ...change, model: '' });
-      expect(() => saveEditableSettings(input, { group: 'mail', modelMode: 'configured' })).toThrow(
-        '有效的模型',
-      );
-      saveEditableSettings(input, { ...change, model: '' });
-      expect((await loadRuntimeAppConfig(input)).model.modelName.value).toBeNull();
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    await writeFile(join(root, '.env'), 'API_KEY=old-secret\nDATA_ROOT=./custom\n');
+    await mkdir(join(root, 'custom'));
+    const file = join(root, 'custom', 'config.toml');
+    await writeFile(
+      file,
+      '[platform.requestIntervalMsByProvider]\nliepin = 1750 # keep\n[worker]\nmaxConcurrentNetworkTasks = 4 # retained\n',
+    );
+    const change = {
+      group: 'model',
+      baseUrl: 'https://models.example.test/v1',
+      model: 'example',
+    };
+    expect(() => saveEditableSettings(input, change)).toThrow('重新配置密钥');
+    const saved = saveEditableSettings(input, { ...change, apiKey: 'new-#secret' });
+    expect(JSON.stringify(saved)).not.toContain('secret');
+    saveEditableSettings(input, { group: 'collection', batches: 2, intervalMs: 500 });
+    expect(() =>
+      saveEditableSettings(
+        { ...input, environment: { API_KEY: 'external-secret' } },
+        { ...change, baseUrl: 'http://localhost:9000', apiKey: 'new-key' },
+      ),
+    ).toThrow();
+    saveEditableSettings(input, { group: 'worker', concurrency: 10 });
+    saveEditableSettings(input, { group: 'browser', browser: 'edge' });
+    const contents = await readFile(file, 'utf8');
+    expect(contents).not.toContain('secret');
+    expect(contents).toContain('maxConcurrentNetworkTasks = 10 # retained');
+    expect(contents).toContain('liepin = 1750 # keep');
+    expect(await readFile(join(root, '.env'), 'utf8')).not.toContain(change.baseUrl);
+    const config = await loadRuntimeAppConfig(input);
+    expect(config.worker.maxConcurrentNetworkTasks.value).toBe(10);
+    expect(config.platforms.browser?.value).toBe('edge');
+    expect(config.model.apiKey.value?.reveal()).toBe('new-#secret');
+    expect(config.model.baseUrl.value).toBe(change.baseUrl);
+    expect(config.platforms.batchesPerRun.value).toBe(2);
+    expect(config.platforms.requestIntervalMsByProvider.value.liepin).toBe(1750);
+    saveEditableSettings(input, {
+      group: 'providerIntervals',
+      intervals: { liepin: null, boss: 1000, '51job': 1500 },
+    });
+    const intervals = (await loadRuntimeAppConfig(input)).platforms.requestIntervalMsByProvider
+      .value;
+    expect(intervals).toEqual({ boss: 1000, '51job': 1500 });
+    expect(await readFile(file, 'utf8')).not.toContain('liepin = 1750');
+    saveEditableSettings(input, { group: 'providerIntervals', intervals: { '51job': null } });
+    expect((await loadRuntimeAppConfig(input)).platforms.requestIntervalMsByProvider.value).toEqual(
+      { boss: 1000 },
+    );
+    expect(() =>
+      saveEditableSettings(
+        { ...input, environment: { PLATFORM_REQUEST_INTERVAL_MS_BOSS: '2000' } },
+        { group: 'providerIntervals', intervals: { boss: null } },
+      ),
+    ).toThrow('启动环境');
+    saveEditableSettings(input, { group: 'mail', modelMode: 'configured' });
+    expect((await loadRuntimeAppConfig(input)).mail.classification.modelMode.value).toBe(
+      'configured',
+    );
+    saveEditableSettings(input, { ...change, model: '' });
+    expect(() => saveEditableSettings(input, { group: 'mail', modelMode: 'configured' })).toThrow(
+      '有效的模型',
+    );
+    saveEditableSettings(input, { ...change, model: '' });
+    expect((await loadRuntimeAppConfig(input)).model.modelName.value).toBeNull();
   });
 
   it('normalizes model IDs and applies explicit pricing overrides', () => {
     expect(normalizeModelPricingId('OpenAI/gpt-5.4:free')).toBe('gpt-5.4');
-    const bootstrap = resolveBootstrapConfig({ environment: {} });
-    const config = resolveAppConfig({
-      bootstrap,
-      environment: {
-        MODEL: 'OpenAI/gpt-5.4',
-        BASE_URL: 'https://models.example.test/v1',
-        API_KEY: 'secret-value',
-      },
-    });
+    const environment = {
+      MODEL: 'OpenAI/gpt-5.4',
+      BASE_URL: 'https://models.example.test/v1',
+      API_KEY: 'secret-value',
+    };
+    const config = fromEnv(environment);
     expect(config.model.inputCostPerMillionUsd.value).toBeNull();
     expect(config.model.outputCostPerMillionUsd.value).toBeNull();
-    const overridden = resolveAppConfig({
-      bootstrap,
-      environment: {
-        MODEL: 'OpenAI/gpt-5.4',
-        BASE_URL: 'https://models.example.test/v1',
-        API_KEY: 'secret-value',
-        MODEL_INPUT_COST_PER_MILLION_USD: '9',
-      },
-    });
+    const overridden = fromEnv({ ...environment, MODEL_INPUT_COST_PER_MILLION_USD: '9' });
     expect(overridden.model.inputCostPerMillionUsd.value).toBe(9);
     expect(overridden.model.outputCostPerMillionUsd.value).toBeNull();
     expect(
@@ -229,22 +224,18 @@ describe('工作区启动参数与数据目录 TOML 配置', () => {
   });
 
   it('requires explicit mail model consent', () => {
-    const bootstrap = resolveBootstrapConfig({ environment: {} });
-    expect(resolveAppConfig({ bootstrap, environment: {} }).mail.classification.modelMode).toEqual({
+    expect(fromEnv().mail.classification.modelMode).toEqual({
       value: 'off',
       source: 'default',
     });
-    expect(
-      resolveAppConfig({ bootstrap, environment: { MAIL_MODEL_MODE: 'configured' } }).mail
-        .classification.modelMode,
-    ).toEqual({ value: 'configured', source: 'environment' });
-    expect(() =>
-      resolveAppConfig({ bootstrap, environment: { MAIL_MODEL_MODE: 'invalid' } }),
-    ).toThrow();
+    expect(fromEnv({ MAIL_MODEL_MODE: 'configured' }).mail.classification.modelMode).toEqual({
+      value: 'configured',
+      source: 'environment',
+    });
+    expect(() => fromEnv({ MAIL_MODEL_MODE: 'invalid' })).toThrow();
   });
 
   it('applies CLI, environment, then default precedence', () => {
-    const bootstrap = resolveBootstrapConfig({ cwd: 'C:/workspace', environment: {} });
     const config = resolveAppConfig({
       bootstrap,
       cli: { logLevel: 'debug' },
@@ -263,20 +254,20 @@ describe('工作区启动参数与数据目录 TOML 配置', () => {
 
     expect(config.model.provider).toEqual({ value: 'openai-compatible', source: 'environment' });
     expect(config.model.apiKey.value?.reveal()).toBe('secret-value');
+    expect(config.model.baseUrl.value).toBe('https://models.example.test/v1');
+    expect(config.model.modelName.value).toBe('test-model');
+    expect(JSON.stringify(config.model.apiKey)).not.toContain('secret-value');
   });
 
   it('maps provider-specific platform intervals from environment variables', () => {
-    const bootstrap = resolveBootstrapConfig({ environment: {} });
+    expect(fromEnv().platforms.requestIntervalMsByProvider).toEqual({
+      value: {},
+      source: 'default',
+    });
     expect(
-      resolveAppConfig({ bootstrap, environment: {} }).platforms.requestIntervalMsByProvider,
-    ).toEqual({ value: {}, source: 'default' });
-    expect(
-      resolveAppConfig({
-        bootstrap,
-        environment: {
-          PLATFORM_REQUEST_INTERVAL_MS_BOSS: '0',
-          PLATFORM_REQUEST_INTERVAL_MS_LIEPIN: '1000',
-        },
+      fromEnv({
+        PLATFORM_REQUEST_INTERVAL_MS_BOSS: '0',
+        PLATFORM_REQUEST_INTERVAL_MS_LIEPIN: '1000',
       }).platforms.requestIntervalMsByProvider,
     ).toEqual({ value: { boss: 0, liepin: 1000 }, source: 'environment' });
   });
@@ -298,28 +289,16 @@ describe('工作区启动参数与数据目录 TOML 配置', () => {
   });
 
   it('读取单轮批数并拒绝超出支持范围的配置', () => {
-    const bootstrap = resolveBootstrapConfig({ environment: {} });
-    expect(resolveAppConfig({ bootstrap, environment: {} }).platforms.batchesPerRun.value).toBe(10);
-    expect(
-      resolveAppConfig({ bootstrap, environment: { PLATFORM_BATCHES_PER_RUN: '3' } }).platforms
-        .batchesPerRun.value,
-    ).toBe(3);
+    expect(fromEnv().platforms.batchesPerRun.value).toBe(10);
+    expect(fromEnv({ PLATFORM_BATCHES_PER_RUN: '3' }).platforms.batchesPerRun.value).toBe(3);
     for (const value of ['0', '21', '1.5'])
-      expect(() =>
-        resolveAppConfig({ bootstrap, environment: { PLATFORM_BATCHES_PER_RUN: value } }),
-      ).toThrow();
+      expect(() => fromEnv({ PLATFORM_BATCHES_PER_RUN: value })).toThrow();
   });
 
   assertExamples(['-1', '1.5', '60001', 'invalid'])(
     'rejects invalid platform interval %s',
     (value) => {
-      const bootstrap = resolveBootstrapConfig({ environment: {} });
-      expect(() =>
-        resolveAppConfig({
-          bootstrap,
-          environment: { PLATFORM_REQUEST_INTERVAL_MS_LIEPIN: value },
-        }),
-      ).toThrow();
+      expect(() => fromEnv({ PLATFORM_REQUEST_INTERVAL_MS_LIEPIN: value })).toThrow();
     },
   );
 
@@ -346,61 +325,56 @@ describe('工作区启动参数与数据目录 TOML 配置', () => {
     });
   });
 
-  it('keeps mailbox storage paths configurable through environment', () => {
-    const bootstrap = resolveBootstrapConfig({
-      cwd: 'C:/workspace',
-      environment: { MAILBOX_CONFIG_PATH: './private/mailboxes.json' },
-    });
-    expect(bootstrap.mailboxConfigPath).toEqual({
-      value: resolve('C:/workspace', 'private/mailboxes.json'),
-      source: 'environment',
-    });
-  });
-
   it('loads TOML relative to DATA_ROOT and lets process values override it', async () => {
-    const workspaceRoot = await mkdtemp(join(tmpdir(), 'jobhunter-runtime-config-'));
-    try {
-      // 1、写入工作区 `.env`，并创建旧 JSON 文件验证它不会被读取。
-      await writeFile(
-        join(workspaceRoot, '.env'),
-        ['DATA_ROOT=./runtime-data', 'API_KEY=workspace-secret'].join('\n'),
-        'utf8',
-      );
-      await mkdir(join(workspaceRoot, 'runtime-data'));
-      await writeFile(
-        join(workspaceRoot, 'runtime-data', 'config.json'),
-        '{"logLevel":"debug"}',
-        'utf8',
-      );
-      await writeFile(
-        join(workspaceRoot, 'runtime-data', 'config.toml'),
-        '[logging]\nlevel="error"\n[worker]\npollIntervalMs=2000\n[model]\nmodel="workspace-model"\nbaseUrl="https://workspace-model.example.test/v1"',
-      );
-      // 2、进程环境只覆盖模型名，其他字段继续读取 TOML。
-      const config = await loadRuntimeAppConfig({
-        workspaceRoot,
-        environment: { MODEL: 'process-model' },
-      });
-      // 3、旧 JSON 不参与解析，密钥仍保持脱敏包装。
-      expect(config.bootstrap.dataRoot.value).toBe(join(workspaceRoot, 'runtime-data'));
-      expect(config.logLevel).toEqual({ value: 'error', source: 'toml' });
-      expect(config.worker.pollIntervalMs).toEqual({ value: 2000, source: 'toml' });
-      expect(config.model.modelName).toEqual({ value: 'process-model', source: 'environment' });
-      expect(config.model.apiKey.value?.reveal()).toBe('workspace-secret');
-      expect(JSON.stringify(config.model.apiKey)).not.toContain('workspace-secret');
-    } finally {
-      await rm(workspaceRoot, { recursive: true, force: true });
-    }
+    const workspaceRoot = await workspace();
+    // 1、写入工作区 `.env`，并创建旧 JSON 文件验证它不会被读取。
+    await writeFile(
+      join(workspaceRoot, '.env'),
+      ['DATA_ROOT=./runtime-data', 'API_KEY=workspace-secret'].join('\n'),
+      'utf8',
+    );
+    await mkdir(join(workspaceRoot, 'runtime-data'));
+    await writeFile(
+      join(workspaceRoot, 'runtime-data', 'config.json'),
+      '{"logLevel":"debug"}',
+      'utf8',
+    );
+    await writeFile(
+      join(workspaceRoot, 'runtime-data', 'config.toml'),
+      '[logging]\nlevel="error"\n[worker]\npollIntervalMs=2000\n[model]\nmodel="workspace-model"\nbaseUrl="https://workspace-model.example.test/v1"',
+    );
+    // 2、进程环境只覆盖模型名，其他字段继续读取 TOML。
+    const config = await loadRuntimeAppConfig({
+      workspaceRoot,
+      environment: { MODEL: 'process-model' },
+    });
+    // 3、旧 JSON 不参与解析，密钥仍保持脱敏包装。
+    expect(config.bootstrap.dataRoot.value).toBe(join(workspaceRoot, 'runtime-data'));
+    expect(config.logLevel).toEqual({ value: 'error', source: 'toml' });
+    expect(config.worker.pollIntervalMs).toEqual({ value: 2000, source: 'toml' });
+    expect(config.model.modelName).toEqual({ value: 'process-model', source: 'environment' });
+    expect(config.model.apiKey.value?.reveal()).toBe('workspace-secret');
+    expect(JSON.stringify(config.model.apiKey)).not.toContain('workspace-secret');
   });
 
   it('configures encrypted mailbox credential files and redacts the optional master key', () => {
     const bootstrap = resolveBootstrapConfig({
       cwd: 'C:/workspace',
       environment: {
+        MAILBOX_CONFIG_PATH: './private/mailboxes.json',
         MAILBOX_CREDENTIAL_PATH: './private/credentials.enc.json',
         MAILBOX_CREDENTIAL_KEY_PATH: './private/credentials.key',
       },
     });
+    for (const item of [
+      bootstrap.mailboxConfigPath,
+      bootstrap.mailboxCredentialPath,
+      bootstrap.mailboxCredentialKeyPath,
+    ])
+      expect(item.source).toBe('environment');
+    expect(bootstrap.mailboxConfigPath.value).toBe(
+      resolve('C:/workspace', 'private/mailboxes.json'),
+    );
     const config = resolveAppConfig({
       bootstrap,
       environment: { MAILBOX_CREDENTIAL_KEY: 'credential-master-key' },
@@ -410,69 +384,32 @@ describe('工作区启动参数与数据目录 TOML 配置', () => {
   });
 
   it('Web 首次保存只创建选定目录的配置，命令行目录优先', async () => {
-    const workspaceRoot = await mkdtemp(join(tmpdir(), 'jobhunter-toml-'));
-    try {
-      const input = {
-        workspaceRoot,
-        environment: { DATA_ROOT: 'ignored' },
-        cli: { dataRoot: 'chosen' },
-      };
-      saveEditableSettings(input, { group: 'worker', concurrency: 9 });
-      expect((await loadRuntimeAppConfig(input)).worker.maxConcurrentNetworkTasks.value).toBe(9);
-      expect(
-        (await loadRuntimeAppConfig({ workspaceRoot, environment: {} })).worker
-          .maxConcurrentNetworkTasks.value,
-      ).toBe(4);
-      await expect(readFile(join(workspaceRoot, '.env'))).rejects.toMatchObject({ code: 'ENOENT' });
-      await expect(readFile(join(workspaceRoot, 'ignored', 'config.toml'))).rejects.toMatchObject({
-        code: 'ENOENT',
-      });
-    } finally {
-      await rm(workspaceRoot, { recursive: true, force: true });
-    }
-  });
-
-  it('uses bounded I/O task concurrency defaults', () => {
-    const bootstrap = resolveBootstrapConfig({ cwd: 'C:/workspace', environment: {} });
-    const config = resolveAppConfig({ bootstrap, environment: {} });
-    expect(config.worker.taskTypeConcurrency).toEqual({
-      source: 'default',
-      value: {
-        'source.sync': 3,
-        'source.job-detail': 4,
-        'source.health-check': 2,
-      },
+    const workspaceRoot = await workspace();
+    const input = {
+      workspaceRoot,
+      environment: { DATA_ROOT: 'ignored' },
+      cli: { dataRoot: 'chosen' },
+    };
+    saveEditableSettings(input, { group: 'worker', concurrency: 9 });
+    expect((await loadRuntimeAppConfig(input)).worker.maxConcurrentNetworkTasks.value).toBe(9);
+    expect(
+      (await loadRuntimeAppConfig({ workspaceRoot, environment: {} })).worker
+        .maxConcurrentNetworkTasks.value,
+    ).toBe(4);
+    await expect(readFile(join(workspaceRoot, '.env'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(join(workspaceRoot, 'ignored', 'config.toml'))).rejects.toMatchObject({
+      code: 'ENOENT',
     });
-  });
-
-  it('uses the unified model variables without exposing the secret', () => {
-    const bootstrap = resolveBootstrapConfig({ cwd: 'C:/workspace', environment: {} });
-    const config = resolveAppConfig({
-      bootstrap,
-      environment: {
-        BASE_URL: 'https://models.example.test/v1',
-        MODEL: 'test-model',
-        API_KEY: 'local-secret',
-      },
-    });
-    expect(config.model.provider.value).toBe('openai-compatible');
-    expect(config.model.baseUrl.value).toBe('https://models.example.test/v1');
-    expect(config.model.modelName.value).toBe('test-model');
-    expect(JSON.stringify(config.model.apiKey)).not.toContain('local-secret');
   });
 
   it('loads OAuth clients only from the environment and redacts their secrets', () => {
-    const bootstrap = resolveBootstrapConfig({ cwd: 'C:/workspace', environment: {} });
-    const config = resolveAppConfig({
-      bootstrap,
-      environment: {
-        WEB_BASE_URL: 'http://127.0.0.1:4321/',
-        GMAIL_CLIENT_ID: 'gmail-client',
-        GMAIL_CLIENT_SECRET: 'gmail-secret',
-        MICROSOFT_CLIENT_ID: 'microsoft-client',
-        MICROSOFT_CLIENT_SECRET: 'microsoft-secret',
-        MICROSOFT_TENANT: 'organizations',
-      },
+    const config = fromEnv({
+      WEB_BASE_URL: 'http://127.0.0.1:4321/',
+      GMAIL_CLIENT_ID: 'gmail-client',
+      GMAIL_CLIENT_SECRET: 'gmail-secret',
+      MICROSOFT_CLIENT_ID: 'microsoft-client',
+      MICROSOFT_CLIENT_SECRET: 'microsoft-secret',
+      MICROSOFT_TENANT: 'organizations',
     });
 
     expect(config.mail.webBaseUrl.value).toBe('http://127.0.0.1:4321');
@@ -488,14 +425,10 @@ describe('工作区启动参数与数据目录 TOML 配置', () => {
   assertExamples(['https://api.anthropic.com', 'https://gateway.example.test/anthropic'])(
     'infers Anthropic from base URL %s',
     (baseUrl) => {
-      const bootstrap = resolveBootstrapConfig({ cwd: 'C:/workspace', environment: {} });
-      const config = resolveAppConfig({
-        bootstrap,
-        environment: {
-          BASE_URL: baseUrl,
-          API_KEY: 'anthropic-secret',
-          MODEL: 'claude-test',
-        },
+      const config = fromEnv({
+        BASE_URL: baseUrl,
+        API_KEY: 'anthropic-secret',
+        MODEL: 'claude-test',
       });
       expect(config.model.provider.value).toBe('anthropic');
       expect(config.model.baseUrl.value).toBe(baseUrl);
@@ -505,8 +438,7 @@ describe('工作区启动参数与数据目录 TOML 配置', () => {
   );
 
   it('defaults the base URL and provider to OpenAI while leaving credentials optional', () => {
-    const bootstrap = resolveBootstrapConfig({ cwd: 'C:/workspace', environment: {} });
-    const config = resolveAppConfig({ bootstrap, environment: {} });
+    const config = fromEnv();
     expect(config.model.provider).toEqual({ value: 'openai-compatible', source: 'default' });
     expect(config.model.baseUrl).toEqual({
       value: 'https://api.openai.com/v1',
@@ -520,10 +452,10 @@ describe('工作区启动参数与数据目录 TOML 配置', () => {
   assertExamples(['invalid endpoint', 'ftp://example.test/model'])(
     'keeps malformed model endpoint unavailable for settings repair: %s',
     (baseUrl) => {
-      const bootstrap = resolveBootstrapConfig({ cwd: '/tmp', environment: {} });
-      const { model } = resolveAppConfig({
-        bootstrap,
-        environment: { BASE_URL: baseUrl, MODEL: 'fixture-model', API_KEY: 'fixture-key' },
+      const { model } = fromEnv({
+        BASE_URL: baseUrl,
+        MODEL: 'fixture-model',
+        API_KEY: 'fixture-key',
       });
       expect(hasConfiguredModel(model)).toBe(false);
     },
@@ -537,16 +469,67 @@ describe('工作区启动参数与数据目录 TOML 配置', () => {
 });
 
 it('resolves independent console logging defaults and validates presentation settings', () => {
-  const bootstrap = resolveBootstrapConfig({ cwd: '/tmp', environment: {} });
-  const defaults = resolveAppConfig({ bootstrap, environment: {} });
+  const defaults = fromEnv();
   expect(defaults.logLevel.value).toBe('info');
   expect(defaults.consoleLogLevel?.value).toBe('warn');
   expect(defaults.logFormat?.value).toBe('auto');
-  const configured = resolveAppConfig({
-    bootstrap,
-    environment: { LOG_LEVEL: 'debug', CONSOLE_LOG_LEVEL: 'error', LOG_FORMAT: 'pretty' },
+  const configured = fromEnv({
+    LOG_LEVEL: 'debug',
+    CONSOLE_LOG_LEVEL: 'error',
+    LOG_FORMAT: 'pretty',
   });
   expect(configured.logLevel.value).toBe('debug');
   expect(configured.consoleLogLevel?.value).toBe('error');
-  expect(() => resolveAppConfig({ bootstrap, environment: { LOG_FORMAT: 'invalid' } })).toThrow();
+  expect(() => fromEnv({ LOG_FORMAT: 'invalid' })).toThrow();
+});
+
+describe('逻辑队列并发配置', () => {
+  it('默认配置不覆盖处理器声明的共享队列额度，保留来源类型额度', () => {
+    const config = fromEnv();
+    expect(config.worker.taskQueueConcurrency).toEqual({ value: {}, source: 'default' });
+    expect(config.worker.taskTypeConcurrency.source).toBe('default');
+    expect(config.worker.taskTypeConcurrency.value).toEqual({
+      'source.sync': 3,
+      'source.job-detail': 4,
+      'source.health-check': 2,
+    });
+  });
+
+  it('任务与队列分别按键继承，局部线程池设置保留其余默认值', () => {
+    const input = { workspaceRoot: process.cwd(), environment: {} };
+    const text =
+      '[worker.queues]\n"match.scoring"=2\n[worker.concurrency]\n"source.sync"=8\n[worker.threadPool]\nmaxActiveTasks=12';
+    const { worker } = resolveRuntimeText(input, '', text);
+    expect(worker.taskQueueConcurrency).toEqual({ value: { 'match.scoring': 2 }, source: 'toml' });
+    expect(worker.taskTypeConcurrency.value).toEqual({
+      'source.sync': 8,
+      'source.job-detail': 4,
+      'source.health-check': 2,
+    });
+    expect(worker.threadPool?.value).toMatchObject({ maxActiveTasks: 12, maxTasksPerThread: 4 });
+    expect(
+      resolveRuntimeText(
+        { ...input, cli: { taskQueueConcurrency: { 'match.scoring': 3 } } },
+        '',
+        text,
+      ).worker.taskQueueConcurrency,
+    ).toEqual({ value: { 'match.scoring': 3 }, source: 'cli' });
+  });
+
+  it('拒绝无效 TOML 且不回显配置原文', () => {
+    for (const text of [
+      '[worker.queues]\n"file.io"=0',
+      '[worker.queues]\n"file.io"=33',
+      '[worker.queues]\n"file.io"="2"',
+      '[worker.queues]\nfile.io=2',
+      '[worker.threadPool]\nminThreads=6\nmaxThreads=2',
+      '[model]\napiKey="secret"',
+      '[model]\nmodel="secret',
+    ]) {
+      const read = (): unknown =>
+        resolveRuntimeText({ workspaceRoot: process.cwd(), environment: {} }, '', text);
+      expect(read).toThrow(/config\.toml/);
+      expect(read).not.toThrow(/secret/);
+    }
+  });
 });

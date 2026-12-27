@@ -11,19 +11,16 @@ import {
   revisionNumber,
   type NormalizedJob,
 } from '../src/domain/index.js';
+import { assertExamples } from '../../../scripts/test/examples.js';
+import { classifyJobRegion } from '../src/sync/region-policy.js';
+
 const IDS = {
   company: '018f0000-0000-7000-8000-000000000001',
   source: '018f0000-0000-7000-8000-000000000002',
   job: '018f0000-0000-7000-8000-000000000003',
-  revision: '018f0000-0000-7000-8000-000000000004',
-  profileVersion: '018f0000-0000-7000-8000-000000000005',
-  enrichment: '018f0000-0000-7000-8000-000000000006',
-  ruleset: '018f0000-0000-7000-8000-000000000007',
-  match: '018f0000-0000-7000-8000-000000000008',
-  agentRun: '018f0000-0000-7000-8000-000000000009',
 } as const;
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
+/** 每次从未归一化的官网字段构造职位，允许覆盖单个字段。 */
 function normalizedJob(overrides: Record<string, unknown> = {}): NormalizedJob {
   return parseNormalizedJob({
     companyId: IDS.company,
@@ -76,17 +73,16 @@ describe('normalized jobs and revisions', () => {
     expect(normalizedJobContentHash(first)).toBe(normalizedJobContentHash(second));
   });
 
+  const initial = normalizedJob();
+  const jobId = parseId(IDS.job, 'Job');
+  const current = {
+    jobId,
+    identity: { sourceId: initial.sourceId, externalJobId: initial.externalJobId },
+    revisionNumber: revisionNumber(1),
+    contentHash: normalizedJobContentHash(initial),
+    normalized: initial,
+  };
   it('returns unchanged for a replay and a field diff for changed content', () => {
-    const initial = normalizedJob();
-    const jobId = parseId(IDS.job, 'Job');
-    const current = {
-      jobId,
-      identity: { sourceId: initial.sourceId, externalJobId: initial.externalJobId },
-      revisionNumber: revisionNumber(1),
-      contentHash: normalizedJobContentHash(initial),
-      normalized: initial,
-    };
-
     expect(decideJobMerge(current, normalizedJob())).toEqual({
       type: 'unchanged',
       jobId,
@@ -101,19 +97,9 @@ describe('normalized jobs and revisions', () => {
   });
 
   it('rejects source identity conflicts', () => {
-    const initial = normalizedJob();
-    expect(() =>
-      decideJobMerge(
-        {
-          jobId: parseId(IDS.job, 'Job'),
-          identity: { sourceId: initial.sourceId, externalJobId: initial.externalJobId },
-          revisionNumber: revisionNumber(1),
-          contentHash: normalizedJobContentHash(initial),
-          normalized: initial,
-        },
-        normalizedJob({ externalJobId: 'job-2' }),
-      ),
-    ).toThrow(/identity differs/);
+    expect(() => decideJobMerge(current, normalizedJob({ externalJobId: 'job-2' }))).toThrow(
+      /identity differs/,
+    );
   });
 });
 
@@ -127,35 +113,22 @@ describe('job lifecycle', () => {
   };
   const policy = { staleAfterMisses: 2, closeAfterMisses: 3 };
 
-  it('does not mutate missing state for partial or unknown coverage', () => {
-    expect(decideMissingTransition(base, 'partial', policy, utcInstant(1_700_000_001_000))).toEqual(
-      {
-        next: base,
-        event: null,
-      },
-    );
-    expect(decideMissingTransition(base, 'unknown', policy, utcInstant(1_700_000_001_000))).toEqual(
-      {
-        next: base,
-        event: null,
-      },
-    );
+  it.each(['partial', 'unknown'] as const)('%s 覆盖不累计职位缺失次数', (coverage) => {
+    expect(decideMissingTransition(base, coverage, policy, observedAt)).toEqual({
+      next: base,
+      event: null,
+    });
   });
-
   it('moves active to stale and then closed only at complete-sync thresholds', () => {
-    const once = decideMissingTransition(base, 'complete', policy, utcInstant(1_700_000_001_000));
-    const stale = decideMissingTransition(
-      once.next,
-      'complete',
-      policy,
-      utcInstant(1_700_000_002_000),
-    );
-    const closed = decideMissingTransition(
-      stale.next,
-      'complete',
-      policy,
-      utcInstant(1_700_000_003_000),
-    );
+    const miss = (
+      state: Parameters<typeof decideMissingTransition>[0],
+      round: number,
+    ): ReturnType<typeof decideMissingTransition> =>
+      decideMissingTransition(state, 'complete', policy, utcInstant(observedAt + round * 1000));
+    const once = miss(base, 1);
+    expect(once.next).toMatchObject({ status: 'active', missingCount: 1 });
+    const stale = miss(once.next, 2);
+    const closed = miss(stale.next, 3);
     expect(stale.event?.reason).toBe('missing_threshold_stale');
     expect(closed.next.status).toBe('closed');
     expect(closed.event?.reason).toBe('missing_threshold_closed');
@@ -166,5 +139,41 @@ describe('job lifecycle', () => {
     const reopened = decideObservedTransition(closed.next, utcInstant(1_700_000_002_000));
     expect(reopened.next).toMatchObject({ status: 'active', missingCount: 0, closedAt: null });
     expect(reopened.event?.reason).toBe('reobserved');
+  });
+});
+
+describe('domestic job locations (AUTO-008)', () => {
+  assertExamples([
+    '嘉兴',
+    '佛山',
+    '湖州',
+    '太仓',
+    '太仓市',
+    '石河子',
+    '儋州',
+    '阿坝藏族羌族自治州',
+    '呼伦贝尔',
+    '阿里地区',
+    '张掖',
+    '上海',
+    '全国',
+    '远程',
+  ])('recognizes %s without a province prefix', (location) => {
+    expect(classifyJobRegion([location])).toBe('domestic');
+  });
+  it('recognizes official city suffixes, province prefixes and multiple domestic locations', () => {
+    expect(classifyJobRegion(['嘉兴市', '广东省佛山市南海区', '湖州 / 柳州'])).toBe('domestic');
+  });
+  assertExamples(
+    [[], [''], ['合成城市'], ['待定'], ['Somewhere']].map((locations) => [locations] as const),
+  )('does not accept unknown locations %j', (locations) => {
+    expect(classifyJobRegion(locations)).toBe('unknown');
+  });
+  assertExamples(
+    [['新加坡'], ['海外'], ['美国'], ['佛山', '东京'], ['太仓', '海外'], ['中国 / 纽约']].map(
+      (locations) => [locations] as const,
+    ),
+  )('preserves foreign-first exclusion %j', (locations) => {
+    expect(classifyJobRegion(locations)).toBe('non_domestic');
   });
 });

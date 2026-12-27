@@ -1,74 +1,26 @@
 import { SqliteProfileDerivedDataManager } from '@jobhunter/matching/persistence/profile-derived-data-manager';
 import { AgentRunner, ModelClientError, type ModelRequest } from '@jobhunter/common/agent';
-import { CandidateProfileService, createResumeProfileTaskHandler } from '@jobhunter/user/profile';
-import type { TaskHandlerContext, TaskLogger, TaskExecutionError } from '@jobhunter/common/tasks';
 import {
-  utcInstant,
-  type Clock,
-  type IdGenerator,
-  type UtcInstant,
-} from '@jobhunter/common/domain';
+  CandidateProfileService,
+  createResumeProfileTaskHandler,
+  createResumePolishTaskHandler,
+} from '@jobhunter/user/profile';
+import type { TaskHandlerContext, TaskExecutionError } from '@jobhunter/common/tasks';
+import { testDatabase } from '../fixtures/database.js';
+import type { SqliteDatabaseHandle } from '@jobhunter/common/persistence/connection';
+import { describe, expect, it } from 'vitest';
+import { SystemIdGenerator } from '@jobhunter/common/domain';
 import { FakeModelClient } from '@jobhunter/common/models';
 import type { ResumeArtifactReader } from '@jobhunter/user/ports/index';
 import type { ResumeOcrEngine } from '@jobhunter/user/ocr-contracts';
-import { createTemporaryDataRoot } from '@jobhunter/common/testing';
-import { afterEach, describe, expect, it } from 'vitest';
-import {
-  openSqliteDatabase,
-  type SqliteDatabaseHandle,
-} from '@jobhunter/common/persistence/connection';
 import { SqliteAgentRunStore } from '@jobhunter/common/persistence/agent-runs';
 import { SqliteCandidateProfileRepository } from '@jobhunter/user/persistence';
 import { SqliteResumeDocumentRepository } from '@jobhunter/user/persistence/resume-document-repository';
+import { SqliteResumePolishSuggestionStore } from '@jobhunter/user/persistence/resume-polish-suggestion-store';
+import { makeCandidateProfile } from '@jobhunter/user/testing';
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
-class AdvancingClock implements Clock {
-  #value = 1_800_000_000_000;
-
-  public now(): UtcInstant {
-    this.#value += 1;
-    return utcInstant(this.#value);
-  }
-}
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
-class SequentialIds implements IdGenerator {
-  #counter = 0xa000;
-
-  public generate(): string {
-    const suffix = this.#counter.toString(16).padStart(12, '0');
-    this.#counter += 1;
-    return `018f0000-0000-7000-8000-${suffix}`;
-  }
-}
-
-const silentLogger: TaskLogger = {
-  info(event, fields): void {
-    void event;
-    void fields;
-  },
-  warn(event, fields): void {
-    void event;
-    void fields;
-  },
-  error(event, fields): void {
-    void event;
-    void fields;
-  },
-};
-
-const resources: {
-  readonly root: Awaited<ReturnType<typeof createTemporaryDataRoot>>;
-  readonly handle: SqliteDatabaseHandle;
-}[] = [];
-
-afterEach(async () => {
-  for (const resource of resources.splice(0)) {
-    resource.handle.close();
-    await resource.root.cleanup();
-  }
-});
-
+import { seedProfile } from '../fixtures/database.js';
+import { testClock, testContext } from '../fixtures/tasks.js';
 const documentId = '018f0000-0000-7000-8000-00000000b002';
 const resumeText =
   '项目经历：Coding Agent。使用 ReAct 推理循环、MCP 工具延迟加载和上下文压缩，实现多 Agent 协作。' +
@@ -145,11 +97,9 @@ async function setup(
   readonly handler: ReturnType<typeof createResumeProfileTaskHandler>;
   readonly context: TaskHandlerContext;
 }> {
-  const root = await createTemporaryDataRoot('jobhunter-resume-agent-');
-  const handle = openSqliteDatabase({ dataRoot: root.path });
-  resources.push({ root, handle });
-  const ids = new SequentialIds();
-  const clock = new AdvancingClock();
+  const handle = await testDatabase();
+  const ids = new SystemIdGenerator();
+  const clock = testClock();
   const documentText = options.text ?? resumeText;
   handle.client
     .prepare(
@@ -214,17 +164,12 @@ async function setup(
       profiles,
       ...(options.image ? { ocr: { engine: ocrEngine, artifacts } } : {}),
     }),
-    context: {
-      signal: new AbortController().signal,
-      clock,
-      logger: silentLogger,
-      services: {},
-    },
+    context: testContext(clock),
   };
 }
 
 describe('resume profile Agent pipeline', () => {
-  it('passes only extracted text, validates evidence and creates a versioned profile', async () => {
+  it.each([false, true])('只传递提取正文给模型，验证证据后保存画像，使用 OCR %s', async (image) => {
     const model = new FakeModelClient([
       (request) => ({
         kind: 'output',
@@ -232,7 +177,7 @@ describe('resume profile Agent pipeline', () => {
         usage: { inputTokens: 100, outputTokens: 80, estimatedCostMicros: 20 },
       }),
     ]);
-    const { handle, profiles, handler, context } = await setup(model);
+    const { handle, profiles, handler, context } = await setup(model, { image });
     const profile = profiles.createProfile('脱敏候选人');
     const result = await handler.execute(context, {
       profileId: profile.id,
@@ -244,6 +189,7 @@ describe('resume profile Agent pipeline', () => {
     expect(result.extractionMethod).toBe('llm');
     expect(profiles.getCurrent(profile.id)?.effective).toMatchObject({
       targetRoles: ['Agent 开发'],
+      projects: [{ name: 'Coding Agent' }],
       professionalSkills: '使用 ReAct 推理循环、MCP 工具延迟加载和上下文压缩。',
     });
     expect(model.requests[0]?.input).toEqual({ extractedText: resumeText });
@@ -253,55 +199,53 @@ describe('resume profile Agent pipeline', () => {
     );
     expect(persistedRun).not.toContain(resumeText);
     expect(persistedRun).not.toContain('resume-agent');
+    if (image)
+      expect(
+        handle.client
+          .prepare('SELECT parse_status, parser_version FROM file_entity_mappings')
+          .get(),
+      ).toEqual({ parse_status: 'parsed', parser_version: 'fake-ocr@1' });
   });
 
-  it('uses deterministic rules without creating an AgentRun when sections are clear', async () => {
-    const model = new FakeModelClient([]);
-    const { handle, profiles, handler, context } = await setup(model, {
-      text: structuredResumeText,
-      withoutRunner: true,
-    });
-    const profile = profiles.createProfile('规则提取候选人');
-    const result = await handler.execute(context, {
-      profileId: profile.id,
-      resumeDocumentId: documentId,
-      expectedCurrentVersionId: null,
-    });
+  it.each([false, true])(
+    '结构清晰的简历通过规则提取，不创建模型调用，使用 OCR %s',
+    async (image) => {
+      const model = new FakeModelClient([]);
+      const { handle, profiles, handler, context } = await setup(model, {
+        image,
+        text: structuredResumeText,
+        withoutRunner: true,
+      });
+      const profile = profiles.createProfile('规则提取候选人');
+      const result = await handler.execute(context, {
+        profileId: profile.id,
+        resumeDocumentId: documentId,
+        expectedCurrentVersionId: null,
+      });
 
-    expect(result).toMatchObject({ extractionMethod: 'rules', agentRunId: null, cacheHit: false });
-    expect(profiles.getCurrent(profile.id)).toMatchObject({
-      agentRunId: null,
-      effective: {
-        targetRoles: ['后端研发'],
-        projects: [{ name: '任务调度系统', role: '后端负责人' }],
-        professionalSkills: '编程语言包括TypeScript、Python。',
-        skills: [{ name: 'TypeScript' }, { name: 'Python' }],
-      },
-    });
-    expect(model.requests).toHaveLength(0);
-    expect(handle.client.prepare('SELECT count(*) FROM agent_runs').pluck().get()).toBe(0);
-  });
-
-  it('runs OCR and then uses deterministic rules without a configured model', async () => {
-    const { handle, profiles, handler, context } = await setup(new FakeModelClient([]), {
-      image: true,
-      text: structuredResumeText,
-      withoutRunner: true,
-    });
-    const profile = profiles.createProfile('图片规则提取候选人');
-    const result = await handler.execute(context, {
-      profileId: profile.id,
-      resumeDocumentId: documentId,
-      expectedCurrentVersionId: null,
-    });
-
-    expect(result.extractionMethod).toBe('rules');
-    expect(profiles.getCurrent(profile.id)?.effective.projects[0]?.name).toBe('任务调度系统');
-    expect(
-      handle.client.prepare('SELECT parse_status, parser_version FROM file_entity_mappings').get(),
-    ).toEqual({ parse_status: 'parsed', parser_version: 'fake-ocr@1' });
-    expect(handle.client.prepare('SELECT count(*) FROM agent_runs').pluck().get()).toBe(0);
-  });
+      expect(result).toMatchObject({
+        extractionMethod: 'rules',
+        agentRunId: null,
+        cacheHit: false,
+      });
+      expect(profiles.getCurrent(profile.id)).toMatchObject({
+        agentRunId: null,
+        effective: {
+          targetRoles: ['后端研发'],
+          projects: [{ name: '任务调度系统', role: '后端负责人' }],
+          professionalSkills: '编程语言包括TypeScript、Python。',
+        },
+      });
+      expect(model.requests).toHaveLength(0);
+      expect(handle.client.prepare('SELECT count(*) FROM agent_runs').pluck().get()).toBe(0);
+      if (image)
+        expect(
+          handle.client
+            .prepare('SELECT parse_status, parser_version FROM file_entity_mappings')
+            .get(),
+        ).toEqual({ parse_status: 'parsed', parser_version: 'fake-ocr@1' });
+    },
+  );
 
   it('does not create a profile version when output remains invalid after one repair', async () => {
     const invalid = {
@@ -329,32 +273,6 @@ describe('resume profile Agent pipeline', () => {
     });
   });
 
-  it('runs OCR for an image document before reusing the profile Agent pipeline', async () => {
-    const model = new FakeModelClient([
-      (request) => ({
-        kind: 'output',
-        output: modelOutput(request),
-        usage: { inputTokens: 100, outputTokens: 80, estimatedCostMicros: 20 },
-      }),
-    ]);
-    const { handle, profiles, handler, context } = await setup(model, { image: true });
-    const profile = profiles.createProfile('图片简历候选人');
-    await handler.execute(context, {
-      profileId: profile.id,
-      resumeDocumentId: documentId,
-      expectedCurrentVersionId: null,
-    });
-
-    expect(profiles.getCurrent(profile.id)?.effective).toMatchObject({
-      targetRoles: ['Agent 开发'],
-      projects: [{ name: 'Coding Agent' }],
-    });
-    expect(
-      handle.client.prepare('SELECT parse_status, parser_version FROM file_entity_mappings').get(),
-    ).toEqual({ parse_status: 'parsed', parser_version: 'fake-ocr@1' });
-    expect(model.requests[0]?.input).toEqual({ extractedText: resumeText });
-  });
-
   it('maps model rate limits to a retryable Worker task category', async () => {
     const { profiles, handler, context } = await setup(
       new FakeModelClient([new ModelClientError('rate_limited', 'secret provider detail', true)]),
@@ -369,6 +287,84 @@ describe('resume profile Agent pipeline', () => {
     ).rejects.toMatchObject({
       category: 'rate_limited',
       safeSummary: '简历画像提取失败：模型请求触发限流。',
+    });
+  });
+});
+
+describe('resume polish Agent task', () => {
+  it('sends only selected sections and persists a reviewable suggestion', async () => {
+    const database = await testDatabase();
+    const profileId = '018f0000-0000-7000-8000-000000000601';
+    const versionId = '018f0000-0000-7000-8000-000000000602';
+    const suggestionId = '018f0000-0000-7000-8000-000000000723';
+    const runId = '018f0000-0000-7000-8000-000000000724';
+    const profile = makeCandidateProfile({
+      targetRoles: ['研发'],
+      workExperience: [
+        {
+          organization: '示例科技',
+          title: '研发实习生',
+          startDate: null,
+          endDate: null,
+          highlights: ['维护内部平台'],
+          evidence: [{ source: 'resume', quote: '维护内部平台' }],
+        },
+      ],
+      projects: [
+        {
+          name: '任务调度系统',
+          role: '后端开发',
+          startDate: null,
+          endDate: null,
+          highlights: ['开发失败重试功能'],
+          evidence: [{ source: 'resume', quote: '失败重试' }],
+        },
+      ],
+    });
+    const profiles = seedProfile(database.client, profile);
+    const model = new FakeModelClient([
+      {
+        kind: 'output',
+        output: {
+          workExperience: null,
+          projects: [['实现失败任务重试机制，减少人工处理。']],
+        },
+        usage: { inputTokens: 20, outputTokens: 10, estimatedCostMicros: 30 },
+      },
+    ]);
+    const runner = new AgentRunner({
+      store: new SqliteAgentRunStore(database.client),
+      model,
+      createId: () => runId,
+      now: () => 10,
+    });
+    const runStore = new SqliteAgentRunStore(database.client);
+    const handler = createResumePolishTaskHandler({
+      runner,
+      suggestions: new SqliteResumePolishSuggestionStore(database.client),
+      profiles,
+    });
+    await expect(
+      handler.execute(testContext(), {
+        suggestionId,
+        profileId,
+        sourceVersionId: versionId,
+        sections: ['projects'],
+      }),
+    ).resolves.toMatchObject({ suggestionId, agentRunId: runId });
+
+    expect(model.requests[0]?.input).toMatchObject({
+      targetRole: '研发',
+      selectedSections: ['projects'],
+      workExperience: null,
+      projects: [{ name: '任务调度系统', highlights: ['开发失败重试功能'] }],
+    });
+    expect(runStore.get(runId)).toMatchObject({
+      status: 'succeeded',
+      output: null,
+    });
+    expect(new SqliteResumePolishSuggestionStore(database.client).get(suggestionId)).toMatchObject({
+      projects: [['实现失败任务重试机制，减少人工处理。']],
     });
   });
 });

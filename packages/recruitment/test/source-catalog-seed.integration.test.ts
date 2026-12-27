@@ -59,25 +59,6 @@ const manual = {
 
 it('在执行时覆盖历史页长，保留其他站点参数和磁盘配置', async () => {
   await withDatabase((db) => {
-    const keys = [
-      'jd.campus',
-      'baidu.social',
-      'qihoo360.social',
-      'didi.intern',
-      'didi.social',
-      'ctrip.campus',
-      'mihoyo.intern',
-    ];
-    const entries = firstPartySourceCatalog.filter(({ sources }) =>
-      sources.some((entry) => keys.includes(entry.adapterKey)),
-    );
-    const selected = new Map(
-      entries.flatMap(({ sources }) => sources.map((entry) => [entry.adapterKey, entry.id])),
-    );
-    seedSourceCatalog(db, entries, { now: 1 });
-    const repository = new SqliteSyncRepository(db);
-    const update = db.prepare('UPDATE job_sources SET config_json = ? WHERE id = ?');
-    const persisted = db.prepare('SELECT config_json FROM job_sources WHERE id = ?').pluck();
     const cases = [
       { key: 'jd.campus', config: { pageSize: 50, planIdList: ['47'] }, expectedPageSize: 100 },
       { key: 'baidu.social', config: {}, expectedPageSize: 20 },
@@ -87,6 +68,18 @@ it('在执行时覆盖历史页长，保留其他站点参数和磁盘配置', a
       { key: 'mihoyo.intern', config: { pageSize: 10 }, expectedPageSize: 100 },
       { key: 'qihoo360.social', config: { pageSize: 10000 }, expectedPageSize: 10000 },
     ];
+
+    const keys = new Set(cases.map((item) => item.key));
+    const entries = firstPartySourceCatalog.filter(({ sources }) =>
+      sources.some((entry) => keys.has(entry.adapterKey)),
+    );
+    const selected = new Map(
+      entries.flatMap(({ sources }) => sources.map((entry) => [entry.adapterKey, entry.id])),
+    );
+    seedSourceCatalog(db, entries, { now: 1 });
+    const repository = new SqliteSyncRepository(db);
+    const update = db.prepare('UPDATE job_sources SET config_json = ? WHERE id = ?');
+    const persisted = db.prepare('SELECT config_json FROM job_sources WHERE id = ?').pluck();
     for (const { key, config, expectedPageSize } of cases) {
       const id = selected.get(key);
       if (!id) throw new Error(`Missing source: ${key}`);

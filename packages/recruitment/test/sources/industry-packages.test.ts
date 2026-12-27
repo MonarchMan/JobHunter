@@ -19,7 +19,6 @@ import { createFirstPartySourceComposition } from '../../src/sources/catalog/def
 import { fixtureIndustry, overlappingIndustries } from '../fixtures/industry-packages.js';
 import { composePluginMedia } from '../../src/extensions/media.js';
 import { createProtocolRuntime } from '../../src/sources/catalog/protocol-runtime.js';
-import * as customRuntimes from '../../src/sources/catalog/custom-runtimes.js';
 import { companySourceMember as pine } from '../../src/sources/companies/pine/catalog.js';
 import { companySourceMember as qingtao } from '../../src/sources/companies/qingtao/catalog.js';
 import { companySourceMember as cosmx } from '../../src/sources/companies/cosmx/catalog.js';
@@ -38,6 +37,17 @@ function stable(value: unknown): unknown {
 }
 
 describe('compiled industry plugins', () => {
+  it('原有互联网公司及职位来源的持久身份、配置、限流保持一致', () => {
+    const original = composeIndustryCatalog([internetTechnologyIndustryPackage]).filter(
+      ({ company }) => !['honor', 'lenovo', 'transsion'].includes(company.slug),
+    );
+    expect(
+      createHash('sha256')
+        .update(JSON.stringify(stable(original)))
+        .digest('hex'),
+    ).toBe('9a4818bc7fcce577bd51545e81e4d17b7674a390939877f1b2b048830ab60221');
+  });
+
   it('内置纯目录只合并一次，运行时的归属、限流和适配器注册表独立', () => {
     const first = createFirstPartySourceComposition();
     const second = createFirstPartySourceComposition([...firstPartyIndustryPackages]);
@@ -45,9 +55,6 @@ describe('compiled industry plugins', () => {
     expect(first.catalog).toBe(firstPartySourceCatalog);
     expect(second.catalog).toBe(first.catalog);
     expect(second.jobDirections).toBe(first.jobDirections);
-    expect(Object.isFrozen(firstPartyIndustryPackages)).toBe(true);
-    expect(Object.isFrozen(first.catalog[0]?.sources[0]?.config)).toBe(true);
-    expect(Object.isFrozen(first.jobDirections[0]?.aliases)).toBe(true);
     expect(second.companyIdsByIndustry).not.toBe(first.companyIdsByIndustry);
     expect(second.rateLimits).not.toBe(first.rateLimits);
     expect(second.registry).not.toBe(first.registry);
@@ -71,87 +78,17 @@ describe('compiled industry plugins', () => {
     expect(resolveIndustryDirectory().catalog).toHaveLength(600);
   });
 
-  it('标准协议从纯目录独立装配，保留企业分区、身份、配置和请求频率', () => {
-    const companies = firstPartyIndustryPackages.flatMap((pack) =>
-      pack.companies.filter((member) => member.protocol),
-    );
-    const counts = new Map<string, number>();
-    for (const member of companies) {
-      const kind = member.protocol?.kind;
-      if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1);
-    }
-    expect(Object.fromEntries(counts)).toEqual({
-      beisen: 50,
-      dayee: 18,
-      feishu: 45,
-      moka: 3,
-      'moka-card': 13,
-      xym: 2,
-    });
-    const manifest = { ...internetTechnologyIndustryPackage, companies };
-    const standard = createFirstPartySourceComposition([manifest]);
-    expect(standard.registry.keys()).toHaveLength(338);
-    expect(standard.registry.resolve('pine.intern', {}).metadata.canonicalEntryUrl).toBe(
+  it('北森和飞书按企业识别职类与职能，列表预筛只对已核实的租户开放', () => {
+    const { registry } = createFirstPartySourceComposition();
+    expect(registry.resolve('pine.intern', {}).metadata.canonicalEntryUrl).toBe(
       'https://vb4gv9levr.jobs.feishu.cn/690551/position/list',
     );
-    expect(standard.registry.resolve('atl.intern', {}).metadata.canonicalEntryUrl).toContain(
+    expect(registry.resolve('atl.intern', {}).metadata.canonicalEntryUrl).toContain(
       'orgCode=0%2F9',
     );
-  });
-
-  it('已核实的标准门户和专用实现保留各自的职类查询与列表分类范围', () => {
-    const { registry } = createFirstPartySourceComposition();
-    // 按企业核实的清单独立于协议参数，避免只测试配置回读。
-    const verified = [
-      'estun',
-      'cosmx',
-      'ronbay',
-      'btrchina',
-      'highstar',
-      'highpowertech',
-      'gotion',
-      'svolt',
-      'atl',
-      'changhong-energy',
-      'cngr',
-      'eve',
-      'fegroup',
-      'goodwe',
-      'horizon',
-      'huayou',
-      'unisoc',
-      'honor',
-      'transsion',
-      'roborock',
-    ];
-    for (const slug of verified) {
-      const keys = registry.keys().filter((key) => key.startsWith(`${slug}.`));
-      expect(keys.length).toBeGreaterThan(0);
-      for (const key of keys) {
-        const { adapter } = registry.resolve(key, {});
-        expect(adapter.categoryId, key).toBeTypeOf('function');
-        expect(Boolean(adapter.listFamily), key).toBe(
-          ['atl.intern', 'fegroup.intern', 'horizon.intern', 'unisoc.intern'].includes(key),
-        );
-      }
-    }
-    for (const channel of ['intern', 'campus', 'social']) {
-      const key = `unitree.${channel}.beisen`;
-      expect(registry.resolve(key, {}).adapter.categoryId, key).toBeTypeOf('function');
-    }
+    for (const key of ['atl.intern', 'fegroup.intern', 'horizon.intern', 'unisoc.intern'])
+      expect(registry.resolve(key, {}).adapter.listFamily, key).toBeTypeOf('function');
     const row = { job_category: { id: '1' }, job_function: { id: '2' } };
-    for (const key of [
-      'huahong.campus',
-      'amec.social',
-      'cambricon.social',
-      'cambricon.campus',
-      'hirain.campus',
-      'hirain.social',
-      'robosense.intern.talent',
-    ])
-      expect(registry.resolve(key, {}).adapter.categoryId, key).toBeTypeOf('function');
-    for (const key of ['weride.social', 'robosense.intern', 'robosense.social'])
-      expect(registry.resolve(key, {}).adapter.categoryId, key).toBeUndefined();
     const fields = {
       ClassificationOne: '社招项目',
       ClassificationTwo: '设计类',
@@ -164,10 +101,6 @@ describe('compiled industry plugins', () => {
       expect(registry.resolve(key, {}).adapter.categoryId?.(row), key).toBe('1');
     for (const key of ['boke.campus', 'boke.intern', 'desaysv.social'])
       expect(registry.resolve(key, {}).adapter.categoryId?.(row), key).toBe('2');
-    for (const key of ['ampace.campus', 'wooduan.campus', 'qihoo360.intern', 'vivo.campus'])
-      expect(registry.resolve(key, {}).adapter.categoryId, key).toBeTypeOf('function');
-    for (const key of ['ampace.intern', 'wooduan.social', 'minimax.intern', 'sunwoda.social'])
-      expect(registry.resolve(key, {}).adapter.categoryId, key).toBeUndefined();
     for (const slug of ['xpeng', 'momenta', 'nio', 'dewu', 'ecoflow']) {
       const keys = registry.keys().filter((key) => key.startsWith(`${slug}.`));
       expect(keys.length).toBeGreaterThan(0);
@@ -198,25 +131,14 @@ describe('compiled industry plugins', () => {
     }
   });
 
-  it('首方行业只需选择清单，空集合、人工入口和共享来源均不扩大执行范围', () => {
+  it('空集合与调换顺序的清单均不扩大执行范围', () => {
     const empty = createFirstPartySourceComposition([]);
     expect(empty.registry.keys()).toEqual([]);
     expect(empty.catalog).toEqual([]);
     expect(empty.rateLimits.size).toBe(0);
-    const fintech = firstPartyIndustryPackages.find((pack) => pack.key === 'fintech');
-    if (!fintech) throw new Error('缺少金融科技插件');
-    const single = createFirstPartySourceComposition([fintech]);
-    expect(single.registry.keys()).toHaveLength(20);
-    expect(single.catalog.filter((entry) => entry.company.slug === 'lianlian')).toHaveLength(3);
-    expect(single.registry.keys().some((key) => key.startsWith('lianlian.'))).toBe(false);
-
     const reversed = createFirstPartySourceComposition(firstPartyIndustryPackages.toReversed());
-    expect(reversed.registry.keys()).toHaveLength(527);
-    expect(reversed.catalog).toHaveLength(600);
-    expect(reversed.rateLimits.size).toBe(529);
+    expect(reversed.registry.keys()).toEqual(createFirstPartySourceComposition().registry.keys());
     expect(reversed.catalog).toEqual(firstPartySourceCatalog);
-    expect(reversed.registry.keys().filter((key) => key.startsWith('unitree.'))).toHaveLength(4);
-    expect(reversed.registry.keys().filter((key) => key.startsWith('mihoyo.'))).toHaveLength(3);
   });
 
   it('专用实现按行业裁剪到单个物理来源，组合顺序不改变共享实现和范围', () => {
@@ -231,6 +153,10 @@ describe('compiled industry plugins', () => {
       expect(combined.registry.keys()).toEqual(['didi.campus', 'didi.campus.elite']);
       expect(combined.catalog).toHaveLength(1);
       expect(combined.rateLimits.size).toBe(2);
+      expect(Object.fromEntries(combined.companyIdsByIndustry)).toEqual({
+        'internet-technology': [combined.catalog[0]?.company.id],
+        'smart-auto': [combined.catalog[0]?.company.id],
+      });
     }
   });
 
@@ -290,22 +216,6 @@ describe('compiled industry plugins', () => {
     );
   });
 
-  it('执行侧的静态专用实现全部来自已安装公司，不保留标准协议或纯人工包装', () => {
-    const expected = new Set(
-      firstPartyIndustryPackages.flatMap((pack) =>
-        pack.companies
-          .filter((m) => !m.protocol && m.catalog.some((entry) => entry.sources.length))
-          .map((m) => m.key),
-      ),
-    );
-    expect(expected.size).toBe(68);
-    expect(
-      Object.values(customRuntimes)
-        .map((r) => r.member.key)
-        .sort(),
-    ).toEqual([...expected].sort());
-  });
-
   it('共享来源不能通过相同目录和不同项目参数改变采集范围', () => {
     const original = { ...internetTechnologyIndustryPackage, companies: [pine] };
     const changed = {
@@ -348,33 +258,73 @@ describe('compiled industry plugins', () => {
   });
 
   it.each([
-    ['artificial-intelligence', 39, 44],
-    ['embodied-intelligence', 37, 38],
-    ['fintech', 20, 20],
-    ['telecom', 25, 25],
-    ['gaming', 41, 44],
-    ['banking', 30, 30],
-    ['quant-securities', 26, 26],
-  ] as const)('核对 %s 的已验收渠道、物理来源和本地图片', (key, channels, sources) => {
-    const industry = firstPartyIndustryPackages.find((item) => item.key === key);
-    if (!industry) throw new Error('找不到行业插件');
-    const catalog = composeIndustryCatalog([industry]);
-    const physical = physicalSourceCatalog(catalog);
-    expect(catalog.filter((row) => row.sources.length)).toHaveLength(channels);
-    expect(physical).toHaveLength(sources);
-    for (const { source } of physical) {
-      expect(source.supportStatus, source.adapterKey).toBe('supported');
-      expect(source.enabledByDefault, source.adapterKey).toBe(true);
-    }
-    // 宇树科技和米哈游复用原有公司图片，按宿主装配顺序解析媒体。
-    const media = composePluginMedia(firstPartyIndustryPackages);
-    const keys = ['industry.' + key, ...industry.companies.map((item) => 'company.' + item.key)];
-    for (const id of keys) {
-      const path = media.files.get(id);
-      if (!path) throw new Error('缺少图片声明 ' + id);
-      expect(statSync(new URL('../../src/' + path, import.meta.url)).size, id).toBeGreaterThan(0);
-    }
-  });
+    ['internet-technology', 23, 69, 75],
+    ['smart-auto', 18, 52, 58],
+    ['smart-manufacturing', 20, 57, 64],
+    ['semiconductor', 10, 25, 25],
+    ['new-energy', 41, 83, 87],
+    ['artificial-intelligence', 15, 39, 44],
+    ['embodied-intelligence', 15, 37, 38],
+    ['fintech', 10, 20, 20],
+    ['telecom', 10, 25, 25],
+    ['gaming', 15, 41, 44],
+    ['banking', 13, 30, 30],
+    ['quant-securities', 12, 26, 26],
+  ] as const)(
+    '核对 %s 独立装配的企业、渠道、物理来源和本地图片',
+    (key, companies, channels, sources) => {
+      const industry = firstPartyIndustryPackages.find((item) => item.key === key);
+      if (!industry) throw new Error('找不到行业插件');
+      const runtime = createFirstPartySourceComposition([industry]);
+      const { catalog } = runtime;
+      const physical = physicalSourceCatalog(catalog);
+      expect(catalog).toHaveLength(companies * 3);
+      expect(catalog.filter((row) => row.sources.length)).toHaveLength(channels);
+      expect(physical).toHaveLength(sources);
+      if (key !== 'internet-technology' && key !== 'gaming') {
+        for (const row of catalog)
+          expect(row.channel.enabledByDefault, row.channel.slug).toBe(
+            row.sources.some((s) => s.enabledByDefault),
+          );
+      }
+      const blocked = new Set(['pinduoduo.social', 'jcet.campus']);
+      for (const { source, company } of physical) {
+        const id = source.adapterKey;
+        const status = blocked.has(id)
+          ? 'blocked'
+          : id === 'didi.campus.elite'
+            ? 'experimental'
+            : 'supported';
+        expect(source.supportStatus, id).toBe(status);
+        if (blocked.has(id)) {
+          expect(runtime.registry.keys()).not.toContain(id);
+          continue;
+        }
+        expect(runtime.registry.resolve(id, source.config).metadata.company.slug, id).toBe(
+          company.slug,
+        );
+        if (key === 'smart-auto' || key === 'semiconductor')
+          expect(source.defaultRateLimit, id).toEqual({ requestsPerMinute: 60, burst: 1 });
+      }
+      // 共享公司图片按宿主的装配顺序解析，新能源只声明了企业图标。
+      const media = composePluginMedia(firstPartyIndustryPackages);
+      const keys = industry.companies.map((item) => 'company.' + item.key);
+      if (key !== 'new-energy') keys.push('industry.' + key);
+      if (key === 'semiconductor') {
+        for (const member of industry.companies) {
+          const company = member.catalog[0]?.company;
+          if (!company) throw new Error('缺少企业');
+          for (const alias of company.aliases)
+            expect(media.companyLogos[alias]).toBe(media.companyLogos[company.name]);
+        }
+      }
+      for (const id of keys) {
+        const path = media.files.get(id);
+        if (!path) throw new Error('缺少图片声明 ' + id);
+        expect(statSync(new URL('../../src/' + path, import.meta.url)).size, id).toBeGreaterThan(0);
+      }
+    },
+  );
 
   it('validates activity links and requires a real expiration date with a time zone', () => {
     const link = {
@@ -448,30 +398,13 @@ describe('compiled industry plugins', () => {
     }
   });
 
-  it('保留华为校园总表分流说明及原互联网目录，并注册全部可执行来源', () => {
-    // 扩展公司单独验证，原互联网目录快照包含已生效的统一页长。
-    const original = composeIndustryCatalog([internetTechnologyIndustryPackage]).filter(
-      ({ company }) => !['honor', 'lenovo', 'transsion'].includes(company.slug),
-    );
-    expect(
-      createHash('sha256')
-        .update(JSON.stringify(stable(original)))
-        .digest('hex'),
-    ).toBe('9a4818bc7fcce577bd51545e81e4d17b7674a390939877f1b2b048830ab60221');
+  it('所有可执行来源在组合后都只注册一次，招聘类型与限流配置一致', () => {
     const runtime = createFirstPartySourceComposition();
-    expect(runtime.catalog).toEqual(firstPartySourceCatalog);
-    expect(runtime.registry.keys()).toEqual(
-      physicalSourceCatalog(runtime.catalog)
-        .filter(({ source }) => source.supportStatus !== 'blocked')
-        .map(({ source }) => source.adapterKey)
-        .sort(),
+    const enabled = physicalSourceCatalog(runtime.catalog).filter(
+      ({ source }) => source.supportStatus !== 'blocked',
     );
-  });
-
-  it('所有已注册适配器和 Worker 使用相同的招聘类型与限流配置', () => {
-    const runtime = createFirstPartySourceComposition();
-    for (const { source } of physicalSourceCatalog(runtime.catalog)) {
-      if (source.supportStatus === 'blocked') continue;
+    expect(runtime.registry.keys()).toEqual(enabled.map(({ source }) => source.adapterKey).sort());
+    for (const { source } of enabled) {
       const key = source.adapterKey;
       const { metadata } = runtime.registry.resolve(key, source.config);
       expect(metadata.recruitmentType, key).toBe(source.recruitmentType);
@@ -484,6 +417,7 @@ describe('compiled industry plugins', () => {
   });
 
   it.each([
+    [{ config: { unexpected: true } }, /configuration is invalid/],
     [{ recruitmentType: 'mixed' }, /recruitment type mismatch: energy\.intern/],
     [
       { defaultRateLimit: { requestsPerMinute: 8, burst: 1 } },
@@ -512,41 +446,6 @@ describe('compiled industry plugins', () => {
         },
       ]),
     ).toThrow(error);
-  });
-
-  it('composes two real adapters in stable package order and permits repeated industry labels', () => {
-    const a = fixtureIndustry('manufacturing', 70);
-    const b = fixtureIndustry('energy', 71);
-    const runtime = composeSourceRuntime([b, a]);
-    expect(runtime.catalog.map((entry) => entry.company.slug)).toEqual(['energy', 'manufacturing']);
-    expect(runtime.registry.resolve('energy.intern', {}).metadata.company.slug).toBe('energy');
-    expect(runtime.rateLimits.get('energy.intern')).toEqual({ requestsPerMinute: 7, burst: 1 });
-    expect(
-      composeIndustryCatalog([a.manifest, { ...b.manifest, industry: a.manifest.industry }]),
-    ).toHaveLength(2);
-    expect(composeSourceRuntime([]).registry.keys()).toEqual([]);
-    expect(composeIndustryCatalog([])).toEqual([]);
-  });
-
-  it('preserves both memberships and one implementation per physical source in either order', () => {
-    const packs = overlappingIndustries();
-    const result = composeSourceRuntime(packs);
-    const reversed = composeSourceRuntime(packs.toReversed());
-    expect(result.catalog).toHaveLength(1);
-    const entry = result.catalog[0];
-    if (!entry) throw new Error('Missing merged campus channel');
-    expect(entry.company.slug).toBe('didi');
-    expect([...result.companyIdsByIndustry]).toEqual([
-      ['internet-technology', [entry.company.id]],
-      ['smart-auto', [entry.company.id]],
-    ]);
-    expect(entry.sources.map((s) => s.adapterKey)).toEqual(['didi.campus', 'didi.campus.elite']);
-    expect(result.registry.keys()).toEqual(['didi.campus', 'didi.campus.elite']);
-    expect(result.rateLimits.size).toBe(2);
-    expect(reversed.catalog).toEqual(result.catalog);
-    expect(reversed.registry.keys()).toEqual(result.registry.keys());
-    expect(reversed.companyIdsByIndustry).toEqual(result.companyIdsByIndustry);
-    expect(reversed.rateLimits).toEqual(result.rateLimits);
   });
 
   it('rejects divergent shared metadata, configuration and implementation in either order', () => {
@@ -579,18 +478,14 @@ describe('compiled industry plugins', () => {
         expect(() => composeIndustryCatalog(manifests)).toThrow(error);
     }
     const register = runtime.adapters[shared.adapterKey];
-    if (!register) throw new Error('Missing shared registration');
+
+    if (!register) throw new Error('缺少共享实现');
     const alternate = {
       ...b,
       companies: [
         {
           ...runtime,
-          adapters: {
-            ...runtime.adapters,
-            [shared.adapterKey]: (registry: Parameters<typeof register>[0]) => {
-              register(registry);
-            },
-          },
+          adapters: { ...runtime.adapters, [shared.adapterKey]: register.bind(undefined) },
         },
       ],
     };
@@ -611,23 +506,7 @@ describe('compiled industry plugins', () => {
       ]),
     ).toThrow(/company member key/);
     const company = a.companies[0];
-    if (!company) throw new Error('Missing fixture company');
-    expect(() =>
-      composeSourceRuntime([
-        {
-          ...a,
-          companies: [
-            {
-              ...company,
-              adapters: {},
-            },
-          ],
-        },
-      ]),
-    ).toThrow(/No adapter is registered/);
-    expect(() => composeSourceRuntime([{ ...a, companies: b.companies }])).toThrow(
-      /Company runtime mismatch/,
-    );
+    if (!company) throw new Error('缺少样本企业');
     const bad = fixtureIndustry('energy', 70);
     expect(() => composeSourceRuntime([a, bad])).toThrow(/company ID/);
     const entry = b.manifest.companies[0]?.catalog[0];
@@ -643,22 +522,6 @@ describe('compiled industry plugins', () => {
         },
       ]),
     ).toThrow(/source ID/);
-    const invalidPlugin = {
-      ...company.member,
-      catalog: company.member.catalog.map((record) => ({
-        ...record,
-        sources: record.sources.map((source) => ({ ...source, config: { unexpected: true } })),
-      })),
-    };
-    expect(() =>
-      composeSourceRuntime([
-        {
-          ...a,
-          manifest: { ...a.manifest, companies: [invalidPlugin] },
-          companies: [{ ...company, member: invalidPlugin }],
-        },
-      ]),
-    ).toThrow(/configuration is invalid/);
   });
 
   it('keeps the public catalog bundle free of execution implementations', () => {

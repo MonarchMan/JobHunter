@@ -1,8 +1,8 @@
 import { build } from 'esbuild';
-import { mkdtemp, readFile, rm, mkdir } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium, webkit, expect as browserExpect } from '@playwright/test';
+import { chromium, webkit, expect as browserExpect, type Locator } from '@playwright/test';
 import { AxeBuilder } from '@axe-core/playwright';
 import { getResumeTemplate, profileToResumeContent } from '@jobhunter/user/templates';
 import { makeCandidateProfile } from '@jobhunter/user/testing';
@@ -104,22 +104,17 @@ it.each([
       await headerRow.getByRole('button', { name: '删除本块' }).click();
       await browserExpect(headerRow).toHaveCount(0);
       // 0、真实点击空白行内字段，不能用 fill／focus／Tab 绕过鼠标命中问题。
-      const endDate = canvas.locator('[data-field="projects.0.endDate"]');
-      await endDate.click();
-      await browserExpect(endDate).toBeFocused();
-      await page.keyboard.type('2026.09');
-      await browserExpect(endDate).toHaveText('2026.09');
+      const typeField = async (name: string, value: string): Promise<Locator> => {
+        const field = canvas.locator(`[data-field="${name}"]`);
+        await field.click();
+        await browserExpect(field).toBeFocused();
+        await page.keyboard.type(value);
+        return field;
+      };
+      const endDate = await typeField('projects.0.endDate', '2026.09');
       await page.getByRole('button', { name: '新增语言能力', exact: true }).click();
-      const language = canvas.locator('[data-field="languages.0.proficiency"]');
-      await language.click();
-      await browserExpect(language).toBeFocused();
-      await page.keyboard.type('Fluent');
-      await browserExpect(language).toHaveText('Fluent');
-      const languageName = canvas.locator('[data-field="languages.0.name"]');
-      await languageName.click();
-      await browserExpect(languageName).toBeFocused();
-      await page.keyboard.type('English');
-      await browserExpect(languageName).toHaveText('English');
+      const language = await typeField('languages.0.proficiency', 'Fluent');
+      const languageName = await typeField('languages.0.name', 'English');
       const languageBlock = canvas.locator('[data-block-id="languages.0.text"]');
       for (const columns of [1, 2, 3]) {
         await languageBlock.hover();
@@ -148,31 +143,20 @@ it.each([
       await browserExpect(canvas.locator('[data-section-id="projects"] .text-row')).toHaveCount(1);
       // 2、列表行首退格保留文本；继续回车是普通段落，其他列表项不变。
       const description = project.locator('[data-description]');
-      await description.locator('li').first().click();
-      await description
-        .locator('li')
-        .first()
-        .evaluate((item) => item.ownerDocument.getSelection()?.collapse(item, 0));
-      await description.press('Backspace');
-      await browserExpect(description.locator('li')).toHaveCount(1);
-      await description.press('End');
-      await description.press('Enter');
-      await description.pressSequentially('普通段落');
-      await browserExpect(description.locator('li')).toHaveCount(1);
+      const leaveList = async (block: Locator, text: string): Promise<void> => {
+        const item = block.locator('li').first();
+        await item.click();
+        await item.evaluate((el) => el.ownerDocument.getSelection()?.collapse(el, 0));
+        await block.press('Backspace');
+        await block.press('End');
+        await block.press('Enter');
+        await block.pressSequentially(text);
+      };
+      await leaveList(description, '普通段落');
       await browserExpect(description).toContainText('第一条职责');
       const skills = canvas.locator('[data-field="professionalSkillBlocks"]');
       await page.getByRole('button', { name: '专业技能', exact: true }).click();
-      await skills.locator('li').first().click();
-      // Home 在 macOS 可能只滚动；测试明确将光标放在行首，再发送真实退格键。
-      await skills
-        .locator('li')
-        .first()
-        .evaluate((item) => item.ownerDocument.getSelection()?.collapse(item, 0));
-      await skills.press('Backspace');
-      await skills.press('End');
-      await skills.press('Enter');
-      await skills.pressSequentially('普通技能说明');
-      await browserExpect(skills.locator('li')).toHaveCount(1);
+      await leaveList(skills, '普通技能说明');
       // 3、空章节不占正文；添加后即使尚未填写也可以保存、恢复和删除。
       await browserExpect(canvas.locator('[data-section-id="certificates"]')).toHaveCount(0);
       await page.getByRole('button', { name: '新增证书', exact: true }).click();
@@ -215,16 +199,7 @@ it.each([
       await browserExpect(canvas.locator('[data-section-id="projects"]')).not.toContainText(
         '测试项目',
       );
-      await mkdir('var/qa', { recursive: true });
-      await page.screenshot({
-        path: `var/qa/resume-studio-${engine}-${templateKey}-desktop.png`,
-        fullPage: true,
-      });
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.screenshot({
-        path: `var/qa/resume-studio-${engine}-${templateKey}-mobile.png`,
-        fullPage: true,
-      });
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);

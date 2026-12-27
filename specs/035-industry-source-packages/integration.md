@@ -54,7 +54,7 @@ pnpm test:sync --industry banking --protocol dayee --company gzcb --rounds 2
 - `packages/recruitment/test/sources/industry-packages.test.ts`：完整旧目录摘要、实际注册、冲突与配置失败、空集合、纯目录构建依赖。
 - `packages/recruitment/test/industry-packages.integration.test.ts`：两个合成行业经真实任务队列和 Worker 同步，重复 ID 去重、职位入库、列表和详情查询、来源健康及缺失插件拒绝。
 - `packages/recruitment/test/first-party-sources.integration.test.ts`：既有官网同步行为及用户配置保留。
-- `apps/web/test/industry-packages.e2e.test.ts`：自定义行业经过 Web 宿主初始化、同步后在页面查询服务可见，以及空集合和移除插件的启动行为。
+- `apps/web/test/extensions.e2e.test.ts`：自定义行业经过 Web 宿主初始化、同步后在页面查询服务可见，以及空集合和移除插件的启动行为。
 
 ## 维护渠道补充链接
 

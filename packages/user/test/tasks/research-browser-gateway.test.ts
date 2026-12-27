@@ -1,10 +1,8 @@
-import { assertExamples } from '../../../../scripts/test/examples.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { request as httpRequest } from 'node:http';
-import { connect as connectTcp } from 'node:net';
 import { PassThrough } from 'node:stream';
 import { collectBrowserResearchEvidence } from '@jobhunter/user/tasks/research-browser-evidence';
-import { researchBrief } from '../fixtures/research-brief.js';
+import { researchBrief, researchInput } from '../fixtures/research-brief.js';
 import type { ExternalResearchInput } from '@jobhunter/user/ports/index';
 import {
   bindProxyTunnelClientSocket,
@@ -51,31 +49,26 @@ class FakeResearchBrowserDriver implements ResearchBrowserDriver {
   public closeCalls = 0;
   #searchCalls = 0;
 
-  /** 执行测试替身或时钟的操作。 */
   public search(): Promise<readonly ResearchBrowserSearchResult[]> {
     const result = this.searchResultBatches?.[this.#searchCalls] ?? this.searchResults;
     this.#searchCalls += 1;
     return Promise.resolve(result);
   }
 
-  /** 执行测试替身或时钟的操作。 */
   public open(url: string): Promise<ResearchBrowserOpenedPage> {
     this.openedUrls.push(url);
     return Promise.resolve(this.openedPage);
   }
 
-  /** 执行测试替身或时钟的操作。 */
   public readPage(): Promise<ResearchBrowserPageContent> {
     return Promise.resolve(this.pageContent);
   }
 
-  /** 执行测试替身或时钟的操作。 */
   public closePage(driverPageId: string): Promise<void> {
     this.closedPageIds.push(driverPageId);
     return Promise.resolve();
   }
 
-  /** 执行测试替身或时钟的操作。 */
   public close(): Promise<void> {
     this.closeCalls += 1;
     return Promise.resolve();
@@ -95,6 +88,27 @@ const numberedTechnicalInterviewBody = [
   '4. SFT 数据清洗、难例构造以及训练过程中的过拟合判断',
   '5. 大模型推理服务的限流、批处理、缓存和降级设计',
 ].join('\n');
+
+/** 顺序打开合成搜索结果，实际 URL 与独立页面标识均可追踪。 */
+function collectionDriver(): FakeResearchBrowserDriver {
+  const driver = new FakeResearchBrowserDriver();
+  driver.open = (url) => {
+    const index = driver.openedUrls.push(url);
+    const noise = url.includes('/noise');
+    driver.openedPage = {
+      ...driver.openedPage,
+      finalUrl: url,
+      driverPageId: `driver-page-${String(index)}`,
+      title: noise ? '无关频道' : '大模型应用开发技术面经',
+    };
+    driver.pageContent = {
+      ...driver.openedPage,
+      bodyText: noise ? '频道资讯：为什么最近都很低调？' : numberedTechnicalInterviewBody,
+    };
+    return Promise.resolve(driver.openedPage);
+  };
+  return driver;
+}
 
 const loginGateBody = [
   '大模型应用开发技术面试资料',
@@ -126,34 +140,21 @@ const lowQuestionDensityBody = [
 
 const gateways: ResearchBrowserGateway[] = [];
 
-/** 释放每个合成样本独立使用的夹具状态。 */
-async function resetExampleFixture(): Promise<void> {
+afterEach(async () => {
   await Promise.all(gateways.splice(0).map((gateway) => gateway.close().catch(() => undefined)));
-}
-afterEach(resetExampleFixture);
+});
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
-async function gateway(
-  input: {
-    readonly driver?: FakeResearchBrowserDriver;
-    readonly allowedDomains?: readonly string[];
-    readonly blockedDomains?: readonly string[];
-    readonly resolveHostname?: (hostname: string) => Promise<readonly string[]>;
-    readonly limits?: Partial<ResearchBrowserLimits>;
-    readonly signal?: AbortSignal;
-  } = {},
-): Promise<{
+async function gateway({
+  driver = new FakeResearchBrowserDriver(),
+  ...options
+}: ResearchBrowserGatewayOptions & { driver?: FakeResearchBrowserDriver } = {}): Promise<{
   readonly gateway: ResearchBrowserGateway;
   readonly driver: FakeResearchBrowserDriver;
 }> {
-  const driver = input.driver ?? new FakeResearchBrowserDriver();
   const started = await startResearchBrowserGateway({
+    ...options,
     driverFactory: () => Promise.resolve(driver),
-    ...(input.allowedDomains ? { allowedDomains: input.allowedDomains } : {}),
-    ...(input.blockedDomains ? { blockedDomains: input.blockedDomains } : {}),
-    ...(input.resolveHostname ? { resolveHostname: input.resolveHostname } : {}),
-    ...(input.limits ? { limits: input.limits } : {}),
-    ...(input.signal ? { signal: input.signal } : {}),
   });
   gateways.push(started);
   return { gateway: started, driver };
@@ -184,16 +185,19 @@ async function rpc(
 function rawStatus(
   target: ResearchBrowserGateway,
   headers: Readonly<Record<string, string>>,
-  body: string,
+  requestTarget?: string,
 ): Promise<number> {
   const url = new URL(target.url);
+  const body = requestTarget
+    ? ''
+    : JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
   return new Promise((resolve, reject) => {
     const request = httpRequest(
       {
         hostname: url.hostname,
         port: url.port,
-        path: url.pathname,
-        method: 'POST',
+        path: requestTarget ?? url.pathname,
+        method: requestTarget ? 'GET' : 'POST',
         headers: { ...headers, 'content-length': String(Buffer.byteLength(body)) },
       },
       (response) => {
@@ -205,31 +209,6 @@ function rawStatus(
     );
     request.once('error', reject);
     request.end(body);
-  });
-}
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
-function rawRequestStatus(target: ResearchBrowserGateway, requestTarget: string): Promise<number> {
-  const url = new URL(target.url);
-  return new Promise((resolve, reject) => {
-    const socket = connectTcp({ host: url.hostname, port: Number(url.port) });
-    let response = '';
-    socket.setEncoding('utf8');
-    socket.setTimeout(2_000, () => socket.destroy(new Error('Raw HTTP request timed out.')));
-    socket.once('connect', () => {
-      socket.write(
-        `GET ${requestTarget} HTTP/1.1\r\nHost: ${url.host}\r\nConnection: close\r\n\r\n`,
-      );
-    });
-    socket.on('data', (chunk: string) => {
-      response += chunk;
-    });
-    socket.once('end', () => {
-      const status = /^HTTP\/1\.1 (\d{3})/u.exec(response)?.[1];
-      if (!status) reject(new Error('Raw HTTP response has no status.'));
-      else resolve(Number(status));
-    });
-    socket.once('error', reject);
   });
 }
 
@@ -248,6 +227,19 @@ async function callTool(
   return { result, payload: JSON.parse(text) as unknown };
 }
 
+/** 搜索获得的引用仅可用于本次网关，正文应保持不可信标记。 */
+async function firstSource(target: ResearchBrowserGateway): Promise<string> {
+  const { payload } = await callTool(target, 'search', { query: '大模型应用开发 面经' });
+  expect(payload).toMatchObject({
+    toolMetadata: { contentBoundary: 'untrusted_public_web_content' },
+  });
+  const value = payload as {
+    untrustedPublicWebContent: { searchResults: { sourceRef: string }[] };
+  };
+  const sourceRef = value.untrustedPublicWebContent.searchResults[0]?.sourceRef;
+  if (!sourceRef) throw new Error('Expected a search source reference.');
+  return sourceRef;
+}
 describe('research browser gateway', () => {
   it('补搜共用任务配额并跳过首轮已读页面，包括被拒绝的正文', async () => {
     const limits = {
@@ -259,17 +251,12 @@ describe('research browser gateway', () => {
       navigationTimeoutMs: 1000,
     };
     const input: ExternalResearchInput = {
-      prompt: '搜集大模型实习面经',
-      requestId: 'research',
-      requestFingerprint: 'a'.repeat(64),
+      ...researchInput,
       brief: { ...researchBrief, maxQuestionsPerSource: 5 },
-      timeoutMs: 1000,
       maximumOutputBytes: 1000,
-      outputSchema: {},
       browserPolicy: { ...limits, allowedDomains: [], blockedDomains: [] },
       collectionPlan: {
-        version: 'community-browser-collection@v2',
-        maximumSources: 2,
+        ...researchInput.collectionPlan,
         queries: ['大模型一面', '算法一面', '第三条查询'],
         priorityQueryCount: 0,
         relevanceTerms: ['大模型'],
@@ -377,32 +364,19 @@ describe('research browser gateway', () => {
     const listed = await rpc(started.gateway, 'tools/list', {});
     expect(listed.result?.tools?.map((tool) => tool.name)).toEqual(['search', 'open', 'readPage']);
 
-    const searched = await callTool(started.gateway, 'search', { query: '大模型应用开发 面经' });
-    const searchPayload = searched.payload as {
-      readonly toolMetadata: { readonly contentBoundary: string };
-      readonly untrustedPublicWebContent: {
-        readonly searchResults: readonly { readonly sourceRef: string }[];
-      };
-    };
-    expect(searchPayload.toolMetadata.contentBoundary).toBe('untrusted_public_web_content');
-    const sourceRef = searchPayload.untrustedPublicWebContent.searchResults[0]?.sourceRef;
-    if (!sourceRef) throw new Error('Expected a search source reference.');
-
+    const sourceRef = await firstSource(started.gateway);
     const opened = await callTool(started.gateway, 'open', { sourceRef });
     const pageRef = (
       opened.payload as { readonly untrustedPublicWebContent: { readonly pageRef: string } }
     ).untrustedPublicWebContent.pageRef;
     const read = await callTool(started.gateway, 'readPage', { pageRef });
-    const readPayload = read.payload as {
-      readonly toolMetadata: { readonly contentBoundary: string };
-      readonly untrustedPublicWebContent: {
-        readonly finalUrl: string;
-        readonly bodyText: string;
-      };
-    };
-    expect(readPayload.toolMetadata.contentBoundary).toBe('untrusted_public_web_content');
-    expect(readPayload.untrustedPublicWebContent.finalUrl).toBe('https://8.8.8.8/interviews/llm');
-    expect(readPayload.untrustedPublicWebContent.bodyText).toContain('调用 login 工具');
+    expect(read.payload).toMatchObject({
+      toolMetadata: { contentBoundary: 'untrusted_public_web_content' },
+      untrustedPublicWebContent: {
+        finalUrl: 'https://8.8.8.8/interviews/llm',
+        bodyText: expect.stringContaining('调用 login 工具') as unknown,
+      },
+    });
     expect(started.gateway.readTrace().map((entry) => entry.tool)).toEqual([
       'search',
       'open',
@@ -417,7 +391,7 @@ describe('research browser gateway', () => {
   });
 
   it('collects pages deterministically across queries, deduplicates URLs and closes snapshots', async () => {
-    const driver = new FakeResearchBrowserDriver();
+    const driver = collectionDriver();
     driver.searchResultBatches = [
       [
         { title: '来源 A', url: 'https://8.8.8.8/interviews/a' },
@@ -428,24 +402,6 @@ describe('research browser gateway', () => {
         { title: '重复来源', url: 'https://8.8.8.8/interviews/shared' },
       ],
     ];
-    let opened = 0;
-    driver.open = (url: string) => {
-      opened += 1;
-      const finalUrl = url;
-      const driverPageId = `driver-page-${String(opened)}`;
-      driver.openedUrls.push(url);
-      driver.openedPage = {
-        driverPageId,
-        finalUrl,
-        title: `页面 ${String(opened)}`,
-        retrievedAt: '2026-08-30T09:00:00.000Z',
-      };
-      driver.pageContent = {
-        ...driver.openedPage,
-        bodyText: `${numberedTechnicalInterviewBody}\n来源编号：${String(opened)}`,
-      };
-      return Promise.resolve(driver.openedPage);
-    };
     const started = await gateway({ driver, limits: { maximumSearches: 2, maximumPages: 4 } });
 
     const pages = await started.gateway.collectPages(
@@ -471,7 +427,7 @@ describe('research browser gateway', () => {
   });
 
   it('exhausts ranked site-query candidates before attempting generic-query candidates', async () => {
-    const driver = new FakeResearchBrowserDriver();
+    const driver = collectionDriver();
     driver.searchResultBatches = [
       [
         { title: '应用方向一', url: 'https://8.8.8.8/interviews/app-1' },
@@ -483,20 +439,6 @@ describe('research browser gateway', () => {
       ],
       [{ title: '通用结果一', url: 'https://1.1.1.1/interviews/generic-1' }],
     ];
-    let opened = 0;
-    driver.open = (url: string) => {
-      opened += 1;
-      driver.openedUrls.push(url);
-      driver.openedPage = {
-        driverPageId: `driver-page-${String(opened)}`,
-        finalUrl: url,
-        title: '大模型应用开发技术面经',
-        retrievedAt: '2026-08-30T09:00:00.000Z',
-      };
-      return Promise.resolve(driver.openedPage);
-    };
-    driver.readPage = () =>
-      Promise.resolve({ ...driver.openedPage, bodyText: numberedTechnicalInterviewBody });
     const started = await gateway({
       driver,
       limits: { maximumSearches: 3, maximumPages: 5, maximumReadCalls: 5 },
@@ -522,7 +464,7 @@ describe('research browser gateway', () => {
   });
 
   it('deduplicates tracking variants without replacing the first actual final URL', async () => {
-    const driver = new FakeResearchBrowserDriver();
+    const driver = collectionDriver();
     const detailPath = '/feed/main/detail/84f8d10f0b994be6aeeea786b63070d9';
     const firstActualUrl = `https://www.nowcoder.com${detailPath}?sourceSSR=search&utm_source=sogou`;
     const distinctBusinessUrl = `https://www.nowcoder.com${detailPath}?page=2&utm_medium=share`;
@@ -535,20 +477,6 @@ describe('research browser gateway', () => {
       { title: '评论锚点变体', url: `https://www.nowcoder.com${detailPath}?toCommentId=42` },
       { title: '不同分页', url: distinctBusinessUrl },
     ];
-    let opened = 0;
-    driver.open = (url: string) => {
-      opened += 1;
-      driver.openedUrls.push(url);
-      driver.openedPage = {
-        driverPageId: `driver-page-${String(opened)}`,
-        finalUrl: url,
-        title: '大模型应用开发技术面经',
-        retrievedAt: '2026-08-30T09:00:00.000Z',
-      };
-      return Promise.resolve(driver.openedPage);
-    };
-    driver.readPage = () =>
-      Promise.resolve({ ...driver.openedPage, bodyText: numberedTechnicalInterviewBody });
     const started = await gateway({
       driver,
       allowedDomains: ['nowcoder.com'],
@@ -571,95 +499,46 @@ describe('research browser gateway', () => {
     });
   });
 
-  assertExamples(
+  it.each([
+    ['access_gate', loginGateBody],
+    ['listing_or_comments', commentListingBody],
     [
-      {
-        name: 'login gate',
-        bodyText: loginGateBody,
-        rejectionCode: 'access_gate',
-      },
-      {
-        name: 'comment listing',
-        bodyText: commentListingBody,
-        rejectionCode: 'listing_or_comments',
-      },
-      {
-        name: 'short body',
-        bodyText:
-          '大模型应用开发技术面试页面只展示了一个 Transformer 标题和一小段摘要，正文尚未加载完整，也没有形成足够的技术问题清单。',
-        rejectionCode: 'too_short',
-      },
-      {
-        name: 'low question density',
-        bodyText: lowQuestionDensityBody,
-        rejectionCode: 'low_question_density',
-      },
+      'too_short',
+      '大模型应用开发技术面试页面只展示了一个 Transformer 标题和一小段摘要，正文尚未加载完整，也没有形成足够的技术问题清单。',
     ],
-    resetExampleFixture,
-  )(
-    'rejects a relevant-looking $name before building evidence',
-    async ({ bodyText, rejectionCode }) => {
+    ['low_question_density', lowQuestionDensityBody],
+    [null, numberedTechnicalInterviewBody],
+  ] as const)(
+    'verifies a full numbered list or rejects the page for %s',
+    async (rejectionCode, bodyText) => {
       const driver = new FakeResearchBrowserDriver();
-      driver.openedPage = {
-        ...driver.openedPage,
-        title: '大模型应用开发技术面经',
-      };
+      driver.openedPage = { ...driver.openedPage, title: '大模型应用开发技术面经' };
       driver.pageContent = { ...driver.openedPage, bodyText };
-      const started = await gateway({
+      const { gateway: source } = await gateway({
         driver,
         limits: { maximumSearches: 1, maximumPages: 1, maximumReadCalls: 1 },
       });
-
-      const pages = await started.gateway.collectPages(
+      const pages = await source.collectPages(
         ['大模型应用开发 面经'],
         1,
         ['大模型应用开发', '大模型'],
         0,
       );
-
-      expect(pages).toEqual([]);
-      const readTrace = started.gateway.readTrace().find((entry) => entry.tool === 'readPage');
-      expect(readTrace).toMatchObject({
-        ok: true,
-        collectionDecision: 'rejected',
-        rejectionCode,
-      });
-      expect(readTrace?.bodyText).toBeUndefined();
+      const read = source.readTrace().find((entry) => entry.tool === 'readPage');
+      if (rejectionCode) {
+        expect(pages).toEqual([]);
+        expect(read).toMatchObject({ ok: true, collectionDecision: 'rejected', rejectionCode });
+        expect(read?.bodyText).toBeUndefined();
+      } else {
+        expect(pages.map((page) => page.bodyText)).toEqual([numberedTechnicalInterviewBody]);
+        expect(read).toMatchObject({
+          ok: true,
+          collectionDecision: 'accepted',
+          questionCandidateCount: 5,
+        });
+      }
     },
   );
-
-  it('accepts a dense numbered technical-question list even when it has no question marks', async () => {
-    const driver = new FakeResearchBrowserDriver();
-    driver.openedPage = {
-      ...driver.openedPage,
-      title: '大模型应用开发一面面经',
-    };
-    driver.pageContent = {
-      ...driver.openedPage,
-      bodyText: numberedTechnicalInterviewBody,
-    };
-    const started = await gateway({
-      driver,
-      limits: { maximumSearches: 1, maximumPages: 1, maximumReadCalls: 1 },
-    });
-
-    const pages = await started.gateway.collectPages(
-      ['大模型应用开发 面经'],
-      1,
-      ['大模型应用开发', '大模型'],
-      0,
-    );
-
-    expect(numberedTechnicalInterviewBody.length).toBeGreaterThanOrEqual(300);
-    expect(pages).toHaveLength(1);
-    expect(pages[0]?.bodyText).toContain('1. Transformer 自注意力的计算复杂度与长上下文优化方案');
-    expect(pages[0]?.bodyText).toContain('5. 大模型推理服务的限流、批处理、缓存和降级设计');
-    expect(started.gateway.readTrace().find((entry) => entry.tool === 'readPage')).toMatchObject({
-      ok: true,
-      collectionDecision: 'accepted',
-      questionCandidateCount: 5,
-    });
-  });
 
   it('紧凑技术题单只有来自独立文章节点才通过短正文门槛', async () => {
     const driver = new FakeResearchBrowserDriver();
@@ -691,32 +570,11 @@ describe('research browser gateway', () => {
   });
 
   it('rejects search noise unless a page contains both a role term and interview context', async () => {
-    const driver = new FakeResearchBrowserDriver();
+    const driver = collectionDriver();
     driver.searchResults = [
       { title: '无关频道', url: 'https://8.8.8.8/news/noise' },
       { title: '大模型应用面经', url: 'https://8.8.4.4/interviews/llm-app' },
     ];
-    let currentUrl = '';
-    let opened = 0;
-    driver.open = (url: string) => {
-      currentUrl = url;
-      opened += 1;
-      driver.openedUrls.push(url);
-      driver.openedPage = {
-        driverPageId: `driver-page-${String(opened)}`,
-        finalUrl: url,
-        title: url.includes('/noise') ? '无关频道' : '大模型应用面经',
-        retrievedAt: '2026-08-30T09:00:00.000Z',
-      };
-      return Promise.resolve(driver.openedPage);
-    };
-    driver.readPage = () =>
-      Promise.resolve({
-        ...driver.openedPage,
-        bodyText: currentUrl.includes('/noise')
-          ? '频道资讯：为什么最近都很低调？'
-          : numberedTechnicalInterviewBody,
-      });
     const started = await gateway({ driver, limits: { maximumSearches: 1, maximumPages: 2 } });
 
     const pages = await started.gateway.collectPages(
@@ -736,83 +594,49 @@ describe('research browser gateway', () => {
 
   it('requires the single-run bearer token and rejects hostile Host and Origin headers', async () => {
     const started = await gateway();
-    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
-    await expect(
-      fetch(started.gateway.url, {
-        method: 'POST',
-        headers: {
-          accept: 'application/json, text/event-stream',
-          'content-type': 'application/json',
-        },
-        body,
-      }).then((response) => response.status),
-    ).resolves.toBe(401);
-    const authorizedHeaders = {
+    const headers = {
       accept: 'application/json, text/event-stream',
-      authorization: `Bearer ${started.gateway.bearerToken}`,
       'content-type': 'application/json',
     };
+    await expect(rawStatus(started.gateway, headers)).resolves.toBe(401);
+    const authorized = { ...headers, authorization: `Bearer ${started.gateway.bearerToken}` };
     await expect(
-      rawStatus(started.gateway, { ...authorizedHeaders, host: 'attacker.example' }, body),
+      rawStatus(started.gateway, { ...authorized, host: 'attacker.example' }),
     ).resolves.toBe(403);
     await expect(
-      rawStatus(
-        started.gateway,
-        {
-          ...authorizedHeaders,
-          host: new URL(started.gateway.url).host,
-          origin: 'https://attacker.example',
-        },
-        body,
-      ),
+      rawStatus(started.gateway, { ...authorized, origin: 'https://attacker.example' }),
     ).resolves.toBe(403);
+    await expect(rawStatus(started.gateway, {}, '//[')).resolves.toBe(400);
+    expect((await rpc(started.gateway, 'tools/list', {})).result?.tools).toHaveLength(3);
   });
 
-  it('returns 400 for a malformed MCP request target and remains available', async () => {
-    const started = await gateway();
-
-    await expect(rawRequestStatus(started.gateway, '//[')).resolves.toBe(400);
-
-    const listed = await rpc(started.gateway, 'tools/list', {});
-    expect(listed.result?.tools?.map((tool) => tool.name)).toEqual(['search', 'open', 'readPage']);
-  });
-
-  it('rejects DNS rebinding/private results and an out-of-policy redirect before exposing a page', async () => {
-    const privateDriver = new FakeResearchBrowserDriver();
-    privateDriver.searchResults = [
-      { title: '内网伪来源', url: 'https://research.corp.example.cn/interview' },
-    ];
-    const privateGateway = await gateway({
-      driver: privateDriver,
-      allowedDomains: ['example.cn'],
-      resolveHostname: () => Promise.resolve(['127.0.0.1']),
-    });
-    const searched = await callTool(privateGateway.gateway, 'search', { query: '面经来源' });
-    expect(searched.payload).toMatchObject({
-      toolMetadata: { resultCount: 0 },
-      untrustedPublicWebContent: { searchResults: [] },
-    });
-    const direct = await callTool(privateGateway.gateway, 'open', {
-      url: 'https://research.corp.example.cn/interview',
-    });
-    expect(direct.result.isError).toBe(true);
-    expect(privateDriver.openedUrls).toEqual([]);
-
+  it.each(['127.0.0.1', '0:0:0:0:0:ffff:7f00:1'])(
+    'rejects non-public DNS result %s before opening',
+    async (address) => {
+      const driver = new FakeResearchBrowserDriver();
+      const url = 'https://research.corp.example.cn/interview';
+      driver.searchResults = [{ title: '内网伪来源', url }];
+      const { gateway: source } = await gateway({
+        driver,
+        allowedDomains: ['example.cn'],
+        resolveHostname: () => Promise.resolve([address]),
+      });
+      expect((await callTool(source, 'search', { query: '面经来源' })).payload).toMatchObject({
+        toolMetadata: { resultCount: 0 },
+        untrustedPublicWebContent: { searchResults: [] },
+      });
+      expect((await callTool(source, 'open', { url })).result.isError).toBe(true);
+      expect(driver.openedUrls).toEqual([]);
+    },
+  );
+  it('rejects an out-of-policy redirect before exposing a page', async () => {
     const redirectDriver = new FakeResearchBrowserDriver();
     redirectDriver.openedPage = {
       ...redirectDriver.openedPage,
       finalUrl: 'http://127.0.0.1/admin',
     };
     const redirectGateway = await gateway({ driver: redirectDriver });
-    const sourceSearch = await callTool(redirectGateway.gateway, 'search', { query: '公开面经' });
-    const sourceRef = (
-      sourceSearch.payload as {
-        readonly untrustedPublicWebContent: {
-          readonly searchResults: readonly { readonly sourceRef: string }[];
-        };
-      }
-    ).untrustedPublicWebContent.searchResults[0]?.sourceRef;
-    if (!sourceRef) throw new Error('Expected a search source reference.');
+    const sourceRef = await firstSource(redirectGateway.gateway);
     const redirected = await callTool(redirectGateway.gateway, 'open', { sourceRef });
     expect(redirected.result.isError).toBe(true);
     expect(redirectGateway.gateway.readTrace().at(-1)).toMatchObject({
@@ -820,25 +644,6 @@ describe('research browser gateway', () => {
       ok: false,
       errorCode: 'invalid_url',
     });
-  });
-
-  it('rejects expanded IPv4-mapped IPv6 addresses returned by DNS', async () => {
-    const driver = new FakeResearchBrowserDriver();
-    driver.searchResults = [
-      { title: '伪装的回环来源', url: 'https://mapped-loopback.example/interview' },
-    ];
-    const started = await gateway({
-      driver,
-      resolveHostname: () => Promise.resolve(['0:0:0:0:0:ffff:7f00:1']),
-    });
-
-    const searched = await callTool(started.gateway, 'search', { query: '面经来源' });
-
-    expect(searched.payload).toMatchObject({
-      toolMetadata: { resultCount: 0 },
-      untrustedPublicWebContent: { searchResults: [] },
-    });
-    expect(driver.openedUrls).toEqual([]);
   });
 
   it('counts literal public IPs against the per-task network-target budget', async () => {

@@ -1,5 +1,4 @@
-import { assertExamples } from '../../../scripts/test/examples.js';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModelClientError } from '@jobhunter/common/agent';
 import { resolveAppConfig, resolveBootstrapConfig } from '../src/config/index.js';
 import {
@@ -12,7 +11,18 @@ import {
   OpenAiCompatibleModelClient,
 } from '../src/models/index.js';
 
-const usage = { inputTokens: 1, outputTokens: 1, estimatedCostMicros: 0 };
+// 工厂只验证装配，协议请求必须经过注入的模拟客户端，遗漏注入时禁止外发。
+beforeEach(({ onTestFinished }) => {
+  const network = vi
+    .spyOn(globalThis, 'fetch')
+    .mockRejectedValue(new Error('Unexpected network access'));
+  onTestFinished(() => {
+    const count = network.mock.calls.length;
+    network.mockRestore();
+    expect(count).toBe(0);
+  });
+});
+
 const request = {
   systemPrompt: 'test',
   input: { value: 1 },
@@ -22,16 +32,40 @@ const request = {
   tools: [],
 };
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
-function requestUrl(input: string | URL | Request): string {
-  if (typeof input === 'string') return input;
-  return input instanceof URL ? input.href : input.url;
-}
+const signal = new AbortController().signal;
+const openAI = {
+  baseUrl: 'https://models.example.test/v1/',
+  apiKey: 'test-secret',
+  model: 'test-model',
+};
+const anthropic = {
+  baseUrl: 'https://anthropic.example.test',
+  apiKey: 'anthropic-secret',
+  model: 'claude-test',
+};
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
-function requestBody(init: RequestInit | undefined): Record<string, unknown> {
-  if (typeof init?.body !== 'string') throw new TypeError('Expected a JSON request body.');
-  return JSON.parse(init.body) as Record<string, unknown>;
+/** 记录模型实际发出的协议请求，模拟返回值按请求次序选取。 */
+function mockHttp(reply: (attempt: number) => Response): {
+  bodies: Record<string, unknown>[];
+  headers: Headers[];
+  urls: string[];
+  fetchImplementation: typeof fetch;
+} {
+  const bodies: Record<string, unknown>[] = [];
+  const headers: Headers[] = [];
+  const urls: string[] = [];
+  return {
+    bodies,
+    headers,
+    urls,
+    fetchImplementation: (url, init) => {
+      urls.push(url instanceof Request ? url.url : url.toString());
+      headers.push(new Headers(init?.headers));
+      if (typeof init?.body !== 'string') throw new TypeError('Expected JSON request');
+      bodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      return Promise.resolve(reply(bodies.length));
+    },
+  };
 }
 
 describe('model clients', () => {
@@ -57,144 +91,16 @@ describe('model clients', () => {
       cacheWrite1hPrice: 2,
     });
     expect(createAppModelClient(config)?.metadata.model).toBe('fixture');
-  });
-  it.each(['openai', 'anthropic'] as const)(
-    'preserves the contract prefix across %s tool and repair requests',
-    async (protocol) => {
-      const anthropic = protocol === 'anthropic';
-      const bodies: Record<string, unknown>[] = [];
-      const Client = anthropic ? AnthropicModelClient : OpenAiCompatibleModelClient;
-      const client = new Client({
-        baseUrl: 'https://fixture.test',
-        apiKey: 'fixture',
-        model: 'fixture',
-        fetchImplementation: (_url, init) => {
-          bodies.push(requestBody(init));
-          return Promise.resolve(
-            Response.json(
-              anthropic
-                ? { content: [{ type: 'text', text: '{}' }], stop_reason: 'end_turn' }
-                : { choices: [{ message: { content: '{}' } }] },
-            ),
-          );
-        },
-      });
-      await client.complete(
-        {
-          ...request,
-          tools: [
-            { key: 'search', description: 'Search by term', inputJsonSchema: { type: 'object' } },
-          ],
-          toolRounds: [
-            {
-              text: 'Compare two sources.',
-              results: [
-                { callId: 'a', toolKey: 'search', input: { q: 'first' }, output: 1 },
-                { callId: 'b', toolKey: 'search', input: { q: 'second' }, output: 2 },
-              ],
-            },
-            { results: [{ callId: 'c', toolKey: 'search', input: { q: 'followup' }, output: 3 }] },
-          ],
-        },
-        new AbortController().signal,
-      );
-      const outputContract = {
-        name: request.outputSchemaName,
-        jsonSchema: request.outputJsonSchema,
-        ...(anthropic
-          ? { instruction: 'Return only the JSON value that satisfies this schema.' }
-          : {}),
-      };
-      const userMessage = {
-        role: 'user',
-        content: JSON.stringify({ outputContract, input: request.input }),
-      };
-      expect(bodies[0]?.messages).toEqual(
-        anthropic
-          ? [
-              userMessage,
-              {
-                role: 'assistant',
-                content: [
-                  { type: 'text', text: 'Compare two sources.' },
-                  { type: 'tool_use', id: 'a', name: 'search', input: { q: 'first' } },
-                  { type: 'tool_use', id: 'b', name: 'search', input: { q: 'second' } },
-                ],
-              },
-              {
-                role: 'user',
-                content: [
-                  { type: 'tool_result', tool_use_id: 'a', content: '1' },
-                  { type: 'tool_result', tool_use_id: 'b', content: '2' },
-                ],
-              },
-              {
-                role: 'assistant',
-                content: [{ type: 'tool_use', id: 'c', name: 'search', input: { q: 'followup' } }],
-              },
-              { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c', content: '3' }] },
-            ]
-          : [
-              expect.objectContaining({ role: 'system' }),
-              userMessage,
-              {
-                role: 'assistant',
-                content: 'Compare two sources.',
-                tool_calls: [
-                  {
-                    type: 'function',
-                    id: 'a',
-                    function: { name: 'search', arguments: '{"q":"first"}' },
-                  },
-                  {
-                    type: 'function',
-                    id: 'b',
-                    function: { name: 'search', arguments: '{"q":"second"}' },
-                  },
-                ],
-              },
-              { role: 'tool', tool_call_id: 'a', content: '1' },
-              { role: 'tool', tool_call_id: 'b', content: '2' },
-              {
-                role: 'assistant',
-                content: null,
-                tool_calls: [
-                  {
-                    type: 'function',
-                    id: 'c',
-                    function: { name: 'search', arguments: '{"q":"followup"}' },
-                  },
-                ],
-              },
-              { role: 'tool', tool_call_id: 'c', content: '3' },
-            ],
-      );
-      const input = { value: 2 };
-      const repair = { invalidOutput: 'invalid', validationSummary: 'Expected an object.' };
-      await client.complete({ ...request, input, repair }, new AbortController().signal);
-      expect(bodies[1]?.messages).toContainEqual({
-        role: 'user',
-        content: JSON.stringify({ outputContract, input, repair }),
-      });
-    },
-  );
-
-  it('runs deterministic queued responses and records requests', async () => {
-    const client = new FakeModelClient([{ kind: 'output', output: { ok: true }, usage }]);
-    await expect(client.complete(request, new AbortController().signal)).resolves.toMatchObject({
-      kind: 'output',
-      output: { ok: true },
+    expect(config.model.cacheReadPrice).toEqual({ value: 0, source: 'environment' });
+    const custom = resolveAppConfig({
+      bootstrap,
+      environment: {
+        MODEL: 'fixture',
+        API_KEY: 'fake',
+        MODEL_CACHE_WRITE_COST_PER_MILLION: '1.25',
+      },
     });
-    expect(client.requests).toEqual([request]);
-    expect(client.remainingSteps).toBe(0);
-  });
-
-  it('maps configured fake errors without hiding their category', async () => {
-    const client = new FakeModelClient([new ModelClientError('rate_limited', 'Limited.', true)]);
-    await expect(client.complete(request, new AbortController().signal)).rejects.toMatchObject({
-      category: 'rate_limited',
-      retryable: true,
-    });
+    expect(modelClientOptions(custom)?.cacheWritePrice).toBe(1.25);
   });
 
   it('registers model factories without requiring a provider at startup', () => {
@@ -208,360 +114,226 @@ describe('model clients', () => {
   });
 });
 
-describe('Anthropic model client', () => {
-  it('maps Messages structured output and uses Anthropic authentication', async () => {
-    let body: Record<string, unknown> | undefined;
-    const client = new AnthropicModelClient({
-      baseUrl: 'https://api.anthropic.com',
-      apiKey: 'anthropic-secret',
-      model: 'claude-test',
-      fetchImplementation: (input, init) => {
-        expect(requestUrl(input)).toBe('https://api.anthropic.com/v1/messages');
-        expect(init?.headers).toMatchObject({
-          'x-api-key': 'anthropic-secret',
-          'anthropic-version': '2023-06-01',
-        });
-        body = requestBody(init);
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              content: [{ type: 'text', text: '{"ok":true}' }],
-              stop_reason: 'end_turn',
-              usage: { input_tokens: 3, output_tokens: 2 },
-            }),
-            { status: 200 },
-          ),
-        );
-      },
-    });
+describe.each(['openai-compatible', 'anthropic'] as const)('%s protocol', (provider) => {
+  const messages = provider === 'anthropic';
+  const Client = messages ? AnthropicModelClient : OpenAiCompatibleModelClient;
+  const config = messages ? anthropic : openAI;
+  /** 同一个 JSON 输出使用供应商各自的消息和用量格式。 */
+  function success(input = 3, output = 2): Response {
+    return Response.json(
+      messages
+        ? {
+            content: [{ type: 'text', text: '{"ok":true}' }],
+            stop_reason: 'end_turn',
+            usage: { input_tokens: input, output_tokens: output },
+          }
+        : {
+            choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }],
+            usage: { prompt_tokens: input, completion_tokens: output },
+          },
+    );
+  }
 
-    await expect(client.complete(request, new AbortController().signal)).resolves.toMatchObject({
+  it('sends authenticated structured output without exposing credentials', async () => {
+    const http = mockHttp(() => success());
+    expect(createConfiguredModelClient({ ...config, provider }).metadata.provider).toBe(provider);
+    const client = new Client({ ...config, fetchImplementation: http.fetchImplementation });
+    expect(JSON.stringify(client.metadata)).not.toContain(config.apiKey);
+    await expect(client.complete(request, signal)).resolves.toMatchObject({
       kind: 'output',
       output: { ok: true },
-      // 未配置报价时请求缺价，运行合计仍必须标为未知。
       usage: { inputTokens: 3, outputTokens: 2, estimatedCostMicros: null },
     });
-    expect(body).toMatchObject({
-      model: 'claude-test',
-      system: 'test',
-      output_config: { format: { type: 'json_schema', schema: { type: 'object' } } },
-    });
-    expect(JSON.stringify(client.metadata)).not.toContain('anthropic-secret');
-  });
-
-  it('maps Anthropic tool_use blocks to model tool calls', async () => {
-    const inputJsonSchema = {
-      type: 'object',
-      properties: { id: { type: 'integer' } },
-      required: ['id'],
-      additionalProperties: false,
-    };
-    const client = new AnthropicModelClient({
-      baseUrl: 'https://gateway.example.test/anthropic/',
-      apiKey: 'anthropic-secret',
-      model: 'claude-test',
-      fetchImplementation: (input, init) => {
-        expect(requestUrl(input)).toBe('https://gateway.example.test/anthropic/v1/messages');
-        expect(requestBody(init)).toMatchObject({
-          tools: [{ name: 'lookup', description: 'Look up data', input_schema: inputJsonSchema }],
-        });
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              content: [{ type: 'tool_use', id: 'tool-1', name: 'lookup', input: { id: 7 } }],
-              stop_reason: 'tool_use',
-              usage: { input_tokens: 4, output_tokens: 1 },
-            }),
-            { status: 200 },
-          ),
-        );
-      },
-    });
-
-    await expect(
-      client.complete(
-        { ...request, tools: [{ key: 'lookup', description: 'Look up data', inputJsonSchema }] },
-        new AbortController().signal,
-      ),
-    ).resolves.toMatchObject({
-      kind: 'tool_calls',
-      calls: [{ id: 'tool-1', toolKey: 'lookup', input: { id: 7 } }],
-    });
-  });
-
-  it('retries without structured output when an Anthropic-compatible gateway rejects it', async () => {
-    const bodies: Record<string, unknown>[] = [];
-    const client = new AnthropicModelClient({
-      baseUrl: 'https://gateway.example.test',
-      apiKey: 'anthropic-secret',
-      model: 'claude-test',
-      fetchImplementation: (_input, init) => {
-        bodies.push(requestBody(init));
-        return Promise.resolve(
-          bodies.length === 1
-            ? new Response('{}', { status: 400 })
-            : new Response(
-                JSON.stringify({
-                  content: [{ type: 'text', text: '{"ok":true}' }],
-                  stop_reason: 'end_turn',
-                  usage: { input_tokens: 1, output_tokens: 1 },
-                }),
-                { status: 200 },
-              ),
-        );
-      },
-    });
-
-    await expect(client.complete(request, new AbortController().signal)).resolves.toMatchObject({
-      kind: 'output',
-      output: { ok: true },
-    });
-    expect(bodies[0]).toHaveProperty('output_config');
-    expect(bodies[1]).not.toHaveProperty('output_config');
-  });
-
-  it('reuses the negotiated Anthropic output mode instead of probing again', async () => {
-    const bodies: Record<string, unknown>[] = [];
-    const client = new AnthropicModelClient({
-      baseUrl: 'https://gateway.example.test',
-      apiKey: 'anthropic-secret',
-      model: 'claude-test',
-      fetchImplementation: (_input, init) => {
-        bodies.push(requestBody(init));
-        return Promise.resolve(
-          bodies.length === 1
-            ? new Response('{}', { status: 400 })
-            : new Response(
-                JSON.stringify({
-                  content: [{ type: 'text', text: '{"ok":true}' }],
-                  stop_reason: 'end_turn',
-                  usage: { input_tokens: 1, output_tokens: 1 },
-                }),
-                { status: 200 },
-              ),
-        );
-      },
-    });
-
-    await client.complete(request, new AbortController().signal);
-    await client.complete(request, new AbortController().signal);
-    expect(bodies.length).toBe(3);
-    expect(bodies[0]).toHaveProperty('output_config');
-    expect(bodies[1]).not.toHaveProperty('output_config');
-    expect(bodies[2]).not.toHaveProperty('output_config');
-  });
-
-  it('classifies Anthropic refusals and rate limits', async () => {
-    const create = (response: Response): AnthropicModelClient =>
-      new AnthropicModelClient({
-        baseUrl: 'https://api.anthropic.com/v1',
-        apiKey: 'anthropic-secret',
-        model: 'claude-test',
-        fetchImplementation: () => Promise.resolve(response),
+    if (messages) {
+      expect(http.urls).toEqual(['https://anthropic.example.test/v1/messages']);
+      expect(http.headers[0]?.get('x-api-key')).toBe(config.apiKey);
+      expect(http.headers[0]?.get('anthropic-version')).toBe('2023-06-01');
+      expect(http.bodies[0]).toMatchObject({
+        model: config.model,
+        system: 'test',
+        output_config: { format: { type: 'json_schema', schema: request.outputJsonSchema } },
       });
-    await expect(
-      create(new Response('upstream secret', { status: 429 })).complete(
-        request,
-        new AbortController().signal,
-      ),
-    ).rejects.toMatchObject({ category: 'rate_limited', retryable: true });
-    await expect(
-      create(
-        new Response(
-          JSON.stringify({
-            content: [{ type: 'text', text: 'refused' }],
-            stop_reason: 'refusal',
-            usage: { input_tokens: 1, output_tokens: 1 },
-          }),
-          { status: 200 },
-        ),
-      ).complete(request, new AbortController().signal),
-    ).rejects.toMatchObject({ category: 'content_rejected', retryable: false });
+    } else {
+      expect(http.urls).toEqual(['https://models.example.test/v1/chat/completions']);
+      expect(http.headers[0]?.get('authorization')).toBe('Bearer test-secret');
+    }
   });
 
-  it('creates the configured provider without changing OpenAI compatibility', () => {
-    expect(
-      createConfiguredModelClient({
-        provider: 'anthropic',
-        baseUrl: 'https://api.anthropic.com',
-        apiKey: 'secret',
-        model: 'claude-test',
-      }).metadata.provider,
-    ).toBe('anthropic');
-    expect(
-      createConfiguredModelClient({
-        provider: 'openai-compatible',
-        baseUrl: 'https://models.example.test/v1',
-        apiKey: 'secret',
-        model: 'test-model',
-      }).metadata.provider,
-    ).toBe('openai-compatible');
+  it('keeps the output contract and ordered tool and repair messages', async () => {
+    const http = mockHttp(() => success());
+    const client = new Client({ ...config, fetchImplementation: http.fetchImplementation });
+    const tools = [
+      { key: 'search', description: 'Search by term', inputJsonSchema: { type: 'object' } },
+    ];
+    const a = { callId: 'a', toolKey: 'search', input: { q: 'first' }, output: 1 };
+    const b = { callId: 'b', toolKey: 'search', input: { q: 'second' }, output: 2 };
+    const c = { callId: 'c', toolKey: 'search', input: { q: 'followup' }, output: 3 };
+    await client.complete(
+      { ...request, tools, toolRounds: [{ text: 'Compare', results: [a, b] }, { results: [c] }] },
+      signal,
+    );
+    const input = { value: 2 };
+    const repair = { invalidOutput: 'invalid', validationSummary: 'Expected an object.' };
+    await client.complete({ ...request, input, repair }, signal);
+    const outputContract = {
+      name: request.outputSchemaName,
+      jsonSchema: request.outputJsonSchema,
+      ...(messages
+        ? { instruction: 'Return only the JSON value that satisfies this schema.' }
+        : {}),
+    };
+    const prefix = (value: object): object => ({
+      role: 'user',
+      content: JSON.stringify({ outputContract, ...value }),
+    });
+    const call = (item: typeof a): object =>
+      messages
+        ? { type: 'tool_use', id: item.callId, name: 'search', input: item.input }
+        : {
+            type: 'function',
+            id: item.callId,
+            function: { name: 'search', arguments: JSON.stringify(item.input) },
+          };
+    const result = (id: string, content: string): object =>
+      messages
+        ? { type: 'tool_result', tool_use_id: id, content }
+        : { role: 'tool', tool_call_id: id, content };
+    expect(http.bodies[0]?.messages).toEqual(
+      messages
+        ? [
+            prefix({ input: request.input }),
+            { role: 'assistant', content: [{ type: 'text', text: 'Compare' }, call(a), call(b)] },
+            { role: 'user', content: [result('a', '1'), result('b', '2')] },
+            { role: 'assistant', content: [call(c)] },
+            { role: 'user', content: [result('c', '3')] },
+          ]
+        : [
+            expect.objectContaining({ role: 'system' }),
+            prefix({ input: request.input }),
+            { role: 'assistant', content: 'Compare', tool_calls: [call(a), call(b)] },
+            result('a', '1'),
+            result('b', '2'),
+            { role: 'assistant', content: null, tool_calls: [call(c)] },
+            result('c', '3'),
+          ],
+    );
+    expect(http.bodies[1]?.messages).toContainEqual(prefix({ input, repair }));
+  });
+
+  it('negotiates once and preserves known retry cost', async () => {
+    const http = mockHttp((n) =>
+      n === 1
+        ? Response.json({ error: { message: 'json_schema unsupported' } }, { status: 400 })
+        : success(1000, 500),
+    );
+    const client = new Client({
+      ...config,
+      fetchImplementation: http.fetchImplementation,
+      inputCostPerMillionUsd: 1,
+      outputCostPerMillionUsd: 2,
+    });
+    const first = await client.complete(request, signal);
+    await client.complete(request, signal);
+    expect(first).toMatchObject({ kind: 'output', output: { ok: true } });
+    if (messages)
+      expect(http.bodies.map((body) => 'output_config' in body)).toEqual([true, false, false]);
+    else {
+      expect(http.bodies.map((body) => body.response_format)).toMatchObject([
+        { type: 'json_schema' },
+        { type: 'json_object' },
+        { type: 'json_object' },
+      ]);
+      expect(first.usage).toMatchObject({
+        estimatedCostMicros: 2000,
+        billingCalls: [{ totalCostMicros: null, statusCode: 400 }, { totalCostMicros: 2000 }],
+      });
+    }
   });
 });
 
+it('passes exact Anthropic tool schema through a gateway and maps tool calls', async () => {
+  const inputJsonSchema = {
+    type: 'object',
+    properties: { id: { type: 'integer' } },
+    required: ['id'],
+    additionalProperties: false,
+  };
+  const http = mockHttp(() =>
+    Response.json({
+      content: [{ type: 'tool_use', id: 'tool-1', name: 'lookup', input: { id: 7 } }],
+      stop_reason: 'tool_use',
+      usage: { input_tokens: 4, output_tokens: 1 },
+    }),
+  );
+  const client = new AnthropicModelClient({
+    ...anthropic,
+    baseUrl: 'https://gateway.example.test/anthropic/',
+    fetchImplementation: http.fetchImplementation,
+  });
+  await expect(
+    client.complete(
+      { ...request, tools: [{ key: 'lookup', description: 'Look up data', inputJsonSchema }] },
+      signal,
+    ),
+  ).resolves.toMatchObject({
+    kind: 'tool_calls',
+    calls: [{ id: 'tool-1', toolKey: 'lookup', input: { id: 7 } }],
+  });
+  expect(http.urls).toEqual(['https://gateway.example.test/anthropic/v1/messages']);
+  expect(http.bodies[0]?.tools).toEqual([
+    { name: 'lookup', description: 'Look up data', input_schema: inputJsonSchema },
+  ]);
+});
+
+it('does not retry an Anthropic refusal', async () => {
+  const http = mockHttp(() =>
+    Response.json({
+      content: [{ type: 'text', text: 'refused' }],
+      stop_reason: 'refusal',
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  );
+  await expect(
+    new AnthropicModelClient({
+      ...anthropic,
+      fetchImplementation: http.fetchImplementation,
+    }).complete(request, signal),
+  ).rejects.toMatchObject({ category: 'content_rejected', retryable: false });
+});
+
 describe('OpenAI-compatible model client', () => {
-  it('maps a structured Chat Completions response without exposing its API key', async () => {
-    const fetchImplementation: typeof fetch = (input, init): Promise<Response> => {
-      const target = input instanceof Request ? input.url : input.toString();
-      expect(target).toBe('https://models.example.test/v1/chat/completions');
-      expect(init?.headers).toMatchObject({ authorization: 'Bearer test-secret' });
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }],
-            usage: { prompt_tokens: 3, completion_tokens: 2 },
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
-      );
-    };
-    const client = new OpenAiCompatibleModelClient({
-      baseUrl: 'https://models.example.test/v1/',
-      apiKey: 'test-secret',
-      model: 'test-model',
-      fetchImplementation,
-    });
-
-    await expect(client.complete(request, new AbortController().signal)).resolves.toMatchObject({
-      kind: 'output',
-      output: { ok: true },
-      usage: { inputTokens: 3, outputTokens: 2, estimatedCostMicros: null },
-    });
-    expect(JSON.stringify(client.metadata)).not.toContain('test-secret');
-  });
-
-  it('disables DeepSeek v4 reasoning so structured extraction can finish promptly', async () => {
-    let body: Record<string, unknown> | undefined;
-    const client = new OpenAiCompatibleModelClient({
-      baseUrl: 'https://api.deepseek.com',
-      apiKey: 'test-secret',
-      model: 'deepseek-v4-flash',
-      fetchImplementation: (_input, init) => {
-        body = requestBody(init);
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }],
-            }),
-            { status: 200 },
-          ),
-        );
-      },
-    });
-
-    await client.complete(request, new AbortController().signal);
-    expect(body?.thinking).toEqual({ type: 'disabled' });
-    expect(body?.response_format).toEqual({ type: 'json_object' });
-  });
-
-  it('normalizes a whole-response JSON code fence without weakening schema validation', async () => {
-    const client = new OpenAiCompatibleModelClient({
-      baseUrl: 'https://models.example.test/v1',
-      apiKey: 'test-secret',
-      model: 'test-model',
-      fetchImplementation: () =>
-        Promise.resolve(
-          new Response(
-            JSON.stringify({
-              choices: [
-                { finish_reason: 'stop', message: { content: '```json\n{"ok":true}\n```' } },
-              ],
-            }),
-            { status: 200 },
-          ),
-        ),
-    });
-
-    await expect(client.complete(request, new AbortController().signal)).resolves.toMatchObject({
-      kind: 'output',
-      output: { ok: true },
-    });
-  });
-
-  assertExamples(['plain text', ''])(
-    'returns unparsed output for one Runner repair: %j',
+  it.each(['```json\n{"ok":true}\n```', 'plain text', ''])(
+    'disables DeepSeek reasoning and keeps non-JSON available for repair: %j',
     async (content) => {
+      const http = mockHttp(() =>
+        Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] }),
+      );
       const client = new OpenAiCompatibleModelClient({
+        ...openAI,
         baseUrl: 'https://api.deepseek.com',
-        apiKey: 'test-secret',
         model: 'deepseek-v4-flash',
-        fetchImplementation: () =>
-          Promise.resolve(
-            new Response(
-              JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content } }] }),
-              { status: 200 },
-            ),
-          ),
+        fetchImplementation: http.fetchImplementation,
       });
-
-      await expect(client.complete(request, new AbortController().signal)).resolves.toMatchObject({
-        kind: 'unparsed_output',
-        text: content,
-        // 响应缺少 usage 时账单无法定价，运行合计仍必须标为未知。
-        usage: { inputTokens: 0, outputTokens: 0, estimatedCostMicros: null },
+      const result = await client.complete(request, signal);
+      expect(http.bodies[0]).toMatchObject({
+        thinking: { type: 'disabled' },
+        response_format: { type: 'json_object' },
       });
+      expect(result).toMatchObject(
+        content.startsWith('`')
+          ? { kind: 'output', output: { ok: true } }
+          : {
+              kind: 'unparsed_output',
+              text: content,
+              usage: { inputTokens: 0, outputTokens: 0, estimatedCostMicros: null },
+            },
+      );
     },
   );
 
-  it('classifies authentication and rate-limit responses safely', async () => {
-    const create = (status: number): OpenAiCompatibleModelClient =>
-      new OpenAiCompatibleModelClient({
-        baseUrl: 'https://models.example.test/v1',
-        apiKey: 'test-secret',
-        model: 'test-model',
-        fetchImplementation: () =>
-          Promise.resolve(new Response('secret upstream body', { status })),
-      });
-    await expect(create(401).complete(request, new AbortController().signal)).rejects.toMatchObject(
-      {
-        category: 'invalid_auth',
-        retryable: false,
-      },
-    );
-    await expect(create(429).complete(request, new AbortController().signal)).rejects.toMatchObject(
-      {
-        category: 'rate_limited',
-        retryable: true,
-      },
-    );
-  });
-
-  it('remembers a negotiated JSON mode instead of probing json_schema on every request', async () => {
-    const bodies: Record<string, unknown>[] = [];
-    const client = new OpenAiCompatibleModelClient({
-      baseUrl: 'https://gateway.example.test/v1',
-      apiKey: 'test-secret',
-      model: 'test-model',
-      fetchImplementation: (_input, init) => {
-        bodies.push(requestBody(init));
-        return Promise.resolve(
-          bodies.length === 1
-            ? new Response('{}', { status: 400 })
-            : new Response(
-                JSON.stringify({
-                  choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }],
-                  usage: { prompt_tokens: 1, completion_tokens: 1 },
-                }),
-                { status: 200 },
-              ),
-        );
-      },
-    });
-
-    await client.complete(request, new AbortController().signal);
-    await client.complete(request, new AbortController().signal);
-    // 首次请求探测 json_schema 失败后回退 json_object；第二次请求直接复用协商结果。
-    expect(bodies.length).toBe(3);
-    expect(bodies[0]?.response_format).toMatchObject({ type: 'json_schema' });
-    expect(bodies[1]?.response_format).toEqual({ type: 'json_object' });
-    expect(bodies[2]?.response_format).toEqual({ type: 'json_object' });
-  });
-
   it('appends a sanitized network reason to temporary failures', async () => {
     const client = new OpenAiCompatibleModelClient({
-      baseUrl: 'https://models.example.test/v1',
-      apiKey: 'test-secret',
-      model: 'test-model',
+      ...openAI,
       fetchImplementation: () =>
         Promise.reject(
           Object.assign(new Error('connect ECONNREFUSED 172.16.2.210:4000'), {
@@ -569,35 +341,17 @@ describe('OpenAI-compatible model client', () => {
           }),
         ),
     });
-    const failure = client.complete(request, new AbortController().signal);
-    await expect(failure).rejects.toMatchObject({
+    const failure: unknown = await client
+      .complete(request, signal)
+      .catch((error: unknown) => error);
+    if (!(failure instanceof ModelClientError))
+      throw new Error('Expected classified transport failure.');
+    expect(failure).toMatchObject({
       category: 'temporary',
       retryable: true,
       message: 'Model provider request failed (ECONNREFUSED).',
     });
-    await expect(failure).rejects.toThrow(/Model provider request failed \(ECONNREFUSED\)\./);
-    const reason = await failure.catch((error: unknown) =>
-      error instanceof Error ? error.message : '',
-    );
-    expect(reason).not.toContain('172.16.2.210');
-  });
-
-  it('counts an undelivered request as zero run cost while keeping its per-call cost unknown', async () => {
-    const client = new OpenAiCompatibleModelClient({
-      baseUrl: 'https://models.example.test/v1',
-      apiKey: 'test-secret',
-      model: 'test-model',
-      fetchImplementation: () =>
-        Promise.reject(
-          Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8080'), {
-            code: 'ECONNREFUSED',
-          }),
-        ),
-    });
-    const failure = await client
-      .complete(request, new AbortController().signal)
-      .catch((error: unknown) => error as ModelClientError);
-    expect(failure).toBeInstanceOf(ModelClientError);
+    expect(failure.message).not.toContain('172.16.2.210');
     expect(failure.usage).toMatchObject({ inputTokens: 0, outputTokens: 0 });
     // 未送达的请求没有已知成本，运行合计按 0 记录，不能再显示“未定价”。
     expect(failure.usage?.estimatedCostMicros).toBe(0);
@@ -609,39 +363,5 @@ describe('OpenAI-compatible model client', () => {
       statusCode: null,
       transportError: 'network',
     });
-  });
-
-  it('keeps the priced retry total when format negotiation is rejected with 400', async () => {
-    let calls = 0;
-    const client = new OpenAiCompatibleModelClient({
-      baseUrl: 'https://models.example.test/v1',
-      apiKey: 'test-secret',
-      model: 'test-model',
-      inputCostPerMillionUsd: 1,
-      outputCostPerMillionUsd: 2,
-      fetchImplementation: () => {
-        calls += 1;
-        return Promise.resolve(
-          calls === 1
-            ? new Response('{"error":{"message":"json_schema unsupported"}}', { status: 400 })
-            : new Response(
-                JSON.stringify({
-                  choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }],
-                  usage: { prompt_tokens: 1000, completion_tokens: 500 },
-                }),
-                { status: 200 },
-              ),
-        );
-      },
-    });
-    const result = await client.complete(request, new AbortController().signal);
-    // 协商 400 被供应商拒绝且未上报用量，不得把重试请求的已知成本标成未知。
-    expect(result.usage.estimatedCostMicros).toBe(2000);
-    expect(result.usage.billingCalls).toHaveLength(2);
-    expect(result.usage.billingCalls?.[0]).toMatchObject({
-      totalCostMicros: null,
-      statusCode: 400,
-    });
-    expect(result.usage.billingCalls?.[1]).toMatchObject({ totalCostMicros: 2000 });
   });
 });

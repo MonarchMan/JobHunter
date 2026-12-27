@@ -1,116 +1,54 @@
-import { readFile } from 'node:fs/promises';
-import { parseId } from '@jobhunter/common/domain';
 import {
   FetchSourceHttpClient,
-  SourceError,
   collectDiscovery,
-  defineSourceContractSuite,
-  type DiscoverContext,
   type SourceHttpClient,
-  type SourceHttpRequest,
-  type SourceHttpResponse,
 } from '@jobhunter/recruitment/source-contracts';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   createTencentAdapter,
-  tencentDetailResponseSchema,
+  createTencentInternAdapter,
+  tencentCampusConfigSchema,
+  tencentCampusDetailResponseSchema,
   tencentListResponseSchema,
   type TencentConfig,
-  type TencentDetail,
   type TencentListJob,
 } from '../../src/sources/index.js';
+import {
+  checkSource,
+  createContext,
+  expectAccessBlocked,
+  sampleClient,
+  readSample,
+} from './offline-http.js';
 
-const companyId = parseId('018f0000-0000-7000-8000-000000000101', 'Company');
-const sourceId = parseId('018f0000-0000-7000-8000-000000000201', 'JobSource');
 const config: TencentConfig = { language: 'zh-cn', pageSize: 2 };
-let listPage1: unknown;
-let listPage2: unknown;
-let detailResponse: unknown;
+const [listPage1, listPage2, detailResponse] = await Promise.all([
+  readSample('tencent/list-page-1.json'),
+  readSample('tencent/list-page-2.json'),
+  readSample('tencent/detail.json'),
+]);
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
-async function fixture(name: string): Promise<unknown> {
-  const text = await readFile(new URL(`./fixtures/tencent/${name}`, import.meta.url), 'utf8');
-  return JSON.parse(text) as unknown;
-}
-
-beforeAll(async () => {
-  [listPage1, listPage2, detailResponse] = await Promise.all([
-    fixture('list-page-1.json'),
-    fixture('list-page-2.json'),
-    fixture('detail.json'),
-  ]);
-});
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
-function response<T>(body: T, url: string): SourceHttpResponse<T> {
-  return { status: 200, url, headers: new Headers({ 'content-type': 'application/json' }), body };
-}
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
 function fixtureHttp(overrides: { readonly secondPage?: unknown } = {}): SourceHttpClient {
-  return {
-    request<TBody>(request: SourceHttpRequest): Promise<SourceHttpResponse<TBody>> {
-      const url = new URL(request.url);
-      if (url.pathname.endsWith('/Query')) {
-        const page = url.searchParams.get('pageIndex');
-        const body = page === '1' ? listPage1 : (overrides.secondPage ?? listPage2);
-        return Promise.resolve(response(body as TBody, request.url));
-      }
-      if (url.pathname.endsWith('/ByPostId')) {
-        return Promise.resolve(response(detailResponse as TBody, request.url));
-      }
-      return Promise.reject(new Error(`Unexpected fixture request: ${url.pathname}`));
-    },
-  };
+  return sampleClient((request) => {
+    const url = new URL(request.url);
+    if (url.pathname.endsWith('/Query')) {
+      const page = url.searchParams.get('pageIndex');
+      const body = page === '1' ? listPage1 : (overrides.secondPage ?? listPage2);
+      return body;
+    }
+    if (url.pathname.endsWith('/ByPostId')) {
+      return detailResponse;
+    }
+    throw new Error(`Unexpected fixture request: ${url.pathname}`);
+  });
 }
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
-function context(http: SourceHttpClient = fixtureHttp()): DiscoverContext<TencentConfig> {
-  return {
-    sourceId,
-    companyId,
-    requestId: 'tencent-fixture',
-    config,
-    signal: new AbortController().signal,
-    timeoutMs: 1_000,
-    http,
-    cursor: null,
-  };
-}
+const context = createContext('tencent.social', config, fixtureHttp);
 
 describe('Tencent source adapter contract', () => {
   const adapter = createTencentAdapter();
   const firstRaw = (): TencentListJob | undefined =>
     tencentListResponseSchema.parse(listPage1).Data.Posts[0];
-  const detail = (): TencentDetail => tencentDetailResponseSchema.parse(detailResponse).Data;
-
-  it('loads valid checked-in fixtures', () => {
-    expect(firstRaw()?.PostId).toBe('2046558434547101696');
-    expect(detail().Requirement).toContain('RAG');
-  });
-
-  it('passes the common source contract', async () => {
-    const raw = firstRaw();
-    expect(raw).toBeDefined();
-    if (!raw) return;
-    const cases = defineSourceContractSuite(createTencentAdapter, {
-      context: context(),
-      expectedExternalJobIds: ['2046558434547101696', '2046558482223759360', '2046558500000000000'],
-      expectedCoverage: 'complete',
-      normalizationCases: [
-        {
-          discovered: {
-            externalJobId: raw.PostId,
-            sourceUrl: `https://careers.tencent.com/jobdesc.html?postId=${raw.PostId}`,
-            raw,
-          },
-          detail: detail(),
-        },
-      ],
-      fixtureText: JSON.stringify({ listPage1, listPage2, detailResponse }),
-    });
-    for (const contractCase of cases) await contractCase.run();
-  });
 
   it('只有详情 500 + E1005 且官网复查能证实下架时才返回职位关闭证据', async () => {
     const listed = firstRaw();
@@ -148,47 +86,30 @@ describe('Tencent source adapter contract', () => {
     }
   });
 
-  it('fetches a matching detail and builds official stable URLs', async () => {
-    const raw = firstRaw();
-    expect(raw).toBeDefined();
-    if (!raw) return;
-    const discovered = {
-      externalJobId: raw.PostId,
-      sourceUrl: `https://careers.tencent.com/jobdesc.html?postId=${raw.PostId}`,
-      raw,
-    };
-    const fetched = await adapter.fetchDetail?.(discovered, context());
-    const normalized = await adapter.normalize(
-      { discovered, detail: fetched ?? null },
-      { sourceId, companyId, config },
+  it('腾讯社招契约、详情链接和含实习字样的正式岗位', async () => {
+    const { job, discovered, detail } = await checkSource(
+      createTencentAdapter,
+      context(),
+      ['2046558434547101696', '2046558482223759360', '2046558500000000000'],
+      { listPage1, listPage2, detailResponse },
+      true,
     );
-    expect(normalized.job).toMatchObject({
-      externalJobId: raw.PostId,
+    expect(job).toMatchObject({
       title: 'AIGC 算法工程师',
       locations: ['深圳'],
       publishedAt: Date.UTC(2026, 7, 19),
     });
-    expect(normalized.job.detailUrl).toBe(
-      `https://careers.tencent.com/jobdesc.html?postId=${raw.PostId}`,
-    );
-    expect(normalized.job.applyUrl).toContain('https://careers.tencent.com/resume.html?');
-  });
 
-  it('keeps social jobs social when requirements mention interns', async () => {
+    expect(job.detailUrl).toBe(
+      'https://careers.tencent.com/jobdesc.html?postId=2046558434547101696',
+    );
+    expect(job.applyUrl).toContain('https://careers.tencent.com/resume.html?');
     const raw = firstRaw();
-    expect(raw).toBeDefined();
-    if (!raw) return;
-    const socialRaw = { ...raw, Responsibility: `${raw.Responsibility}\n指导实习生。` };
+    if (!raw) throw new Error('缺少腾讯样本');
+    const socialRaw = { ...raw, Responsibility: raw.Responsibility + '\n指导实习生。' };
     const normalized = await adapter.normalize(
-      {
-        discovered: {
-          externalJobId: socialRaw.PostId,
-          sourceUrl: `https://careers.tencent.com/jobdesc.html?postId=${socialRaw.PostId}`,
-          raw: socialRaw,
-        },
-        detail: detail(),
-      },
-      { sourceId, companyId, config },
+      { discovered: { ...discovered, raw: socialRaw }, detail },
+      context(),
     );
     expect(normalized.job).toMatchObject({
       recruitmentCategory: 'social',
@@ -248,16 +169,87 @@ describe('Tencent source adapter contract', () => {
     });
   });
 
-  it('preserves access-blocked classification and health diagnostics', async () => {
-    const blockedHttp: SourceHttpClient = {
-      request: () => Promise.reject(new SourceError('access_blocked', 'Fixture challenge.')),
+  it('preserves access-blocked classification and health diagnostics', () =>
+    expectAccessBlocked(adapter, context));
+});
+
+describe('Tencent internship detail variants', () => {
+  const discovered = {
+    externalJobId: '1231829074692139076',
+    sourceUrl: 'https://join.qq.com/post_detail.html?postid=1231829074692139076',
+    raw: {
+      postId: '1231829074692139076',
+      positionTitle: '元宝—多模态搜索研究',
+      positionFamily: 7,
+      projectId: 20,
+      projectName: '青云计划-实习生',
+      recruitLabelName: '实习生 青云计划',
+      workCities: '北京',
+    },
+  } as const;
+
+  function qingyunResponse(topicDetail: string, topicRequirement: string): unknown {
+    return {
+      status: 0,
+      data: {
+        postId: discovered.externalJobId,
+        title: discovered.raw.positionTitle,
+        tidName: '青云课题',
+        desc: '',
+        request: '',
+        topicDetail,
+        topicRequirement,
+        workCityList: ['北京'],
+        projectName: discovered.raw.projectName,
+        recruitLabelName: discovered.raw.recruitLabelName,
+        internBonus: '',
+      },
     };
-    await expect(collectDiscovery(adapter.discover(context(blockedHttp)))).rejects.toMatchObject({
-      category: 'access_blocked',
-    });
-    await expect(adapter.healthCheck(context(blockedHttp))).resolves.toMatchObject({
-      status: 'unhealthy',
-      errorCategory: 'access_blocked',
+  }
+
+  const adapter = createTencentInternAdapter();
+  const config = tencentCampusConfigSchema.parse({});
+  const ctx = createContext('tencent.intern', config, () =>
+    sampleClient(() => qingyunResponse('', '')),
+  );
+  it('腾讯直接传入静态子类编号，不再请求父类字典', async () => {
+    for (const ids of [['75'], ['75', '76']]) {
+      const bodies: unknown[] = [];
+
+      const http = sampleClient((r) => {
+        if (r.body) bodies.push(JSON.parse(r.body));
+        expect(r.method).toBe('POST');
+        const data = { count: 1, positionList: [discovered.raw] };
+
+        return { status: 0, data };
+      });
+      await collectDiscovery(adapter.discover({ ...ctx(http), categoryIds: ids }));
+      expect(bodies).toMatchObject([
+        {
+          positionFidList: ids,
+          projectMappingIdList: [2, 104, 20],
+          workCityList: [],
+          recruitCityList: [],
+          keyword: '',
+        },
+      ]);
+    }
+  });
+  it('normalizes Qingyun topic fields when ordinary detail fields are empty', async () => {
+    const detail = tencentCampusDetailResponseSchema.parse(
+      qingyunResponse('课题背景与具体工作', '候选人课题要求'),
+    ).data;
+    const normalized = await adapter.normalize({ discovered, detail }, ctx());
+
+    expect(normalized.job.description).toContain('课题背景与具体工作');
+    expect(normalized.job.description).toContain('候选人课题要求');
+    expect(normalized.provenance.description).toBe('$.data.topicDetail+$.data.topicRequirement');
+  });
+
+  it('青云课题缺少正文时保留解析字段诊断', async () => {
+    await expect(adapter.fetchDetail?.(discovered, ctx())).rejects.toMatchObject({
+      category: 'parse_changed',
+      safeDiagnostic: expect.stringContaining('data.desc') as unknown,
     });
   });
 });

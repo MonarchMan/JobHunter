@@ -1,13 +1,3 @@
-/** 独立验证冻结列表能还原逐职位服务输入。 */
-function detailCommands(row: string): JobDetailCommand[] {
-  const batch = sourceJobDetailTaskPayloadSchema.parse(JSON.parse(row));
-  return batch.items.map((item) => ({
-    ...item,
-    sourceId: parseId(batch.sourceId, 'JobSource'),
-    runId: parseId(batch.runId, 'SyncRun'),
-    listContentHash: parseContentHash(item.listContentHash),
-  }));
-}
 import { readFile } from 'node:fs/promises';
 import { SeededRandom } from '@jobhunter/common/testing';
 import { SqliteTaskRepository } from '@jobhunter/common/persistence/tasks';
@@ -58,6 +48,17 @@ import { SqliteWebDiagnosticsRepository } from '@jobhunter/recruitment/persisten
 
 const companyId = parseId('018f0000-0000-7000-8000-000000000001', 'Company');
 const sourceId = parseId('018f0000-0000-7000-8000-000000000002', 'JobSource');
+
+/** 独立验证冻结列表能还原逐职位服务输入。 */
+function detailCommands(row: string): JobDetailCommand[] {
+  const batch = sourceJobDetailTaskPayloadSchema.parse(JSON.parse(row));
+  return batch.items.map((item) => ({
+    ...item,
+    sourceId: parseId(batch.sourceId, 'JobSource'),
+    runId: parseId(batch.runId, 'SyncRun'),
+    listContentHash: parseContentHash(item.listContentHash),
+  }));
+}
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 class TestClock {
@@ -286,6 +287,10 @@ interface SyncFixture {
   readonly scenario: AdapterScenario;
   readonly service: JobSyncService;
   readonly uow: SqliteUnitOfWork;
+  readonly details: JobDetailService;
+  readonly row: (sql: string, ...params: unknown[]) => unknown;
+  readonly value: (sql: string, ...params: unknown[]) => unknown;
+  readonly commands: () => JobDetailCommand[];
 }
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
@@ -390,12 +395,46 @@ async function setup(
       unseenBatchSize: options.unseenBatchSize ?? 100,
     },
   });
-  return { root, handle, clock, ids, scenario, service, uow };
+
+  const { client } = handle;
+  const details = new JobDetailService({
+    registry,
+    http: unusedHttp,
+    uow,
+    clock,
+    ids,
+    normalizerVersion: 'normalize-v1',
+  });
+  return {
+    root,
+    handle,
+    clock,
+    ids,
+    scenario,
+    service,
+    uow,
+    details,
+    row: (sql, ...params) => client.prepare(sql).get(...params),
+    value: (sql, ...params) =>
+      client
+        .prepare(sql)
+        .pluck()
+        .get(...params),
+    commands: () =>
+      (
+        client
+          .prepare(
+            "SELECT private_state FROM tasks WHERE task_type='source.job-detail' ORDER BY created_at,id",
+          )
+          .pluck()
+          .all() as string[]
+      ).flatMap(detailCommands),
+  };
 }
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 async function run(
-  fixture: Awaited<ReturnType<typeof setup>>,
+  fixture: SyncFixture,
   trigger: SyncTrigger = 'manual',
   signal = new AbortController().signal,
 ): Promise<JobSyncResult> {
@@ -404,31 +443,41 @@ async function run(
   return result;
 }
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
-function count(handle: SqliteDatabaseHandle, table: string): number {
-  const allowed = new Set([
-    'jobs',
-    'jobs',
-    'job_observations',
-    'tasks',
-    'entities',
-    'source_job_details',
-    'events',
-  ]);
-  if (!allowed.has(table)) throw new TypeError('Unexpected fixture table.');
-  return handle.client
-    .prepare(
-      `SELECT count(*) FROM ${table}${table === 'tasks' ? " WHERE task_type!='source.sync'" : ''}`,
-    )
-    .pluck()
-    .get() as number;
+/** 单独统计同步生成的后续任务，排除本次扫描本身。 */
+function count(
+  handle: SqliteDatabaseHandle,
+  table: 'jobs' | 'job_observations' | 'tasks' | 'entities' | 'source_job_details' | 'events',
+): number {
+  const filter = table === 'tasks' ? " WHERE task_type!='source.sync'" : '';
+  return handle.client.prepare(`SELECT count(*) FROM ${table}${filter}`).pluck().get() as number;
 }
 
+/** 按实际调度规则入队一次，通过相同队列检查失败位置及重试。 */
+function enqueueSync(
+  f: SyncFixture,
+  registry: HandlerRegistry,
+): { worker: WorkerEngine; tasks: TaskService; task: ReturnType<TaskService['enqueue']>['task'] } {
+  const queue = new SqliteTaskRepository(f.handle.client);
+  const deps = { queue, clock: f.clock, ids: f.ids };
+  const tasks = new TaskService(deps, registry);
+  const worker = new WorkerEngine({
+    ...deps,
+    registry,
+    isQueueBusy: () => false,
+    retryPolicy: new RetryPolicy(new SeededRandom(42), { baseDelayMs: 100, jitterRatio: 0 }),
+    scheduleService: new ScheduleService(deps, registry),
+    options: { workerId: 'batch-test', heartbeatIntervalMs: 100, shutdownGraceMs: 100 },
+  });
+  const { task } = tasks.enqueue({
+    taskType: 'source.sync',
+    payload: { sourceId, trigger: 'manual' },
+    idempotencyKey: 'sync-one',
+  });
+  return { worker, tasks, task };
+}
 describe('JobSyncService', () => {
   it('真实调度只创建同步与详情各一条，评分恢复不重扫，详情只重试失败位置', async () => {
     const f = await setup({ deferredDetails: true });
-    const queue = new SqliteTaskRepository(f.handle.client);
-    const deps = { queue, clock: f.clock, ids: f.ids };
     const registry = new HandlerRegistry();
     const discover = vi.spyOn(f.service, 'run');
     let fail = true;
@@ -462,20 +511,7 @@ describe('JobSyncService', () => {
         },
       }),
     );
-    const tasks = new TaskService(deps, registry);
-    const worker = new WorkerEngine({
-      ...deps,
-      registry,
-      isQueueBusy: () => false,
-      retryPolicy: new RetryPolicy(new SeededRandom(42), { baseDelayMs: 100, jitterRatio: 0 }),
-      scheduleService: new ScheduleService(deps, registry),
-      options: { workerId: 'batch-test', heartbeatIntervalMs: 100, shutdownGraceMs: 100 },
-    });
-    const { task } = tasks.enqueue({
-      taskType: 'source.sync',
-      payload: { sourceId, trigger: 'manual' },
-      idempotencyKey: 'sync-one',
-    });
+    const { worker, tasks, task } = enqueueSync(f, registry);
     await worker.runOnce('source.sync');
     const db = f.handle.client;
     expect(tasks.get(task.id)).toMatchObject({
@@ -517,24 +553,9 @@ describe('JobSyncService', () => {
   it('列表重扫复用原任务，覆盖同一职位观察并清空未完成的统计', async () => {
     const f = await setup();
     const db = f.handle.client;
-    const queue = new SqliteTaskRepository(db);
-    const deps = { queue, clock: f.clock, ids: f.ids };
     const registry = new HandlerRegistry();
     registry.register(createSourceSyncTaskHandler(f.service));
-    const tasks = new TaskService(deps, registry);
-    const worker = new WorkerEngine({
-      ...deps,
-      registry,
-      isQueueBusy: () => false,
-      retryPolicy: new RetryPolicy(new SeededRandom(42), { baseDelayMs: 100, jitterRatio: 0 }),
-      scheduleService: new ScheduleService(deps, registry),
-      options: { workerId: 'rescan', heartbeatIntervalMs: 100, shutdownGraceMs: 100 },
-    });
-    const { task } = tasks.enqueue({
-      taskType: 'source.sync',
-      payload: { sourceId, trigger: 'manual' },
-      idempotencyKey: 'retry-scan',
-    });
+    const { worker, tasks, task } = enqueueSync(f, registry);
     f.scenario.throwAfter = 1;
     await worker.runOnce();
     expect(tasks.get(task.id)).toMatchObject({
@@ -609,11 +630,10 @@ describe('JobSyncService', () => {
     code = 500;
     expect(await run(fixture)).toMatchObject({ status: 'failed', errorCategory: 'parse_changed' });
     expect(
-      f.handle.client
-        .prepare(
-          'SELECT title, description, last_seen_at, missing_count FROM jobs WHERE external_job_id = ?',
-        )
-        .get(row.Id),
+      f.row(
+        'SELECT title, description, last_seen_at, missing_count FROM jobs WHERE external_job_id = ?',
+        row.Id,
+      ),
     ).toEqual({
       title: row.JobAdName,
       description: '岗位职责\n研发',
@@ -673,6 +693,18 @@ describe('JobSyncService', () => {
     fixture.scenario.jobs = [];
     delete fixture.scenario.absenceReliable;
     expect(await run(fixture)).toMatchObject({ stats: { staled: 0 } });
+    fixture.scenario.absenceReliable = false;
+    fixture.handle.client.exec(
+      "UPDATE job_sources SET health_status='degraded', consecutive_failures=2",
+    );
+    expect(await run(fixture)).toMatchObject({
+      status: 'succeeded',
+      coverage: 'complete',
+      stats: { staled: 0, closed: 0 },
+    });
+    expect(
+      fixture.row('SELECT health_status, consecutive_failures FROM job_sources'),
+    ).toMatchObject({ health_status: 'healthy', consecutive_failures: 0 });
     fixture.scenario.absenceReliable = true;
     for (const size of [1, 6]) {
       fixture.scenario.jobs = Array.from({ length: size }, (_, i) => ({
@@ -686,9 +718,7 @@ describe('JobSyncService', () => {
         stats: { isolated: size, staled: 0, closed: 0 },
       });
     }
-    expect(fixture.handle.client.prepare('SELECT sum(missing_count) FROM jobs').pluck().get()).toBe(
-      0,
-    );
+    expect(fixture.value('SELECT sum(missing_count) FROM jobs')).toBe(0);
   });
 
   it('未见处理的第二批出错时回滚第一批及其计数，下一轮从零开始', async () => {
@@ -708,7 +738,7 @@ describe('JobSyncService', () => {
     expect(await run(fixture)).toMatchObject({ stats: { staled: 3, closed: 0 } });
   });
 
-  it('浏览器后页失败时首页已经提交，未见职位不下架，重试不重复入库', async () => {
+  it('浏览器后页失败时首页已经提交，未见职位不下架，重试不重复入库', async ({ signal }) => {
     const fixture = await setup();
     await run(fixture);
     const registry = new AdapterRegistry();
@@ -752,8 +782,7 @@ describe('JobSyncService', () => {
         },
       },
     });
-    const sync = (): Promise<JobSyncResult> =>
-      service.run({ sourceId, trigger: 'manual' }, new AbortController().signal);
+    const sync = (): Promise<JobSyncResult> => service.run({ sourceId, trigger: 'manual' }, signal);
     expect(await sync()).toMatchObject({
       status: 'partial',
       coverage: 'partial',
@@ -827,14 +856,11 @@ describe('JobSyncService', () => {
     }
   });
 
-  it('已过滤、已隔离和本轮已缺失的职位不再接受旧详情', async () => {
+  it('已过滤、已隔离和本轮已缺失的职位不再接受旧详情', async ({ signal }) => {
     const f = await setup({ deferredDetails: true });
     await run(f);
-    const commands = f.handle.client
-      .prepare("SELECT private_state FROM tasks WHERE task_type = 'source.job-detail'")
-      .pluck()
-      .all() as string[];
-    expect(commands).toHaveLength(1);
+    const commands = f.commands();
+    expect(commands).toHaveLength(3);
     f.scenario.jobs = f.scenario.jobs
       .slice(0, 2)
       .map((job, index) =>
@@ -849,24 +875,12 @@ describe('JobSyncService', () => {
         .pluck()
         .all(),
     ).toEqual([null, null]);
-    const registry = new AdapterRegistry();
-    registry.register(fixtureAdapter(f.scenario, true));
-    const service = new JobDetailService({
-      registry,
-      http: unusedHttp,
-      uow: f.uow,
-      clock: f.clock,
-      ids: f.ids,
-      normalizerVersion: 'normalize-v1',
-    });
-    for (const row of commands)
-      for (const command of detailCommands(row))
-        await service.run(command, new AbortController().signal);
+    for (const command of commands) await f.details.run(command, signal);
     expect(f.scenario.detailFetches).toBe(0);
     expect(count(f.handle, 'source_job_details')).toBe(0);
   });
 
-  it('新列表可独立补全，迟到的成功、失败和排队旧输入均不能改写新内容', async () => {
+  it('新列表可独立补全，迟到的成功、失败和排队旧输入均不能改写新内容', async ({ signal }) => {
     const f = await setup({ deferredDetails: true });
     const db = f.handle.client;
     const adapter = fixtureAdapter(f.scenario, true);
@@ -880,17 +894,7 @@ describe('JobSyncService', () => {
       ids: f.ids,
       normalizerVersion: 'normalize-v1',
     });
-    const commands = (): JobDetailCommand[] =>
-      (
-        db
-          .prepare(
-            `SELECT private_state FROM tasks WHERE task_type = 'source.job-detail'
-        ORDER BY created_at, id`,
-          )
-          .pluck()
-          .all() as string[]
-      ).flatMap(detailCommands);
-    const signal = new AbortController().signal;
+    const commands = f.commands;
     await run(f);
     expect(await run(f)).toMatchObject({ stats: { followupEnqueued: 0 } });
     const [old, failing, queued] = commands();
@@ -954,12 +958,9 @@ describe('JobSyncService', () => {
     expect(
       fixture.handle.client
         .prepare('SELECT external_job_id FROM jobs ORDER BY external_job_id')
+        .pluck()
         .all(),
-    ).toEqual([
-      { external_job_id: 'region-0' },
-      { external_job_id: 'region-1' },
-      { external_job_id: 'region-2' },
-    ]);
+    ).toEqual(['region-0', 'region-1', 'region-2']);
   });
   it('reserves the writer before reading jobs so scheduler writes cannot invalidate the sync snapshot', async () => {
     const fixture = await setup();
@@ -996,46 +997,11 @@ describe('JobSyncService', () => {
     }
   });
 
-  it('exposes newly created job revision IDs in the completed result only for new content', async () => {
-    const fixture = await setup();
-    // 1、首次完整同步创建 3 个职位，结果携带全部 3 个新修订职位 ID。
-    const first = await run(fixture);
-    expect(first).toMatchObject({ status: 'succeeded' });
-    if (first.kind !== 'completed') throw new Error('Expected completed run.');
-    expect(first.scorableJobIds).toHaveLength(3);
-    // 2、相同内容重放不创建新修订，评分范围为空。
-    const replay = await run(fixture);
-    if (replay.kind !== 'completed') throw new Error('Expected completed run.');
-    expect(replay.scorableJobIds).toHaveLength(0);
-    // 3、仅一条 JD 变化时，结果只包含该职位的新修订 ID。
-    const changed = fixture.scenario.jobs[0];
-    if (!changed) throw new Error('Missing fixture job.');
-    fixture.scenario.jobs[0] = { ...changed, description: 'Changed requirements.' };
-    const revised = await run(fixture);
-    if (revised.kind !== 'completed') throw new Error('Expected completed run.');
-    expect(revised.scorableJobIds).toHaveLength(1);
-    const changedJobId = fixture.handle.client
-      .prepare("SELECT id FROM jobs WHERE external_job_id = 'job-1'")
-      .pluck()
-      .get() as string;
-    expect(revised.scorableJobIds).toEqual([changedJobId]);
-    // 4、评分阶段消费 scorableJobIds 但不入队新任务，followupEnqueued 保持为 0。
-    const stats = fixture.handle.client
-      .prepare(`SELECT stats_json FROM ${scanTaskProjection} ORDER BY rowid DESC LIMIT 1`)
-      .pluck()
-      .get() as string;
-    const parsed = JSON.parse(stats) as { followupEnqueued?: number };
-    expect(parsed.followupEnqueued).toBeUndefined();
-  });
-
   it('exposes scorable job IDs for partial runs with completed discoveries', async () => {
     const fixture = await setup();
     fixture.scenario.throwAfter = 1;
     const result = await run(fixture);
-    expect(result).toMatchObject({ status: 'partial' });
-    // partial 运行已处理 1 条新修订，结果携带该职位 ID 供评分阶段在可靠数据上执行。
-    if (result.kind !== 'completed') throw new Error('Expected completed run.');
-    expect(result.scorableJobIds).toHaveLength(1);
+    expect(result).toMatchObject({ status: 'partial', scorableJobIds: [expect.any(String)] });
   });
 
   it('separates source publication, content changes and observations through lifecycle transitions', async () => {
@@ -1043,64 +1009,52 @@ describe('JobSyncService', () => {
     const original = fixture.scenario.jobs[0];
     if (!original) throw new Error('Missing fixture job');
     fixture.scenario.jobs = [{ ...original, publishedAt: utcInstant(100) }];
-    const dates = (): unknown =>
-      fixture.handle.client
-        .prepare('SELECT updated_at, last_seen_at, published_at, status FROM jobs')
-        .get();
-    // 1、重复观察只推进 lastSeen，保留真实内容时间及来源发布时间。
+    const dates = fixture.handle.client.prepare(
+      'SELECT updated_at, last_seen_at, published_at, status, missing_count FROM jobs',
+    );
     await run(fixture);
     await run(fixture);
-    expect(dates()).toEqual({
-      updated_at: 1_000,
-      last_seen_at: 2_000,
+    expect(dates.get()).toMatchObject({
+      updated_at: 1000,
+      last_seen_at: 2000,
       published_at: 100,
       status: 'active',
     });
-    // 2、官网日期变化写入新内容；正文变化不以观察时间冒充发布时间。
-    fixture.scenario.jobs = [{ ...original, publishedAt: utcInstant(200) }];
+    const published = { ...original, publishedAt: utcInstant(200) };
+    fixture.scenario.jobs = [published];
     await run(fixture);
-    expect(dates()).toMatchObject({ updated_at: 3_000, published_at: 200 });
-    fixture.scenario.jobs = [
-      { ...original, description: 'New content.', publishedAt: utcInstant(200) },
-    ];
-    await run(fixture);
-    expect(dates()).toMatchObject({ updated_at: 4_000, published_at: 200 });
-    const changed = fixture.scenario.jobs[0];
-    if (!changed) throw new Error('Missing changed fixture job');
-    // 3、完整缺失、关闭、恢复及可归属解析隔离均不是内容更新。
-    fixture.scenario.jobs = [];
-    await run(fixture);
-    expect(dates()).toMatchObject({ updated_at: 4_000, status: 'stale' });
-    await run(fixture);
-    expect(dates()).toMatchObject({ updated_at: 4_000, status: 'closed' });
+    expect(dates.get()).toMatchObject({ updated_at: 3000, published_at: 200 });
+    const changed = { ...published, description: 'New content.' };
     fixture.scenario.jobs = [changed];
     await run(fixture);
-    expect(dates()).toMatchObject({ updated_at: 4_000, last_seen_at: 7_000, status: 'active' });
+    const content = { updated_at: 4000, published_at: 200 };
+    expect(dates.get()).toMatchObject(content);
+    // 连续缺失、恢复和解析隔离都只改变观察信息。
+    fixture.scenario.jobs = [];
+    expect(await run(fixture)).toMatchObject({ stats: { staled: 1 } });
+    expect(dates.get()).toMatchObject({ ...content, status: 'stale' });
+    expect(await run(fixture)).toMatchObject({ stats: { closed: 1 } });
+    expect(dates.get()).toMatchObject({ ...content, status: 'closed' });
+    fixture.scenario.jobs = [changed];
+    expect(await run(fixture)).toMatchObject({ stats: { restored: 1, unchanged: 1 } });
+    const active = { ...content, status: 'active', missing_count: 0 };
+    expect(dates.get()).toEqual({ ...active, last_seen_at: 7000 });
     fixture.scenario.jobs = [{ ...changed, failNormalize: true }];
     await run(fixture);
-    expect(dates()).toEqual({
-      updated_at: 4_000,
-      last_seen_at: 8_000,
-      published_at: 200,
-      status: 'active',
-    });
+    expect(dates.get()).toEqual({ ...active, last_seen_at: 8000 });
   });
 
   it('retires old content and dependent results atomically', async () => {
     const fixture = await setup();
     const db = fixture.handle.client;
     await run(fixture);
-    const old = db
-      .prepare('SELECT content_id AS id, id AS job_id FROM jobs ORDER BY content_id LIMIT 1')
-      .get() as {
-      id: string;
-      job_id: string;
-    };
+    const old = fixture.row(
+      "SELECT content_id AS id,id AS job_id FROM jobs WHERE external_job_id='job-1'",
+    ) as { id: string; job_id: string };
     db.exec(`
       INSERT INTO candidate_profiles (id, name, created_at, updated_at) VALUES ('p', 'Fixture', 1, 1);
-      WITH profile_input (id, profile_id, version_no, profile_json, content_hash, is_current, created_at) AS (VALUES ('pv', 'p', 1, '{}', 'profile-hash', 1, 1))
-INSERT INTO profile_versions (id,profile_id,version_no,content_hash,is_current,created_at,matching_constraints_json,basic_info_json,target_roles_json,intended_roles_json,preferences_json,education_json,work_experience_json,projects_json,works_json,competitions_json,certificates_json,languages_json,professional_skills,self_evaluation,skills_json,domains_json,years_of_experience,management_experience)
-SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json_extract(profile_json,'$.matchingConstraints'),'{}'),COALESCE(json_extract(profile_json,'$.basicInfo'),'{}'),COALESCE(json_extract(profile_json,'$.targetRoles'),'[]'),COALESCE(json_extract(profile_json,'$.intendedRoles'),'[]'),COALESCE(json_extract(profile_json,'$.preferences'),'{}'),COALESCE(json_extract(profile_json,'$.education'),'[]'),COALESCE(json_extract(profile_json,'$.workExperience'),'[]'),COALESCE(json_extract(profile_json,'$.projects'),'[]'),COALESCE(json_extract(profile_json,'$.works'),'[]'),COALESCE(json_extract(profile_json,'$.competitions'),'[]'),COALESCE(json_extract(profile_json,'$.certificates'),'[]'),COALESCE(json_extract(profile_json,'$.languages'),'[]'),json_extract(profile_json,'$.professionalSkills'),json_extract(profile_json,'$.selfEvaluation'),COALESCE(json_extract(profile_json,'$.skills'),'[]'),COALESCE(json_extract(profile_json,'$.domains'),'[]'),json_extract(profile_json,'$.yearsOfExperience'),json_extract(profile_json,'$.managementExperience') FROM profile_input;
+      INSERT INTO profile_versions (id,profile_id,version_no,content_hash,is_current,created_at)
+        VALUES ('pv','p',1,'profile-hash',1,1);
 
       INSERT INTO agent_runs (id, agent_key, definition_hash, model_config_hash, input_hash, cache_key, status, output_json, started_at)
         VALUES ('agent', 'fixture', 'definition', 'config', 'input', 'cache', 'succeeded', '{}', 1);
@@ -1109,7 +1063,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       `INSERT INTO job_metadata(id,job_id,name,value,created_at,updated_at) VALUES ( 'enrichment',(SELECT id FROM jobs WHERE content_id=?),'enrichment',json_object('content_id',?,'agent_run_id','agent','schema','1','content_hash','enrichment-hash','result',json('{}')),1,1 )`,
     ).run(old.id, old.id);
     db.prepare(
-      `INSERT INTO job_metadata(id,job_id,name,value,created_at,updated_at) VALUES ( 'score',(SELECT id FROM jobs WHERE content_id=?),'match_result',json_object('content_id',?,'profile_version_id','pv','enrichment_id','enrichment','rules_hash','fixture','filter_status','eligible','total_score',80,'input_hash','score-hash','components',json((SELECT json_group_array(json_object('dimension',json_extract(c.value,'$.dimension'),'score',json_extract(c.value,'$.score'),'max_score',json_extract(c.value,'$.maximumScore'))) FROM json_each('[]') c WHERE json_extract(c.value,'$.dimension')!='model')),'risk_results',json((SELECT json_group_array(json_extract(r.value,'$.ruleId')) FROM json_each('[]') r WHERE json_extract(r.value,'$.status')='fail')),'unknown_rules',json((SELECT json_group_array(json_extract(r.value,'$.ruleId')) FROM json_each('[]') r WHERE json_extract(r.value,'$.status')='unknown')),'model',NULL),1,1 )`,
+      `INSERT INTO job_metadata(id,job_id,name,value,created_at,updated_at) VALUES ( 'score',(SELECT id FROM jobs WHERE content_id=?),'match_result',json_object('content_id',?,'profile_version_id','pv','enrichment_id','enrichment','rules_hash','fixture','filter_status','eligible','total_score',80,'input_hash','score-hash','components',json('[]'),'risk_results',json('[]'),'unknown_rules',json('[]'),'model',NULL),1,1 )`,
     ).run(old.id, old.id);
     db.exec(
       `INSERT INTO job_metadata(id,job_id,name,value,created_at,updated_at) VALUES ( 'advice',(SELECT job_id FROM job_metadata WHERE id='score'),'match_advice',json_object('match_result_id','score','agent_run_id','agent','schema','1','content_hash','advice-hash','result',json('{}')),1,1 )`,
@@ -1124,49 +1078,33 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       ).run(id, type, JSON.stringify(payload), status, id);
     // 1、相同内容重放不得删除有效结果。
     await run(fixture);
-    expect(
-      db.prepare(`SELECT count(*) FROM job_metadata WHERE name='match_result'`).pluck().get(),
-    ).toBe(1);
+    expect(fixture.value('SELECT count(*) FROM job_metadata')).toBe(3);
     const first = fixture.scenario.jobs[0];
     if (!first) throw new Error('Missing fixture job');
     fixture.scenario.jobs[0] = { ...first, description: 'Updated requirements' };
     await run(fixture);
-    const current = db
-      .prepare('SELECT content_id FROM jobs WHERE id = ?')
-      .pluck()
-      .get(old.job_id) as string;
+    // 2、职位保持原身份，但旧内容的三类元数据及未完成任务一并失效。
     expect(
-      db.prepare('SELECT content_id AS id, description FROM jobs WHERE id = ?').all(old.job_id),
-    ).toEqual([{ id: current, description: 'Updated requirements' }]);
+      fixture.value(
+        'SELECT description FROM jobs WHERE id=? AND content_id<>?',
+        old.job_id,
+        old.id,
+      ),
+    ).toBe('Updated requirements');
+    expect(fixture.value('SELECT count(*) FROM job_metadata')).toBe(0);
+    expect(fixture.value('SELECT count(*) FROM job_observations WHERE job_id=?', old.job_id)).toBe(
+      3,
+    );
     expect(
-      db
-        .prepare(`SELECT count(*) FROM job_metadata WHERE name='match_result' AND id = 'score'`)
-        .pluck()
-        .get(),
-    ).toBe(0);
-    expect(
-      db.prepare(`SELECT count(*) FROM job_metadata WHERE name='match_advice'`).pluck().get(),
-    ).toBe(0);
-    expect(
-      db.prepare(`SELECT count(*) FROM job_metadata WHERE name='enrichment'`).pluck().get(),
-    ).toBe(0);
-    expect(
-      db
-        .prepare('SELECT DISTINCT job_id FROM job_observations WHERE job_id = ?')
-        .pluck()
-        .all(old.job_id),
-    ).toEqual([old.job_id]);
-    expect(
-      db
-        .prepare("SELECT status FROM tasks WHERE id IN ('pending-score', 'running-advice')")
-        .pluck()
-        .all(),
-    ).toEqual(['cancelled', 'cancelled']);
+      fixture.value(
+        "SELECT count(*) FROM tasks WHERE id IN ('pending-score','running-advice') AND status='cancelled'",
+      ),
+    ).toBe(2);
     // 3、旧任务即使晚到，也不能把旧内容的评分写回。
     expect(() =>
       db
         .prepare(
-          `INSERT INTO job_metadata(id,job_id,name,value,created_at,updated_at) VALUES ( 'late',(SELECT id FROM jobs WHERE content_id=?),'match_result',json_object('content_id',?,'profile_version_id','pv','enrichment_id',NULL,'rules_hash','fixture','filter_status','eligible','total_score',80,'input_hash','late-hash','components',json((SELECT json_group_array(json_object('dimension',json_extract(c.value,'$.dimension'),'score',json_extract(c.value,'$.score'),'max_score',json_extract(c.value,'$.maximumScore'))) FROM json_each('[]') c WHERE json_extract(c.value,'$.dimension')!='model')),'risk_results',json((SELECT json_group_array(json_extract(r.value,'$.ruleId')) FROM json_each('[]') r WHERE json_extract(r.value,'$.status')='fail')),'unknown_rules',json((SELECT json_group_array(json_extract(r.value,'$.ruleId')) FROM json_each('[]') r WHERE json_extract(r.value,'$.status')='unknown')),'model',NULL),3,3 )`,
+          `INSERT INTO job_metadata(id,job_id,name,value,created_at,updated_at) VALUES ( 'late',(SELECT id FROM jobs WHERE content_id=?),'match_result',json_object('content_id',?,'profile_version_id','pv','enrichment_id',NULL,'rules_hash','fixture','filter_status','eligible','total_score',80,'input_hash','late-hash','components',json('[]'),'risk_results',json('[]'),'unknown_rules',json('[]'),'model',NULL),3,3 )`,
         )
         .run(old.id, old.id),
     ).toThrow(/NOT NULL/);
@@ -1221,7 +1159,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     expect(f.scenario.detailFetches).toBe(4);
   });
 
-  it('必需详情限流立即停止，只有已提交职位进入待评分集合', async () => {
+  it('必需详情限流立即停止，只有已提交职位进入待评分集合', async ({ signal }) => {
     const fixture = await setup({ requiredDetails: true });
     const error = new SourceError('rate_limited', 'Wait', { retryAfterAt: 5000 });
     fixture.scenario.detailError = (id) => (id === 'job-2' ? error : undefined);
@@ -1234,7 +1172,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
           changed.push(id);
         },
       },
-      new AbortController().signal,
+      signal,
     );
     expect(result).toMatchObject({
       status: 'partial',
@@ -1314,9 +1252,10 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     const original = repository.recordProgress.bind(repository);
     const spy = vi.spyOn(repository, 'recordProgress').mockImplementation((runId, stats) => {
       original(runId, stats);
-      const row = fixture.handle.client
-        .prepare(`SELECT status, stats_json FROM ${scanTaskProjection} WHERE id = ?`)
-        .get(runId) as { status: string; stats_json: string };
+      const row = fixture.row(
+        `SELECT status, stats_json FROM ${scanTaskProjection} WHERE id = ?`,
+        runId,
+      ) as { status: string; stats_json: string };
       expect(row.status).toBe('running');
       snapshots.push((JSON.parse(row.stats_json) as { discovered: number }).discovered);
     });
@@ -1325,32 +1264,11 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     spy.mockRestore();
     if (result.kind !== 'completed') throw new Error('Expected completion');
     original(result.runId, { ...result.stats, discovered: 0 });
-    const row = fixture.handle.client
-      .prepare(`SELECT stats_json FROM ${scanTaskProjection} WHERE id = ?`)
-      .pluck()
-      .get(result.runId) as string;
+    const row = fixture.value(
+      `SELECT stats_json FROM ${scanTaskProjection} WHERE id = ?`,
+      result.runId,
+    ) as string;
     expect(JSON.parse(row)).toMatchObject({ discovered: 3 });
-  });
-
-  it('does not enqueue matching or model tasks during synchronization', async () => {
-    const fixture = await setup();
-    const result = await run(fixture);
-    expect(result).toMatchObject({
-      status: 'succeeded',
-      stats: { discovered: 3, created: 3, followupEnqueued: 0 },
-    });
-    expect(
-      fixture.handle.client
-        .prepare("SELECT count(*) FROM tasks WHERE task_type = 'job.enrich'")
-        .pluck()
-        .get(),
-    ).toBe(0);
-    expect(
-      fixture.handle.client
-        .prepare("SELECT count(*) FROM tasks WHERE task_type!='source.sync'")
-        .pluck()
-        .get(),
-    ).toBe(0);
   });
 
   it('keeps complete runs healthy when jobs are intentionally filtered out', async () => {
@@ -1362,14 +1280,15 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       stats: { discovered: 3, skippedOutOfScope: 3, created: 0 },
     });
     expect(
-      fixture.handle.client
-        .prepare('SELECT health_status, consecutive_failures FROM job_sources WHERE id = ?')
-        .get(sourceId),
+      fixture.row(
+        'SELECT health_status, consecutive_failures FROM job_sources WHERE id = ?',
+        sourceId,
+      ),
     ).toMatchObject({ health_status: 'healthy', consecutive_failures: 0 });
     expect(count(fixture.handle, 'tasks')).toBe(0);
   });
 
-  it('同步期间最后一个所属行业停用时保留列表结果，恢复后再补抓详情', async () => {
+  it('同步期间最后一个所属行业停用时保留列表结果，恢复后再补抓详情', async ({ signal }) => {
     const blocked = new Set<string>();
     const fixture = await setup({ deferredDetails: true, blockedSources: () => blocked });
     const result = await fixture.service.run(
@@ -1379,7 +1298,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
         // 1、职位提交后改变扩展准入，启动时的来源快照已过期。
         onCommittedJob: () => blocked.add(sourceId),
       },
-      new AbortController().signal,
+      signal,
     );
     expect(result).toMatchObject({
       status: 'succeeded',
@@ -1398,7 +1317,9 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     expect(count(fixture.handle, 'tasks')).toBe(1);
   });
 
-  it('defers detail requests and keeps detail failures out of source health', async () => {
+  it('defers detail requests and keeps detail failures out of source health', async ({
+    signal,
+  }) => {
     const fixture = await setup({ deferredDetails: true });
     const result = await run(fixture);
     expect(result).toMatchObject({
@@ -1408,44 +1329,28 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     expect(fixture.scenario.detailFetches).toBe(0);
     expect(count(fixture.handle, 'tasks')).toBe(1);
 
-    const rows = fixture.handle.client
-      .prepare("SELECT private_state FROM tasks WHERE task_type = 'source.job-detail' ORDER BY id")
-      .all() as { readonly private_state: string }[];
-    const registry = new AdapterRegistry();
-    registry.register(fixtureAdapter(fixture.scenario, true));
-    const details = new JobDetailService({
-      uow: fixture.uow,
-      registry,
-      http: unusedHttp,
-      clock: fixture.clock,
-      ids: fixture.ids,
-      normalizerVersion: 'normalize-v1',
-    });
+    const { details } = fixture;
+    const items = fixture.commands();
     const command = (index: number): JobDetailCommand => {
-      const item = rows.flatMap((row) => detailCommands(row.private_state))[index];
+      const item = items[index];
       if (!item) throw new Error('Missing item');
       return item;
     };
 
-    await details.run(command(0), new AbortController().signal);
+    await details.run(command(0), signal);
     expect(count(fixture.handle, 'jobs')).toBe(3);
     expect(count(fixture.handle, 'source_job_details')).toBe(1);
     // 1、详情补全属于内容变化，但不改写列表观察时间或虚构来源发布时间。
     expect(
-      fixture.handle.client
-        .prepare(
-          "SELECT updated_at, last_seen_at, published_at FROM jobs WHERE external_job_id = 'job-1'",
-        )
-        .get(),
+      fixture.row(
+        "SELECT updated_at, last_seen_at, published_at FROM jobs WHERE external_job_id = 'job-1'",
+      ),
     ).toEqual({ updated_at: 2_000, last_seen_at: 1_000, published_at: null });
     fixture.clock.advance();
-    await details.run(command(0), new AbortController().signal);
-    expect(
-      fixture.handle.client
-        .prepare("SELECT updated_at FROM jobs WHERE external_job_id = 'job-1'")
-        .pluck()
-        .get(),
-    ).toBe(2_000);
+    await details.run(command(0), signal);
+    expect(fixture.value("SELECT updated_at FROM jobs WHERE external_job_id = 'job-1'")).toBe(
+      2_000,
+    );
 
     const abort = new AbortController();
     fixture.scenario.detailError = () => {
@@ -1456,31 +1361,29 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     expect(count(fixture.handle, 'source_job_details')).toBe(1);
     delete fixture.scenario.detailError;
     fixture.scenario.detailFailure = true;
-    await expect(details.run(command(1), new AbortController().signal)).rejects.toMatchObject({
+    await expect(details.run(command(1), signal)).rejects.toMatchObject({
       category: 'temporary',
     });
     expect(
-      fixture.handle.client
-        .prepare('SELECT health_status, consecutive_failures FROM job_sources WHERE id = ?')
-        .get(sourceId),
+      fixture.row(
+        'SELECT health_status, consecutive_failures FROM job_sources WHERE id = ?',
+        sourceId,
+      ),
     ).toMatchObject({ health_status: 'healthy', consecutive_failures: 0 });
-    expect(
-      fixture.handle.client
-        .prepare("SELECT count(*) FROM source_job_details WHERE status = 'failed'")
-        .pluck()
-        .get(),
-    ).toBe(1);
+    expect(fixture.value("SELECT count(*) FROM source_job_details WHERE status = 'failed'")).toBe(
+      1,
+    );
 
     // 2、重试取得同一职位的关闭证据，清理临时失败且不改写上次观察。其他 ID 不得误关。
     const target = command(1);
     fixture.scenario.detailError = () =>
       new SourceError('not_found', '下架', { closedJobId: 'other' });
-    await expect(details.run(target, new AbortController().signal)).rejects.toMatchObject({
+    await expect(details.run(target, signal)).rejects.toMatchObject({
       category: 'not_found',
     });
     fixture.scenario.detailError = (closedJobId) =>
       new SourceError('not_found', '下架', { closedJobId });
-    expect(await details.run(target, new AbortController().signal)).toBe('closed');
+    expect(await details.run(target, signal)).toBe('closed');
     const db = fixture.handle.client;
     expect(
       db
@@ -1515,24 +1418,9 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     ];
     await run(f);
     const db = f.handle.client;
-    const registry = new AdapterRegistry();
-    registry.register(fixtureAdapter(f.scenario, true));
-    const service = new JobDetailService({
-      uow: f.uow,
-      registry,
-      http: unusedHttp,
-      clock: f.clock,
-      ids: f.ids,
-      normalizerVersion: 'normalize-v1',
-    });
-    // 1、完成首次详情任务，释放同一批次的并发键。
-    const payload = db
-      .prepare("SELECT private_state FROM tasks WHERE task_type='source.job-detail'")
-      .pluck()
-      .get();
-    const item = detailCommands(String(payload))[0];
+    const item = f.commands()[0];
     if (!item) throw new Error('缺少初次详情任务');
-    await service.run(item, new AbortController().signal);
+    await f.details.run(item, new AbortController().signal);
     db.prepare(
       "UPDATE tasks SET status='succeeded', finished_at=? WHERE task_type='source.job-detail'",
     ).run(f.clock.now());
@@ -1544,36 +1432,18 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     expect(db.prepare('SELECT description FROM jobs').pluck().get()).toBe('Detailed job-1.');
   });
 
-  it('replaces current content and preserves the last successful detail cache', async () => {
+  it('replaces current content and preserves the last successful detail cache', async ({
+    signal,
+  }) => {
     const fixture = await setup({ deferredDetails: true });
     await run(fixture);
-    const registry = new AdapterRegistry();
-    registry.register(fixtureAdapter(fixture.scenario, true));
-    const details = new JobDetailService({
-      uow: fixture.uow,
-      registry,
-      http: unusedHttp,
-      clock: fixture.clock,
-      ids: fixture.ids,
-      normalizerVersion: 'normalize-v1',
-    });
+    const { details } = fixture;
     const detailCommand = (): JobDetailCommand => {
-      const row = fixture.handle.client
-        .prepare(
-          `SELECT private_state FROM tasks
-           WHERE task_type = 'source.job-detail' AND private_state LIKE '%"externalJobId":"job-1"%'
-           ORDER BY created_at DESC LIMIT 1`,
-        )
-        .get() as { readonly private_state: string } | undefined;
-      if (!row) throw new Error('Deferred detail task for job-1 is missing.');
-      const item = detailCommands(row.private_state).find(
-        (item) => item.discovered.externalJobId === 'job-1',
-      );
-      if (!item) throw new Error('Missing item');
+      const item = fixture.commands().findLast((item) => item.discovered.externalJobId === 'job-1');
+      if (!item) throw new Error('缺少 job-1 详情任务');
       return item;
     };
-
-    await details.run(detailCommand(), new AbortController().signal);
+    await details.run(detailCommand(), signal);
     expect(count(fixture.handle, 'jobs')).toBe(3);
 
     fixture.handle.client
@@ -1585,25 +1455,20 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     await run(fixture);
     expect(count(fixture.handle, 'jobs')).toBe(3);
 
-    await details.run(detailCommand(), new AbortController().signal);
+    await details.run(detailCommand(), signal);
     expect(count(fixture.handle, 'jobs')).toBe(3);
     expect(
-      fixture.handle.client
-        .prepare("SELECT status FROM source_job_details WHERE external_job_id = 'job-1'")
-        .pluck()
-        .get(),
+      fixture.value("SELECT status FROM source_job_details WHERE external_job_id = 'job-1'"),
     ).toBe('succeeded');
 
     fixture.scenario.detailFailure = true;
-    await expect(details.run(detailCommand(), new AbortController().signal)).rejects.toMatchObject({
+    await expect(details.run(detailCommand(), signal)).rejects.toMatchObject({
       category: 'temporary',
     });
     expect(
-      fixture.handle.client
-        .prepare(
-          "SELECT status, detail_json FROM source_job_details WHERE external_job_id = 'job-1'",
-        )
-        .get(),
+      fixture.row(
+        "SELECT status, detail_json FROM source_job_details WHERE external_job_id = 'job-1'",
+      ),
     ).toMatchObject({ status: 'succeeded' });
   });
 
@@ -1656,9 +1521,9 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       ['1', '4'],
       ['1', '3'],
     ]);
-    expect(
-      f.handle.client.prepare("SELECT missing_count FROM jobs WHERE external_job_id='b'").get(),
-    ).toEqual({ missing_count: 0 });
+    expect(f.row("SELECT missing_count FROM jobs WHERE external_job_id='b'")).toEqual({
+      missing_count: 0,
+    });
     enabled = false;
     await expect(run(f)).resolves.toMatchObject({ stats: { discovered: 3, skippedOutOfScope: 1 } });
     expect(f.scenario.filters?.at(-1)).toEqual([]);
@@ -1706,9 +1571,9 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       ['1', '4'],
       ['1', '4'],
     ]);
-    expect(
-      f.handle.client.prepare("SELECT missing_count FROM jobs WHERE external_job_id='a'").get(),
-    ).toEqual({ missing_count: 0 });
+    expect(f.row("SELECT missing_count FROM jobs WHERE external_job_id='a'")).toEqual({
+      missing_count: 0,
+    });
   });
 
   it('observes empty official bodies without writing content or masking other missing jobs', async () => {
@@ -1793,7 +1658,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       coverage: 'complete',
       stats: { discovered: 3, created: 3, followupEnqueued: 0 },
     });
-    expect(count(fixture.handle, 'jobs')).toBe(3);
+    expect(first.kind === 'completed' && first.scorableJobIds).toHaveLength(3);
     expect(count(fixture.handle, 'jobs')).toBe(3);
     expect(count(fixture.handle, 'job_observations')).toBe(3);
     expect(count(fixture.handle, 'tasks')).toBe(0);
@@ -1801,25 +1666,33 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     const replay = await run(fixture, 'schedule');
     expect(replay).toMatchObject({
       status: 'succeeded',
+      scorableJobIds: [],
       stats: { unchanged: 3, created: 0, revised: 0, followupEnqueued: 0 },
     });
     expect(count(fixture.handle, 'jobs')).toBe(3);
     expect(count(fixture.handle, 'job_observations')).toBe(6);
     expect(count(fixture.handle, 'tasks')).toBe(0);
 
-    const changedJob = fixture.scenario.jobs[1];
+    const changedJob = fixture.scenario.jobs[0];
     if (!changedJob) throw new Error('Changed fixture job is missing.');
-    fixture.scenario.jobs[1] = {
+    fixture.scenario.jobs[0] = {
       ...changedJob,
       description: 'Build and evaluate production LLM applications.',
     };
+    const jobId = fixture.value("SELECT id FROM jobs WHERE external_job_id='job-1'");
     const changed = await run(fixture);
     expect(changed).toMatchObject({
       status: 'succeeded',
+      scorableJobIds: [jobId],
       stats: { unchanged: 2, revised: 1, followupEnqueued: 0 },
     });
     expect(count(fixture.handle, 'jobs')).toBe(3);
     expect(count(fixture.handle, 'tasks')).toBe(0);
+    const stats = fixture.value(
+      `SELECT stats_json FROM ${scanTaskProjection} ORDER BY rowid DESC LIMIT 1`,
+    ) as string;
+    const parsed = JSON.parse(stats) as { followupEnqueued?: number };
+    expect(parsed.followupEnqueued).toBeUndefined();
   });
 
   it('连续两次失败才退化，达到异常阈值后可通过完整扫描恢复', async () => {
@@ -1855,12 +1728,7 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     fixture.scenario.throwAfter = 2;
     const partial = await run(fixture);
     expect(partial).toMatchObject({ status: 'partial', coverage: 'partial' });
-    expect(
-      fixture.handle.client
-        .prepare("SELECT missing_count FROM jobs WHERE external_job_id = 'job-3'")
-        .pluck()
-        .get(),
-    ).toBe(0);
+    expect(fixture.value("SELECT missing_count FROM jobs WHERE external_job_id = 'job-3'")).toBe(0);
 
     fixture.scenario.throwAfter = null;
     fixture.scenario.cursor = 'must-not-commit';
@@ -1868,73 +1736,10 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
     abort.abort();
     const cancelled = await run(fixture, 'manual', abort.signal);
     expect(cancelled).toMatchObject({ status: 'cancelled' });
-    const lastCursor = fixture.handle.client
-      .prepare('SELECT cursor_json FROM job_sources WHERE cursor_json IS NOT NULL LIMIT 1')
-      .pluck()
-      .get();
-    expect(lastCursor).not.toContain('must-not-commit');
-  });
-
-  it('saves successful deduplicated results without treating uncertain absences as closed jobs', async () => {
-    const fixture = await setup();
-    await run(fixture);
-    fixture.scenario.jobs = fixture.scenario.jobs.slice(0, 2);
-    fixture.scenario.absenceReliable = false;
-    fixture.handle.client.exec(
-      "UPDATE job_sources SET health_status = 'degraded', consecutive_failures = 2",
+    const lastCursor = fixture.value(
+      'SELECT cursor_json FROM job_sources WHERE cursor_json IS NOT NULL LIMIT 1',
     );
-    const result = await run(fixture);
-    expect(result).toMatchObject({
-      status: 'succeeded',
-      coverage: 'complete',
-      errorCategory: null,
-      stats: { discovered: 2, staled: 0, closed: 0 },
-    });
-    expect(
-      fixture.handle.client
-        .prepare('SELECT health_status, consecutive_failures FROM job_sources')
-        .get(),
-    ).toMatchObject({ health_status: 'healthy', consecutive_failures: 0 });
-    expect(
-      fixture.handle.client
-        .prepare("SELECT status, missing_count FROM jobs WHERE external_job_id = 'job-3'")
-        .get(),
-    ).toMatchObject({ status: 'active', missing_count: 0 });
-  });
-
-  it('transitions complete-run misses to stale and closed, then restores the job', async () => {
-    const fixture = await setup();
-    await run(fixture);
-    const removed = fixture.scenario.jobs[2];
-    if (!removed) throw new Error('Removed fixture job is missing.');
-    fixture.scenario.jobs = fixture.scenario.jobs.slice(0, 2);
-    const stale = await run(fixture);
-    expect(stale).toMatchObject({ stats: { staled: 1 } });
-    expect(
-      fixture.handle.client
-        .prepare("SELECT status FROM jobs WHERE external_job_id = 'job-3'")
-        .pluck()
-        .get(),
-    ).toBe('stale');
-
-    const closed = await run(fixture);
-    expect(closed).toMatchObject({ stats: { closed: 1 } });
-    expect(
-      fixture.handle.client
-        .prepare("SELECT status FROM jobs WHERE external_job_id = 'job-3'")
-        .pluck()
-        .get(),
-    ).toBe('closed');
-
-    fixture.scenario.jobs.push(removed);
-    const restored = await run(fixture);
-    expect(restored).toMatchObject({ stats: { restored: 1, unchanged: 3 } });
-    expect(
-      fixture.handle.client
-        .prepare("SELECT status, missing_count FROM jobs WHERE external_job_id = 'job-3'")
-        .get(),
-    ).toMatchObject({ status: 'active', missing_count: 0 });
-    expect(count(fixture.handle, 'jobs')).toBe(3);
+    expect(lastCursor).not.toContain('must-not-commit');
   });
 
   it('isolates a known normalization failure while preserving observation evidence', async () => {
@@ -1950,17 +1755,12 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       stats: { isolated: 1, unchanged: 2 },
     });
     expect(
-      fixture.handle.client
-        .prepare("SELECT missing_count, status FROM jobs WHERE external_job_id = 'job-1'")
-        .get(),
+      fixture.row("SELECT missing_count, status FROM jobs WHERE external_job_id = 'job-1'"),
     ).toMatchObject({ missing_count: 0, status: 'active' });
     expect(count(fixture.handle, 'job_observations')).toBe(6);
-    expect(
-      fixture.handle.client
-        .prepare("SELECT count(*) FROM events WHERE event_type = 'sync.item.failed'")
-        .pluck()
-        .get(),
-    ).toBe(1);
+    expect(fixture.value("SELECT count(*) FROM events WHERE event_type = 'sync.item.failed'")).toBe(
+      1,
+    );
   });
 
   it('stores only source provenance for a large source payload', async () => {
@@ -1974,17 +1774,15 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       },
     ];
     await run(fixture);
-    const row = fixture.handle.client
-      .prepare(
-        `SELECT source_payload_hash, source_url FROM jobs WHERE external_job_id = 'job-large'`,
-      )
-      .get() as { readonly source_payload_hash: string; readonly source_url: string };
+    const row = fixture.row(
+      `SELECT source_payload_hash, source_url FROM jobs WHERE external_job_id = 'job-large'`,
+    ) as { readonly source_payload_hash: string; readonly source_url: string };
     expect(row.source_payload_hash).toBe(contentHash(fixture.scenario.jobs[0]));
     expect(row.source_url).toContain('/job-large');
     expect(count(fixture.handle, 'entities')).toBe(0);
   });
 
-  it('exposes complete zero statistics while a sync run is still running', async () => {
+  it('扫描开始时统计清零，租约期内排除并发，过期后接管孤立任务', async () => {
     const fixture = await setup();
     const runId = parseId(fixture.ids.generate(), 'SyncRun');
     const startedAt = fixture.clock.now();
@@ -2003,9 +1801,8 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       }),
     );
 
-    const taskId = runId;
     const diagnostics = new SqliteWebDiagnosticsRepository(fixture.handle.client);
-    expect(diagnostics.getTaskDetails([taskId], 'detail')[0]?.sourceSync?.run?.stats).toEqual({
+    expect(diagnostics.getTaskDetails([runId], 'detail')[0]?.sourceSync?.run?.stats).toEqual({
       discovered: 0,
       created: 0,
       revised: 0,
@@ -2017,52 +1814,11 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
       staled: 0,
       closed: 0,
     });
-  });
-
-  it('returns the existing run when the source mutex is already held', async () => {
-    const fixture = await setup();
-    const existingRunId = parseId(fixture.ids.generate(), 'SyncRun');
-    fixture.uow.run(({ sync }) =>
-      sync.startRun({
-        id: existingRunId,
-        sourceId,
-        trigger: 'manual',
-        coverage: 'unknown',
-        adapterVersion: '1.0.0',
-        normalizerVersion: 'normalize-v1',
-        syncPolicyVersion: 'v1',
-        sourceConfigHash: '0'.repeat(64),
-        cursorIn: null,
-        startedAt: fixture.clock.now(),
-      }),
-    );
-    await expect(run(fixture)).resolves.toEqual({ kind: 'conflict', runId: existingRunId });
-  });
-
-  it('recovers an orphaned run after the worker lease recovery window', async () => {
-    const fixture = await setup();
-    const existingRunId = parseId(fixture.ids.generate(), 'SyncRun');
-    fixture.uow.run(({ sync }) =>
-      sync.startRun({
-        id: existingRunId,
-        sourceId,
-        trigger: 'manual',
-        coverage: 'unknown',
-        adapterVersion: '1.0.0',
-        normalizerVersion: 'normalize-v1',
-        syncPolicyVersion: 'v1',
-        sourceConfigHash: '0'.repeat(64),
-        cursorIn: null,
-        startedAt: fixture.clock.now(),
-      }),
-    );
+    await expect(run(fixture)).resolves.toEqual({ kind: 'conflict', runId });
     fixture.clock.advance(16 * 60_000);
-
     await expect(run(fixture)).resolves.toMatchObject({ kind: 'completed', status: 'succeeded' });
     expect(
-      fixture.handle.client
-        .prepare(`SELECT status, error_category FROM ${scanTaskProjection} WHERE id = ?`)
-        .get(existingRunId),
+      fixture.row(`SELECT status, error_category FROM ${scanTaskProjection} WHERE id = ?`, runId),
     ).toMatchObject({ status: 'cancelled', error_category: 'cancelled' });
   });
 });

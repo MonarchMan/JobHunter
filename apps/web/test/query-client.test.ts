@@ -1,7 +1,8 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { QueryObserver } from '@tanstack/react-query';
 import { RevisionRegistry, revisionScopes } from '@jobhunter/common/data-revisions';
 import { changedScopes, canonicalSearch, createPageClient } from '../src/client/query-client.js';
+import { GET } from '../app/api/data-revisions/route.js';
 
 it('筛选键忽略顺序和空值，保留第一个值、平台和分页', () => {
   expect(canonicalSearch('q=first&provider=&q=second&page=2&source=platform')).toBe(
@@ -36,4 +37,29 @@ it('连续切换五百次只保留最近的十二组职位，超大查询离开�
   release();
   await Promise.resolve();
   expect(cache.getAll()).toHaveLength(0);
+});
+
+const { revisions } = vi.hoisted(() => ({ revisions: vi.fn<RevisionRegistry['wait']>() }));
+vi.mock('../src/server/shared-web-runtime.js', () => ({
+  getSharedWebRuntime: () => Promise.resolve({ revisions }),
+}));
+
+it('密集写入合并宿主读取，最后一帧保留所有变化分区，取消后不再读取', async () => {
+  const registry = new RevisionRegistry();
+  revisions.mockImplementation(registry.wait.bind(registry));
+  const response = await GET(new Request('http://localhost/api/data-revisions'));
+  if (!response.body) throw new Error('变更订阅未创建响应流');
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  try {
+    expect((await reader.read()).value).toContain(JSON.stringify(registry.snapshot()));
+    registry.invalidate(['tasks']);
+    await reader.read();
+    for (let i = 0; i < 100; i++) registry.invalidate(['matching']);
+    registry.invalidate(['jobs']);
+    expect(revisions).toHaveBeenCalledTimes(2);
+    expect((await reader.read()).value).toContain(JSON.stringify(registry.snapshot()));
+    expect(revisions).toHaveBeenCalledTimes(3);
+  } finally {
+    await reader.cancel();
+  }
 });

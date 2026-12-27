@@ -82,13 +82,15 @@ async function setup(attemptLimit = 3): Promise<{
 }
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
-function registryWith(input: {
-  readonly execute: (
-    context: { readonly signal: AbortSignal },
-    payload: { sourceId: string },
-  ) => Promise<void> | void;
-  readonly maxAttempts?: number;
-}): HandlerRegistry {
+function registryWith(
+  input: {
+    readonly execute?: (
+      context: { readonly signal: AbortSignal },
+      payload: { sourceId: string },
+    ) => Promise<void> | void;
+    readonly maxAttempts?: number;
+  } = {},
+): HandlerRegistry {
   const registry = new HandlerRegistry();
   registry.register({
     taskType: 'source.sync',
@@ -100,7 +102,7 @@ function registryWith(input: {
     leaseDurationMs: 1_000,
     concurrencyKey: (payload) => `source-sync:${payload.sourceId}`,
     async execute(context, payload): Promise<void> {
-      await input.execute(context, payload);
+      await input.execute?.(context, payload);
     },
   });
   return registry;
@@ -135,6 +137,7 @@ function engine(
   input: Awaited<ReturnType<typeof setup>>,
   registry: HandlerRegistry,
   logger?: TaskLogger,
+  taskTypeConcurrency: Record<string, number> = {},
 ): WorkerEngine {
   const dependencies = { queue: input.queue, clock: input.clock, ids: input.ids };
   return new WorkerEngine({
@@ -148,50 +151,75 @@ function engine(
     }),
     scheduleService: new ScheduleService(dependencies, registry),
     ...(logger ? { logger } : {}),
-    options: { workerId: 'worker-a', heartbeatIntervalMs: 10, shutdownGraceMs: 100 },
+    workerDelay: nativeWorkerDelay,
+    options: {
+      workerId: 'worker-a',
+      heartbeatIntervalMs: 10,
+      shutdownGraceMs: 100,
+      emptyPollMinimumMs: 1,
+      emptyPollMaximumMs: 5,
+      schedulerPollMs: 100,
+      taskTypeConcurrency,
+    },
+  });
+}
+
+/** 领取当前时钟下的一秒租约，可指定另一连接验证竞争。 */
+function claimSync(
+  input: Awaited<ReturnType<typeof setup>>,
+  workerId: string,
+  queue = input.queue,
+): ReturnType<SqliteTaskRepository['claim']> {
+  return queue.claim({
+    taskType: 'source.sync',
+    workerId,
+    now: input.clock.now(),
+    leaseDurationMsFor: () => 1000,
+  });
+}
+
+/** 模拟挂起的网络操作，直至取消或租约回收。 */
+function untilAborted(signal: AbortSignal): Promise<void> {
+  return new Promise((_, reject) => {
+    signal.addEventListener(
+      'abort',
+      () => {
+        reject(new Error('aborted'));
+      },
+      { once: true },
+    );
   });
 }
 
 describe('persistent task queue', () => {
-  it('terminates a nonretryable tool failure instead of restoring its lease', async () => {
-    const input = await setup();
-    const execute = vi.fn(() => {
-      throw mapAgentRuntimeError(
-        new AgentRuntimeError('tool_error', 'Tool failed.', false, {
-          cause: Object.assign(new Error('locked'), { code: 'SQLITE_BUSY' }),
-        }),
-        'test',
-      );
-    });
-    const registry = registryWith({ execute });
-    const { tasks } = services(input, registry);
-    const task = enqueueSync(tasks, 'tool-lock').task;
-    const worker = engine(input, registry);
-    await worker.runOnce();
-    expect(tasks.get(task.id)?.status).toBe('failed');
-    await worker.runOnce();
-    expect(execute).toHaveBeenCalledTimes(1);
-  });
-  it('fails a model ledger write without recovering the lease and replaying the model', async () => {
-    const input = await setup();
-    const execute = vi.fn(() => {
-      throw new ModelRequestPersistenceError('request-1', 'completed', {
-        cause: Object.assign(new Error('locked'), { code: 'SQLITE_BUSY' }),
+  it.each(['tool', 'ledger'])(
+    'fails %s storage errors without replaying side effects',
+    async (kind) => {
+      const input = await setup();
+      const cause = Object.assign(new Error('locked'), { code: 'SQLITE_BUSY' });
+      const execute = vi.fn(() => {
+        if (kind === 'ledger')
+          throw new ModelRequestPersistenceError('request-1', 'completed', { cause });
+        throw mapAgentRuntimeError(
+          new AgentRuntimeError('tool_error', 'Tool failed.', false, { cause }),
+          'test',
+        );
       });
-    });
-    const registry = registryWith({ execute });
-    const { tasks } = services(input, registry);
-    const task = enqueueSync(tasks, 'ledger-lock').task;
-    const worker = engine(input, registry);
-    await worker.runOnce();
-    expect(tasks.get(task.id)).toMatchObject({
-      status: 'failed',
-      errorCategory: 'permanent',
-      errorSummary: '模型请求账本保存失败，请检查数据库存储。',
-    });
-    await worker.runOnce();
-    expect(execute).toHaveBeenCalledTimes(1);
-  });
+      const registry = registryWith({ execute });
+      const { tasks } = services(input, registry);
+      const task = enqueueSync(tasks, kind).task;
+      const worker = engine(input, registry);
+      await worker.runOnce();
+      expect(tasks.get(task.id)?.status).toBe('failed');
+      if (kind === 'ledger')
+        expect(tasks.get(task.id)).toMatchObject({
+          errorCategory: 'permanent',
+          errorSummary: '模型请求账本保存失败，请检查数据库存储。',
+        });
+      await worker.runOnce();
+      expect(execute).toHaveBeenCalledTimes(1);
+    },
+  );
   it('persists checkpoints through lease recovery and rejects stale writers', async () => {
     const input = await setup();
     const progress = { items: [{ id: 'job-1', status: 'succeeded' }] };
@@ -203,14 +231,9 @@ describe('persistent task queue', () => {
         return { ...z.object({ sourceId: z.string() }).parse(payload), resume: true };
       },
     );
-    const { tasks } = services(input, registryWith({ execute: () => undefined }));
+    const { tasks } = services(input, registryWith());
     const task = enqueueSync(tasks, 'checkpoint').task;
-    const claimed = input.queue.claim({
-      taskType: 'source.sync',
-      workerId: 'first',
-      now: input.clock.now(),
-      leaseDurationMsFor: () => 1000,
-    });
+    const claimed = claimSync(input, 'first');
     expect(claimed).not.toBeNull();
     expect(input.queue.checkpoint(task.id, 'first', 1, input.clock.now(), progress)).toBe(true);
     expect(input.queue.checkpoint(task.id, 'wrong', 1, input.clock.now(), {})).toBe(false);
@@ -277,7 +300,7 @@ describe('persistent task queue', () => {
   });
   it('orders recent terminal activity by finish time without changing default creation order', async () => {
     const input = await setup();
-    const { tasks } = services(input, registryWith({ execute: () => undefined }));
+    const { tasks } = services(input, registryWith());
     // 1、先创建的任务较晚结束，活动顺序应与创建顺序不同。
     const older = enqueueSync(tasks, 'older');
     input.clock.advance(100);
@@ -372,7 +395,7 @@ describe('persistent task queue', () => {
   it('recovers a real writer lock without terminating the claim loop', async () => {
     const input = await setup();
     input.handle.client.pragma('busy_timeout=5');
-    const registry = registryWith({ execute: () => undefined });
+    const registry = registryWith();
     const { tasks } = services(input, registry);
     const task = enqueueSync(tasks, 'lock-recovery').task;
     const other = openSqliteDatabase({ dataRoot: input.handle.dataRoot });
@@ -433,7 +456,7 @@ describe('persistent task queue', () => {
 
   it('leaves a busy completion for lease recovery rather than marking business failure', async () => {
     const input = await setup();
-    const registry = registryWith({ execute: () => undefined });
+    const registry = registryWith();
     const { tasks } = services(input, registry);
     const task = enqueueSync(tasks, 'completion-lock').task;
     vi.spyOn(input.queue, 'complete').mockImplementation(() => {
@@ -446,7 +469,7 @@ describe('persistent task queue', () => {
 
   it('keeps scheduling during periodic work and cancels that work on shutdown', async () => {
     const input = await setup();
-    const registry = registryWith({ execute: () => undefined });
+    const registry = registryWith();
     const { schedules } = services(input, registry);
     const scan = vi.spyOn(schedules, 'enqueueDue').mockImplementationOnce(() => {
       throw Object.assign(new Error('locked'), { code: 'SQLITE_BUSY' });
@@ -491,7 +514,7 @@ describe('persistent task queue', () => {
 
   it('validates payloads and returns deterministic idempotency and concurrency conflicts', async () => {
     const input = await setup();
-    const registry = registryWith({ execute: () => undefined });
+    const registry = registryWith();
     const { tasks } = services(input, registry);
 
     expect(() =>
@@ -509,7 +532,7 @@ describe('persistent task queue', () => {
 
   it('allows only one claimant across two database connections', async () => {
     const input = await setup();
-    const registry = registryWith({ execute: () => undefined });
+    const registry = registryWith();
     const { tasks } = services(input, registry);
     enqueueSync(tasks, 'claim');
 
@@ -517,12 +540,7 @@ describe('persistent task queue', () => {
     handles.push(secondHandle);
     const secondQueue = new SqliteTaskRepository(secondHandle.client);
     const claims = [input.queue, secondQueue].map((queue, index) =>
-      queue.claim({
-        taskType: 'source.sync',
-        workerId: `worker-${String(index)}`,
-        now: input.clock.now(),
-        leaseDurationMsFor: () => 1_000,
-      }),
+      claimSync(input, `worker-${String(index)}`, queue),
     );
     expect(claims.filter(Boolean)).toHaveLength(1);
     expect(claims[0]?.attemptCount).toBe(1);
@@ -535,7 +553,7 @@ describe('persistent task queue', () => {
     const before = input.queue.activity();
     expect(before.active).toBe(false);
     expect(input.queue.activity()).toEqual(before);
-    const { tasks } = services(input, registryWith({ execute: () => undefined }));
+    const { tasks } = services(input, registryWith());
     enqueueSync(tasks, 'pulse');
     const active = input.queue.activity();
     expect(active.active).toBe(true);
@@ -548,7 +566,7 @@ describe('persistent task queue', () => {
 
   it('只读预检按到期时间和工作流范围筛选，空轮询不争用写锁', async () => {
     const input = await setup();
-    const { tasks } = services(input, registryWith({ execute: () => undefined }));
+    const { tasks } = services(input, registryWith());
     const root = enqueueSync(tasks, 'ready').task;
     const later = tasks.enqueue({
       taskType: 'source.sync',
@@ -577,37 +595,20 @@ describe('persistent task queue', () => {
 
   it('recovers an expired lease and fails it after attempts are exhausted', async () => {
     const input = await setup(2);
-    const registry = registryWith({ execute: () => undefined, maxAttempts: 2 });
+    const registry = registryWith({ maxAttempts: 2 });
     const { tasks } = services(input, registry);
     const queued = enqueueSync(tasks, 'recover');
-    const first = input.queue.claim({
-      taskType: 'source.sync',
-      workerId: 'crashed-worker',
-      now: input.clock.now(),
-      leaseDurationMsFor: () => 1_000,
-    });
+    const first = claimSync(input, 'crashed-worker');
     expect(first?.id).toBe(queued.task.id);
 
     input.clock.advance(1_001);
     expect(input.queue.readyTaskTypes(['source.sync'], input.clock.now())).toBeUndefined();
     expect(input.queue.complete(queued.task.id, 'crashed-worker', input.clock.now())).toBe(false);
-    const recovered = input.queue.claim({
-      taskType: 'source.sync',
-      workerId: 'replacement-worker',
-      now: input.clock.now(),
-      leaseDurationMsFor: () => 1_000,
-    });
+    const recovered = claimSync(input, 'replacement-worker');
     expect(recovered).toMatchObject({ id: queued.task.id, attemptCount: 2 });
 
     input.clock.advance(1_001);
-    expect(
-      input.queue.claim({
-        taskType: 'source.sync',
-        workerId: 'third-worker',
-        now: input.clock.now(),
-        leaseDurationMsFor: () => 1_000,
-      }),
-    ).toBeNull();
+    expect(claimSync(input, 'third-worker')).toBeNull();
     expect(input.queue.get(queued.task.id)).toMatchObject({
       status: 'failed',
       errorCategory: 'permanent',
@@ -616,25 +617,14 @@ describe('persistent task queue', () => {
 
   it('recovers an expired lease while its original handler is still awaiting', async () => {
     const input = await setup();
-    let started!: () => void;
-    const startedPromise = new Promise<void>((resolve) => {
-      started = resolve;
-    });
+    const started = Promise.withResolvers<undefined>();
     let attempts = 0;
     const registry = registryWith({
       execute: async ({ signal }) => {
         attempts += 1;
         if (attempts > 1) return;
-        started();
-        await new Promise<void>((_resolve, reject) => {
-          signal.addEventListener(
-            'abort',
-            () => {
-              reject(new Error('lease lost'));
-            },
-            { once: true },
-          );
-        });
+        started.resolve(undefined);
+        await untilAborted(signal);
       },
     });
     const { tasks } = services(input, registry);
@@ -643,7 +633,7 @@ describe('persistent task queue', () => {
     const abort = new AbortController();
     const running = worker.run(abort.signal);
     try {
-      await startedPromise;
+      await started.promise;
       input.clock.advance(1_001);
       await vi.waitFor(
         () => {
@@ -660,18 +650,13 @@ describe('persistent task queue', () => {
 
   it('reports cancellation across processes on heartbeat and rejects cancelling success', async () => {
     const input = await setup();
-    const registry = registryWith({ execute: () => undefined });
+    const registry = registryWith();
     const { tasks } = services(input, registry);
     const pending = enqueueSync(tasks, 'cancel-pending');
     expect(tasks.cancel(pending.task.id).kind).toBe('cancelled');
 
     const running = enqueueSync(tasks, 'cancel-running');
-    input.queue.claim({
-      taskType: 'source.sync',
-      workerId: 'worker-a',
-      now: input.clock.now(),
-      leaseDurationMsFor: () => 1_000,
-    });
+    claimSync(input, 'worker-a');
     expect(tasks.cancel(running.task.id).kind).toBe('cancel_requested');
     expect(
       input.queue.heartbeat({
@@ -684,12 +669,7 @@ describe('persistent task queue', () => {
     input.queue.markCancelled(running.task.id, 'worker-a', input.clock.now());
 
     const succeeded = enqueueSync(tasks, 'success');
-    input.queue.claim({
-      taskType: 'source.sync',
-      workerId: 'worker-a',
-      now: input.clock.now(),
-      leaseDurationMsFor: () => 1_000,
-    });
+    claimSync(input, 'worker-a');
     input.queue.complete(succeeded.task.id, 'worker-a', input.clock.now());
     expect(tasks.cancel(succeeded.task.id).kind).toBe('not_cancellable');
   });
@@ -735,7 +715,7 @@ describe('persistent task queue', () => {
     const input = await setup();
     const registry = new HandlerRegistry();
     const queue = SqliteTaskRepository.forRegistry(input.handle.client, registry);
-    const handler = registryWith({ execute: () => undefined }).get('source.sync');
+    const handler = registryWith().get('source.sync');
     const guard = vi.fn((payload: unknown) => {
       expect(input.handle.client.inTransaction).toBe(true);
       expect(payload).toEqual({ sourceId: 'pending' });
@@ -745,12 +725,7 @@ describe('persistent task queue', () => {
     const { tasks } = services({ ...input, queue }, registry);
     for (const mode of ['retry', 'lease']) {
       const task = enqueueSync(tasks, mode).task;
-      const claim = queue.claim({
-        taskType: task.taskType,
-        workerId: 'worker',
-        now: input.clock.now(),
-        leaseDurationMsFor: () => 1_000,
-      });
+      const claim = claimSync(input, 'worker', queue);
       if (!claim?.leaseOwner) throw new Error('任务未被领取。');
       if (mode === 'retry') {
         expect(
@@ -777,15 +752,10 @@ describe('persistent task queue', () => {
     const input = await setup();
     let limit = 2;
     const queue = new SqliteTaskRepository(input.handle.client, () => limit);
-    const { tasks } = services({ ...input, queue }, registryWith({ execute: () => undefined }));
+    const { tasks } = services({ ...input, queue }, registryWith());
     const task = enqueueSync(tasks, 'lease-round-budget').task;
     const claim = (): ReturnType<SqliteTaskRepository['claim']> =>
-      queue.claim({
-        taskType: 'source.sync',
-        workerId: 'crashed',
-        now: input.clock.now(),
-        leaseDurationMsFor: () => 1_000,
-      });
+      claimSync(input, 'crashed', queue);
     claim();
     // 配置改为一次后，现有执行也按新配置终止，不读取入队快照。
     limit = 1;
@@ -803,15 +773,10 @@ describe('persistent task queue', () => {
 
   it('preserves cumulative attempts across exhausted manual retries and atomically logs failures', async () => {
     const input = await setup();
-    const registry = registryWith({ execute: () => undefined, maxAttempts: 1 });
+    const registry = registryWith({ maxAttempts: 1 });
     const { tasks } = services(input, registry);
     const failed = enqueueSync(tasks, 'failed');
-    input.queue.claim({
-      taskType: 'source.sync',
-      workerId: 'worker-a',
-      now: input.clock.now(),
-      leaseDurationMsFor: () => 1_000,
-    });
+    claimSync(input, 'worker-a');
     input.queue.fail({
       taskId: failed.task.id,
       workerId: 'worker-a',
@@ -844,12 +809,7 @@ describe('persistent task queue', () => {
       'Only failed or cancelled tasks',
     );
     // 1、第二轮再次失败后，旧令牌不能误触发第三轮。
-    input.queue.claim({
-      taskType: 'source.sync',
-      workerId: 'worker-a',
-      now: input.clock.now(),
-      leaseDurationMsFor: () => 1_000,
-    });
+    claimSync(input, 'worker-a');
     input.queue.fail({
       taskId: failed.task.id,
       workerId: 'worker-a',
@@ -899,7 +859,7 @@ describe('persistent task queue', () => {
 
   it('requeues a cancelled task with its identity and archives the cancellation diagnostic', async () => {
     const input = await setup();
-    const registry = registryWith({ execute: () => undefined, maxAttempts: 1 });
+    const registry = registryWith({ maxAttempts: 1 });
     const { tasks } = services(input, registry);
     const cancelled = enqueueSync(tasks, 'cancelled-before-start').task;
     expect(tasks.cancel(cancelled.id)).toMatchObject({
@@ -929,7 +889,7 @@ describe('scheduler', () => {
   it.each([false, true])('启用逾期计划时跳过停用期间的触发时间（初始启用 %s）', async (enabled) => {
     const input = await setup();
     const clock = new TestClock('2026-01-01T00:00:00Z');
-    const registry = registryWith({ execute: () => undefined });
+    const registry = registryWith();
     const dependencies = { queue: input.queue, clock, ids: input.ids };
     const scheduler = new ScheduleService(dependencies, registry);
     const plan = {
@@ -971,29 +931,23 @@ describe('scheduler', () => {
   it('enqueues only the latest missed occurrence and remains idempotent after restart', async () => {
     const input = await setup();
     const clock = new TestClock('2026-01-01T00:00:00.000Z');
-    const registry = registryWith({ execute: () => undefined });
+    const registry = registryWith();
     const dependencies = { queue: input.queue, clock, ids: input.ids };
     const scheduler = new ScheduleService(dependencies, registry);
-    const schedule = scheduler.upsert({
+    const daily = {
       id: input.ids.generate(),
       scheduleKey: 'daily-source-1',
       taskType: 'source.sync',
       payload: { sourceId: 'source-1' },
       cronExpression: '0 9 * * *',
       timezone: 'Asia/Shanghai',
-    });
+    };
+    const schedule = scheduler.upsert(daily);
     expect(schedule.nextRunAt).toBe(new Date('2026-01-01T01:00:00.000Z').valueOf());
 
     clock.advance(3 * 24 * 60 * 60 * 1_000 + 2 * 60 * 60 * 1_000);
     const restarted = new ScheduleService(dependencies, registry);
-    restarted.upsert({
-      id: input.ids.generate(),
-      scheduleKey: 'daily-source-1',
-      taskType: 'source.sync',
-      payload: { sourceId: 'source-1' },
-      cronExpression: '0 9 * * *',
-      timezone: 'Asia/Shanghai',
-    });
+    restarted.upsert({ ...daily, id: input.ids.generate() });
     const first = restarted.enqueueDue();
     expect(first).toHaveLength(1);
     expect(input.queue.list({})).toHaveLength(1);
@@ -1008,7 +962,7 @@ describe('scheduler', () => {
 
   it('advances a source schedule without duplicating an active source task', async () => {
     const input = await setup();
-    const registry = registryWith({ execute: () => undefined });
+    const registry = registryWith();
     const { tasks, schedules } = services(input, registry);
     enqueueSync(tasks, 'manual');
     schedules.upsert({
@@ -1031,94 +985,35 @@ describe('worker execution', () => {
   it('runs the configured number of consumers for one task type', async () => {
     const input = await setup();
     let started = 0;
-    let resolveBothStarted!: () => void;
-    let release!: () => void;
-    const bothStarted = new Promise<void>((resolve) => {
-      resolveBothStarted = resolve;
-    });
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const registry = new HandlerRegistry();
-    registry.register({
-      taskType: 'fixture.concurrent',
-      payloadSchema: z.object({ id: z.string() }).strict(),
-      outputSchema: voidTaskOutputSchema,
-      defaultMaxAttempts: 1,
-      leaseDurationMs: 1_000,
-      execute(): Promise<void> {
-        started += 1;
-        if (started === 2) resolveBothStarted();
-        return released;
+    const bothStarted = Promise.withResolvers<undefined>();
+    const released = Promise.withResolvers<undefined>();
+    const registry = registryWith({
+      execute: () => {
+        if (++started === 2) bothStarted.resolve(undefined);
+        return released.promise;
       },
     });
-    const tasks = new TaskService(
-      { queue: input.queue, clock: input.clock, ids: input.ids },
-      registry,
-    );
-    for (const id of ['first', 'second']) {
-      tasks.enqueue({
-        taskType: 'fixture.concurrent',
-        payload: { id },
-        idempotencyKey: `fixture.concurrent:${id}`,
-      });
-    }
-    const worker = new WorkerEngine({
-      queue: input.queue,
-      registry,
-      clock: input.clock,
-      retryPolicy: new RetryPolicy(new SeededRandom(42)),
-      scheduleService: new ScheduleService(
-        { queue: input.queue, clock: input.clock, ids: input.ids },
-        registry,
-      ),
-      workerDelay: nativeWorkerDelay,
-      options: {
-        workerId: 'worker-concurrent',
-        taskTypeConcurrency: { 'fixture.concurrent': 2 },
-        emptyPollMinimumMs: 1,
-        emptyPollMaximumMs: 5,
-        schedulerPollMs: 100,
-        shutdownGraceMs: 100,
-      },
-    });
+    const { tasks } = services(input, registry);
+    for (const id of ['first', 'second']) enqueueSync(tasks, id, id);
+    const worker = engine(input, registry, undefined, { 'source.sync': 2 });
     const running = worker.run();
-    await bothStarted;
+    await bothStarted.promise;
     expect(started).toBe(2);
-    release();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    released.resolve(undefined);
+    await vi.waitFor(() => {
+      expect(input.queue.list({ statuses: ['succeeded'] })).toHaveLength(2);
+    });
     await worker.shutdown();
     await running;
   }, 30_000);
   it('runs independent task-type claim loops without one blocked type starving another', async () => {
     const input = await setup();
-    let releaseSource!: () => void;
-    let sourceStarted!: () => void;
-    let sourceFinished!: () => void;
-    let enrichFinished!: () => void;
-    const sourceStartedPromise = new Promise<void>((resolve) => {
-      sourceStarted = resolve;
-    });
-    const sourceRelease = new Promise<void>((resolve) => {
-      releaseSource = resolve;
-    });
-    const sourceFinishedPromise = new Promise<void>((resolve) => {
-      sourceFinished = resolve;
-    });
-    const enrichFinishedPromise = new Promise<void>((resolve) => {
-      enrichFinished = resolve;
-    });
-    const registry = new HandlerRegistry();
-    registry.register({
-      taskType: 'source.sync',
-      payloadSchema: z.object({ sourceId: z.string().min(1) }).strict(),
-      outputSchema: voidTaskOutputSchema,
-      defaultMaxAttempts: 1,
-      leaseDurationMs: 1_000,
-      async execute(): Promise<void> {
-        sourceStarted();
-        await sourceRelease;
-        sourceFinished();
+    const sourceStarted = Promise.withResolvers<undefined>();
+    const releaseSource = Promise.withResolvers<undefined>();
+    const registry = registryWith({
+      execute: () => {
+        sourceStarted.resolve(undefined);
+        return releaseSource.promise;
       },
     });
     registry.register({
@@ -1127,20 +1022,10 @@ describe('worker execution', () => {
       outputSchema: voidTaskOutputSchema,
       defaultMaxAttempts: 1,
       leaseDurationMs: 1_000,
-      execute(): Promise<void> {
-        enrichFinished();
-        return Promise.resolve();
-      },
+      execute: () => Promise.resolve(),
     });
-    const tasks = new TaskService(
-      { queue: input.queue, clock: input.clock, ids: input.ids },
-      registry,
-    );
-    const sourceTask = tasks.enqueue({
-      taskType: 'source.sync',
-      payload: { sourceId: 'source-independent' },
-      idempotencyKey: 'independent-source',
-    });
+    const { tasks } = services(input, registry);
+    const sourceTask = enqueueSync(tasks, 'independent-source');
     const enrichTask = tasks.enqueue({
       taskType: 'job.enrich',
       payload: { jobId: 'job-independent' },
@@ -1149,33 +1034,18 @@ describe('worker execution', () => {
     expect(sourceTask.kind).toBe('enqueued');
     expect(enrichTask.kind).toBe('enqueued');
 
-    const worker = new WorkerEngine({
-      queue: input.queue,
-      registry,
-      clock: input.clock,
-      retryPolicy: new RetryPolicy(new SeededRandom(42), { baseDelayMs: 100, jitterRatio: 0 }),
-      scheduleService: new ScheduleService(
-        { queue: input.queue, clock: input.clock, ids: input.ids },
-        registry,
-      ),
-      workerDelay: nativeWorkerDelay,
-      options: {
-        workerId: 'worker-independent',
-        emptyPollMinimumMs: 1,
-        emptyPollMaximumMs: 5,
-        schedulerPollMs: 100,
-        shutdownGraceMs: 100,
-      },
-    });
+    const worker = engine(input, registry);
     const running = worker.run();
-    await sourceStartedPromise;
-    await enrichFinishedPromise;
-    expect(input.queue.get(enrichTask.task.id)?.status).toBe('succeeded');
+    await sourceStarted.promise;
+    await vi.waitFor(() => {
+      expect(tasks.get(enrichTask.task.id)?.status).toBe('succeeded');
+    });
+
     expect(input.queue.get(sourceTask.task.id)?.status).toBe('running');
-    releaseSource();
-    await sourceFinishedPromise;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(input.queue.get(sourceTask.task.id)?.status).toBe('succeeded');
+    releaseSource.resolve(undefined);
+    await vi.waitFor(() => {
+      expect(tasks.get(sourceTask.task.id)?.status).toBe('succeeded');
+    });
     await worker.shutdown();
     await running;
   }, 10_000);
@@ -1228,22 +1098,11 @@ describe('worker execution', () => {
 
   it('immediately aborts a running local handler on user cancellation', async () => {
     const input = await setup();
-    let started!: () => void;
-    const startedPromise = new Promise<void>((resolve) => {
-      started = resolve;
-    });
+    const started = Promise.withResolvers<undefined>();
     const registry = registryWith({
       execute: async ({ signal }) => {
-        started();
-        await new Promise<void>((_resolve, reject) => {
-          signal.addEventListener(
-            'abort',
-            () => {
-              reject(new Error('aborted'));
-            },
-            { once: true },
-          );
-        });
+        started.resolve(undefined);
+        await untilAborted(signal);
       },
     });
     const worker = engine(input, registry);
@@ -1254,119 +1113,66 @@ describe('worker execution', () => {
     );
     const task = enqueueSync(tasks, 'cancel-local');
     const running = worker.runOnce();
-    await startedPromise;
+    await started.promise;
     expect(tasks.cancel(task.task.id).kind).toBe('cancel_requested');
     await running;
     expect(input.queue.get(task.task.id)?.status).toBe('cancelled');
   });
 
-  it('finalizes cancellation requested after the handler finishes but before task completion', async () => {
-    const input = await setup();
-    const registry = new HandlerRegistry();
-    registry.register({
-      taskType: 'source.sync',
-      payloadSchema: z.object({ sourceId: z.string().min(1) }).strict(),
-      outputSchema: voidTaskOutputSchema,
-      defaultMaxAttempts: 1,
-      leaseDurationMs: 1_000,
-      execute(context): Promise<void> {
-        if (!context.taskId) throw new Error('Worker task identity is unavailable.');
-        input.queue.cancel(context.taskId, input.clock.now());
-        return Promise.resolve();
-      },
-    });
-    const tasks = services(input, registry).tasks;
-    const task = enqueueSync(tasks, 'cancel-completion-gap');
-
-    await engine(input, registry).runOnce();
-
-    const cancelled = input.queue.get(task.task.id);
-    expect(cancelled?.status).toBe('cancelled');
-    expect(cancelled?.cancelRequestedAt).not.toBeNull();
-  });
-
-  it('keeps a committed handler result visible when cancellation arrives after its commit', async () => {
-    const input = await setup();
-    const registry = new HandlerRegistry();
-    registry.register({
-      taskType: 'source.sync',
-      payloadSchema: z.object({ sourceId: z.string().min(1) }).strict(),
-      outputSchema: voidTaskOutputSchema,
-      defaultMaxAttempts: 1,
-      leaseDurationMs: 1_000,
-      lateCancellationPolicy: 'complete',
-      execute(context): Promise<void> {
-        if (!context.taskId) throw new Error('Worker task identity is unavailable.');
-        input.queue.cancel(context.taskId, input.clock.now());
-        return Promise.resolve();
-      },
-    });
-    const tasks = services(input, registry).tasks;
-    const task = enqueueSync(tasks, 'late-cancel-after-commit');
-
-    await engine(input, registry).runOnce();
-
-    const completed = input.queue.get(task.task.id);
-    expect(completed?.status).toBe('succeeded');
-    expect(completed?.cancelRequestedAt).not.toBeNull();
-  });
-
-  it('resolves late cancellation from the validated handler output', async () => {
-    const input = await setup();
-    const registry = new HandlerRegistry();
-    registry.register({
-      taskType: 'source.sync',
-      payloadSchema: z.object({ sourceId: z.enum(['no-op', 'committed']) }).strict(),
-      outputSchema: z.object({ committed: z.boolean() }).strict(),
-      defaultMaxAttempts: 1,
-      leaseDurationMs: 1_000,
-      lateCancellationPolicy: (output) => (output.committed ? 'complete' : 'cancel'),
-      execute(context, payload): Promise<{ readonly committed: boolean }> {
-        if (!context.taskId) throw new Error('Worker task identity is unavailable.');
-        input.queue.cancel(context.taskId, input.clock.now());
-        return Promise.resolve({ committed: payload.sourceId === 'committed' });
-      },
-    });
-    const tasks = services(input, registry).tasks;
-    const noOp = enqueueSync(tasks, 'output-aware-no-op', 'no-op');
-
-    await engine(input, registry).runOnce();
-
-    expect(input.queue.get(noOp.task.id)?.status).toBe('cancelled');
-
-    const committed = enqueueSync(tasks, 'output-aware-commit', 'committed');
-    await engine(input, registry).runOnce();
-
-    const completed = input.queue.get(committed.task.id);
-    expect(completed?.status).toBe('succeeded');
-    expect(completed?.cancelRequestedAt).not.toBeNull();
-  });
+  it.each([
+    ['default', true, 'cancelled'],
+    ['complete', true, 'succeeded'],
+    ['output', false, 'cancelled'],
+    ['output', true, 'succeeded'],
+  ] as const)(
+    'resolves late cancellation with %s policy, committed=%s',
+    async (policy, committed, status) => {
+      const input = await setup();
+      const registry = new HandlerRegistry();
+      registry.register({
+        taskType: 'source.sync',
+        payloadSchema: z.object({ sourceId: z.string() }),
+        outputSchema: z.object({ committed: z.boolean() }),
+        defaultMaxAttempts: 1,
+        leaseDurationMs: 1000,
+        ...(policy === 'default'
+          ? {}
+          : {
+              lateCancellationPolicy:
+                policy === 'complete'
+                  ? ('complete' as const)
+                  : (output: { committed: boolean }) =>
+                      output.committed ? ('complete' as const) : ('cancel' as const),
+            }),
+        execute(context) {
+          if (!context.taskId) throw new Error('Worker task identity is unavailable.');
+          input.queue.cancel(context.taskId, input.clock.now());
+          return Promise.resolve({ committed });
+        },
+      });
+      const { tasks } = services(input, registry);
+      const { task } = enqueueSync(tasks, 'cancel');
+      await engine(input, registry).runOnce();
+      const result = tasks.get(task.id);
+      expect(result?.status).toBe(status);
+      expect(result?.cancelRequestedAt).not.toBeNull();
+    },
+  );
 
   it('stops claiming and leaves shutdown-interrupted work for lease recovery', async () => {
     const input = await setup();
-    let started!: () => void;
-    const startedPromise = new Promise<void>((resolve) => {
-      started = resolve;
-    });
+    const started = Promise.withResolvers<undefined>();
     const registry = registryWith({
       execute: async ({ signal }) => {
-        started();
-        await new Promise<void>((_resolve, reject) => {
-          signal.addEventListener(
-            'abort',
-            () => {
-              reject(new Error('shutdown'));
-            },
-            { once: true },
-          );
-        });
+        started.resolve(undefined);
+        await untilAborted(signal);
       },
     });
     const tasks = services(input, registry).tasks;
     const first = enqueueSync(tasks, 'shutdown-1');
     const worker = engine(input, registry);
     const running = worker.runOnce();
-    await startedPromise;
+    await started.promise;
     await worker.shutdown();
     await running;
     expect(input.queue.get(first.task.id)?.status).toBe('running');

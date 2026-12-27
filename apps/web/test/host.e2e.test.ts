@@ -1,13 +1,22 @@
 import { assertExamples } from '../../../scripts/test/examples.js';
-import { describe, expect, it } from 'vitest';
-import { resolveAppConfig, resolveBootstrapConfig } from '@jobhunter/common/config/index';
+import { describe, expect, it, vi } from 'vitest';
 import { createTemporaryDataRoot } from '@jobhunter/common/testing';
-import { createLocalWebContainer } from '../src/server/container.js';
+import { getWebContainer } from '../src/server/container.js';
 import {
   normalizeLoopbackHost,
   resolveWebChildEnvironment,
   resolveWebServerConfig,
 } from '../src/server/host.js';
+import path from 'node:path';
+import { tmpdir } from 'node:os';
+import {
+  assertBrowserBuildDirectory,
+  assertBrowserFixture,
+  browserFixtureAddress,
+  browserFixtureIdentity,
+} from '../src/server/browser-test-isolation.js';
+import { hasActiveDatabaseConnection } from '@jobhunter/common/persistence/connection';
+import { getWebQueries } from '../src/server/web-queries.js';
 
 describe('Web loopback startup policy', () => {
   assertExamples(['127.0.0.1', 'localhost', '::1', '[::1]'])('accepts loopback host %s', (host) => {
@@ -55,29 +64,84 @@ describe('Web loopback startup policy', () => {
       ),
     ).toEqual({ NODE_ENV: 'production', NODE_OPTIONS: '--trace-warnings' });
   });
+});
 
-  it('composes read and task services over the configured local database', async () => {
-    const root = await createTemporaryDataRoot('jobhunter-web-container-');
+const id = '018f0000-0000-7000-8000-000000000001';
+it('测试只接受夹具专属端口的 loopback 地址', () => {
+  expect(browserFixtureAddress({})).toEqual({ port: '3217', baseURL: 'http://127.0.0.1:3217' });
+  for (const value of [
+    'https://example.com',
+    'http://127.0.0.1:3210',
+    'http://localhost:3217',
+    'http://127.0.0.1:3217/jobs',
+  ])
+    expect(() => browserFixtureAddress({ PLAYWRIGHT_BASE_URL: value })).toThrow();
+  for (const port of ['0', '80', '99999', '../var'])
+    expect(() => browserFixtureAddress({ PLAYWRIGHT_FIXTURE_PORT: port })).toThrow();
+});
+it('真实数据目录或生产服务即使继承标识也不能冒充隔离夹具', () => {
+  const env = {
+    JOBHUNTER_BROWSER_TEST_RUN_ID: id,
+    DATA_ROOT: path.join(tmpdir(), 'jobhunter-web-browser-test'),
+  };
+  expect(browserFixtureIdentity(env)).toBe(id);
+  assertBrowserBuildDirectory({ ...env, NEXT_DIST_DIR: `.next-browser-fixture-${id}` });
+  expect(() => {
+    assertBrowserBuildDirectory({ ...env, NEXT_DIST_DIR: '.next' });
+  }).toThrow();
+  expect(browserFixtureIdentity({ ...env, NODE_ENV: 'production' })).toBeNull();
+  expect(browserFixtureIdentity({ ...env, DATA_ROOT: path.resolve('var') })).toBeNull();
+  expect(browserFixtureIdentity({ ...env, JOBHUNTER_BROWSER_TEST_RUN_ID: 'invalid' })).toBeNull();
+});
+it('普通服务与旧夹具的只读探测均拒绝，正确身份才放行', () => {
+  expect(() => {
+    assertBrowserFixture(new Response('{}'), id);
+  }).toThrow('identity mismatch');
+  expect(() => {
+    assertBrowserFixture(new Response('{}', { headers: { 'x-jobhunter-test-run': 'old' } }), id);
+  }).toThrow();
+  expect(() => {
+    assertBrowserFixture(
+      new Response(null, { status: 302, headers: { 'x-jobhunter-test-run': id } }),
+      id,
+    );
+  }).toThrow();
+  expect(() => {
+    assertBrowserFixture(new Response('{}', { headers: { 'x-jobhunter-test-run': id } }), id);
+  }).not.toThrow();
+});
+
+it('独立入口首次查询仍完成初始化，随后完整容器复用连接且扩展开关立即可见', async () => {
+  const root = await createTemporaryDataRoot('jh-web-query-runtime-');
+  const workspaceRoot = path.resolve(import.meta.dirname, '../../..');
+  vi.stubEnv('DATA_ROOT', root.path);
+  vi.stubEnv('JOBHUNTER_WORKSPACE_ROOT', workspaceRoot);
+  vi.stubEnv('TASK_HOST_TOKEN', undefined);
+  vi.stubEnv('BASE_URL', 'https://example.invalid/v1');
+  vi.stubEnv('MODEL', '');
+  vi.stubEnv('API_KEY', '');
+  let container: Awaited<ReturnType<typeof getWebContainer>> | undefined;
+  try {
+    const queries = await getWebQueries();
+    container = await getWebContainer();
+    expect(queries.dashboard).toBe(container.services.dashboard);
+    expect(queries.usage).toBe(container.services.usage);
+    expect(queries.usage.today('CNY')).toMatchObject({ requests: 0, cost: 0 });
+    expect(queries.calendar).toBe(container.services.calendar);
+    expect(queries.webJobs).toBe(container.services.webJobs);
+    expect(queries.webSources.companyNames().length).toBeGreaterThan(0);
+    const energyEnabled = (): boolean | undefined =>
+      queries.extensions.list().find((item) => item.id === 'industry.new-energy')?.enabled;
+    expect(energyEnabled()).toBe(false);
+    container.services.extensions.set('industry.new-energy', true);
+    expect(energyEnabled()).toBe(true);
+  } finally {
+    container?.close();
+    vi.unstubAllEnvs();
     try {
-      const bootstrap = resolveBootstrapConfig({
-        cli: { dataRoot: root.path },
-        environment: {},
-        cwd: root.path,
-      });
-      const container = createLocalWebContainer(resolveAppConfig({ bootstrap, environment: {} }));
-      try {
-        expect(container.services.jobs.list({ limit: 10 }).items).toEqual([]);
-        expect(container.services.sources.list()).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({ slug: 'tencent-intern', effectiveEnabled: true }),
-          ]),
-        );
-        expect(container.services.tasks.list()).toEqual([]);
-      } finally {
-        container.close();
-      }
+      expect(hasActiveDatabaseConnection(path.join(root.path, 'jobhunter.sqlite'))).toBe(false);
     } finally {
       await root.cleanup();
     }
-  });
+  }
 });

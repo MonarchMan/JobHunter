@@ -1,17 +1,12 @@
-import { parseId } from '@jobhunter/common/domain';
-import {
-  AdapterRegistry,
-  type DiscoverContext,
-  type DiscoveryEvent,
-  type SourceHttpRequest,
-  type SourceHttpResponse,
-} from '@jobhunter/recruitment/source-contracts';
+import type { DiscoverContext, DiscoveryEvent } from '@jobhunter/recruitment/source-contracts';
 import { describe, expect, it } from 'vitest';
-import { companySourceRuntime } from '../../src/sources/companies/lenovo/runtime.js';
 import { readSocialDetail, readSocialPage } from '../../src/sources/companies/lenovo/social.js';
+import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
+import { offlineSources, readEvents } from './offline-http.js';
 
-const registry = new AdapterRegistry();
-for (const register of Object.values(companySourceRuntime.adapters)) register(registry);
+const runtime = createFirstPartySourceComposition();
+const { registry } = runtime;
+const offline = offlineSources(runtime);
 
 /** 官网公开字典与路由的独立预期，不从实现反推招聘性质。 */
 const projects = [
@@ -25,41 +20,17 @@ const detailBase = 'https://jobs.lenovo.com/zh_CN/careers/JobDetail/';
 
 /** 用合成样本经过实际注册入口，逐请求检查分区和域名。 */
 function fixture(key: string, respond: (url: URL) => unknown): DiscoverContext<unknown> {
-  const source = companySourceRuntime.member.catalog
-    .flatMap((entry) => entry.sources)
-    .find((entry) => entry.adapterKey === key);
-  if (!source) throw new Error('缺少联想招聘分区');
-  return {
-    companyId: parseId('018f0000-0000-7000-8000-000000000802', 'Company'),
-    sourceId: parseId(source.id, 'JobSource'),
-    config: registry.resolve(key, {}).config,
-    requestId: 'lenovo-fixture',
-    signal: new AbortController().signal,
-    timeoutMs: 1000,
-    cursor: null,
-    http: {
-      request: <T>(request: SourceHttpRequest): Promise<SourceHttpResponse<T>> => {
-        expect(request.sourceKey).toBe(key);
-        const url = new URL(request.url);
-        expect(url.hostname).toBe(
-          key === 'lenovo.social' ? 'jobs.lenovo.com' : 'talent.lenovo.com.cn',
-        );
-        return Promise.resolve({
-          status: 200,
-          url: request.url,
-          headers: new Headers(),
-          body: respond(url) as T,
-        });
-      },
-    },
-  };
+  return offline.context(key, (request) => {
+    expect(request.sourceKey).toBe(key);
+    const url = new URL(request.url);
+    expect(url.hostname).toBe(key === 'lenovo.social' ? 'jobs.lenovo.com' : 'talent.lenovo.com.cn');
+    return respond(url);
+  });
 }
 
 /** 收集分页终态，错误响应不能伪装为零岗位。 */
-async function discover(key: string, context: DiscoverContext<unknown>): Promise<DiscoveryEvent[]> {
-  const events = [];
-  for await (const event of registry.resolve(key, {}).adapter.discover(context)) events.push(event);
-  return events;
+function discover(key: string, context: DiscoverContext<unknown>): Promise<DiscoveryEvent[]> {
+  return readEvents(registry.resolve(key, {}).adapter.discover(context));
 }
 
 describe('联想校园门户（CEH-002）', () => {

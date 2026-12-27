@@ -1,5 +1,7 @@
-import { expect, it } from 'vitest';
+import { expect, it, describe } from 'vitest';
 import { objectiveRuleRows, ruleGaps } from '../app/jobs/[id]/match-summary.js';
+import { assertExamples } from '../../../scripts/test/examples.js';
+import { scoreBand } from '../app/jobs/score-band.js';
 
 it('separates role and location display without increasing the qualification weight', () => {
   const rows = objectiveRuleRows(
@@ -65,4 +67,23 @@ it('deduplicates missing evidence and excludes inapplicable dimensions', () => {
       },
     ]),
   ).toEqual(['SQL', 'RAG', '数据分析实践']);
+});
+
+describe('职位契合度展示档位', () => {
+  assertExamples([
+    [0, 'low'],
+    [39.9, 'low'],
+    [40, 'partial'],
+    [59.9, 'partial'],
+    [60, 'good'],
+    [79.9, 'good'],
+    [80, 'high'],
+    [100, 'high'],
+  ] as const)('按原始分数 %s 划分为 %s，不受显示舍入影响', (score, key) => {
+    expect(scoreBand(score).key).toBe(key);
+  });
+
+  it('缺少评分保留未知，不能作为低契合', () => {
+    expect(scoreBand(null)).toEqual({ key: 'unknown', label: '未评分' });
+  });
 });

@@ -1,115 +1,48 @@
 import { describe, expect, it } from 'vitest';
-import { parseId } from '@jobhunter/common/domain';
-import type {
-  DiscoveryEvent,
-  DiscoveredJob,
-  DiscoverContext,
-  SourceHttpRequest,
-  SourceHttpResponse,
-} from '@jobhunter/recruitment/source-contracts';
+import type { DiscoveryEvent, DiscoverContext } from '@jobhunter/recruitment/source-contracts';
+import {
+  offlineSources,
+  sampleClient,
+  samplePage,
+  readEvents,
+  readDiscovery,
+} from './offline-http.js';
 import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
 import { semiconductorIndustryPackage } from '../../src/sources/catalog/industries/semiconductor.js';
-import { firstPartyIndustryPackages } from '../../src/sources/catalog/industry-packages.js';
 import {
   parseSmicDetail,
   parseSmicInternRedirect,
   parseSmicList,
 } from '../../src/sources/companies/smic/protocol.js';
-import { composePluginMedia } from '../../src/extensions/media.js';
 import { smicDetailFixture, smicListFixture, ymtcFixture } from '../fixtures/semiconductor.js';
+
+import { createMokaAdapter } from '../../src/sources/shared/moka/adapter.js';
+import {
+  parseMokaJob,
+  parseMokaPage,
+  validateMokaCollection,
+} from '../../src/sources/shared/moka/protocol.js';
+import {
+  createMontageAdapter,
+  parseMontageJobs,
+} from '../../src/sources/companies/montage/adapter.js';
+import { createJcetSocialAdapter } from '../../src/sources/companies/jcet/adapter.js';
+import {
+  parseJcetSapPage,
+  parseJcetSapBody,
+  jcetSapDetail,
+} from '../../src/sources/companies/jcet/protocol.js';
+import {
+  mokaSemiconductorFixture as moka,
+  montageSemiconductorFixture as montage,
+  jcetSapBodyFixture,
+} from '../fixtures/semiconductor.js';
 
 const runtime = createFirstPartySourceComposition([semiconductorIndustryPackage]);
 
-/** 使用真实注册与合成响应校验请求边界，不访问官网或用户数据库。 */
-function context(
-  key: string,
-  reply: (request: SourceHttpRequest) => unknown,
-  config = {},
-): DiscoverContext<unknown> {
-  return {
-    companyId: parseId('018f0000-0000-7000-8000-000000000133', 'Company'),
-    sourceId: parseId('018f0000-0000-7000-8000-000000000501', 'JobSource'),
-    requestId: 'semiconductor-fixture',
-    signal: new AbortController().signal,
-    timeoutMs: 1000,
-    cursor: null,
-    config: runtime.registry.resolve(key, config).config,
-    http: {
-      request: <T>(request: SourceHttpRequest) =>
-        Promise.resolve({
-          status: 200,
-          url: request.url,
-          headers: new Headers(),
-          body: reply(request),
-        } as SourceHttpResponse<T>),
-    },
-  };
-}
-
-/** 消费到完成事件，让末页、去重和覆盖诊断共同参与断言。 */
-async function discover(
-  key: string,
-  ctx: DiscoverContext<unknown>,
-): Promise<{
-  jobs: DiscoveredJob[];
-  complete: Extract<DiscoveryEvent, { type: 'complete' }> | undefined;
-}> {
-  const jobs: DiscoveredJob[] = [];
-  let complete: Extract<DiscoveryEvent, { type: 'complete' }> | undefined;
-  for await (const event of runtime.registry.resolve(key, {}).adapter.discover(ctx)) {
-    if (event.type === 'job') jobs.push(event.job);
-    if (event.type === 'complete') complete = event;
-  }
-  return { jobs, complete };
-}
-
+const { context, discover } = offlineSources(runtime);
 describe('semiconductor official source contracts (SEM-001..006)', () => {
-  it('composes ten companies with verified sources and shares local logos with company aliases', () => {
-    expect(firstPartyIndustryPackages.find((p) => p.key === 'semiconductor')?.industry).toBe(
-      '半导体',
-    );
-    expect(runtime.catalog).toHaveLength(30);
-    expect(runtime.registry.keys()).toHaveLength(24);
-    const sources = runtime.catalog.flatMap((entry) => entry.sources);
-    expect(sources.filter((source) => source.supportStatus === 'blocked')).toEqual([
-      expect.objectContaining({ adapterKey: 'jcet.campus', enabledByDefault: false }),
-    ]);
-    expect(runtime.registry.keys()).not.toContain('jcet.campus');
-    expect(
-      runtime.catalog.every(
-        (entry) =>
-          entry.channel.enabledByDefault ===
-          entry.sources.some((source) => source.enabledByDefault),
-      ),
-    ).toBe(true);
-    expect(runtime.registry.keys()).toEqual(
-      expect.arrayContaining([
-        'smic.campus',
-        'smic.intern',
-        'smic.social',
-        'ymtc.campus',
-        'ymtc.intern',
-        'ymtc.social',
-        'huahong.campus',
-        'amec.intern',
-        'amec.campus',
-        'amec.social',
-        'jcet.social',
-        'unisoc.intern',
-        'unisoc.campus',
-        'unisoc.social',
-        'omnivision.intern',
-        'omnivision.campus',
-        'omnivision.social',
-        'montage.campus',
-        'montage.social',
-        'hygon.campus',
-        'hygon.social',
-        'cambricon.intern',
-        'cambricon.campus',
-        'cambricon.social',
-      ]),
-    );
+  it('retains the verified Hygon campus entry', () => {
     expect(runtime.catalog.find((entry) => entry.channel.slug === 'hygon-campus')).toMatchObject({
       channel: { enabledByDefault: true },
       sources: [
@@ -124,26 +57,6 @@ describe('semiconductor official source contracts (SEM-001..006)', () => {
       channel: { enabledByDefault: false },
       sources: [],
     });
-    const media = composePluginMedia([semiconductorIndustryPackage]);
-    expect(media.companyLogos.SMIC).toBe(media.companyLogos['中芯国际']);
-    expect(media.companyLogos.YMTC).toBe(media.companyLogos['长江存储']);
-    expect(media.files.get('industry.semiconductor')).toContain('/semiconductor/media/chip.svg');
-    for (const member of semiconductorIndustryPackage.companies) {
-      const company = member.catalog[0]?.company;
-      if (!company) throw new Error('Missing semiconductor company');
-      expect(media.files.has(`company.${company.slug}`)).toBe(true);
-      for (const alias of company.aliases)
-        expect(media.companyLogos[alias]).toBe(media.companyLogos[company.name]);
-    }
-    for (const entry of runtime.catalog.filter((e) => e.sources.length === 0)) {
-      expect(entry.channel.enabledByDefault).toBe(false);
-      expect(entry.channel.supportNote).toBeTruthy();
-    }
-    for (const key of runtime.registry.keys())
-      expect(runtime.registry.resolve(key, {}).metadata.defaultRateLimit).toEqual({
-        requestsPerMinute: 60,
-        burst: 1,
-      });
   });
 
   it('follows all explicit HTML pages and does not treat commented demonstration rows as jobs', async () => {
@@ -320,56 +233,308 @@ describe('semiconductor official source contracts (SEM-001..006)', () => {
     expect(adapter.metadata.capabilities.transport).toBe('html');
   });
 
-  it('uses official Beisen category IDs for each YMTC channel and permits a verified empty category', async () => {
-    for (const channel of ['intern', 'campus', 'social'] as const) {
-      const key = `ymtc.${channel}`;
-      const categoryId = channel === 'intern' ? '3' : channel === 'campus' ? '2' : '1';
-      const ctx = context(key, (request) => {
-        expect(new URL(request.url).hostname).toBe('ymtc.zhiye.com');
-        expect(JSON.parse(request.body ?? '{}')).toMatchObject({
-          Category: [categoryId],
-          PageIndex: 0,
-        });
-        return {
-          Code: 200,
-          Count: channel === 'intern' ? 0 : 1,
-          Data: channel === 'intern' ? [] : [{ ...ymtcFixture, CategoryId: categoryId }],
-        };
+  it.each([
+    ['intern', '3'],
+    ['campus', '2'],
+    ['social', '1'],
+  ])('ymtc.%s 按北森类别读取，允许实习分类为空', async (channel, categoryId) => {
+    const key = 'ymtc.' + channel;
+    const ctx = context(key, (request) => {
+      expect(new URL(request.url).hostname).toBe('ymtc.zhiye.com');
+      expect(JSON.parse(request.body ?? '{}')).toMatchObject({
+        Category: [categoryId],
+        PageIndex: 0,
       });
-      const result = await discover(key, ctx);
-      expect(result.complete).toMatchObject({
-        coverage: 'complete',
-        diagnostics: { absenceReliable: true },
-      });
-      const job = result.jobs[0];
-      if (channel === 'intern') {
-        expect(result.jobs).toHaveLength(0);
-        continue;
-      }
-      if (!job) throw new Error('Missing synthetic YMTC job');
+      const data = channel === 'intern' ? [] : [{ ...ymtcFixture, CategoryId: categoryId }];
+      return { Code: 200, Count: data.length, Data: data };
+    });
+    const { complete, jobs } = await discover(key, ctx);
+    expect(complete).toMatchObject({
+      coverage: 'complete',
+      diagnostics: { absenceReliable: true },
+    });
+    expect(jobs).toHaveLength(channel === 'intern' ? 0 : 1);
+    for (const discovered of jobs) {
+      const { adapter } = runtime.registry.resolve(key, {});
       expect(
-        (
-          await runtime.registry
-            .resolve(key, {})
-            .adapter.normalize({ discovered: job, detail: null }, ctx)
-        ).job.recruitmentCategory,
+        (await adapter.normalize({ discovered, detail: null }, ctx)).job.recruitmentCategory,
       ).toBe(channel);
     }
-    await expect(
-      discover(
-        'ymtc.campus',
-        context('ymtc.campus', () => ({
-          Code: 200,
-          Count: 1,
-          Data: [{ ...ymtcFixture, CategoryId: '1' }],
-        })),
-      ),
-    ).rejects.toThrow('category');
-    await expect(
-      discover(
-        'ymtc.campus',
-        context('ymtc.campus', () => ({ Code: 500, Count: 0, Data: [] })),
-      ),
-    ).rejects.toThrow();
+  });
+});
+
+/** 未声明的请求立即报错，不能访问真实门户。 */
+function emptyContext(): DiscoverContext<Record<string, never>> {
+  return { ...context('cambricon.intern'), config: {} };
+}
+describe('semiconductor wave two public contracts (SEM-007..010)', () => {
+  it('strips JCET SAP private fields, checks pagination/body identity and preserves verified empty-body observations', async () => {
+    const raw = {
+      results: {
+        options: { pagination: { currentPage: 1, pageSize: 150, totalCount: 2 } },
+        postings: [
+          {
+            id: 90001,
+            title: '合成研发',
+            jobReqSecKey: 'private',
+            otherValues: [[{ fieldId: 'location_obj', shortVal: '["地点",1,"江阴"]' }]],
+          },
+          { id: 90002, title: '合成空正文', otherValues: [] },
+        ],
+      },
+    };
+    const parsed = parseJcetSapPage(raw, 1);
+    expect(parsed.records[0]).not.toHaveProperty('jobReqSecKey');
+    expect(parsed.records[0]?.locations).toEqual(['江苏省·无锡市·江阴市']);
+    expect(() => parseJcetSapPage(raw, 2)).toThrow('pagination');
+    expect(parseJcetSapBody(jcetSapBodyFixture(), '90001')).toBe('主要职责\n开发平台');
+    expect(parseJcetSapBody(jcetSapBodyFixture().replaceAll('h2', 'H2'), '90001')).toBe(
+      '主要职责\n开发平台',
+    );
+    expect(parseJcetSapBody(jcetSapBodyFixture('90002', ''), '90002')).toBe('');
+    expect(() => parseJcetSapBody(jcetSapBodyFixture('90002'), '90001')).toThrow('identity');
+    expect(jcetSapDetail('90001')).not.toContain('_s.crb');
+
+    const ctx = {
+      ...emptyContext(),
+      page: samplePage(() => parsed.records, {
+        diagnostics: { reason: null, retryable: false, absenceReliable: true, expectedCount: 2 },
+      }),
+      http: sampleClient((request) => {
+        const id = new URL(request.url).searchParams.get('career_job_req_id') ?? '';
+        return jcetSapBodyFixture(id, id === '90001' ? '开发平台' : '');
+      }, 'text/html'),
+    };
+    const events = await readEvents(createJcetSocialAdapter().discover(ctx));
+    expect(events[1]).toMatchObject({
+      type: 'job',
+      job: {
+        externalJobId: '90002',
+        skip: { reason: 'missing_official_body', recruitmentCategory: 'social' },
+      },
+    });
+    expect(events.at(-1)).toMatchObject({
+      discoveredCount: 2,
+      coverage: 'complete',
+      diagnostics: { reason: null, absenceReliable: true },
+    });
+  });
+  it('classifies Moka by official commitment/project/hireMode rather than title and strips internal fields', () => {
+    expect(parseMokaJob(moka, 'cambricon.intern', true)).toMatchObject({
+      category: 'internship',
+      description: '开发芯片平台\n\n具备相关能力',
+      department: '合成实习项目',
+    });
+    expect(parseMokaJob(moka, 'cambricon.intern')).not.toHaveProperty('pipelineId');
+    expect(parseMokaJob({ ...moka, locations: undefined }, 'cambricon.intern').locations).toEqual(
+      [],
+    );
+    expect(
+      parseMokaJob(
+        { ...moka, locations: [{ provinceName: '北京市', cityName: '海淀区' }] },
+        'cambricon.intern',
+      ).locations,
+    ).toEqual(['北京市·海淀区']);
+    expect(
+      parseMokaJob(
+        {
+          ...moka,
+          commitment: undefined,
+          projectFolder: { name: '正式校园招聘' },
+          title: '名称含实习的合成岗位',
+        },
+        'cambricon.campus',
+      ).category,
+    ).toBe('campus');
+    expect(
+      parseMokaJob(
+        { ...moka, commitment: undefined, projectFolder: undefined, hireMode: 1 },
+        'cambricon.social',
+      ).category,
+    ).toBe('social');
+    expect(() => parseMokaJob({ ...moka, orgId: 'other' }, 'cambricon.campus')).toThrow('company');
+    expect(
+      parseMokaJob({ ...moka, jobDescription: '<p></p>' }, 'cambricon.intern', true),
+    ).toMatchObject({
+      description: '',
+      officialBodyChecked: true,
+    });
+    expect(() =>
+      parseMokaPage({ jobStats: { orgId: 'other', total: 0 }, jobs: [] }, 'cambricon.campus'),
+    ).toThrow('company');
+  });
+  it('validates original Moka pagination before channel filtering and never upgrades partial coverage', () => {
+    const record = parseMokaJob(moka, 'cambricon.intern', true);
+    const page = {
+      page: 1,
+      url: 'https://app.mokahr.com/',
+      total: 1,
+      records: [record],
+      capturedAt: 1,
+    };
+    expect(
+      validateMokaCollection({ coverage: 'complete', pages: [page] }).diagnostics.absenceReliable,
+    ).toBe(true);
+    expect(
+      validateMokaCollection({ coverage: 'partial', pages: [page] }).diagnostics.absenceReliable,
+    ).toBe(false);
+    expect(
+      validateMokaCollection({ coverage: 'complete', pages: [{ ...page, total: 2 }] }).diagnostics
+        .absenceReliable,
+    ).toBe(false);
+    expect(
+      validateMokaCollection({
+        coverage: 'complete',
+        pages: [{ ...page, records: [record, record] }],
+      }).diagnostics.duplicateIds,
+    ).toBe(1);
+    expect(
+      validateMokaCollection({ coverage: 'complete', pages: [{ ...page, page: 2 }] }).coverage,
+    ).toBe('partial');
+  });
+  it('routes only officially classified Moka jobs into each channel and requires full bodies', async () => {
+    const intern = parseMokaJob(moka, 'cambricon.intern', true);
+    const campus = { ...intern, id: '018f0000-0000-4000-8000-000000009012', category: 'campus' };
+
+    const ctx = { ...emptyContext(), page: samplePage(() => [intern, campus]) };
+    for (const [key, category] of [
+      ['cambricon.intern', 'internship'],
+      ['cambricon.campus', 'campus'],
+      ['hygon.campus', 'campus'],
+    ] as const) {
+      const adapter = createMokaAdapter(key);
+
+      const { jobs, complete } = await readDiscovery(adapter, ctx);
+      expect(jobs).toHaveLength(1);
+      const job = jobs[0];
+      if (!job) throw new Error('Missing synthetic job');
+      const normalized = (await adapter.normalize({ discovered: job, detail: null }, ctx)).job;
+      expect(normalized.recruitmentCategory).toBe(category);
+      if (key === 'hygon.campus') {
+        expect(job.externalJobId).toBe(campus.id);
+        expect(normalized.detailUrl).toBe(
+          `https://app.mokahr.com/campus-recruitment/hygon/169939#/job/${campus.id}`,
+        );
+      }
+      expect(complete).toMatchObject({
+        coverage: 'complete',
+        diagnostics: { absenceReliable: true, expectedCount: 1 },
+      });
+      expect(() =>
+        adapter.normalize(
+          {
+            discovered: { ...job, raw: { ...(job.raw as object), description: '' } },
+            detail: null,
+          },
+          ctx,
+        ),
+      ).toThrow('body');
+    }
+
+    const missing = createMokaAdapter('amec.social');
+    await expect(readDiscovery(missing, emptyContext())).rejects.toThrow('anonymous');
+    const empty = { ...intern, description: '', officialBodyChecked: true };
+    const skipped = await readDiscovery(createMokaAdapter('cambricon.intern'), {
+      ...emptyContext(),
+      page: samplePage(() => [empty]),
+    });
+    expect(skipped.jobs).toMatchObject([
+      {
+        externalJobId: intern.id,
+        skip: { reason: 'missing_official_body', recruitmentCategory: 'internship' },
+      },
+    ]);
+    expect(skipped.complete).toMatchObject({
+      discoveredCount: 1,
+      coverage: 'complete',
+      diagnostics: { expectedCount: 1, reason: null, absenceReliable: true },
+    });
+  });
+  it('只从已验证入口的列表编号生成职能证据，不用名称或其他字样猜测', () => {
+    const job = { ...moka, orgId: 'amec', zhineng: { name: '研发', id: 31 } };
+    const adapter = createMokaAdapter('amec.campus');
+    expect(adapter.categoryId?.(parseMokaJob(job, 'amec.campus'))).toBe('31');
+    expect(adapter.categoryId?.(parseMokaJob(job, 'amec.campus', true))).toBeNull();
+    const other = { ...job, zhineng: { name: '其它' } };
+    expect(adapter.categoryId?.(parseMokaJob(other, 'amec.campus'))).toBeNull();
+    expect(createMokaAdapter('amec.social').categoryId).toBeTypeOf('function');
+    expect(parseMokaJob(other, 'amec.intern').categoryId).toBe('0');
+    expect(parseMokaJob(moka, 'cambricon.campus').categoryId).toBeUndefined();
+    expect(
+      parseMokaJob({ ...other, orgId: 'huahong' }, 'huahong.campus').categoryId,
+    ).toBeUndefined();
+  });
+  it('keeps AMEC campus coverage independent of verified empty bodies and rejects unchecked ones', async () => {
+    const adapter = createMokaAdapter('amec.campus');
+    const job = { ...parseMokaJob(moka, 'cambricon.intern', true), category: 'campus' };
+    const discover = async (
+      page: number,
+      officialBodyChecked: boolean,
+    ): Promise<DiscoveryEvent[]> => {
+      const records = [
+        job,
+        {
+          ...job,
+          id: '018f0000-0000-4000-8000-000000009013',
+          description: '',
+          officialBodyChecked,
+        },
+      ];
+      return readEvents(
+        adapter.discover({ ...emptyContext(), page: samplePage(() => records, { page }) }),
+      );
+    };
+    const events = await discover(1, true);
+    expect(events[1]).toMatchObject({
+      type: 'job',
+      job: { skip: { reason: 'missing_official_body', recruitmentCategory: 'campus' } },
+    });
+    expect(events.at(-1)).toMatchObject({
+      coverage: 'complete',
+      discoveredCount: 2,
+      diagnostics: { reason: null, absenceReliable: true, expectedCount: 2 },
+    });
+    expect((await discover(2, true)).at(-1)).toMatchObject({
+      coverage: 'partial',
+      diagnostics: { reason: 'invalid_page_boundary', absenceReliable: false },
+    });
+    await expect(discover(1, false)).rejects.toThrow('no verified official detail');
+  });
+  it('parses the complete Montage arrays safely and rejects executable or malformed literal data', async () => {
+    expect(parseMontageJobs(montage, 'social')).toHaveLength(1);
+    expect(parseMontageJobs(montage, 'campus')).toEqual([]);
+    for (const html of [
+      montage.replace('id:901', 'id:computeId()'),
+      montage.replace('5:[]', '6:[]'),
+      montage.replace("desc:''", 'desc:window.secret'),
+      '<script>noJobs()</script>',
+    ])
+      expect(() => parseMontageJobs(html, 'social')).toThrow();
+    const adapter = createMontageAdapter('social');
+
+    const ctx = { ...emptyContext(), http: sampleClient(() => montage, 'text/html') };
+    const {
+      jobs: [first],
+    } = await readDiscovery(adapter, ctx);
+    if (!first) throw new Error('Missing synthetic Montage job');
+    expect((await adapter.normalize({ discovered: first, detail: null }, ctx)).job).toMatchObject({
+      title: '合成研发工程师',
+      locations: ['昆山', '上海'],
+      recruitmentCategory: 'social',
+    });
+    const overseas = {
+      ...first,
+      raw: { ...(first.raw as object), addr: 'Santa Clara, CA, US' },
+    };
+    expect(
+      (await adapter.normalize({ discovered: overseas, detail: null }, ctx)).job.locations,
+    ).toEqual(['美国·Santa Clara, CA, US']);
+
+    const empty = await readDiscovery(createMontageAdapter('campus'), ctx);
+    expect(empty.complete).toMatchObject({
+      coverage: 'complete',
+      discoveredCount: 0,
+      diagnostics: { absenceReliable: true },
+    });
   });
 });

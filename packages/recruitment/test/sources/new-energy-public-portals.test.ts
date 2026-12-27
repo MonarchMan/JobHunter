@@ -2,10 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { parseId } from '@jobhunter/common/domain';
 import type {
   DiscoverContext,
-  SourceHttpRequest,
-  SourceHttpResponse,
+  DiscoveredJob,
+  SourcePageCollection,
   SourcePageClient,
-  DiscoveryEvent,
 } from '@jobhunter/recruitment/source-contracts';
 import { createFirstPartySourceComposition } from '../../src/sources/catalog/default-runtime.js';
 import { createMokaAdapter } from '../../src/sources/shared/moka/runtime.js';
@@ -21,6 +20,20 @@ import {
   portalIds,
   shotoList,
 } from '../fixtures/new-energy-public-portals.js';
+import { offlineSources, readDiscovery } from './offline-http.js';
+import { createCatlSocialAdapter } from '../../src/sources/companies/catl/social.js';
+import { catlSocialEntry } from '../../src/sources/companies/catl/catalog.js';
+
+/** 合成一页列表或详情，显式给出末页标记，以区分分页中断与零条结果。 */
+function singlePage(
+  url: string,
+  records: Record<string, unknown>[],
+): Promise<SourcePageCollection> {
+  return Promise.resolve({
+    coverage: 'complete',
+    pages: [{ url, page: 1, total: records.length, hasNext: false, capturedAt: 0, records }],
+  });
+}
 
 /** 使用生产适配器与隔离浏览器快照，不发送网络请求。 */
 const adapter = createMokaAdapter(
@@ -47,44 +60,31 @@ function context(
 }
 
 describe('新能源公开招聘门户', () => {
-  it('企业列表按各自协议发送统一页长并接受空终页', async () => {
-    const { registry } = createFirstPartySourceComposition();
-    for (const key of [
-      'welion.social',
-      'chilwee.campus',
-      'chilwee.social',
-      'greelto.campus',
-      'greelto.social',
-      'greelto.social.staff',
-    ]) {
-      const { adapter: source, config } = registry.resolve(key, {});
-      const ctx = context(() => Promise.reject(Error('Unexpected browser request')));
-      const events: DiscoveryEvent[] = [];
-      const http = {
-        request<T>(request: SourceHttpRequest) {
-          const params = new URL(request.url).searchParams;
-          let body: unknown;
-          if (key === 'welion.social') {
-            expect(params.get('size')).toBe('100');
-            body = { code: 0, data: [], meta: { total: 0, more: false, size: 100 } };
-          } else if (key.startsWith('chilwee.')) {
-            expect(params.get('pageSize')).toBe('100');
-            body = { code: 200, total: 0, rows: [] };
-          } else {
-            expect(JSON.parse(request.body ?? '{}')).toMatchObject({ page: 1, pageSize: 100 });
-            body = { status: 200, data: { page: 1, records: 0, rows: [] } };
-          }
-          return Promise.resolve({
-            status: 200,
-            url: request.url,
-            headers: new Headers(),
-            body,
-          } as SourceHttpResponse<T>);
-        },
-      };
-      for await (const event of source.discover({ ...ctx, config, http })) events.push(event);
-      expect(events.at(-1), key).toMatchObject({ coverage: 'complete', pages: 1 });
-    }
+  const offline = offlineSources(createFirstPartySourceComposition());
+  it.each([
+    'welion.social',
+    'chilwee.campus',
+    'chilwee.social',
+    'greelto.campus',
+    'greelto.social',
+    'greelto.social.staff',
+  ])('%s 按协议发送统一页长并接受空终页', async (key) => {
+    const ctx = offline.context(key, (request) => {
+      const params = new URL(request.url).searchParams;
+
+      if (key === 'welion.social') {
+        expect(params.get('size')).toBe('100');
+        return { code: 0, data: [], meta: { total: 0, more: false, size: 100 } };
+      } else if (key.startsWith('chilwee.')) {
+        expect(params.get('pageSize')).toBe('100');
+        return { code: 200, total: 0, rows: [] };
+      } else {
+        expect(JSON.parse(request.body ?? '{}')).toMatchObject({ page: 1, pageSize: 100 });
+        return { status: 200, data: { page: 1, records: 0, rows: [] } };
+      }
+    });
+    const { complete } = await offline.discover(key, ctx);
+    expect(complete).toMatchObject({ coverage: 'complete', pages: 1 });
   });
 
   it('读到下一页按钮禁用才完成，保留筛选参数、实际发现数和重复诊断', async () => {
@@ -106,9 +106,8 @@ describe('新能源公开招聘门户', () => {
         ],
       });
     });
-    const events: DiscoveryEvent[] = [];
-    for await (const event of adapter.discover(ctx)) events.push(event);
-    expect(events.at(-1)).toMatchObject({
+    const { complete } = await readDiscovery(adapter, ctx);
+    expect(complete).toMatchObject({
       type: 'complete',
       coverage: 'complete',
       pages: 2,
@@ -118,20 +117,7 @@ describe('新能源公开招聘门户', () => {
   });
   it('以真实详情城市及用工类型入库，拒绝其他集团成员', async () => {
     const read = (headerFields: string[]): ReturnType<typeof context> =>
-      context((request) =>
-        Promise.resolve({
-          coverage: 'complete',
-          pages: [
-            {
-              url: request.url,
-              page: 1,
-              total: 1,
-              capturedAt: 0,
-              records: [{ ...portalDetail, headerFields }],
-            },
-          ],
-        }),
-      );
+      context(({ url }) => singlePage(url, [{ ...portalDetail, headerFields }]));
     const job = { externalJobId: portalIds[0], sourceUrl: 'https://example.com', raw: {} };
     if (!adapter.fetchDetail) throw new Error('Required detail reader missing.');
     expect(await adapter.fetchDetail(job, read(['材料公司']))).toMatchObject({
@@ -163,25 +149,14 @@ describe('新能源公开招聘门户', () => {
     async ({ description, hasEmbeddedBody, missing }) => {
       const url = new URL('#/job/' + portalIds[0], adapter.metadata.canonicalEntryUrl).href;
       const job = { externalJobId: portalIds[0], sourceUrl: url, raw: {} };
-      const ctx = context((request) =>
-        Promise.resolve({
-          coverage: 'complete',
-          pages: [
-            {
-              url: request.url,
-              page: 1,
-              total: 1,
-              capturedAt: 0,
-              records: [
-                {
-                  ...portalDetail,
-                  description,
-                  ...(hasEmbeddedBody === undefined ? {} : { hasEmbeddedBody }),
-                },
-              ],
-            },
-          ],
-        }),
+      const ctx = context(({ url }) =>
+        singlePage(url, [
+          {
+            ...portalDetail,
+            description,
+            ...(hasEmbeddedBody === undefined ? {} : { hasEmbeddedBody }),
+          },
+        ]),
       );
       if (!adapter.fetchDetail) throw new Error('Required detail reader missing.');
       const detail = await adapter.fetchDetail(job, ctx);
@@ -203,41 +178,24 @@ describe('新能源公开招聘门户', () => {
       const records = url.hash.startsWith('#/job/')
         ? [portalDetail]
         : (phd ? [...portalIds] : [portalIds[0]]).map((id) => ({ id }));
-      return Promise.resolve({
-        coverage: 'complete',
-        pages: [
-          {
-            url: request.url,
-            page: 1,
-            total: records.length,
-            hasNext: false,
-            capturedAt: 0,
-            records,
-          },
-        ],
-      });
+      return singlePage(request.url, records);
     });
-    const events: DiscoveryEvent[] = [];
-    for await (const event of campus.discover({ ...ctx, config: { maximumPages: 4 } }))
-      events.push(event);
-    const jobs = events.filter((event) => event.type === 'job');
+    const { jobs, complete } = await readDiscovery(campus, { ...ctx, config: { maximumPages: 4 } });
     expect(jobs).toHaveLength(2);
-    const first = jobs[0]?.job;
+    const first = jobs[0];
     if (!first || !campus.fetchDetail) throw new Error('Missing campus job.');
     expect(first.raw).toMatchObject({ portals: ['global', 'phd', 'ctp', 'technical'] });
     expect(first.sourceUrl).toContain('/148948#/job/');
     expect((await campus.fetchDetail(first, ctx)).sourcePrivateJson).toEqual({
       portals: ['global', 'phd', 'ctp', 'technical'],
     });
-    expect(events.at(-1)).toMatchObject({
+    expect(complete).toMatchObject({
       coverage: 'complete',
       discoveredCount: 2,
       diagnostics: { duplicateIds: 3, absenceReliable: true },
     });
-    const partial: DiscoveryEvent[] = [];
-    for await (const event of campus.discover({ ...ctx, config: { maximumPages: 2 } }))
-      partial.push(event);
-    expect(partial.at(-1)).toMatchObject({
+    const partial = await readDiscovery(campus, { ...ctx, config: { maximumPages: 2 } });
+    expect(partial.complete).toMatchObject({
       coverage: 'partial',
       diagnostics: { absenceReliable: false, reason: 'maximum_pages_reached' },
     });
@@ -256,19 +214,8 @@ describe('新能源公开招聘门户', () => {
         undefined,
         true,
       );
-      const read = context((request) =>
-        Promise.resolve({
-          coverage: 'complete',
-          pages: [
-            {
-              url: request.url,
-              page: 1,
-              total: 1,
-              capturedAt: 0,
-              records: [{ ...portalDetail, metadata: {}, headerFields }],
-            },
-          ],
-        }),
+      const read = context(({ url }) =>
+        singlePage(url, [{ ...portalDetail, metadata: {}, headerFields }]),
       );
       if (!headline.fetchDetail) throw new Error('Required detail reader missing.');
       const detail = await headline.fetchDetail(
@@ -321,5 +268,103 @@ describe('新能源公开招聘门户', () => {
       context(() => Promise.reject(new Error('Unexpected browser'))),
     );
     expect(result.job.locations).toEqual(locations);
+  });
+});
+describe('宁德时代社招展开卡片', () => {
+  const id = 'd4aeea3c-bd2e-4ded-8449-4a70cfa68bed';
+  const detailUrl = catlSocialEntry.replace('#/jobs', '#/job/' + id);
+  const card = {
+    title: '测试工程师',
+    location: '福建·宁德市',
+    description: '完整的官网职位正文',
+    url: detailUrl,
+  };
+
+  /** 通过公开分页契约构造一张卡片，并记录缺少字段时访问的详情链接。 */
+
+  async function fixture(
+    expandedCard: Partial<typeof card>,
+    officialDescription = '独立详情正文',
+    metadata: Record<string, string> = {},
+    headerFields = ['上海市'],
+    hasEmbeddedBody = false,
+  ): Promise<{ detailReads: string[]; job: DiscoveredJob; detail: () => Promise<unknown> }> {
+    const detailReads: string[] = [];
+    const ctx = context(({ url, mokaExpandedCards }) => {
+      expect(mokaExpandedCards).toBe('verify-body');
+      const body = {
+        id,
+        title: card.title,
+        description: officialDescription,
+        hasEmbeddedBody,
+        metadata,
+        headerFields,
+        headerLocations: [],
+      };
+      if (!url.includes('#/job/')) return singlePage(url, [{ id, expandedCard }]);
+      detailReads.push(url);
+      return singlePage(url, [body]);
+    });
+    const adapter = createCatlSocialAdapter();
+    const {
+      jobs: [job],
+    } = await readDiscovery(adapter, ctx);
+    const fetchDetail = adapter.fetchDetail;
+    if (!job || !fetchDetail) throw new Error('Missing discovered job');
+    return { job, detailReads, detail: () => fetchDetail(job, ctx) };
+  }
+  it.each(['厦门', ''])('回查正文时优先采用官方工作地，人数保留为缺少地点', async (city) => {
+    const { detail, detailReads } = await fixture(
+      { ...card, description: '' },
+      '独立详情正文',
+      { 工作地点: city },
+      ['3'],
+    );
+    expect(await detail()).toMatchObject({
+      locations: city ? [city] : [],
+      description: '独立详情正文',
+    });
+    expect(detailReads).toEqual([detailUrl]);
+  });
+  it.each(['\n', '暂无', '待定', '待完善', '--'])(
+    '仅在独立详情确认该职位无官方正文后记录跳过',
+    async (body) => {
+      const { job, detailReads } = await fixture({ ...card, description: body }, body);
+      expect(job).toMatchObject({
+        externalJobId: id,
+        skip: { reason: 'missing_official_body', recruitmentCategory: 'social' },
+      });
+      expect(detailReads).toEqual([detailUrl]);
+    },
+  );
+  it.each([
+    [card, card.description, card.location, 0],
+    [
+      { ...card, description: '参与待完善流程设计，暂无海外出差要求。' },
+      '参与待完善流程设计，暂无海外出差要求。',
+      card.location,
+      0,
+    ],
+    [{ ...card, location: '' }, '独立详情正文', '上海市', 1],
+    [{ ...card, description: '' }, '独立详情正文', '上海市', 1],
+    [{ ...card, url: 'https://example.com/other' }, '独立详情正文', '上海市', 1],
+  ] as const)(
+    '从可核对身份的完整卡片读正文，缺字段或链接不一致时回详情',
+    async (input, description, city, calls) => {
+      const { detail, detailReads } = await fixture(input);
+      expect(await detail()).toMatchObject({
+        externalJobId: id,
+        detailUrl,
+        description,
+        locations: [city],
+        recruitmentCategory: 'social',
+      });
+      expect(detailReads).toEqual(calls ? [detailUrl] : []);
+    },
+  );
+  it('正文存在附件时不把占位文字作为职位描述或已确认缺正文', async () => {
+    const { job, detail } = await fixture({ ...card, description: '暂无' }, '暂无', {}, [], true);
+    expect(job.skip).toBeUndefined();
+    await expect(detail()).rejects.toThrow(/no verified text/);
   });
 });

@@ -23,7 +23,15 @@ const config: NextConfig = {
 
 /** 开发服务端由 Node 加载共享的第三方库，仍让 Next 跟踪工作区源码的热更新。 */
 export default function webConfig(phase: string): NextConfig {
-  return phase === PHASE_DEVELOPMENT_SERVER
-    ? { ...config, serverExternalPackages: ['zod', 'cron-parser', 'smol-toml'] }
-    : { ...config, experimental: { preloadEntriesOnStart: false } };
+  if (phase === PHASE_DEVELOPMENT_SERVER)
+    return { ...config, serverExternalPackages: ['zod', 'cron-parser', 'smol-toml'] };
+  const runId = process.env.JOBHUNTER_BROWSER_TEST_RUN_ID;
+  return {
+    ...config,
+    experimental: { preloadEntriesOnStart: false },
+    // 仅本轮专用构建能识别夹具标识，正式构建不接受运行时环境变量开启夹具。
+    ...(runId && config.distDir === `.next-browser-fixture-${runId}`
+      ? { compiler: { defineServer: { __BROWSER_FIXTURE_ID__: runId } } }
+      : {}),
+  };
 }

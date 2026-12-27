@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseId } from '@jobhunter/common/domain';
-import type {
-  DiscoverContext,
-  DiscoveryEvent,
-  SourcePageClient,
-} from '@jobhunter/recruitment/source-contracts';
+import { samplePage, readDiscovery } from './offline-http.js';
+import type { DiscoverContext, DiscoveryEvent } from '@jobhunter/recruitment/source-contracts';
 import { deepseekEmployment } from '../../src/sources/companies/deepseek/runtime.js';
 import { createMokaCardAdapter } from '../../src/sources/shared/moka/cards.js';
 import type { InlineJobFields } from '../../src/sources/shared/paged-json/adapter.js';
@@ -48,35 +45,27 @@ async function discover(
     recruitmentType: 'campus',
   });
   const detailReads: string[] = [];
-  const collect: NonNullable<SourcePageClient['collect']> = (request) => {
-    const detail = request.url.includes('#/job/');
-    if (detail) detailReads.push(request.url);
-    else expect(request.mokaExpandedCards).toBe('headers');
-    return Promise.resolve({
-      coverage: 'complete',
-      pages: [
+
+  const page = samplePage(
+    (request) => {
+      if (!request.url.includes('#/job/')) {
+        expect(request.mokaExpandedCards).toBe('headers');
+        return records;
+      }
+      detailReads.push(request.url);
+      return [
         {
-          page: 1,
-          url: redirect ?? request.url,
-          capturedAt: 0,
-          total: records.length,
-          hasNext: false,
-          records: detail
-            ? [
-                {
-                  id: first,
-                  title: '社招团队实习项目负责人',
-                  description: '官网详情正文',
-                  metadata: { 职位性质: '实习', 工作地点: '南京市' },
-                  headerFields: [],
-                  headerLocations: [],
-                },
-              ]
-            : records,
+          id: first,
+          title: '社招团队实习项目负责人',
+          description: '官网详情正文',
+          metadata: { 职位性质: '实习', 工作地点: '南京市' },
+          headerFields: [],
+          headerLocations: [],
         },
-      ],
-    });
-  };
+      ];
+    },
+    redirect ? { url: redirect } : {},
+  );
   const context: DiscoverContext<{ maximumPages: number }> = {
     sourceId: parseId('018f0000-0000-7000-8000-000000001032', 'JobSource'),
     companyId: parseId('018f0000-0000-7000-8000-000000000310', 'Company'),
@@ -86,15 +75,14 @@ async function discover(
     signal: new AbortController().signal,
     cursor: null,
     http: { request: () => Promise.reject(Error('Unexpected request')) },
-    page: { collect, snapshot: () => Promise.reject(Error('Unexpected snapshot')) },
+
+    page,
   };
-  const events: DiscoveryEvent[] = [];
-  for await (const event of adapter.discover(context)) events.push(event);
-  const jobs = events.filter((event) => event.type === 'job');
+  const { jobs, complete } = await readDiscovery(adapter, context);
+  if (!adapter.fetchDetail) throw Error('Missing Moka detail reader');
   const readDetail = adapter.fetchDetail;
-  if (!readDetail) throw Error('Missing Moka detail reader');
-  const details = await Promise.all(jobs.map(({ job }) => readDetail(job, context)));
-  return { details, detailReads, complete: events.at(-1) };
+  const details = await Promise.all(jobs.map((job) => readDetail(job, context)));
+  return { details, detailReads, complete };
 }
 
 describe('人工智能行业企业与公开招聘分区', () => {

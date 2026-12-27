@@ -84,23 +84,35 @@ function session(
   };
 }
 
+/** 同一帐号下仅更新安全上下文，跨帐号场景显式覆盖。 */
+function credentials(
+  security = 'old',
+  account = 'account',
+  bst = 'bst',
+  token = 'ordinary',
+): { token: string; cookies: BrowserCookie[] } {
+  return {
+    token,
+    cookies: [
+      { ...cookie, name: 'wt2', value: account },
+      { ...cookie, name: 'bst', value: bst },
+      { ...cookie, name: '__zp_stoken__', value: security },
+    ],
+  };
+}
+/** 每轮恢复均先读取列表，随后详情被拦截。 */
+function blockedFetch(): ReturnType<typeof vi.fn<typeof fetch>> {
+  return vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(page(['a'])))
+    .mockResolvedValueOnce(Response.json({ code: 37 }));
+}
 describe('BOSS HTTP 会话', () => {
-  it('详情 37 后只调用一次普通会话更新，确认上下文变化才重发 HTTP', async () => {
+  it('详情 37 后只调用一次普通会话更新，确认上下文变化才重发 HTTP', async ({ signal }) => {
     let now = 1_800_000_000_000;
     let security = 'old';
-    const context = (): { token: string; cookies: BrowserCookie[] } => ({
-      token: 'ordinary',
-      cookies: [
-        { ...cookie, name: 'wt2', value: 'account' },
-        { ...cookie, name: 'bst', value: 'bst' },
-        { ...cookie, name: '__zp_stoken__', value: security },
-      ],
-    });
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json(page(['a'])))
-      .mockResolvedValueOnce(Response.json({ code: 37 }))
-      .mockResolvedValueOnce(Response.json(detail('a')));
+    const context = (): ReturnType<typeof credentials> => credentials(security);
+    const fetcher = blockedFetch().mockResolvedValueOnce(Response.json(detail('a')));
     const renewContext = vi.fn((jobId: string): Promise<void> => {
       expect(jobId).toBe('a');
       expect(fetcher).toHaveBeenCalledTimes(2);
@@ -115,7 +127,6 @@ describe('BOSS HTTP 会话', () => {
       renewContext,
       now: () => now,
     });
-    const signal = new AbortController().signal;
     try {
       // 1、HTTP 仍负责列表、失败详情及恢复后的完整正文。
       await client.readNext(signal);
@@ -137,20 +148,10 @@ describe('BOSS HTTP 会话', () => {
     }
   });
 
-  it('显式只读恢复不自动点击，自动恢复无更新也不重复点击或发送职位 HTTP', async () => {
+  it('显式只读恢复不自动点击，自动恢复无更新也不重复点击或发送职位 HTTP', async ({ signal }) => {
     let now = 1_800_000_000_000;
-    const context = (): { token: string; cookies: BrowserCookie[] } => ({
-      token: 'ordinary',
-      cookies: [
-        { ...cookie, name: 'wt2', value: 'account' },
-        { ...cookie, name: 'bst', value: 'bst' },
-        { ...cookie, name: '__zp_stoken__', value: 'old' },
-      ],
-    });
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json(page(['a'])))
-      .mockResolvedValueOnce(Response.json({ code: 37 }));
+    const context = (): ReturnType<typeof credentials> => credentials();
+    const fetcher = blockedFetch();
     const renewContext = vi.fn().mockResolvedValue(undefined);
     const wait = vi.spyOn(timers, 'setTimeout').mockImplementation((delay) => {
       now += Number(delay);
@@ -164,7 +165,6 @@ describe('BOSS HTTP 会话', () => {
       renewContext,
       now: () => now,
     });
-    const signal = new AbortController().signal;
     try {
       // 1、人工显式恢复保持只读；自动路径执行一次后最多观察三十秒。
       await client.readNext(signal);
@@ -186,18 +186,8 @@ describe('BOSS HTTP 会话', () => {
 
   it('恢复普通点击期间取消后不重发失败详情', async () => {
     const controller = new AbortController();
-    const context = {
-      token: 'ordinary',
-      cookies: [
-        { ...cookie, name: 'wt2', value: 'account' },
-        { ...cookie, name: 'bst', value: 'bst' },
-        { ...cookie, name: '__zp_stoken__', value: 'old' },
-      ],
-    };
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json(page(['a'])))
-      .mockResolvedValueOnce(Response.json({ code: 37 }));
+    const context = credentials();
+    const fetcher = blockedFetch();
     const client = new BossHttpSession({
       ...context,
       observedListUrl,
@@ -259,21 +249,15 @@ describe('BOSS HTTP 会话', () => {
       }
     },
   );
-  it('网络预算跨 37 恢复保留，退避独立计数且不重抓列表', async () => {
+  it('网络预算跨 37 恢复保留，退避独立计数且不重抓列表', async ({ signal }) => {
     let now = 1_800_000_000_000;
     let version = 0;
     const wait = vi.spyOn(timers, 'setTimeout').mockImplementation((delay) => {
       now += Number(delay);
       return Promise.resolve(undefined);
     });
-    const context = (): { token: string; cookies: BrowserCookie[] } => ({
-      token: 'ordinary',
-      cookies: [
-        { ...cookie, name: 'wt2', value: 'account' },
-        { ...cookie, name: 'bst', value: 'bst' },
-        { ...cookie, name: '__zp_stoken__', value: `security-${String(version)}` },
-      ],
-    });
+    const context = (): ReturnType<typeof credentials> =>
+      credentials(`security-${String(version)}`);
     const network = (): TypeError =>
       new TypeError('private', {
         cause: Object.assign(new Error('private'), { code: 'ECONNRESET' }),
@@ -289,7 +273,6 @@ describe('BOSS HTTP 会话', () => {
       readContext: () => Promise.resolve(context()),
       now: () => (now += 5000),
     });
-    const signal = new AbortController().signal;
     try {
       await client.readNext(signal);
       for (let i = 0; i < 3; i++) {
@@ -370,34 +353,21 @@ describe('BOSS HTTP 会话', () => {
     let now = 1_800_000_000_000;
     let checks = 0;
     const controller = new AbortController();
-    const context = (
-      security: string,
-      account = 'account',
-    ): { token: string; cookies: BrowserCookie[] } => ({
-      token: 'ordinary',
-      cookies: [
-        { ...cookie, name: 'wt2', value: account },
-        { ...cookie, name: 'bst', value: 'bst' },
-        { ...cookie, name: '__zp_stoken__', value: security },
-      ],
-    });
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json(page(['a'])))
-      .mockResolvedValueOnce(Response.json({ code: 37 }))
-      .mockResolvedValueOnce(Response.json(detail('a')));
+    const fetcher = blockedFetch().mockResolvedValueOnce(Response.json(detail('a')));
     const client = new BossHttpSession({
-      ...context('old'),
+      ...credentials('old'),
       observedListUrl,
       fetch: fetcher,
       now: () => now,
       readContext: () => {
         // 请求前的正常认证同步不计入 37 后恢复检查。
-        if (fetcher.mock.calls.length < 2) return Promise.resolve(context('old'));
+        if (fetcher.mock.calls.length < 2) return Promise.resolve(credentials('old'));
         checks++;
-        if (checks === 1 || mode === 'expired') return Promise.resolve(context('old'));
+        if (checks === 1 || mode === 'expired') return Promise.resolve(credentials('old'));
         if (mode === 'read_failed') return Promise.reject(new Error('private'));
-        return Promise.resolve(context('new', mode === 'account_changed' ? 'other' : 'account'));
+        return Promise.resolve(
+          credentials('new', mode === 'account_changed' ? 'other' : 'account'),
+        );
       },
     });
     // 1、用合成时钟推进检查，不等待真实时间；期间 HTTP 次数必须固定。
@@ -441,17 +411,11 @@ describe('BOSS HTTP 会话', () => {
     }
   });
 
-  it('每段必须更新安全上下文，五次有效恢复后终止', async () => {
+  it('每段必须更新安全上下文，五次有效恢复后终止', async ({ signal }) => {
     let now = 1_800_000_000_000;
     let version = 0;
-    const context = (): { token: string; cookies: BrowserCookie[] } => ({
-      token: 'ordinary',
-      cookies: [
-        { ...cookie, name: 'wt2', value: 'account' },
-        { ...cookie, name: 'bst', value: `bst-${String(version)}` },
-        { ...cookie, name: '__zp_stoken__', value: `security-${String(version)}` },
-      ],
-    });
+    const context = (): ReturnType<typeof credentials> =>
+      credentials(`security-${String(version)}`, 'account', `bst-${String(version)}`);
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json(page(['a'])))
@@ -463,7 +427,6 @@ describe('BOSS HTTP 会话', () => {
       readContext: () => Promise.resolve(context()),
       now: () => (now += 6000),
     });
-    const signal = new AbortController().signal;
     await client.readNext(signal);
     await expect(client.readDetail('a', signal)).rejects.toThrow();
     for (let i = 1; i <= 5; i++) {
@@ -492,14 +455,8 @@ describe('BOSS HTTP 会话', () => {
     let bst = 'ordinary-bst';
     let readFailure = false;
     let missing = false;
-    const context = (): { token: string; cookies: BrowserCookie[] } => ({
-      token: missing ? '' : 'ordinary-token',
-      cookies: [
-        { ...cookie, name: 'wt2', value: account },
-        { ...cookie, name: 'bst', value: bst },
-        { ...cookie, name: '__zp_stoken__', value: security },
-      ],
-    });
+    const context = (): ReturnType<typeof credentials> =>
+      credentials(security, account, bst, missing ? '' : 'ordinary-token');
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json(page(['a'])))
@@ -564,7 +521,7 @@ describe('BOSS HTTP 会话', () => {
     }
     client.disconnect();
   });
-  it('正常串行请求不要求时钟跨过五秒边界', async () => {
+  it('正常串行请求不要求时钟跨过五秒边界', async ({ signal }) => {
     // 1、固定时钟模拟连续完成的响应，不应等待实验节流计时器。
     const base = 1_800_000_000_000;
     const timestamps: number[] = [];
@@ -580,13 +537,13 @@ describe('BOSS HTTP 会话', () => {
       },
     });
     // 2、只模拟本地响应；同一时刻可串行完成下一次 HTTP。
-    await client.readNext(new AbortController().signal);
-    await client.readNext(new AbortController().signal);
+    await client.readNext(signal);
+    await client.readNext(signal);
     expect(timestamps).toEqual([base, base]);
     client.disconnect();
   });
 
-  it('列表和详情的时间戳在读取认证上下文后按实际发送时刻生成', async () => {
+  it('列表和详情的时间戳在读取认证上下文后按实际发送时刻生成', async ({ signal }) => {
     // 1、模拟读取上下文耗时，离线重现排队前构造 URL 导致的陈旧时间戳。
     let now = 1_800_000_000_000;
     const requests: { timestamp: string | null; sentAt: number }[] = [];
@@ -608,15 +565,15 @@ describe('BOSS HTTP 会话', () => {
       },
     });
     // 2、覆盖两个端点；显式推进时钟避免测试向真实网站请求或等待节流。
-    await client.readNext(new AbortController().signal);
+    await client.readNext(signal);
     now += 5_000;
-    await client.readDetail('a', new AbortController().signal);
+    await client.readDetail('a', signal);
     expect(requests).toHaveLength(2);
     for (const request of requests) expect(request.timestamp).toBe(String(request.sentAt));
     client.disconnect();
   });
 
-  it('每次请求只读新认证上下文，不发送浏览器特征或保留旧 token', async () => {
+  it('每次请求只读新认证上下文，不发送浏览器特征或保留旧 token', async ({ signal }) => {
     let now = Date.now();
     const readContext = vi
       .fn()
@@ -636,8 +593,8 @@ describe('BOSS HTTP 会话', () => {
       fetch: fetcher,
       now: () => (now += 6_000),
     });
-    await client.readNext(new AbortController().signal);
-    await client.readDetail('a', new AbortController().signal);
+    await client.readNext(signal);
+    await client.readDetail('a', signal);
     const first = new Headers(fetcher.mock.calls[0]?.[1]?.headers);
     const second = new Headers(fetcher.mock.calls[1]?.[1]?.headers);
     expect(first.get('token')).toBe('page-one');
@@ -681,7 +638,7 @@ describe('BOSS HTTP 会话', () => {
     },
   );
 
-  it('认证头拒绝注入且不使用其他域的 bst', async () => {
+  it('认证头拒绝注入且不使用其他域的 bst', async ({ signal }) => {
     expect(
       () =>
         new BossHttpSession({
@@ -696,11 +653,11 @@ describe('BOSS HTTP 会话', () => {
       observedListUrl,
       fetch: fetcher,
     });
-    await client.readNext(new AbortController().signal);
+    await client.readNext(signal);
     expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).has('zp_token')).toBe(false);
   });
 
-  it('排除空公司 ID 并计数，全被排除的一批不冒充末页', async () => {
+  it('排除空公司 ID 并计数，全被排除的一批不冒充末页', async ({ signal }) => {
     const { client } = session([
       {
         code: 0,
@@ -712,7 +669,6 @@ describe('BOSS HTTP 会话', () => {
       },
       page(['valid'], false),
     ]);
-    const signal = new AbortController().signal;
     expect(await client.readNext(signal)).toEqual({
       candidates: [],
       hasMore: true,
@@ -745,7 +701,7 @@ describe('BOSS HTTP 会话', () => {
     expect(requests).toHaveLength(2);
   });
 
-  it('跨页去重保留官网原始条数，匿名条目仍单独计数', async () => {
+  it('跨页去重保留官网原始条数，匿名条目仍单独计数', async ({ signal }) => {
     const { client } = session([
       page(['a']),
       {
@@ -757,7 +713,6 @@ describe('BOSS HTTP 会话', () => {
         },
       },
     ]);
-    const signal = new AbortController().signal;
     await client.readNext(signal);
     const observe = vi.fn();
     const batch = await client.readNext(signal, observe);
@@ -794,7 +749,7 @@ describe('BOSS HTTP 会话', () => {
     expect(JSON.stringify(batch)).not.toContain('job_detail/c.html');
   });
 
-  it('公司 ID 未知类型仍阻断整批', async () => {
+  it('公司 ID 未知类型仍阻断整批', async ({ signal }) => {
     const { client } = session([
       {
         code: 0,
@@ -805,13 +760,12 @@ describe('BOSS HTTP 会话', () => {
         },
       },
     ]);
-    await expect(client.readNext(new AbortController().signal)).rejects.toMatchObject({
+    await expect(client.readNext(signal)).rejects.toMatchObject({
       category: 'parse_changed',
     });
   });
-  it('两批列表和基于本批条目参数的详情闭环，不返回临时访问参数', async () => {
+  it('两批列表和基于本批条目参数的详情闭环，不返回临时访问参数', async ({ signal }) => {
     const { client, requests } = session([page(['a']), page(['b']), detail('b')]);
-    const signal = new AbortController().signal;
     expect((await client.readNext(signal)).candidates[0]?.externalJobId).toBe('a');
     const second = await client.readNext(signal);
     expect(second.candidates[0]?.externalJobId).toBe('b');
@@ -824,7 +778,7 @@ describe('BOSS HTTP 会话', () => {
     expect(requests.every((r) => r.init?.redirect === 'manual')).toBe(true);
   });
 
-  it('HTTP 每五页后等待剩余时间，保留原会话并继续翻页', async () => {
+  it('HTTP 每五页后等待剩余时间，保留原会话并继续翻页', async ({ signal }) => {
     let now = 1_800_000_000_000;
     const wait = vi.spyOn(timers, 'setTimeout').mockImplementation((delay) => {
       now += Number(delay);
@@ -835,7 +789,6 @@ describe('BOSS HTTP 会话', () => {
       Array.from({ length: 11 }, (_, i) => page([String(i + 1)])),
       () => now,
     );
-    const signal = new AbortController().signal;
     try {
       for (let i = 0; i < 5; i++) await client.readNext(signal);
       expect(wait).not.toHaveBeenCalled();
@@ -854,12 +807,10 @@ describe('BOSS HTTP 会话', () => {
     }
   });
 
-  it('首页首次 37 即冻结会话且不泄露错误原文', async () => {
+  it('首页首次 37 即冻结会话且不泄露错误原文', async ({ signal }) => {
     const blocked = { code: 37, message: '您的环境存在异常. test-secret' };
     const { client, requests } = session([blocked, blocked]);
-    const error: unknown = await client
-      .readNext(new AbortController().signal)
-      .catch((e: unknown) => e);
+    const error: unknown = await client.readNext(signal).catch((e: unknown) => e);
     expect(error).toMatchObject({
       category: 'access_blocked',
       businessCode: 37,
@@ -867,25 +818,16 @@ describe('BOSS HTTP 会话', () => {
     });
     expect(error instanceof Error ? error.message : '').not.toContain('test-secret');
     expect(error instanceof Error ? error.message : '').toMatch(/bytes=\d+;sha256=[0-9a-f]{16}/);
-    await expect(client.readNext(new AbortController().signal)).rejects.toMatchObject({
+    await expect(client.readNext(signal)).rejects.toMatchObject({
       category: 'session_unavailable',
     });
     expect(requests.map((r) => r.url.searchParams.get('page'))).toEqual(['1']);
   });
 
-  it('未知业务码不归为未登录', async () => {
-    const { client } = session([{ code: 99999, message: 'private response' }]);
-    await expect(client.readNext(new AbortController().signal)).rejects.toMatchObject({
-      category: 'upstream_error',
-      businessCode: 99999,
-    });
-  });
-
-  it('后续页 37 立即停止，不重试也不推进游标', async () => {
+  it('后续页 37 立即停止，不重试也不推进游标', async ({ signal }) => {
     const wait = vi.spyOn(timers, 'setTimeout').mockResolvedValue(undefined);
     wait.mockClear();
     const { client, requests } = session([page(['a']), { code: 37 }, page(['b']), page(['c'])]);
-    const signal = new AbortController().signal;
     try {
       await client.readNext(signal);
       const sent = vi.fn();
@@ -903,29 +845,22 @@ describe('BOSS HTTP 会话', () => {
     }
   });
 
-  assertExamples([page(['a', 'a']), page([])])('拒绝重复 ID 或矛盾空页', async (response) => {
-    const { client } = session([response]);
-    await expect(client.readNext(new AbortController().signal)).rejects.toMatchObject({
-      category: 'parse_changed',
-    });
-  });
-
-  it('重复批次不是正常末页', async () => {
+  it('重复批次不是正常末页', async ({ signal }) => {
     const { client } = session([page(['a']), page(['a'])]);
-    await client.readNext(new AbortController().signal);
-    await expect(client.readNext(new AbortController().signal)).rejects.toMatchObject({
+    await client.readNext(signal);
+    await expect(client.readNext(signal)).rejects.toMatchObject({
       category: 'parse_changed',
     });
   });
 
-  it('明确末页之后不继续请求', async () => {
+  it('明确末页之后不继续请求', async ({ signal }) => {
     const { client, requests } = session([page([], false)]);
-    expect(await client.readNext(new AbortController().signal)).toEqual({
+    expect(await client.readNext(signal)).toEqual({
       candidates: [],
       hasMore: false,
       skippedMissingCompanyId: 0,
     });
-    await client.readNext(new AbortController().signal);
+    await client.readNext(signal);
     expect(requests).toHaveLength(1);
   });
 
@@ -939,21 +874,24 @@ describe('BOSS HTTP 会话', () => {
     });
   });
 
-  it('重定向不转发凭据', async () => {
-    const { client, requests } = session([
-      new Response(null, { status: 302, headers: { location: 'https://example.com' } }),
-    ]);
-    await expect(client.readNext(new AbortController().signal)).rejects.toMatchObject({
-      category: 'upstream_error',
-    });
+  it.each([
+    [
+      '重定向',
+      () => new Response(null, { status: 302, headers: { location: 'https://example.com' } }),
+      { category: 'upstream_error' },
+    ],
+    [
+      '超大响应',
+      () => new Response('x'.repeat(2 * 1024 * 1024 + 1)),
+      { category: 'parse_changed' },
+    ],
+    ['未知业务码', () => ({ code: 99999 }), { category: 'upstream_error', businessCode: 99999 }],
+    ['重复 ID', () => page(['a', 'a']), { category: 'parse_changed' }],
+    ['矛盾空页', () => page([]), { category: 'parse_changed' }],
+  ] as const)('%s 不重试或转发凭据', async (_, response, expected) => {
+    const { client, requests } = session([response()]);
+    await expect(client.readNext(new AbortController().signal)).rejects.toMatchObject(expected);
     expect(requests).toHaveLength(1);
-  });
-
-  it('拒绝超大响应', async () => {
-    const { client } = session([new Response('x'.repeat(2 * 1_024 * 1_024 + 1))]);
-    await expect(client.readNext(new AbortController().signal)).rejects.toMatchObject({
-      category: 'parse_changed',
-    });
   });
 
   it('取消后不发请求', async () => {
@@ -964,7 +902,7 @@ describe('BOSS HTTP 会话', () => {
     expect(requests).toHaveLength(0);
   });
 
-  it('断开后丢弃迟到结果', async () => {
+  it('断开后丢弃迟到结果', async ({ signal }) => {
     let release!: (response: Response) => void;
     const fetcher = vi.fn(
       () =>
@@ -973,11 +911,11 @@ describe('BOSS HTTP 会话', () => {
         }),
     );
     const client = new BossHttpSession({ cookies: [cookie], observedListUrl, fetch: fetcher });
-    const result = client.readNext(new AbortController().signal);
+    const result = client.readNext(signal);
     client.disconnect();
     release(Response.json(page(['a'])));
     await expect(result).rejects.toBeDefined();
-    await expect(client.readDetail('a', new AbortController().signal)).rejects.toMatchObject({
+    await expect(client.readDetail('a', signal)).rejects.toMatchObject({
       category: 'session_unavailable',
     });
   });

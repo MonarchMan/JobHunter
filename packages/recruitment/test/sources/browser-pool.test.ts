@@ -1,296 +1,132 @@
 import { SourceError, type SourcePageClient } from '@jobhunter/recruitment/source-contracts';
-import { describe, expect, it } from 'vitest';
-import {
-  BrowserPool,
-  createPooledSourcePageClient,
-  type BrowserSession,
-  type BrowserSessionFactory,
-} from '../../src/sources/index.js';
+import { describe, expect, it, vi } from 'vitest';
+import { BrowserPool, createPooledSourcePageClient } from '../../src/sources/index.js';
+import type {
+  BrowserPoolOptions,
+  BrowserPoolRequest,
+} from '../../src/sources/shared/browser/browser-pool.js';
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
-function deferred(): { promise: Promise<void>; resolve: () => void } {
-  let resolve!: () => void;
-  const promise = new Promise<void>((next) => {
-    resolve = next;
+/** 每个会话返回独立编号，可在创建或回收首个会话时注入错误。 */
+function poolFixture(
+  options: BrowserPoolOptions = {},
+  fail?: 'create' | 'close',
+): {
+  pool: BrowserPool<number>;
+  create: () => Promise<unknown>;
+  close: (id: number) => Promise<void>;
+  run: (overrides?: Partial<BrowserPoolRequest<number, number>>) => Promise<number>;
+} {
+  const close = vi.fn((id: number) =>
+    id === 1 && fail === 'close' ? Promise.reject(Error('cleanup failed')) : Promise.resolve(),
+  );
+  let count = 0;
+  const create = vi.fn(() => {
+    const page = ++count;
+    if (page === 1 && fail === 'create') return Promise.reject(Error('browser unavailable'));
+    return Promise.resolve({ page, close: () => close(page) });
   });
-  return { promise, resolve };
-}
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
-function factoryFor(
-  onCreate: (sourceKey: string) => void,
-  onClose: () => void,
-  page = {},
-): BrowserSessionFactory<typeof page> {
-  return {
-    create(input): Promise<BrowserSession<typeof page>> {
-      onCreate(input.sourceKey);
-      const session: BrowserSession<typeof page> = {
-        page,
-        close(): Promise<void> {
-          onClose();
-          return Promise.resolve();
-        },
-      };
-      return Promise.resolve(session);
-    },
-  };
+  const pool = new BrowserPool<number>(
+    { create },
+    { maxConcurrency: 1, defaultTimeoutMs: 1_000, ...options },
+  );
+  let request = 0;
+  const run = (overrides: Partial<BrowserPoolRequest<number, number>> = {}): Promise<number> =>
+    pool.execute({
+      sourceKey: 'demo',
+      requestId: 'req-' + String(++request),
+      signal: new AbortController().signal,
+      execute: (page) => Promise.resolve(page),
+      ...overrides,
+    });
+  return { pool, create, close, run };
 }
 
 describe('BrowserPool', () => {
-  it('limits concurrency and always closes isolated sessions', async () => {
-    let active = 0;
-    let peak = 0;
-    let created = 0;
-    let closed = 0;
-    const factory: BrowserSessionFactory<number> = {
-      create(): Promise<BrowserSession<number>> {
-        const page = ++created;
-        active += 1;
-        peak = Math.max(peak, active);
-        const session: BrowserSession<number> = {
-          page,
-          close(): Promise<void> {
-            active -= 1;
-            closed += 1;
-            return Promise.resolve();
-          },
-        };
-        return Promise.resolve(session);
-      },
-    };
-    const pool = new BrowserPool(factory, { maxConcurrency: 2, defaultTimeoutMs: 1_000 });
-    const signal = new AbortController().signal;
-    const results = await Promise.all(
-      [1, 2, 3, 4].map((value) =>
-        pool.execute({
-          sourceKey: 'demo',
-          requestId: `request-${String(value)}`,
-          signal,
-          execute: async (page) => {
-            await new Promise((resolve) => setTimeout(resolve, 5));
-            return page;
-          },
-        }),
-      ),
+  it('并发不超过两个隔离会话，结束后全部释放', async () => {
+    const { pool, create, run, close } = poolFixture({ maxConcurrency: 2 });
+    const gate = Promise.withResolvers<undefined>();
+    const requests = Array.from({ length: 4 }, () =>
+      run({
+        execute: async (page) => {
+          await gate.promise;
+          return page;
+        },
+      }),
     );
-
-    expect(results).toEqual([1, 2, 3, 4]);
-    expect(peak).toBe(2);
-    expect(active).toBe(0);
-    expect(created).toBe(4);
-    expect(closed).toBe(4);
+    expect(pool.activeCount).toBe(2);
+    expect(pool.queuedCount).toBe(2);
+    gate.resolve(undefined);
+    await expect(Promise.all(requests)).resolves.toEqual([1, 2, 3, 4]);
+    expect(create).toHaveBeenCalledTimes(4);
+    expect(close).toHaveBeenCalledTimes(4);
+    expect(pool.activeCount).toBe(0);
   });
 
-  it('cancels queued work without opening a session', async () => {
-    const first = deferred();
-    let created = 0;
-    const pool = new BrowserPool(
-      factoryFor(
-        () => {
-          created += 1;
-        },
-        () => undefined,
-      ),
-      { maxConcurrency: 1, defaultTimeoutMs: 1_000 },
-    );
-    const firstController = new AbortController();
-    const secondController = new AbortController();
-    const running = pool.execute({
-      sourceKey: 'demo',
-      requestId: 'running',
-      signal: firstController.signal,
-      execute: async () => {
-        await first.promise;
-        return 'first';
-      },
-    });
-    while (pool.activeCount !== 1) await new Promise((resolve) => setTimeout(resolve, 0));
-    const queued = pool.execute({
-      sourceKey: 'demo',
-      requestId: 'queued',
-      signal: secondController.signal,
-      execute: () => Promise.resolve('second'),
-    });
-    secondController.abort();
+  it('队列内取消不创建新会话', async () => {
+    const { pool, create, run } = poolFixture();
+    const first = Promise.withResolvers<number>();
+    const running = run({ execute: () => first.promise });
+    const controller = new AbortController();
+    const queued = run({ signal: controller.signal });
+    controller.abort();
     await expect(queued).rejects.toMatchObject({ category: 'temporary' });
     expect(pool.queuedCount).toBe(0);
-    expect(created).toBe(1);
-    first.resolve();
-    await expect(running).resolves.toBe('first');
+    expect(create).toHaveBeenCalledTimes(1);
+    first.resolve(1);
+    await expect(running).resolves.toBe(1);
   });
 
-  it('times out work and reclaims the session', async () => {
-    let closed = 0;
-    const pool = new BrowserPool(
-      factoryFor(
-        () => undefined,
-        () => {
-          closed += 1;
-        },
-      ),
-      { defaultTimeoutMs: 20 },
-    );
-    await expect(
-      pool.execute({
-        sourceKey: 'demo',
-        requestId: 'timeout',
-        signal: new AbortController().signal,
-        execute: (_page, signal) =>
-          new Promise<never>((_resolve, reject) => {
-            signal.addEventListener(
-              'abort',
-              () => {
-                reject(new Error('aborted'));
-              },
-              { once: true },
-            );
-          }),
-      }),
-    ).rejects.toMatchObject({ category: 'temporary' });
-    expect(closed).toBe(1);
-    expect(pool.activeCount).toBe(0);
-  });
-
-  it('releases the slot and drains the queue when session creation fails', async () => {
-    let attempts = 0;
-    const pool = new BrowserPool<number>(
-      {
-        create(): Promise<BrowserSession<number>> {
-          attempts += 1;
-          if (attempts === 1) return Promise.reject(new Error('browser unavailable'));
-          return Promise.resolve({
-            page: 2,
-            close: () => Promise.resolve(),
-          });
-        },
-      },
-      { maxConcurrency: 1 },
-    );
-    const signal = new AbortController().signal;
-    const failed = pool.execute({
-      sourceKey: 'demo',
-      requestId: 'create-fails',
-      signal,
-      execute: () => Promise.resolve(1),
-    });
-    const recovered = pool.execute({
-      sourceKey: 'demo',
-      requestId: 'create-recovers',
-      signal,
-      execute: (page) => Promise.resolve(page),
-    });
-
-    await expect(failed).rejects.toMatchObject({ category: 'temporary' });
-    await expect(recovered).resolves.toBe(2);
-    expect(pool.activeCount).toBe(0);
-    expect(pool.queuedCount).toBe(0);
-  });
-
-  it('drains the queue when session cleanup fails', async () => {
-    let attempts = 0;
-    let closed = 0;
-    const pool = new BrowserPool<number>(
-      {
-        create(): Promise<BrowserSession<number>> {
-          const page = ++attempts;
-          return Promise.resolve({
-            page,
-            close: () => {
-              closed += 1;
-              return page === 1 ? Promise.reject(new Error('cleanup failed')) : Promise.resolve();
+  it('超时取消后释放会话', async () => {
+    const { pool, run, close } = poolFixture({ defaultTimeoutMs: 20 });
+    const timeout = run({
+      execute: (_page, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              reject(new Error('aborted'));
             },
-          });
-        },
-      },
-      { maxConcurrency: 1 },
-    );
-    const signal = new AbortController().signal;
-    const failed = pool.execute({
-      sourceKey: 'demo',
-      requestId: 'cleanup-fails',
-      signal,
-      execute: (page) => Promise.resolve(page),
+            { once: true },
+          );
+        }),
     });
-    const recovered = pool.execute({
-      sourceKey: 'demo',
-      requestId: 'cleanup-recovers',
-      signal,
-      execute: (page) => Promise.resolve(page),
-    });
+    await expect(timeout).rejects.toMatchObject({ category: 'temporary' });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(pool.activeCount).toBe(0);
+  });
 
+  it.each(['create', 'close'] as const)('%s 失败后释放槽位并恢复队列', async (stage) => {
+    const { pool, run, close } = poolFixture({}, stage);
+    const failed = run();
+    const recovered = run();
     await expect(failed).rejects.toMatchObject({ category: 'temporary' });
     await expect(recovered).resolves.toBe(2);
-    expect(closed).toBe(2);
+    expect(close).toHaveBeenCalledTimes(stage === 'create' ? 1 : 2);
     expect(pool.activeCount).toBe(0);
     expect(pool.queuedCount).toBe(0);
   });
 
-  it('opens a per-source circuit and preserves access errors', async () => {
-    let created = 0;
+  it('访问受阻仅熔断当前来源，冷却后可恢复', async () => {
     let now = 0;
-    const pool = new BrowserPool(
-      factoryFor(
-        () => {
-          created += 1;
-        },
-        () => undefined,
-      ),
-      { failureThreshold: 2, cooldownMs: 100, now: () => now },
-    );
-    const fail = (sourceKey: string, requestId: string): Promise<never> =>
-      pool.execute({
-        sourceKey,
-        requestId,
-        signal: new AbortController().signal,
-        execute: () => Promise.reject(new SourceError('access_blocked', 'challenge page')),
-      });
-
-    await expect(fail('blocked', 'one')).rejects.toMatchObject({ category: 'access_blocked' });
-    await expect(fail('blocked', 'two')).rejects.toMatchObject({ category: 'access_blocked' });
-    await expect(fail('blocked', 'three')).rejects.toMatchObject({ category: 'temporary' });
-    expect(created).toBe(2);
-    await expect(
-      pool.execute({
-        sourceKey: 'other',
-        requestId: 'other',
-        signal: new AbortController().signal,
-        execute: () => Promise.resolve('healthy'),
-      }),
-    ).resolves.toBe('healthy');
+    const { create, run } = poolFixture({ failureThreshold: 2, cooldownMs: 100, now: () => now });
+    const fail = (): Promise<number> =>
+      run({ execute: () => Promise.reject(new SourceError('access_blocked', 'challenge page')) });
+    for (const category of ['access_blocked', 'access_blocked', 'temporary'])
+      await expect(fail()).rejects.toMatchObject({ category });
+    expect(create).toHaveBeenCalledTimes(2);
+    await expect(run({ sourceKey: 'other' })).resolves.toBe(3);
     now = 101;
-    await expect(
-      pool.execute({
-        sourceKey: 'blocked',
-        requestId: 'after-cooldown',
-        signal: new AbortController().signal,
-        execute: () => Promise.resolve('recovered'),
-      }),
-    ).resolves.toBe('recovered');
-    expect(created).toBe(4);
+    await expect(run()).resolves.toBe(4);
   });
 
-  it('adapts pooled pages to the neutral source contract', async () => {
-    const factory: BrowserSessionFactory<SourcePageClient> = {
-      create(): Promise<BrowserSession<SourcePageClient>> {
-        const session: BrowserSession<SourcePageClient> = {
-          page: {
-            snapshot(request) {
-              return Promise.resolve({
-                url: request.url,
-                html: '<main>fixture</main>',
-                capturedAt: 1,
-              });
-            },
-          },
-          close(): Promise<void> {
-            return Promise.resolve();
-          },
-        };
-        return Promise.resolve(session);
-      },
-    };
-    const pageClient = createPooledSourcePageClient(new BrowserPool(factory));
+  it('通过页面池读取来源快照', async () => {
+    const url = 'https://jobs.example.test/positions';
+    const sample = { url, html: '<main>fixture</main>', capturedAt: 1 };
+    const page: SourcePageClient = { snapshot: () => Promise.resolve(sample) };
+    const pool = new BrowserPool({
+      create: () => Promise.resolve({ page, close: () => Promise.resolve() }),
+    });
+    const pageClient = createPooledSourcePageClient(pool);
     await expect(
       pageClient.snapshot({
         sourceKey: 'demo',
@@ -301,10 +137,6 @@ describe('BrowserPool', () => {
         timeoutMs: 100,
         maximumResponseBytes: 10_000,
       }),
-    ).resolves.toEqual({
-      url: 'https://jobs.example.test/positions',
-      html: '<main>fixture</main>',
-      capturedAt: 1,
-    });
+    ).resolves.toEqual(sample);
   });
 });

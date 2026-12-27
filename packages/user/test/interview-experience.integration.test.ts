@@ -3,67 +3,30 @@ import {
   ExperienceDocumentConflictError,
   InterviewExperienceService,
 } from '@jobhunter/user/interview';
-import { utcInstant, type Clock, type UtcInstant } from '@jobhunter/common/domain';
+import { openUserFixture, fixedClock } from './fixtures/database.js';
 import type { InterviewExperienceDraft } from '@jobhunter/user/domain';
-import { createTemporaryDataRoot } from '@jobhunter/common/testing';
-import { afterEach, describe, expect, it } from 'vitest';
-import {
-  openSqliteDatabase,
-  type SqliteDatabaseHandle,
-} from '@jobhunter/common/persistence/connection';
-import { SqliteArtifactStore } from '@jobhunter/user/persistence/artifact-store';
+import { describe, expect, it } from 'vitest';
+import type { SqliteDatabaseHandle } from '@jobhunter/common/persistence/connection';
 import { SqliteInterviewExperienceRepository } from '@jobhunter/user/persistence/interview-experience-repository';
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
-class FixedClock implements Clock {
-  public now(): UtcInstant {
-    return utcInstant(1_800_000_000_000);
-  }
-}
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
-class SequentialIds {
-  #counter = 0x9000;
-
-  public generate(): string {
-    const suffix = this.#counter.toString(16).padStart(12, '0');
-    this.#counter += 1;
-    return `018f0000-0000-7000-8000-${suffix}`;
-  }
-}
-
-const resources: {
-  readonly root: Awaited<ReturnType<typeof createTemporaryDataRoot>>;
-  readonly handle: SqliteDatabaseHandle;
-}[] = [];
-
-afterEach(async () => {
-  for (const resource of resources.splice(0)) {
-    resource.handle.close();
-    await resource.root.cleanup();
-  }
-});
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
+/** 使用真实文件与仓储，重复导入仅由文档服务判定。 */
 async function setup(): Promise<{
-  readonly handle: SqliteDatabaseHandle;
-  readonly service: InterviewExperienceService;
+  handle: SqliteDatabaseHandle;
+  service: InterviewExperienceService;
 }> {
-  const root = await createTemporaryDataRoot('jobhunter-interview-experience-');
-  const handle = openSqliteDatabase({ dataRoot: root.path });
-  resources.push({ root, handle });
+  const { handle, artifacts, ids } = await openUserFixture(0x9000);
   return {
     handle,
     service: new InterviewExperienceService({
       repository: new SqliteInterviewExperienceRepository(handle.client),
-      artifacts: new SqliteArtifactStore(handle.client, root.path),
-      clock: new FixedClock(),
-      ids: new SequentialIds(),
+      artifacts,
+      clock: fixedClock,
+      ids,
     }),
   };
 }
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
+/** 按服务详情重建编辑草稿，问题与来源记录一一对应。 */
 function draftsFrom(
   detail: ReturnType<InterviewExperienceService['get']>,
 ): readonly InterviewExperienceDraft[] {

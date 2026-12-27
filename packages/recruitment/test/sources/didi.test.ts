@@ -1,13 +1,16 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
-import { readFile } from 'node:fs/promises';
-import { parseId } from '@jobhunter/common/domain';
+import {
+  createContext,
+  checkSource,
+  readSample,
+  sampleClient,
+  checkBrowserPages,
+} from './offline-http.js';
 import {
   collectDiscovery,
   AdapterRegistry,
-  defineSourceContractSuite,
   type DiscoverContext,
   type SourcePageCollection,
-  type SourceHttpResponse,
   type SourcePageCollectionRequest,
 } from '@jobhunter/recruitment/source-contracts';
 import { describe, it, expect, vi } from 'vitest';
@@ -26,8 +29,7 @@ import {
   type DidiJob,
 } from '../../src/sources/index.js';
 
-const text = await readFile(new URL('./fixtures/didi/jobs.json', import.meta.url), 'utf8');
-const fixture = JSON.parse(text) as {
+const fixture = (await readSample('didi/jobs.json')) as {
   socialList: unknown;
   socialDetail: unknown;
   intern: Record<string, unknown>;
@@ -51,47 +53,29 @@ function listed(key: DidiKey): DidiJob {
 function context(key: DidiKey, value?: SourcePageCollection): DiscoverContext<DidiConfig> {
   const job = listed(key);
   return {
-    companyId: parseId('018f0000-0000-7000-8000-000000000118', 'Company'),
-    sourceId: parseId('018f0000-0000-7000-8000-000000000254', 'JobSource'),
-    requestId: key,
-    config: didiConfigSchema(key).parse({}),
-    cursor: null,
-    signal: new AbortController().signal,
-    timeoutMs: 1000,
-    http: {
-      request: (request) =>
-        Promise.resolve({
-          status: 200,
-          url: request.url,
-          headers: new Headers(),
-          body: request.url.includes('/view/') ? fixture.socialDetail : fixture.socialList,
-        } as SourceHttpResponse<never>),
-    },
+    ...createContext(key, didiConfigSchema(key).parse({}))(),
+    http: sampleClient((request) =>
+      request.url.includes('/view/') ? fixture.socialDetail : fixture.socialList,
+    ),
     page: {
       snapshot: () => Promise.reject(new Error('No offline navigation.')),
-      collect: vi.fn().mockImplementation((request: SourcePageCollectionRequest) =>
-        Promise.resolve(
-          request.responseShape === 'didi-moka-detail'
-            ? {
-                coverage: 'complete',
-                pages: [
-                  {
-                    page: 1,
-                    url: request.url,
-                    total: 1,
-                    capturedAt: 0,
-                    records: [{ ...job, description: '合成测试职责\n合成测试要求' }],
-                  },
-                ],
-              }
-            : (value ?? {
-                coverage: 'complete',
-                pages: [
-                  { page: 1, url: didiSites[key].entry, total: 1, capturedAt: 0, records: [job] },
-                ],
-              }),
-        ),
-      ),
+      collect: vi.fn((request: SourcePageCollectionRequest): Promise<SourcePageCollection> => {
+        const detail = request.responseShape === 'didi-moka-detail';
+        if (!detail && value) return Promise.resolve(value);
+        const records = detail ? [{ ...job, description: '合成测试职责\n合成测试要求' }] : [job];
+        return Promise.resolve({
+          coverage: 'complete',
+          pages: [
+            {
+              page: 1,
+              url: detail ? request.url : didiSites[key].entry,
+              total: 1,
+              capturedAt: 0,
+              records,
+            },
+          ],
+        });
+      }),
     },
   };
 }
@@ -110,30 +94,31 @@ describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
     expect(a.listFamily?.({ ...row, taxonomy: null })).toBeNull();
     expect(createDidiAdapter('didi.social').listFamily?.(row)).toBeNull();
   });
+
+  /** 只改一个官方字段，保留完整的实习分区和列表协议。 */
+  function internship(fields: Record<string, unknown>): DidiJob {
+    const job = parseDidiPage(
+      { jobStats: { orgId: 'didiglobal', total: 1 }, jobs: [{ ...fixture.intern, ...fields }] },
+      'didi.intern',
+    ).records[0];
+    if (!job) throw new Error('缺少滴滴实习样本');
+    return job;
+  }
   it('实习仅凭有效修改时间延长缓存，保留空地点以便详情补齐', () => {
     const adapter = createDidiAdapter('didi.intern');
-    const read = (updatedAt: unknown): DidiJob | undefined =>
-      parseDidiPage(
-        { jobStats: { orgId: 'didiglobal', total: 1 }, jobs: [{ ...fixture.intern, updatedAt }] },
-        'didi.intern',
-      ).records[0];
+    const read = (updatedAt: unknown): DidiJob => internship({ updatedAt });
     const time = '2026-12-23T15:33:45';
-    expect(read(time)?.updatedAt).toBe(time);
+    expect(read(time).updatedAt).toBe(time);
     expect(adapter.detailEvidence?.(read(time))).toEqual({ locations: [], hasUpdateTime: true });
     for (const value of [undefined, null, '2026-02-30T00:00:00']) {
       expect(adapter.detailEvidence?.(read(value)).hasUpdateTime).toBe(false);
     }
   });
-  it('reports safe schema paths without raw values (SWT-014)', () => {
-    expect(() =>
-      parseDidiPage(
-        {
-          jobStats: { orgId: 'didiglobal', total: 1 },
-          jobs: [{ ...fixture.intern, status: 'private-unrecognized-status' }],
-        },
-        'didi.intern',
-      ),
-    ).toThrow('Didi public job schema changed (status:invalid_value).');
+
+  it('未知职位状态只报告安全的错误路径，避免携带原始字段值', () => {
+    expect(() => internship({ status: 'private-unrecognized-status' })).toThrow(
+      'Didi public job schema changed (status:invalid_value).',
+    );
   });
 
   it('accepts current social details without recruitType and excludes paused rows', () => {
@@ -148,51 +133,51 @@ describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
     paused.data.jdStatus = 3;
     expect(() => parseDidiDetail(paused, 'didi.social', social)).toThrow('Didi job is not open.');
   });
-  assertExamples(['complete', 'partial'] as const)(
-    'excludes known full-time rows after raw pagination validation: %s (SWT-014)',
+  it.each(['complete', 'partial'] as const)(
+    '实习分区 %s 时校验原始页，排除全职及暂停或关闭的职位',
     async (coverage) => {
       const key = 'didi.intern';
-      const records = parseDidiPage(
-        {
-          jobStats: { orgId: 'didiglobal', total: 1 },
-          jobs: [{ ...fixture.intern, commitment: '全职' }],
-        },
-        key,
-      ).records;
-      const collection: SourcePageCollection = {
-        coverage,
-        pages: [{ page: 1, url: didiSites[key].entry, total: 1, records, capturedAt: 0 }],
-      };
-      const result = await collectDiscovery(
-        createDidiAdapter(key).discover(context(key, collection)),
-      );
-      const page = collection.pages[0];
-      if (!page) throw new Error('Missing synthetic page.');
-      expect(result.completion).toMatchObject({
-        coverage,
-        discoveredCount: 0,
-        diagnostics: {
-          skippedRecruitmentType: 1,
-          expectedCount: coverage === 'complete' ? 0 : null,
-        },
-      });
-      expect(
-        validateDidiCollection({ ...collection, pages: [{ ...page, total: 2 }] }, key, 30).coverage,
-      ).toBe(coverage);
-      expect(
-        validateDidiCollection(
-          {
-            ...collection,
-            pages: [{ ...page, total: 2, records: [...records, ...records] }],
+      const adapter = createDidiAdapter(key);
+      for (const fields of [{ commitment: '全职' }, { status: 'pause' }, { status: 'closed' }]) {
+        const job = internship(fields);
+        const page = {
+          page: 1,
+          url: didiSites[key].entry,
+          total: 1,
+          records: [job],
+          capturedAt: 0,
+        };
+        const ctx = context(key, { coverage, pages: [page] });
+        const { completion } = await collectDiscovery(adapter.discover(ctx));
+        expect(completion).toMatchObject({
+          coverage,
+          discoveredCount: 0,
+          diagnostics: {
+            expectedCount: coverage === 'complete' ? 0 : null,
+            ...(fields.status ? {} : { skippedRecruitmentType: 1 }),
           },
-          key,
-          30,
-        ).diagnostics,
-      ).toMatchObject({
-        reason: coverage === 'complete' ? null : 'incomplete_collection',
-        duplicateIds: 1,
-        absenceReliable: false,
-      });
+        });
+        if (fields.status) {
+          expect((await adapter.healthCheck(ctx)).status).toBe('degraded');
+          const discovered = {
+            externalJobId: job.id,
+            sourceUrl: didiSites[key].detail + job.id,
+            raw: job,
+          };
+          await expect(async () =>
+            adapter.normalize({ discovered, detail: job }, ctx),
+          ).rejects.toMatchObject({ category: 'not_found' });
+        } else {
+          const check = (records: DidiJob[]): ReturnType<typeof validateDidiCollection> =>
+            validateDidiCollection({ coverage, pages: [{ ...page, total: 2, records }] }, key, 30);
+          expect(check([job]).coverage).toBe(coverage);
+          expect(check([job, job]).diagnostics).toMatchObject({
+            reason: coverage === 'complete' ? null : 'incomplete_collection',
+            duplicateIds: 1,
+            absenceReliable: false,
+          });
+        }
+      }
     },
   );
   assertExamples([
@@ -200,12 +185,7 @@ describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
     { hireMode: 99, commitment: '全职' },
     { hireMode: 2, commitment: '全职' },
   ])('rejects unverified intern recruitment combinations: %j (SWT-014)', (fields) => {
-    expect(() =>
-      parseDidiPage(
-        { jobStats: { orgId: 'didiglobal', total: 1 }, jobs: [{ ...fixture.intern, ...fields }] },
-        'didi.intern',
-      ),
-    ).toThrow('Didi Moka recruitment type changed');
+    expect(() => internship(fields)).toThrow('Didi Moka recruitment type changed');
   });
   it('validates actual social page/size echoes and never invents them (SWT-017)', () => {
     const raw = fixture.socialList as { meta: unknown; data: Record<string, unknown> };
@@ -232,84 +212,24 @@ describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
       new AdapterRegistry().register(adapter);
     }).not.toThrow();
   });
-  assertExamples([
-    ['complete', 'pause'],
-    ['partial', 'pause'],
-    ['complete', 'closed'],
-    ['partial', 'closed'],
-  ] as const)(
-    'counts inactive rows for boundaries but excludes active discovery: %s/%s',
-    async (coverage, status) => {
-      const key = 'didi.intern';
-      const paused = parseDidiPage(
-        {
-          jobStats: { orgId: 'didiglobal', total: 1 },
-          jobs: [{ ...fixture.intern, status }],
-        },
-        key,
-      ).records[0];
-      if (!paused) throw new Error('Missing paused fixture.');
-      const ctx = context(key, {
-        coverage,
-        pages: [{ page: 1, url: didiSites[key].entry, total: 1, records: [paused], capturedAt: 0 }],
-      });
-      const adapter = createDidiAdapter(key);
-      const result = await collectDiscovery(adapter.discover(ctx));
-      expect(result.completion).toMatchObject({
-        coverage,
-        discoveredCount: 0,
-        diagnostics: { expectedCount: coverage === 'complete' ? 0 : null },
-      });
-      expect((await adapter.healthCheck(ctx)).status).toBe('degraded');
-      await expect(async () =>
-        adapter.normalize(
-          {
-            discovered: {
-              externalJobId: paused.id,
-              sourceUrl: didiSites[key].detail + paused.id,
-              raw: paused,
-            },
-            detail: paused,
-          },
-          ctx,
-        ),
-      ).rejects.toMatchObject({ category: 'not_found' });
-      expect(() =>
-        parseDidiPage(
-          {
-            jobStats: { orgId: 'didiglobal', total: 1 },
-            jobs: [{ ...fixture.intern, status: 'unknown' }],
-          },
-          key,
-        ),
-      ).toThrow();
-    },
-  );
   for (const key of Object.keys(didiSites) as DidiKey[]) {
     it(`${key}: shared contract, safe normalization, single-page health`, async () => {
       const adapter = createDidiAdapter(key);
       const ctx = context(key);
       const raw = listed(key);
-      const discovered = {
-        externalJobId: raw.id,
-        sourceUrl: `${didiSites[key].detail}${raw.id}`,
-        raw,
-      };
-      const detail = adapter.fetchDetail ? await adapter.fetchDetail(discovered, ctx) : null;
-      for (const test of defineSourceContractSuite(() => createDidiAdapter(key), {
-        context: ctx,
-        expectedExternalJobIds: [raw.id],
-        expectedCoverage: 'complete',
-        normalizationCases: [{ discovered, detail }],
-        fixtureText: text,
-      }))
-        await test.run();
-      const result = await adapter.normalize({ discovered, detail }, ctx);
-      expect(result.job.recruitmentCategory).toBe(
+
+      const { job, discovered, detail } = await checkSource(
+        () => createDidiAdapter(key),
+        ctx,
+        [raw.id],
+        fixture,
+        true,
+      );
+      expect(job.recruitmentCategory).toBe(
         didiSites[key].channel === 'intern' ? 'internship' : didiSites[key].channel,
       );
-      expect(result.job.description).toContain('合成测试');
-      if (key === 'didi.intern') expect(result.job.locations).toEqual([]);
+      expect(job.description).toContain('合成测试');
+      if (key === 'didi.intern') expect(job.locations).toEqual([]);
       expect((await adapter.healthCheck(ctx)).status).toBe('healthy');
       if (key !== 'didi.social')
         expect(ctx.page?.collect).toHaveBeenLastCalledWith(
@@ -319,71 +239,16 @@ describe('Didi contracts and public schemas (SWT-013, SWT-014)', () => {
         adapter.normalize({ discovered: { ...discovered, externalJobId: 'wrong' }, detail }, ctx),
       ).rejects.toMatchObject({ category: 'parse_changed' });
     });
-    assertExamples(['short', 'missing', 'duplicate', 'total', 'page'])(
-      `${key}: checks actual pagination for %s`,
-      (kind) => {
-        const job = listed(key);
-        const first = {
-          page: 1,
-          url: didiSites[key].entry,
-          total: 2,
-          capturedAt: 0,
-          records: [job],
-        };
-        const second = {
-          ...first,
-          page: 2,
-          records: [
-            {
-              ...job,
-              id: key === 'didi.social' ? '900000001' : '018f0000-0000-7000-8000-000000000777',
-            },
-          ],
-        };
-        const pages =
-          kind === 'missing'
-            ? [second]
-            : [
-                first,
-                {
-                  ...second,
-                  ...(kind === 'short' ? { records: [] } : {}),
-                  ...(kind === 'duplicate' ? { records: first.records } : {}),
-                  ...(kind === 'total' ? { total: 3 } : {}),
-                  ...(kind === 'page' ? { page: 1 } : {}),
-                },
-              ];
-        expect(validateDidiCollection({ coverage: 'complete', pages }, key, 1).coverage).toBe(
-          kind === 'missing' || kind === 'page' ? 'partial' : 'complete',
-        );
-      },
-    );
-    it(`${key}: preserves sampling and verified zero`, () => {
+
+    it(`${key}: checks actual pagination, sampling and verified zero`, () => {
       const job = listed(key);
-      expect(
-        validateDidiCollection(
-          {
-            coverage: 'partial',
-            pages: [
-              { page: 1, url: didiSites[key].entry, total: 1, capturedAt: 0, records: [job] },
-            ],
-            diagnostics: { reason: 'sampled_pages', retryable: false },
-          },
-          key,
-          1,
-        ).coverage,
-      ).toBe('partial');
-      expect(
-        validateDidiCollection(
-          {
-            coverage: 'complete',
-            pages: [{ page: 1, url: didiSites[key].entry, total: 0, capturedAt: 0, records: [] }],
-          },
-          key,
-          1,
-        ).coverage,
-      ).toBe('complete');
-      expect(() => validateDidiCollection({ coverage: 'complete', pages: [] }, key, 1)).toThrow();
+      const first = { page: 1, url: didiSites[key].entry, total: 2, capturedAt: 0, records: [job] };
+      const id = key === 'didi.social' ? '900000001' : '018f0000-0000-7000-8000-000000000777';
+      const second = { ...first, page: 2, records: [{ ...job, id }] };
+      checkBrowserPages(
+        { coverage: 'complete', pages: [first, second] },
+        (value) => validateDidiCollection(value, key, 1).coverage,
+      );
     });
   }
   it('uses fixed capacity and explicit bounded first/last selection', () => {

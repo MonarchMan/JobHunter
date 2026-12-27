@@ -12,6 +12,38 @@ import { AsyncSemaphore } from '../../src/tasks/concurrency/async-semaphore.js';
 import { defineAgent, skillToolId } from '../../src/agent/index.js';
 import type { TaskRuntimeContext } from '../../src/tasks/host/runtime.js';
 
+const model = {
+  provider: 'openai-compatible',
+  baseUrl: 'https://fixture.test/v1',
+  apiKey: 'synthetic',
+  model: 'fixture',
+} as const;
+const modelOutput = {
+  choices: [{ message: { content: '{"ok":true}' } }],
+  usage: { prompt_tokens: 1, completion_tokens: 1 },
+};
+/** 宿主写锁和请求观察使用相同的合成模型，只按场景授权工具。 */
+function agent(
+  toolIds: string[],
+): ReturnType<typeof defineAgent<Record<string, never>, { ok: boolean }>> {
+  return defineAgent({
+    key: 'runtime-fixture',
+    outputSchemaVersion: '1',
+    outputSchemaName: 'Fixture',
+    systemPrompt: 'Synthetic fixture',
+    inputSchema: z.object({}),
+    outputSchema: z.object({ ok: z.boolean() }),
+    toolIds,
+    limits: {
+      timeoutMs: 10000,
+      maxSteps: 1,
+      maxInputTokens: 1000,
+      maxOutputTokens: 100,
+      maxEstimatedCostMicros: 1000,
+    },
+  });
+}
+
 assertExamples([true, false])(
   'waits for real short writer contention without replaying a model call, executionOnly=%s',
   async (executionOnly) => {
@@ -25,12 +57,7 @@ assertExamples([true, false])(
         dataRoot: root.path,
         executionOnly,
         periodicEnabled: false,
-        model: {
-          provider: 'openai-compatible',
-          baseUrl: 'https://fixture.test/v1',
-          apiKey: 'synthetic',
-          model: 'fixture',
-        },
+        model,
       },
       [
         (context) => {
@@ -67,31 +94,13 @@ assertExamples([true, false])(
         });
         writer?.once('error', reject);
       });
-      return Response.json({
-        choices: [{ message: { content: '{"ok":true}' } }],
-        usage: { prompt_tokens: 1, completion_tokens: 1 },
-      });
+      return Response.json(modelOutput);
     });
     try {
       expect(context.database.client.pragma('busy_timeout', { simple: true })).toBe(5_000);
       // 2、模型只返回一次；账本和最终运行必须等到写锁释放后各自成功提交。
       const result = await context.runner.run({
-        definition: defineAgent({
-          key: 'writer-contention',
-          outputSchemaVersion: '1',
-          outputSchemaName: 'Fixture',
-          systemPrompt: 'Synthetic contention fixture',
-          inputSchema: z.object({}),
-          outputSchema: z.object({ ok: z.boolean() }),
-          toolIds: [],
-          limits: {
-            timeoutMs: 10_000,
-            maxSteps: 1,
-            maxInputTokens: 100,
-            maxOutputTokens: 100,
-            maxEstimatedCostMicros: 1000,
-          },
-        }),
+        definition: agent([]),
         value: {},
         signal: new AbortController().signal,
       });
@@ -132,21 +141,11 @@ it('keeps short writer waits only for a scheduler that delegates execution', asy
 
 it('persists a running request before a model response crosses the concurrency limiter', async () => {
   const root = await createTemporaryDataRoot('jobhunter-runtime-model-observer-');
-  const deferred = {
-    started: (): void => undefined,
-    finish: (response: Response): void => {
-      void response;
-    },
-  };
-  const started = new Promise<void>((resolve) => {
-    deferred.started = resolve;
-  });
-  const response = new Promise<Response>((resolve) => {
-    deferred.finish = resolve;
-  });
+  const started = Promise.withResolvers<undefined>();
+  const response = Promise.withResolvers<Response>();
   const fetcher = vi.fn<typeof fetch>(() => {
-    deferred.started();
-    return response;
+    started.resolve(undefined);
+    return response.promise;
   });
   vi.stubGlobal('fetch', fetcher);
   const capture: { context?: TaskRuntimeContext } = {};
@@ -154,12 +153,7 @@ it('persists a running request before a model response crosses the concurrency l
     {
       dataRoot: root.path,
       periodicEnabled: false,
-      model: {
-        provider: 'openai-compatible',
-        baseUrl: 'https://fixture.test/v1',
-        apiKey: 'synthetic',
-        model: 'fixture',
-      },
+      model,
     },
     [
       (context) => {
@@ -190,28 +184,13 @@ it('persists a running request before a model response crosses the concurrency l
   const client = capture.context?.database.client;
   if (!runner || !client) throw new Error('Missing fixture runtime');
   const pending = runner.run({
-    definition: defineAgent({
-      key: 'observer-fixture',
-      outputSchemaVersion: '1',
-      outputSchemaName: 'Fixture',
-      systemPrompt: 'Synthetic observer fixture',
-      inputSchema: z.object({}),
-      outputSchema: z.object({ ok: z.boolean() }),
-      toolIds: ['fixture_lookup', skillToolId('interview')],
-      limits: {
-        timeoutMs: 10000,
-        maxSteps: 1,
-        maxInputTokens: 1000,
-        maxOutputTokens: 100,
-        maxEstimatedCostMicros: 1000,
-      },
-    }),
+    definition: agent(['fixture_lookup', skillToolId('interview')]),
     authorizedToolIds: ['fixture_lookup', skillToolId('interview')],
     value: {},
     signal: new AbortController().signal,
   });
   try {
-    await started;
+    await started.promise;
     expect(fetcher.mock.calls[0]?.[1]?.body).toEqual(expect.stringContaining('模拟面试追问'));
     expect(fetcher.mock.calls[0]?.[1]?.body).not.toEqual(expect.stringContaining('具体决策'));
     expect(fetcher.mock.calls[0]?.[1]?.body).toEqual(expect.stringContaining('"required":["id"]'));
@@ -220,12 +199,7 @@ it('persists a running request before a model response crosses the concurrency l
       state: string;
     };
     expect(request.state).toBe('running');
-    deferred.finish(
-      Response.json({
-        choices: [{ message: { content: '{"ok":true}' } }],
-        usage: { prompt_tokens: 1, completion_tokens: 1 },
-      }),
-    );
+    response.resolve(Response.json(modelOutput));
     const result = await pending;
     expect(result.output).toEqual({ ok: true });
     expect(client.prepare('SELECT id,state FROM model_requests').all()).toEqual([
@@ -233,7 +207,7 @@ it('persists a running request before a model response crosses the concurrency l
     ]);
     expect(result.run.requestIds).toEqual([request.id]);
   } finally {
-    deferred.finish(Response.json({ choices: [{ message: { content: '{"ok":true}' } }] }));
+    response.resolve(Response.json({ choices: [{ message: { content: '{"ok":true}' } }] }));
     await pending.catch(() => undefined);
     await application.close();
     vi.unstubAllGlobals();
@@ -372,74 +346,56 @@ it('does not claim without pool capacity and follows only the selected workflow 
   }
 });
 
-it('registers every module before schedules initialize and closes modules in reverse order', async () => {
-  const root = await createTemporaryDataRoot('jobhunter-runtime-modules-');
-  const events: string[] = [];
-  const application = createTaskRuntime({ dataRoot: root.path }, [
-    (context) => ({
-      initialize() {
-        // 1、初始化可以使用后续模块登记的任务，不依赖工厂排列顺序。
-        context.tasks.enqueue({ taskType: 'fixture.echo', payload: {}, idempotencyKey: 'fixture' });
-        events.push('initialized');
-      },
-      close() {
-        events.push('first.closed');
-        return Promise.resolve();
-      },
-    }),
-    (context) => {
-      context.registry.register({
-        taskType: 'fixture.echo',
-        payloadSchema: z.object({}),
-        outputSchema: voidTaskOutputSchema,
-        defaultMaxAttempts: 1,
-        leaseDurationMs: 1_000,
-        execute() {
-          events.push('executed');
-          return Promise.resolve();
+it.each([false, true])(
+  'initializes modules in order and releases them on shutdown, close failure=%s',
+  async (fail) => {
+    const root = await createTemporaryDataRoot('jobhunter-runtime-modules-');
+    const events: string[] = [];
+    const application = createTaskRuntime({ dataRoot: root.path }, [
+      (context) => ({
+        initialize() {
+          // 1、初始化可以使用后续模块登记的任务，不依赖工厂排列顺序。
+          context.tasks.enqueue({
+            taskType: 'fixture.echo',
+            payload: {},
+            idempotencyKey: 'fixture',
+          });
+          events.push('initialized');
         },
-      });
-      return {
         close() {
-          events.push('second.closed');
+          events.push('first.closed');
           return Promise.resolve();
         },
-      };
-    },
-  ]);
-  try {
-    expect(await application.engine.runOnce('fixture.echo')).toBe(true);
-    await Promise.all([application.close(), application.close()]);
-    expect(events).toEqual(['initialized', 'executed', 'second.closed', 'first.closed']);
-  } finally {
-    await application.close();
-    await root.cleanup();
-  }
-});
-
-it('releases all modules and the database even when a module close fails', async () => {
-  const root = await createTemporaryDataRoot('jobhunter-runtime-close-failure-');
-  let firstClosed = false;
-  const application = createTaskRuntime({ dataRoot: root.path }, [
-    () => ({
-      close() {
-        firstClosed = true;
-        return Promise.resolve();
+      }),
+      (context) => {
+        context.registry.register({
+          taskType: 'fixture.echo',
+          payloadSchema: z.object({}),
+          outputSchema: voidTaskOutputSchema,
+          defaultMaxAttempts: 1,
+          leaseDurationMs: 1_000,
+          execute() {
+            events.push('executed');
+            return Promise.resolve();
+          },
+        });
+        return {
+          close() {
+            events.push('second.closed');
+            return fail ? Promise.reject(new Error('fixture close failed')) : Promise.resolve();
+          },
+        };
       },
-    }),
-    () => ({
-      close() {
-        return Promise.reject(new Error('fixture close failed'));
-      },
-    }),
-  ]);
-  try {
-    await expect(application.close()).rejects.toBeInstanceOf(AggregateError);
-    expect(firstClosed).toBe(true);
-    // 1、关闭失败也不保留数据库连接，下一宿主可以重新打开。
-    const database = openSqliteDatabase({ dataRoot: root.path });
-    database.close();
-  } finally {
-    await root.cleanup();
-  }
-});
+    ]);
+    try {
+      expect(await application.engine.runOnce('fixture.echo')).toBe(true);
+      if (fail) await expect(application.close()).rejects.toBeInstanceOf(AggregateError);
+      else await Promise.all([application.close(), application.close()]);
+      expect(events).toEqual(['initialized', 'executed', 'second.closed', 'first.closed']);
+      openSqliteDatabase({ dataRoot: root.path }).close();
+    } finally {
+      await application.close().catch(() => undefined);
+      await root.cleanup();
+    }
+  },
+);

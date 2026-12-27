@@ -1,4 +1,3 @@
-import { assertExamples } from '../../../../scripts/test/examples.js';
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PlatformError } from '@jobhunter/recruitment/platform-contracts';
@@ -131,8 +130,7 @@ async function acquire(
   return pending;
 }
 
-/** 初始化每个合成样本独立使用的夹具状态。 */
-function prepareExampleFixture(): void {
+beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds) => {
     const controller = new AbortController();
@@ -145,11 +143,9 @@ function prepareExampleFixture(): void {
   MultiplexSocket.instances = [];
   MultiplexSocket.openDelay = 0;
   vi.stubGlobal('WebSocket', MultiplexSocket);
-}
-beforeEach(prepareExampleFixture);
+});
 
-/** 释放每个合成样本独立使用的夹具状态。 */
-async function resetExampleFixture(): Promise<void> {
+afterEach(async () => {
   for (const socket of MultiplexSocket.instances) socket.silent.clear();
   const closed = Promise.all(managers.splice(0).map((pool) => pool.close()));
   await vi.advanceTimersByTimeAsync(10_001);
@@ -157,21 +153,12 @@ async function resetExampleFixture(): Promise<void> {
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-}
-afterEach(resetExampleFixture);
+});
 
-/** 在同一用例的相邻样本间重建浏览器夹具。 */
-async function restartExampleFixture(): Promise<void> {
-  await resetExampleFixture();
-  prepareExampleFixture();
-}
-
-it('同端点四个并发租约只建立一个 Socket，命令乱序响应和页面事件不串流', async () => {
+it('同端点四个并发租约只建立一个 Socket，命令乱序响应和页面事件不串流', async ({ signal }) => {
   const pool = manager();
   const pending = Promise.all(
-    Array.from({ length: 4 }, () =>
-      pool.acquire('/profile/DevToolsActivePort', new AbortController().signal),
-    ),
+    Array.from({ length: 4 }, () => pool.acquire('/profile/DevToolsActivePort', signal)),
   );
   await vi.advanceTimersByTimeAsync(1);
   const leases = await pending;
@@ -182,24 +169,12 @@ it('同端点四个并发租约只建立一个 Socket，命令乱序响应和页
     lease.observe(observer);
     return observer;
   });
-  const attached = (await Promise.all(
-    leases.map((lease, index) =>
-      lease.call(
-        'Target.attachToTarget',
-        { targetId: `page-${String(index)}`, flatten: true },
-        undefined,
-        new AbortController().signal,
-      ),
-    ),
-  )) as { sessionId: string }[];
+  const attached = await Promise.all(
+    leases.map((lease, index) => attach(lease, `page-${String(index)}`)),
+  );
   socket.silent.add('Runtime.evaluate');
   const reads = leases.map((lease, index) =>
-    lease.call(
-      'Runtime.evaluate',
-      {},
-      required(attached[index]).sessionId,
-      new AbortController().signal,
-    ),
+    lease.call('Runtime.evaluate', {}, required(attached[index]), signal),
   );
   const commands = socket.commands.filter((command) => command.method === 'Runtime.evaluate');
   for (const [index, command] of [...commands.entries()].reverse())
@@ -207,7 +182,7 @@ it('同端点四个并发租约只建立一个 Socket，命令乱序响应和页
   expect(await Promise.all(reads)).toEqual([0, 1, 2, 3]);
   for (const [index, session] of attached.entries()) {
     socket.message({
-      sessionId: session.sessionId,
+      sessionId: session,
       method: 'Network.requestWillBeSent',
       params: { index },
     });
@@ -216,24 +191,19 @@ it('同端点四个并发租约只建立一个 Socket，命令乱序响应和页
   expect(observers.every((observer) => observer.mock.calls.length === 1)).toBe(true);
   expect(new Set(socket.commands.map((command) => command.id)).size).toBe(socket.commands.length);
   await expect(
-    required(leases[0]).call(
-      'Runtime.evaluate',
-      {},
-      required(attached[1]).sessionId,
-      new AbortController().signal,
-    ),
+    required(leases[0]).call('Runtime.evaluate', {}, required(attached[1]), signal),
   ).rejects.toMatchObject({ category: 'session_unavailable' });
   await expect(
     required(leases[0]).call(
       'Target.detachFromTarget',
-      { sessionId: required(attached[1]).sessionId },
+      { sessionId: required(attached[1]) },
       undefined,
-      new AbortController().signal,
+      signal,
     ),
   ).rejects.toMatchObject({ category: 'session_unavailable' });
 });
 
-assertExamples(['blank', 'verification', 'other', 'cancelled'], restartExampleFixture)(
+it.each(['blank', 'verification', 'other', 'cancelled'])(
   '缺少导航回执时只关闭仍然空白的自建页 %s',
   async (mode) => {
     const pool = manager();
@@ -278,14 +248,14 @@ assertExamples(['blank', 'verification', 'other', 'cancelled'], restartExampleFi
   },
 );
 
-it('跨平台和 BOSS 两个关键词共用连接，单页断开及初始化失败不影响其他页', async () => {
+it('跨平台和 BOSS 两个关键词共用连接，单页断开及初始化失败不影响其他页', async ({ signal }) => {
   const connections = manager();
   const boss = new BossCdpSessionProvider({ connections });
   const job51 = new Job51CdpSessionProvider({ connections });
   const pending = Promise.all([
-    boss.connect({ search: { keyword: '后端开发', city: '' } }, new AbortController().signal),
-    boss.connect({ search: { keyword: '算法工程师', city: '' } }, new AbortController().signal),
-    job51.connect({}, new AbortController().signal),
+    boss.connect({ search: { keyword: '后端开发', city: '' } }, signal),
+    boss.connect({ search: { keyword: '算法工程师', city: '' } }, signal),
+    job51.connect({}, signal),
   ]);
   await vi.advanceTimersByTimeAsync(1);
   const sessions = await pending;
@@ -306,7 +276,7 @@ it('跨平台和 BOSS 两个关键词共用连接，单页断开及初始化失�
   expect(socket.readyState).toBe(1);
   expect(disconnected).not.toHaveBeenCalled();
   socket.failMethod = 'Network.enable';
-  await expect(job51.connect({}, new AbortController().signal)).rejects.toMatchObject({
+  await expect(job51.connect({}, signal)).rejects.toMatchObject({
     category: 'session_unavailable',
   });
   expect(
@@ -328,9 +298,8 @@ it('跨平台和 BOSS 两个关键词共用连接，单页断开及初始化失�
   );
 });
 
-it('资料获取从任务到 CDP 自动回收窗口，下一轮遇到验证只移交对应页面', async () => {
+it('资料获取从任务到 CDP 自动回收窗口，下一轮遇到验证只移交对应页面', async ({ signal }) => {
   const connections = manager();
-  const signal = new AbortController().signal;
   let generation = 0;
   const setStatus = vi.fn();
   const service = new PlatformBrowsingService(
@@ -378,10 +347,9 @@ it('资料获取从任务到 CDP 自动回收窗口，下一轮遇到验证只�
   service.close();
 });
 
-it('整轮释放只留下触发验证的关键词页，解绑借用页并为下一轮保留授权', async () => {
+it('整轮释放只留下触发验证的关键词页，解绑借用页并为下一轮保留授权', async ({ signal }) => {
   const connections = manager();
   const provider = new BossCdpSessionProvider({ connections });
-  const signal = new AbortController().signal;
   const pending = provider.connect({ search: { keyword: '开发', city: '' } }, signal);
   await vi.advanceTimersByTimeAsync(1);
   const first = await pending;
@@ -415,16 +383,13 @@ it('整轮释放只留下触发验证的关键词页，解绑借用页并为下�
   expect(closed()).toEqual(['target-1', 'target-3']);
 });
 
-assertExamples(
-  [
-    ['access_blocked', 'access_blocked'],
-    ['rate_limited', 'rate_limited'],
-    ['session_unavailable', 'login_required'],
-    ['network_error', 'request_timeout'],
-    ['cancelled', null],
-  ] as const,
-  restartExampleFixture,
-)('普通终止 %s %s 必须清理窗口并保留调试连接', async (category, reason) => {
+it.each([
+  ['access_blocked', 'access_blocked'],
+  ['rate_limited', 'rate_limited'],
+  ['session_unavailable', 'login_required'],
+  ['network_error', 'request_timeout'],
+  ['cancelled', null],
+] as const)('普通终止 %s %s 必须清理窗口并保留调试连接', async (category, reason) => {
   const connections = manager();
   const signal = new AbortController().signal;
   const pending = new BossCdpSessionProvider({ connections }).connect({}, signal);
@@ -444,11 +409,11 @@ assertExamples(
   expect(socket.readyState).toBe(1);
 });
 
-it('借用页断开只 detach，全部租约释放后下一次连接仍复用授权 Socket', async () => {
+it('借用页断开只 detach，全部租约释放后下一次连接仍复用授权 Socket', async ({ signal }) => {
   const connections = manager();
   const pending = new BossCdpSessionProvider({ connections }).connect(
     { targetId: 'borrowed' },
-    new AbortController().signal,
+    signal,
   );
   await vi.advanceTimersByTimeAsync(1);
   (await pending).disconnect();
@@ -460,7 +425,7 @@ it('借用页断开只 detach，全部租约释放后下一次连接仍复用授
   expect(socket.commands.some((command) => command.method === 'Target.closeTarget')).toBe(false);
   const lease = await acquire(connections);
   expect(MultiplexSocket.instances).toHaveLength(1);
-  await lease.call('Target.getTargets', {}, undefined, new AbortController().signal);
+  await lease.call('Target.getTargets', {}, undefined, signal);
   expect(socket.readyState).toBe(1);
 });
 
@@ -491,7 +456,7 @@ it('取消一个授权等待者不影响其他等待者，全部取消才关闭�
   expect(required(MultiplexSocket.instances[0]).readyState).toBe(1);
 });
 
-assertExamples(['cancel', 'timeout'] as const, restartExampleFixture)(
+it.each(['cancel', 'timeout'] as const)(
   '命令 %s 只拒绝自己的请求，迟到响应不污染其他租约',
   async (mode) => {
     const pool = manager(),
@@ -528,7 +493,7 @@ async function attach(lease: CdpConnectionLease, targetId: string): Promise<stri
   return attached.sessionId;
 }
 
-it('浏览器级分离事件仅冻结所属租约，重复通知及跨租约伪造事件无效', async () => {
+it('浏览器级分离事件仅冻结所属租约，重复通知及跨租约伪造事件无效', async ({ signal }) => {
   const pool = manager();
   const first = await acquire(pool);
   const second = await acquire(pool);
@@ -537,7 +502,6 @@ it('浏览器级分离事件仅冻结所属租约，重复通知及跨租约伪�
   const socket = required(MultiplexSocket.instances[0]);
   const lost = vi.fn();
   first.onDisconnected(lost);
-  const signal = new AbortController().signal;
   socket.silent.add('Runtime.evaluate');
   const pending = first.call('Runtime.evaluate', {}, sessionId, signal);
   const detached = { method: 'Target.detachedFromTarget', params: { sessionId } };
@@ -552,14 +516,13 @@ it('浏览器级分离事件仅冻结所属租约，重复通知及跨租约伪�
   expect(socket.readyState).toBe(1);
 });
 
-it('主动分离先于命令确认送达时，保留租约和其他附加关系并拒绝跨租约关闭', async () => {
+it('主动分离先于命令确认送达时，保留租约和其他附加关系并拒绝跨租约关闭', async ({ signal }) => {
   const pool = manager();
   const first = await acquire(pool);
   const second = await acquire(pool);
   const sessionId = await attach(first, 'temporary');
   const remaining = await attach(first, 'primary');
   const socket = required(MultiplexSocket.instances[0]);
-  const signal = new AbortController().signal;
   await expect(
     second.call('Target.closeTarget', { targetId: 'primary' }, undefined, signal),
   ).rejects.toThrow('session_unavailable');
@@ -578,7 +541,7 @@ it('主动分离先于命令确认送达时，保留租约和其他附加关系�
   expect(second.available).toBe(true);
 });
 
-assertExamples(['event', 'result'], restartExampleFixture)(
+it.each(['event', 'result'])(
   '超限 %s 只中止可识别的租约，不交付正文或关闭共享连接',
   async (kind) => {
     const pool = manager();
@@ -607,7 +570,7 @@ assertExamples(['event', 'result'], restartExampleFixture)(
   },
 );
 
-assertExamples(['invalid', 'unattributed', 'hard_limit'], restartExampleFixture)(
+it.each(['invalid', 'unattributed', 'hard_limit'])(
   '无法安全归属的传输损坏 %s 关闭底层连接',
   async (kind) => {
     const pool = manager();
@@ -649,7 +612,7 @@ it('真正断线使全部租约失效，只在下一次明确 acquire 时建立�
   expect(MultiplexSocket.instances).toHaveLength(2);
 });
 
-it('不同端点和不同 Worker 管理器独立，关闭一个不影响另一个', async () => {
+it('不同端点和不同 Worker 管理器独立，关闭一个不影响另一个', async ({ signal }) => {
   const first = manager(),
     second = manager();
   const initial = await acquire(first);
@@ -662,45 +625,33 @@ it('不同端点和不同 Worker 管理器独立，关闭一个不影响另一�
   await first.close();
   expect(otherBrowser.available).toBe(false);
   expect(otherWorker.available).toBe(true);
-  await expect(
-    first.acquire('/profile/DevToolsActivePort', new AbortController().signal),
-  ).rejects.toMatchObject({ category: 'session_unavailable' });
+  await expect(first.acquire('/profile/DevToolsActivePort', signal)).rejects.toMatchObject({
+    category: 'session_unavailable',
+  });
 });
 
-it('单个页面观察器异常不会中断其他租约的事件与命令', async () => {
+it('单个页面观察器异常不会中断其他租约的事件与命令', async ({ signal }) => {
   const pool = manager(),
     a = await acquire(pool),
     b = await acquire(pool);
-  const attached = (await a.call(
-    'Target.attachToTarget',
-    { targetId: 'page' },
-    undefined,
-    new AbortController().signal,
-  )) as { sessionId: string };
+  const sessionId = await attach(a, 'page');
   const failed = vi.fn(),
     unaffected = vi.fn();
   a.onDisconnected(failed);
   b.onDisconnected(unaffected);
   a.setCleanup(async () => {
-    await a.call(
-      'Target.closeTarget',
-      { targetId: 'page' },
-      undefined,
-      new AbortController().signal,
-    );
+    await a.call('Target.closeTarget', { targetId: 'page' }, undefined, signal);
   });
   a.observe(() => {
     throw new Error('synthetic observer failure');
   });
   required(MultiplexSocket.instances[0]).message({
-    sessionId: attached.sessionId,
+    sessionId,
     method: 'Page.frameNavigated',
   });
   expect(failed).toHaveBeenCalledTimes(1);
   expect(unaffected).not.toHaveBeenCalled();
-  expect(
-    await b.call('Target.getTargets', {}, undefined, new AbortController().signal),
-  ).toHaveProperty('targetInfos');
+  expect(await b.call('Target.getTargets', {}, undefined, signal)).toHaveProperty('targetInfos');
   await a.release();
   expect(
     required(MultiplexSocket.instances[0]).commands.some(
@@ -709,13 +660,10 @@ it('单个页面观察器异常不会中断其他租约的事件与命令', asyn
   ).toBe(true);
 });
 
-assertExamples(
-  [
-    ['Target.attachToTarget', { sessionId: 'late-session' }, 'Target.detachFromTarget'],
-    ['Target.createTarget', { targetId: 'late-page' }, 'Target.closeTarget'],
-  ] as const,
-  restartExampleFixture,
-)('释放后迟到的 %s 只清理自身资源，不交付旧结果', async (method, result, cleanup) => {
+it.each([
+  ['Target.attachToTarget', { sessionId: 'late-session' }, 'Target.detachFromTarget'],
+  ['Target.createTarget', { targetId: 'late-page' }, 'Target.closeTarget'],
+] as const)('释放后迟到的 %s 只清理自身资源，不交付旧结果', async (method, result, cleanup) => {
   const pool = manager(),
     a = await acquire(pool),
     b = await acquire(pool);
@@ -734,7 +682,7 @@ assertExamples(
   expect(socket.readyState).toBe(1);
 });
 
-it('迟到页面关闭失败记入原任务，不能串入同时共享连接的其他任务', async () => {
+it('迟到页面关闭失败记入原任务，不能串入同时共享连接的其他任务', async ({ signal }) => {
   const pool = manager();
   const original = vi.fn();
   const other = vi.fn();
@@ -742,7 +690,7 @@ it('迟到页面关闭失败记入原任务，不能串入同时共享连接的�
     const lease = await acquire(pool);
     const socket = required(MultiplexSocket.instances[0]);
     socket.silent.add('Target.createTarget');
-    const pending = lease.call('Target.createTarget', {}, undefined, new AbortController().signal);
+    const pending = lease.call('Target.createTarget', {}, undefined, signal);
     const command = required(socket.commands.at(-1));
     const failure = expect(pending).rejects.toThrow('session_unavailable');
     await lease.release();
@@ -760,12 +708,7 @@ it('迟到页面关闭失败记入原任务，不能串入同时共享连接的�
 it('Worker 退出清理有五秒上限，借用页不因 detach 超时被关闭', async () => {
   const pool = manager(),
     lease = await acquire(pool);
-  await lease.call(
-    'Target.attachToTarget',
-    { targetId: 'borrowed' },
-    undefined,
-    new AbortController().signal,
-  );
+  await attach(lease, 'borrowed');
   const socket = required(MultiplexSocket.instances[0]);
   socket.silent.add('Target.detachFromTarget');
   const closing = pool.close();

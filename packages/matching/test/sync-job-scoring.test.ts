@@ -1,217 +1,126 @@
 import { assertExamples } from '../../../scripts/test/examples.js';
 import { describe, expect, it, vi, type Mock } from 'vitest';
-import { z } from 'zod';
-import type { TaskHandlerContext } from '@jobhunter/common/tasks';
-import { TaskExecutionError } from '@jobhunter/common/tasks';
-import type {
-  SyncScoringProgress,
-  SyncScoringStage,
-} from '@jobhunter/recruitment/contracts/sync-scoring';
+import { utcInstant } from '@jobhunter/common/domain';
+import { TaskExecutionError, type TaskHandlerContext } from '@jobhunter/common/tasks';
+import type { SyncScoringStage } from '@jobhunter/recruitment/contracts/sync-scoring';
 import { createSyncScoringStage } from '../src/application/sync-job-scoring.js';
-import type { createManualJobScoreTaskHandler } from '../src/application/manual-job-score-handler.js';
-import { manualJobScoreTaskPayloadSchema } from '../src/application/manual-job-score-handler.js';
-
-const silentLogger = {
-  info(event: string): void {
-    void event;
-  },
-  warn(event: string): void {
-    void event;
-  },
-  error(event: string): void {
-    void event;
-  },
-};
-
-const makeContext = (): TaskHandlerContext => ({
-  signal: new AbortController().signal,
-  clock: { now: () => 1 as never },
-  logger: silentLogger,
-  services: {},
-});
-
-const noopCheckpoint = (): void => undefined;
-
-const profile = { id: '018f0000-0000-7000-8200-000000000201', name: 'P' };
-const version = {
-  id: '018f0000-0000-7000-8200-000000000202',
-  profileId: '018f0000-0000-7000-8200-000000000201',
-};
+import { createManualJobScoreTaskHandler } from '../src/application/manual-job-score-handler.js';
+import { createJobAnalysis } from '../src/application/job-analysis.js';
+import { createMatchRevisionTaskHandler } from '../src/application/matching-handlers.js';
 
 const jobA = '018f0000-0000-7000-8200-000000000101';
 const jobB = '018f0000-0000-7000-8200-000000000102';
-
+const profile = { id: '018f0000-0000-7000-8200-000000000201', name: 'P' };
+const version = { id: '018f0000-0000-7000-8200-000000000202', profileId: profile.id };
 type StageInput = Parameters<typeof createSyncScoringStage>[0];
+type RunOptions = Parameters<SyncScoringStage['run']>[0];
 
-function makeAutomation(scoreEnabled = true, adviceEnabled = false): StageInput['automation'] {
-  return {
-    readMatchingAutomation: () => ({
-      rulesEnabled: scoreEnabled,
-      modelEnabled: scoreEnabled,
-      adviceEnabled,
-    }),
+/** 复用单职位处理器的真实契约，仅替换执行部分，观察每次评分与检查点。 */
+function stageFixture({
+  enabled = true,
+  hasProfile = true,
+  degraded = false,
+  matching,
+}: {
+  enabled?: boolean;
+  hasProfile?: boolean;
+  degraded?: boolean;
+  matching?: StageInput['matching'];
+} = {}): {
+  run: (options?: Partial<RunOptions>) => ReturnType<SyncScoringStage['run']>;
+  execute: Mock<StageInput['singleScoring']['execute']>;
+  checkpoint: Mock<RunOptions['checkpoint']>;
+  context: TaskHandlerContext;
+} {
+  const context: TaskHandlerContext = {
+    signal: new AbortController().signal,
+    clock: { now: () => utcInstant(1) },
+    logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    services: {},
   };
-}
-
-function makeMatching(revision?: { id: string; jobStatus: string }): StageInput['matching'] {
-  return {
-    getLatestRevisionForJob: vi.fn(() => revision ?? null),
-  } as never;
-}
-
-type SingleScoringHandler = ReturnType<typeof createManualJobScoreTaskHandler>;
-/** 完整评分处理器夹具，保留强类型 Mock 供调用断言使用。 */
-type SingleScoringMock = Omit<SingleScoringHandler, 'execute'> & {
-  readonly execute: Mock<SingleScoringHandler['execute']>;
-};
-
-function makeSingle(result?: {
-  matchResultId: string;
-  matchAdviceId: string | null;
-  modelScoreMissing: boolean | null;
-}): SingleScoringMock {
-  return {
-    taskType: 'match.score-job',
-    payloadSchema: manualJobScoreTaskPayloadSchema,
-    outputSchema: z.object({
-      mode: z.enum(['rules', 'llm']),
-      matchResultId: z.string().nullable(),
-      matchAdviceId: z.string().nullable(),
-      modelScoreMissing: z.boolean().nullable(),
-      agentRunId: z.string().nullable(),
-    }),
-    defaultMaxAttempts: 3,
-    leaseDurationMs: 300000,
-    retryPayload: (payload: unknown) => payload,
-    execute: vi.fn<SingleScoringHandler['execute']>((_context, input) => {
-      const parsed = manualJobScoreTaskPayloadSchema.parse(input);
-      return Promise.resolve({
-        mode: parsed.mode,
-        matchResultId: result?.matchResultId ?? 'mr-1',
-        matchAdviceId: result?.matchAdviceId ?? null,
-        modelScoreMissing: result?.modelScoreMissing ?? null,
-        agentRunId: null,
-      });
-    }),
-  };
-}
-
-function makeStage(input: {
-  readonly matching?: StageInput['matching'];
-  readonly singleScoring?: ReturnType<typeof createManualJobScoreTaskHandler>;
-  readonly automation?: StageInput['automation'];
-}): SyncScoringStage {
-  return createSyncScoringStage({
-    matching: input.matching ?? makeMatching({ id: 'rev-1', jobStatus: 'active' }),
-    profiles: {
-      listProfiles: () => [profile],
-      getCurrentVersion: () => version,
-    } as never,
-    singleScoring: input.singleScoring ?? makeSingle(),
-    automation: input.automation ?? makeAutomation(),
+  const single = createManualJobScoreTaskHandler({
+    analysis: createJobAnalysis({ unavailable: true }),
+    matching: createMatchRevisionTaskHandler(null),
+    adviceEnabled: () => false,
   });
+  const execute = vi.fn<typeof single.execute>().mockResolvedValue({
+    mode: 'llm',
+    matchResultId: 'mr-2',
+    matchAdviceId: null,
+    modelScoreMissing: degraded,
+    agentRunId: null,
+  });
+  const checkpoint = vi.fn<RunOptions['checkpoint']>();
+  const stage = createSyncScoringStage({
+    matching:
+      matching ??
+      ({ getLatestRevisionForJob: () => ({ id: 'rev-1', jobStatus: 'active' }) } as never),
+    profiles: {
+      listProfiles: () => (hasProfile ? [profile] : []),
+      getCurrentVersion: () => (hasProfile ? version : null),
+    } as never,
+    singleScoring: { ...single, execute },
+    automation: {
+      readMatchingAutomation: () => ({
+        rulesEnabled: enabled,
+        modelEnabled: enabled,
+        adviceEnabled: false,
+      }),
+    },
+  });
+  return {
+    execute,
+    checkpoint,
+    context,
+    run: (options) =>
+      stage.run({ context, jobIds: [jobA, jobB], previous: null, checkpoint, ...options }),
+  };
 }
 
 describe('createSyncScoringStage', () => {
-  it('skips the whole stage when the scoring switch is off', async () => {
-    const stage = makeStage({ automation: makeAutomation(false) });
-    const outcome = await stage.run({
-      context: makeContext(),
-      jobIds: [jobA],
-      previous: null,
-      checkpoint: noopCheckpoint,
-    });
-    expect(outcome).toEqual({ kind: 'skipped', reason: 'disabled' });
+  it.each([
+    [{ enabled: false }, 'disabled'],
+    [{ hasProfile: false }, 'no_profile'],
+  ] as const)('skips scoring for %j', async (options, reason) => {
+    const { run, execute } = stageFixture(options);
+    await expect(run()).resolves.toEqual({ kind: 'skipped', reason });
+    expect(execute).not.toHaveBeenCalled();
   });
-
-  it('skips the whole stage when no current profile exists', async () => {
-    const stage = createSyncScoringStage({
-      matching: makeMatching({ id: 'rev-1', jobStatus: 'active' }),
-      profiles: { listProfiles: () => [], getCurrentVersion: () => null } as never,
-      singleScoring: makeSingle(),
-      automation: makeAutomation(),
-    });
-    const outcome = await stage.run({
-      context: makeContext(),
-      jobIds: [jobA],
-      previous: null,
-      checkpoint: noopCheckpoint,
-    });
-    expect(outcome).toEqual({ kind: 'skipped', reason: 'no_profile' });
-  });
-
   it('scores each job serially and reports degraded count', async () => {
-    const single = makeSingle({
-      matchResultId: 'mr-1',
-      matchAdviceId: null,
-      modelScoreMissing: true,
+    const { run, execute, checkpoint } = stageFixture({ degraded: true });
+    await expect(run()).resolves.toMatchObject({
+      kind: 'completed',
+      progress: { degraded: 2, items: [{ jobId: jobA }, { jobId: jobB }] },
     });
-    const stage = makeStage({ singleScoring: single });
-    const checkpoints: SyncScoringProgress[] = [];
-    const outcome = await stage.run({
-      context: makeContext(),
-      jobIds: [jobA, jobB],
-      previous: null,
-      checkpoint: (progress) => {
-        checkpoints.push(progress);
-      },
-    });
-    expect(outcome.kind).toBe('completed');
-    if (outcome.kind !== 'completed') throw new Error('Expected completed outcome.');
-    expect(outcome.progress.items).toHaveLength(2);
-    expect(outcome.progress.degraded).toBe(2);
-    expect(checkpoints).toHaveLength(2);
-    const calls = vi.mocked(single.execute).mock.calls;
-    expect(calls[0]?.[1]).toMatchObject({ requireModelScore: false, mode: 'llm' });
+    expect(checkpoint).toHaveBeenCalledTimes(2);
+    expect(execute.mock.calls[0]?.[1]).toMatchObject({ requireModelScore: false, mode: 'llm' });
   });
-
   it('resumes by skipping previously succeeded items', async () => {
-    const single = makeSingle({
-      matchResultId: 'mr-2',
-      matchAdviceId: null,
-      modelScoreMissing: null,
+    const { run, execute } = stageFixture();
+    const prior = {
+      jobId: jobA,
+      status: 'succeeded' as const,
+      result: { matchResultId: 'mr-1', matchAdviceId: null, degraded: false },
+      error: null,
+    };
+    await expect(run({ previous: { items: [prior], degraded: 0 } })).resolves.toMatchObject({
+      kind: 'completed',
+      progress: { items: [prior, { jobId: jobB, result: { matchResultId: 'mr-2' } }] },
     });
-    const stage = makeStage({ singleScoring: single });
-    const outcome = await stage.run({
-      context: makeContext(),
-      jobIds: [jobA, jobB],
-      previous: {
-        items: [
-          {
-            jobId: jobA,
-            status: 'succeeded' as const,
-            result: { matchResultId: 'mr-1', matchAdviceId: null, degraded: false },
-            error: null,
-          },
-        ],
-        degraded: 0,
-      },
-      checkpoint: noopCheckpoint,
-    });
-    expect(outcome.kind).toBe('completed');
-    if (outcome.kind !== 'completed') throw new Error('Expected completed outcome.');
-    expect(vi.mocked(single.execute)).toHaveBeenCalledTimes(1);
-    expect(outcome.progress.items[0]?.result).toMatchObject({ matchResultId: 'mr-1' });
+    expect(execute).toHaveBeenCalledTimes(1);
   });
-
   it('marks missing revision or closed job as failed and continues', async () => {
-    const matching = {
-      getLatestRevisionForJob: vi.fn((id: string) =>
-        id === jobA ? { id: 'rev-x', jobStatus: 'closed' } : null,
-      ),
-    } as never;
-    const single = makeSingle();
-    const stage = makeStage({ matching, singleScoring: single });
-    const outcome = await stage.run({
-      context: makeContext(),
-      jobIds: [jobA, jobB],
-      previous: null,
-      checkpoint: noopCheckpoint,
+    const { run, execute } = stageFixture({
+      matching: {
+        getLatestRevisionForJob: (id: string) =>
+          id === jobA ? { id: 'rev-x', jobStatus: 'closed' } : null,
+      } as never,
     });
-    expect(outcome.kind).toBe('completed');
-    if (outcome.kind !== 'completed') throw new Error('Expected completed outcome.');
-    expect(outcome.progress.items.every((item) => item.status === 'failed')).toBe(true);
-    expect(vi.mocked(single.execute)).not.toHaveBeenCalled();
+    await expect(run()).resolves.toMatchObject({
+      kind: 'completed',
+      progress: { items: [{ status: 'failed' }, { status: 'failed' }] },
+    });
+    expect(execute).not.toHaveBeenCalled();
   });
 
   assertExamples([
@@ -220,20 +129,12 @@ describe('createSyncScoringStage', () => {
     Object.assign(new Error('no such column: sensitive_column'), { code: 'SQLITE_ERROR' }),
     new Error('internal fixture failure'),
   ])('preserves item classification and retry policy: %s', async (failure) => {
-    const single = {
-      ...makeSingle(),
-      execute: vi
-        .fn<ReturnType<typeof createManualJobScoreTaskHandler>['execute']>()
-        .mockRejectedValue(failure),
-    };
-    const stage = makeStage({ singleScoring: single });
-    const context = makeContext();
+    const { run, execute, context } = stageFixture();
+    execute.mockRejectedValue(failure);
     const errorLog = vi.fn<TaskHandlerContext['logger']['error']>();
-    const outcome = await stage.run({
+    const outcome = await run({
       context: { ...context, logger: { ...context.logger, error: errorLog } },
       jobIds: [jobA],
-      previous: null,
-      checkpoint: noopCheckpoint,
     });
     if (outcome.kind !== 'completed') throw new Error('Missing progress');
     const item = outcome.progress.items[0];
@@ -259,16 +160,10 @@ describe('createSyncScoringStage', () => {
 
   it('throws cancelled with progress when signal aborts mid-stage', async () => {
     const controller = new AbortController();
-    const single = makeSingle();
-    const stage = makeStage({ singleScoring: single });
+    const { run, context } = stageFixture();
     await expect(
-      stage.run({
-        context: {
-          ...makeContext(),
-          signal: controller.signal,
-        },
-        jobIds: [jobA, jobB],
-        previous: null,
+      run({
+        context: { ...context, signal: controller.signal },
         checkpoint: () => {
           controller.abort();
         },

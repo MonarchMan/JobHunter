@@ -1,6 +1,6 @@
-import { chromium, type Browser } from 'playwright';
+import { chromium, type Browser, type BrowserContext } from 'playwright';
 import type * as timers from 'node:timers/promises';
-import { beforeAll, expect, it, vi } from 'vitest';
+import { beforeAll, onTestFinished, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { LiepinBrowserNavigation } from '../../src/platform/connectors/liepin/liepin-browser.js';
 import { PlatformRequestPacer } from '../../src/platform/connectors/browser/request-pacing.js';
@@ -15,6 +15,12 @@ const url = 'https://www.liepin.com/zhaopin/?key=fixture';
 const endpoint = 'https://api-c.liepin.com/api/com.liepin.searchfront4c.pc-search-job';
 const sessionId = 'fixture-search';
 let browser: Browser;
+/** 浏览器进程共用，每次新建离线上下文并在用例结束后释放。 */
+async function offlineContext(): Promise<BrowserContext> {
+  const context = await browser.newContext({ offline: true, serviceWorkers: 'block' });
+  onTestFinished(() => context.close());
+  return context;
+}
 
 // 真实浏览器启动与返回的清理函数共用 hook 预算，Windows 退出可能超过默认 30 秒。
 beforeAll(async () => {
@@ -23,68 +29,65 @@ beforeAll(async () => {
 }, 120_000);
 
 it('离线 Chromium 在详情 302 后由中转文档发起短信验证导航，采集器只导航一次', async () => {
-  const context = await browser.newContext({ offline: true, serviceWorkers: 'block' });
+  const context = await offlineContext();
   const detail = 'https://www.liepin.com/job/1980000001.shtml';
   const intermediary = 'https://www.liepin.com/other';
   const sms = 'https://safe.liepin.com/v/intercept/verifysms';
-  try {
-    const page = await context.newPage();
-    const cdp = await context.newCDPSession(page);
-    const commands: string[] = [];
-    const navigation = new LiepinBrowserNavigation({
-      sessionId,
-      pacer: new PlatformRequestPacer(),
-      call(method, params) {
-        commands.push(method);
-        if (method !== 'Page.navigate') throw new Error('不应读取中转页正文或主动检查页面');
-        return cdp.send(method, z.object({ url: z.literal(detail) }).parse(params));
-      },
+
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  const commands: string[] = [];
+  const navigation = new LiepinBrowserNavigation({
+    sessionId,
+    pacer: new PlatformRequestPacer(),
+    call(method, params) {
+      commands.push(method);
+      if (method !== 'Page.navigate') throw new Error('不应读取中转页正文或主动检查页面');
+      return cdp.send(method, z.object({ url: z.literal(detail) }).parse(params));
+    },
+  });
+  // 1、让浏览器自行处理服务器 302 和中转页脚本，所有文档均由离线拦截器提供。
+  const requests: string[] = [];
+  cdp.on('Fetch.requestPaused', ({ requestId, request }) => {
+    requests.push(request.url);
+    const html =
+      request.url === intermediary
+        ? `<script>location.replace(${JSON.stringify(sms)})</script>`
+        : '<title>安全中心-风险提示</title>';
+    void cdp.send('Fetch.fulfillRequest', {
+      requestId,
+      responseCode: request.url === detail ? 302 : 200,
+      responseHeaders: [
+        request.url === detail
+          ? { name: 'Location', value: intermediary }
+          : { name: 'Content-Type', value: 'text/html; charset=utf-8' },
+      ],
+      body: request.url === detail ? '' : Buffer.from(html).toString('base64'),
     });
-    // 1、让浏览器自行处理服务器 302 和中转页脚本，所有文档均由离线拦截器提供。
-    const requests: string[] = [];
-    cdp.on('Fetch.requestPaused', ({ requestId, request }) => {
-      requests.push(request.url);
-      const html =
-        request.url === intermediary
-          ? `<script>location.replace(${JSON.stringify(sms)})</script>`
-          : '<title>安全中心-风险提示</title>';
-      void cdp.send('Fetch.fulfillRequest', {
-        requestId,
-        responseCode: request.url === detail ? 302 : 200,
-        responseHeaders: [
-          request.url === detail
-            ? { name: 'Location', value: intermediary }
-            : { name: 'Content-Type', value: 'text/html; charset=utf-8' },
-        ],
-        body: request.url === detail ? '' : Buffer.from(html).toString('base64'),
-      });
+  });
+  // 2、转发真实 CDP 事件，确保加载完成事件不会让中转文档被当作职位。
+  for (const method of [
+    'Network.requestWillBeSent',
+    'Network.responseReceived',
+    'Network.loadingFinished',
+    'Network.loadingFailed',
+    'Page.frameNavigated',
+  ] as const)
+    cdp.on(method, (params: unknown) => {
+      navigation.accept({ sessionId, method, params });
     });
-    // 2、转发真实 CDP 事件，确保加载完成事件不会让中转文档被当作职位。
-    for (const method of [
-      'Network.requestWillBeSent',
-      'Network.responseReceived',
-      'Network.loadingFinished',
-      'Network.loadingFailed',
-      'Page.frameNavigated',
-    ] as const)
-      cdp.on(method, (params: unknown) => {
-        navigation.accept({ sessionId, method, params });
-      });
-    await cdp.send('Network.enable');
-    await cdp.send('Page.enable');
-    await cdp.send('Fetch.enable', { patterns: [{ resourceType: 'Document' }] });
-    await expect(navigation.read(detail, new AbortController().signal)).rejects.toMatchObject({
-      category: 'access_blocked',
-      businessCode: null,
-      reason: 'verification_required',
-      evidence: { httpStatus: 302, verificationMethod: 'sms' },
-    });
-    await page.waitForURL(sms, { timeout: 5_000 });
-    expect(requests).toEqual([detail, intermediary, sms]);
-    expect(commands).toEqual(['Page.navigate']);
-  } finally {
-    await context.close();
-  }
+  await cdp.send('Network.enable');
+  await cdp.send('Page.enable');
+  await cdp.send('Fetch.enable', { patterns: [{ resourceType: 'Document' }] });
+  await expect(navigation.read(detail, new AbortController().signal)).rejects.toMatchObject({
+    category: 'access_blocked',
+    businessCode: null,
+    reason: 'verification_required',
+    evidence: { httpStatus: 302, verificationMethod: 'sms' },
+  });
+  await page.waitForURL(sms, { timeout: 5_000 });
+  expect(requests).toEqual([detail, intermediary, sms]);
+  expect(commands).toEqual(['Page.navigate']);
 });
 
 /** 旧布局以当前页码和按钮可用性控制翻页。 */
@@ -150,77 +153,73 @@ it.each([
   ['旧按钮禁用', pager(true) + list(true), 'reject'],
 ] as const)('在离线 Chromium 验证%s的翻页行为', async (_label, markup, action) => {
   // 1、在隔离浏览器中拦截所有请求，只在预期搜索地址提供本地合成 HTML。
-  const context = await browser.newContext({ offline: true, serviceWorkers: 'block' });
-  try {
-    await context.route('**/*', (route) =>
-      route.request().url() === url
-        ? route.fulfill({ contentType: 'text/html; charset=utf-8', body: markup })
-        : route.abort(),
-    );
-    const page = await context.newPage();
-    await page.goto(url);
-    const cdp = await context.newCDPSession(page);
-    const bodies: string[] = [];
-    const navigation = new LiepinBrowserNavigation({
-      sessionId,
-      pacer: new PlatformRequestPacer(),
-      async call(method, params) {
-        // 2、把生产翻页表达式交给真实 DOM 执行；协议事件使用不含账号的合成输入。
-        if (method === 'Runtime.evaluate') {
-          const { expression } = z.object({ expression: z.string() }).parse(params);
-          const result = await cdp.send('Runtime.evaluate', { expression, returnByValue: true });
-          const scrolled = await page
-            .locator('.job-list-box')
-            .evaluateAll((boxes) => boxes.some((box) => box.scrollTop > 0));
-          if (scrolled || (await page.locator('body').getAttribute('data-clicked')) === 'yes') {
-            if (scrolled) emitList(navigation, 'wrong-document', 'fixture', 1, 'old-document');
-            emitList(navigation, 'old-page', 'fixture', 0);
-            emitList(navigation, 'other-search', 'other', 1);
-            emitList(navigation, 'requested-page', 'fixture', 1);
-          }
-          return result;
+  const context = await offlineContext();
+
+  await context.route('**/*', (route) =>
+    route.request().url() === url
+      ? route.fulfill({ contentType: 'text/html; charset=utf-8', body: markup })
+      : route.abort(),
+  );
+  const page = await context.newPage();
+  await page.goto(url);
+  const cdp = await context.newCDPSession(page);
+  const bodies: string[] = [];
+  const navigation = new LiepinBrowserNavigation({
+    sessionId,
+    pacer: new PlatformRequestPacer(),
+    async call(method, params) {
+      // 2、把生产翻页表达式交给真实 DOM 执行；协议事件使用不含账号的合成输入。
+      if (method === 'Runtime.evaluate') {
+        const { expression } = z.object({ expression: z.string() }).parse(params);
+        const result = await cdp.send('Runtime.evaluate', { expression, returnByValue: true });
+        const scrolled = await page
+          .locator('.job-list-box')
+          .evaluateAll((boxes) => boxes.some((box) => box.scrollTop > 0));
+        if (scrolled || (await page.locator('body').getAttribute('data-clicked')) === 'yes') {
+          if (scrolled) emitList(navigation, 'wrong-document', 'fixture', 1, 'old-document');
+          emitList(navigation, 'old-page', 'fixture', 0);
+          emitList(navigation, 'other-search', 'other', 1);
+          emitList(navigation, 'requested-page', 'fixture', 1);
         }
-        if (method === 'Page.getFrameTree')
-          return { frameTree: { frame: { loaderId: 'search-document' } } };
-        if (method !== 'Network.getResponseBody') throw new Error('Unexpected browser command');
-        const { requestId } = z.object({ requestId: z.string() }).parse(params);
-        bodies.push(requestId);
-        return { body: JSON.stringify({ page: requestId }), base64Encoded: false };
-      },
+        return result;
+      }
+      if (method === 'Page.getFrameTree')
+        return { frameTree: { frame: { loaderId: 'search-document' } } };
+      if (method !== 'Network.getResponseBody') throw new Error('Unexpected browser command');
+      const { requestId } = z.object({ requestId: z.string() }).parse(params);
+      bodies.push(requestId);
+      return { body: JSON.stringify({ page: requestId }), base64Encoded: false };
+    },
+  });
+  const result = navigation.read(url, new AbortController().signal, {
+    endpoint,
+    keyword: 'fixture',
+    page: 1,
+  });
+  // 3、两种布局只触发对应动作，搜索文档和整个页面的滚动位置保持原样。
+  if (action === 'reject' || action === 'sentinel') {
+    await expect(result).rejects.toMatchObject({
+      reason: action === 'sentinel' ? 'liepin_pagination_sentinel' : 'liepin_pagination_control',
     });
-    const result = navigation.read(url, new AbortController().signal, {
-      endpoint,
-      keyword: 'fixture',
-      page: 1,
-    });
-    // 3、两种布局只触发对应动作，搜索文档和整个页面的滚动位置保持原样。
-    if (action === 'reject' || action === 'sentinel') {
-      await expect(result).rejects.toMatchObject({
-        reason: action === 'sentinel' ? 'liepin_pagination_sentinel' : 'liepin_pagination_control',
-      });
-      expect(bodies).toEqual([]);
-    } else {
-      expect(await (await result).response.json()).toEqual({ page: 'requested-page' });
-      expect(bodies).toEqual(['requested-page']);
-    }
-    expect(await page.locator('body').getAttribute('data-clicked')).toBe(
-      action === 'click' ? 'yes' : null,
-    );
-    expect(page.url()).toBe(url);
-    expect(await page.evaluate(() => window.scrollY)).toBe(0);
-    expect(
-      await page.evaluate(
-        "[...document.querySelectorAll('.job-list-box')].filter(list => list.scrollTop > 0 && list.scrollTop + list.clientHeight >= list.scrollHeight).length",
-      ),
-    ).toBe(action === 'scroll' ? 1 : 0);
-  } finally {
-    await context.close();
+    expect(bodies).toEqual([]);
+  } else {
+    expect(await (await result).response.json()).toEqual({ page: 'requested-page' });
+    expect(bodies).toEqual(['requested-page']);
   }
+  expect(await page.locator('body').getAttribute('data-clicked')).toBe(
+    action === 'click' ? 'yes' : null,
+  );
+  expect(page.url()).toBe(url);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  expect(
+    await page.evaluate(
+      "[...document.querySelectorAll('.job-list-box')].filter(list => list.scrollTop > 0 && list.scrollTop + list.clientHeight >= list.scrollHeight).length",
+    ),
+  ).toBe(action === 'scroll' ? 1 : 0);
 });
 
-it('隐藏列表连续滚动时，先让官网观察到上批追加，再触发下一次相交', async (test) => {
-  const context = await browser.newContext({ offline: true, serviceWorkers: 'block' });
-  test.onTestFinished(() => context.close());
+it('隐藏列表连续滚动时，先让官网观察到上批追加，再触发下一次相交', async () => {
+  const context = await offlineContext();
   await context.route('**/*', (route) =>
     route.fulfill({ contentType: 'text/html', body: splitList() }),
   );
@@ -288,52 +287,49 @@ it('隐藏列表连续滚动时，先让官网观察到上批追加，再触发�
 });
 
 it('处理详情期间列表已跳转至短信验证页时，续页立即停止并保留验证原因', async () => {
-  const context = await browser.newContext({ offline: true, serviceWorkers: 'block' });
-  try {
-    await context.route('**/*', (route) =>
-      route.fulfill({ contentType: 'text/html', body: splitList() }),
-    );
-    const page = await context.newPage();
-    await page.goto('https://safe.liepin.com/v/intercept/verifysms?from=fixture');
-    const cdp = await context.newCDPSession(page);
-    const navigation = new LiepinBrowserNavigation({
-      sessionId,
-      pacer: new PlatformRequestPacer(),
-      async call(method, params) {
-        if (method !== 'Runtime.evaluate') throw new Error('不得继续尝试翻页');
-        const { expression } = z.object({ expression: z.string() }).parse(params);
-        const result = await cdp.send(method, { expression, returnByValue: true });
-        expect(JSON.stringify(result)).not.toContain('from=fixture');
-        return result;
-      },
-    });
-    await expect(
-      navigation.read(url, new AbortController().signal, { endpoint, keyword: 'fixture', page: 1 }),
-    ).rejects.toMatchObject({
-      category: 'access_blocked',
-      reason: 'verification_required',
-      evidence: { verificationMethod: 'sms' },
-    });
-  } finally {
-    await context.close();
-  }
+  const context = await offlineContext();
+
+  await context.route('**/*', (route) =>
+    route.fulfill({ contentType: 'text/html', body: splitList() }),
+  );
+  const page = await context.newPage();
+  await page.goto('https://safe.liepin.com/v/intercept/verifysms?from=fixture');
+  const cdp = await context.newCDPSession(page);
+  const navigation = new LiepinBrowserNavigation({
+    sessionId,
+    pacer: new PlatformRequestPacer(),
+    async call(method, params) {
+      if (method !== 'Runtime.evaluate') throw new Error('不得继续尝试翻页');
+      const { expression } = z.object({ expression: z.string() }).parse(params);
+      const result = await cdp.send(method, { expression, returnByValue: true });
+      expect(JSON.stringify(result)).not.toContain('from=fixture');
+      return result;
+    },
+  });
+  await expect(
+    navigation.read(url, new AbortController().signal, { endpoint, keyword: 'fixture', page: 1 }),
+  ).rejects.toMatchObject({
+    category: 'access_blocked',
+    reason: 'verification_required',
+    evidence: { verificationMethod: 'sms' },
+  });
 });
 
 it.each([1, 0] as const)(
   '在原搜索标签只滚动职位列表到哨兵，隔离详情页响应，并校验官网实际请求的页码 %i',
   async (sitePage) => {
-    const context = await browser.newContext({ offline: true, serviceWorkers: 'block' });
+    const context = await offlineContext();
     const detailUrl = 'https://www.liepin.com/job/123456.shtml';
     const conditions = { key: 'fixture', currentPage: 1 };
     const body = JSON.stringify({ data: { mainSearchPcConditionForm: conditions } });
     const documents: string[] = [];
     const searchPosts: unknown[] = [];
     const listRequestIds = new Set<string>();
-    try {
-      // 1、在隔离来源提供两个标签页；只有哨兵滚入职位列表视口后官网才发出请求。
-      const markup =
-        splitList() +
-        `<script>
+
+    // 1、在隔离来源提供两个标签页；只有哨兵滚入职位列表视口后官网才发出请求。
+    const markup =
+      splitList() +
+      `<script>
       const box = document.querySelector('.job-list-box');
       const watcher = new IntersectionObserver(entries => {
         if (!entries.some(entry => entry.isIntersecting)) return;
@@ -345,115 +341,112 @@ it.each([1, 0] as const)(
       }, {root: box});
       watcher.observe(box.lastElementChild);
     </script>`;
-      await context.route('**/*', (route) => {
-        const request = route.request();
-        if (request.url() === url) {
-          documents.push(request.url());
-          return route.fulfill({ contentType: 'text/html; charset=utf-8', body: markup });
-        }
-        if (request.url() === detailUrl)
-          return route.fulfill({
-            contentType: 'text/html; charset=utf-8',
-            body: '<p>独立详情页</p>',
-          });
-        if (request.url() !== endpoint || request.method() !== 'POST') return route.abort();
-        const source = request.frame().url() === url ? 'search' : 'detail';
-        if (source === 'search') searchPosts.push(request.postDataJSON());
-        return route.fulfill({
-          headers: { 'Access-Control-Allow-Origin': '*' },
-          json: { source, page: source === 'search' ? sitePage : 1 },
-        });
-      });
-      const searchPage = await context.newPage();
-      await searchPage.goto(url);
-      const detailPage = await context.newPage();
-      await detailPage.goto(detailUrl);
-      const searchCdp = await context.newCDPSession(searchPage);
-      const detailCdp = await context.newCDPSession(detailPage);
-      let listBodyReads = 0;
-      let evaluations = 0;
-      const navigation = new LiepinBrowserNavigation({
-        sessionId,
-        pacer: new PlatformRequestPacer(),
-        async call(method, params) {
-          if (method === 'Network.getResponseBody') {
-            const request = z.object({ requestId: z.string() }).parse(params);
-            if (listRequestIds.has(request.requestId)) listBodyReads++;
-            return searchCdp.send(method, request);
-          }
-          if (method === 'Runtime.evaluate') {
-            const { expression } = z.object({ expression: z.string() }).parse(params);
-            // 2、让详情页先发同词同页请求，验证原列表只读取自己文档的响应。
-            if (++evaluations === 2) {
-              await detailPage.evaluate(
-                async ({ endpoint, body }) => {
-                  const response = await fetch(endpoint, { method: 'POST', body });
-                  await response.text();
-                },
-                { endpoint, body },
-              );
-            }
-            return searchCdp.send(method, { expression, returnByValue: true });
-          }
-          if (method === 'Page.getFrameTree') return searchCdp.send(method);
-          throw new Error('意外的 CDP 命令');
-        },
-      });
-      // 3、仅包装 Playwright 已按会话分发的原生 CDP 事件，正文由实际的 loadingFinished 触发读取。
-      for (const [cdp, id] of [
-        [searchCdp, sessionId],
-        [detailCdp, 'fixture-detail'],
-      ] as const) {
-        for (const method of [
-          'Network.requestWillBeSent',
-          'Network.responseReceived',
-          'Network.loadingFinished',
-          'Network.loadingFailed',
-        ] as const)
-          cdp.on(method, (params: unknown) => {
-            navigation.accept({ sessionId: id, method, params });
-          });
-        await cdp.send('Network.enable');
+    await context.route('**/*', (route) => {
+      const request = route.request();
+      if (request.url() === url) {
+        documents.push(request.url());
+        return route.fulfill({ contentType: 'text/html; charset=utf-8', body: markup });
       }
-      searchCdp.on('Network.requestWillBeSent', ({ requestId, request }) => {
-        if (request.url === endpoint && request.method === 'POST') listRequestIds.add(requestId);
+      if (request.url() === detailUrl)
+        return route.fulfill({
+          contentType: 'text/html; charset=utf-8',
+          body: '<p>独立详情页</p>',
+        });
+      if (request.url() !== endpoint || request.method() !== 'POST') return route.abort();
+      const source = request.frame().url() === url ? 'search' : 'detail';
+      if (source === 'search') searchPosts.push(request.postDataJSON());
+      return route.fulfill({
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        json: { source, page: source === 'search' ? sitePage : 1 },
       });
-      const controller = new AbortController();
-      const read = navigation.read(url, controller.signal, {
-        endpoint,
-        keyword: 'fixture',
-        page: 1,
-      });
-      // 4、等网站实际消费了响应后核对结果；错误页码应持续等待，取消用于有界结束负例。
-      const assertResult =
-        sitePage === 1
-          ? expect(read.then(({ response }) => response.json())).resolves.toEqual({
-              source: 'search',
-              page: 1,
-            })
-          : expect(read).rejects.toMatchObject({
-              category: 'parse_changed',
-              reason: 'list_pagination',
-            });
-      await Promise.all([
-        assertResult,
-        (async () => {
-          await expect
-            .poll(() => searchPage.locator('.job-list-box').getAttribute('data-page'))
-            .toBe(String(sitePage));
-          if (sitePage === 0) controller.abort();
-        })(),
-      ]);
-      expect(evaluations).toBe(2);
-      expect(documents).toEqual([url]);
-      expect(searchPosts).toEqual([
-        { data: { mainSearchPcConditionForm: { key: 'fixture', currentPage: sitePage } } },
-      ]);
-      expect(listBodyReads).toBe(sitePage === 1 ? 1 : 0);
-      expect(searchPage.url()).toBe(url);
-      expect(detailPage.url()).toBe(detailUrl);
-    } finally {
-      await context.close();
+    });
+    const searchPage = await context.newPage();
+    await searchPage.goto(url);
+    const detailPage = await context.newPage();
+    await detailPage.goto(detailUrl);
+    const searchCdp = await context.newCDPSession(searchPage);
+    const detailCdp = await context.newCDPSession(detailPage);
+    let listBodyReads = 0;
+    let evaluations = 0;
+    const navigation = new LiepinBrowserNavigation({
+      sessionId,
+      pacer: new PlatformRequestPacer(),
+      async call(method, params) {
+        if (method === 'Network.getResponseBody') {
+          const request = z.object({ requestId: z.string() }).parse(params);
+          if (listRequestIds.has(request.requestId)) listBodyReads++;
+          return searchCdp.send(method, request);
+        }
+        if (method === 'Runtime.evaluate') {
+          const { expression } = z.object({ expression: z.string() }).parse(params);
+          // 2、让详情页先发同词同页请求，验证原列表只读取自己文档的响应。
+          if (++evaluations === 2) {
+            await detailPage.evaluate(
+              async ({ endpoint, body }) => {
+                const response = await fetch(endpoint, { method: 'POST', body });
+                await response.text();
+              },
+              { endpoint, body },
+            );
+          }
+          return searchCdp.send(method, { expression, returnByValue: true });
+        }
+        if (method === 'Page.getFrameTree') return searchCdp.send(method);
+        throw new Error('意外的 CDP 命令');
+      },
+    });
+    // 3、仅包装 Playwright 已按会话分发的原生 CDP 事件，正文由实际的 loadingFinished 触发读取。
+    for (const [cdp, id] of [
+      [searchCdp, sessionId],
+      [detailCdp, 'fixture-detail'],
+    ] as const) {
+      for (const method of [
+        'Network.requestWillBeSent',
+        'Network.responseReceived',
+        'Network.loadingFinished',
+        'Network.loadingFailed',
+      ] as const)
+        cdp.on(method, (params: unknown) => {
+          navigation.accept({ sessionId: id, method, params });
+        });
+      await cdp.send('Network.enable');
     }
+    searchCdp.on('Network.requestWillBeSent', ({ requestId, request }) => {
+      if (request.url === endpoint && request.method === 'POST') listRequestIds.add(requestId);
+    });
+    const controller = new AbortController();
+    const read = navigation.read(url, controller.signal, {
+      endpoint,
+      keyword: 'fixture',
+      page: 1,
+    });
+    // 4、等网站实际消费了响应后核对结果；错误页码应持续等待，取消用于有界结束负例。
+    const assertResult =
+      sitePage === 1
+        ? expect(read.then(({ response }) => response.json())).resolves.toEqual({
+            source: 'search',
+            page: 1,
+          })
+        : expect(read).rejects.toMatchObject({
+            category: 'parse_changed',
+            reason: 'list_pagination',
+          });
+    await Promise.all([
+      assertResult,
+      (async () => {
+        await expect
+          .poll(() => searchPage.locator('.job-list-box').getAttribute('data-page'))
+          .toBe(String(sitePage));
+        if (sitePage === 0) controller.abort();
+      })(),
+    ]);
+    expect(evaluations).toBe(2);
+    expect(documents).toEqual([url]);
+    expect(searchPosts).toEqual([
+      { data: { mainSearchPcConditionForm: { key: 'fixture', currentPage: sitePage } } },
+    ]);
+    expect(listBodyReads).toBe(sitePage === 1 ? 1 : 0);
+    expect(searchPage.url()).toBe(url);
+    expect(detailPage.url()).toBe(detailUrl);
   },
 );

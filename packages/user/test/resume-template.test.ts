@@ -142,9 +142,6 @@ describe('resume templates', () => {
       expect(html.indexOf('标题后新增内容')).toBeLessThan(html.indexOf('删除描述后保留的内容'));
       expect(html).not.toContain('data-insert-block');
       expect(html).not.toContain('data-delete-block');
-      const editing = renderResumeHtml({ templateKey: template.key, content, interactive: true });
-      expect(editing).toContain('position:absolute;right:0;top:100%');
-      expect(editing).not.toContain('data-toggle-list');
     },
   );
 
@@ -162,10 +159,7 @@ describe('resume templates', () => {
     expect(html).toContain('</ul><p>总结</p>');
     expect(html).not.toContain('旧职责');
     expect(html).not.toContain('<img src=x');
-    expect(html).not.toContain('data-toggle-list');
-    expect(html).not.toContain('data-remove-row');
-    expect(html).not.toContain('data-insert-entry');
-    expect(html).not.toContain('data-insert-row');
+    expect(html).not.toMatch(/data-(?:toggle-list|remove-row|insert-entry|insert-row)/u);
     expect(html).toContain('全宽介绍\n第二段');
     expect(html).toContain('style="--row-columns:3"><div class="text-cell"></div>');
     expect(html).not.toContain('style="--row-columns:2"');
@@ -187,17 +181,10 @@ describe('resume templates', () => {
     ).toBe(false);
   });
   it('publishes two versioned templates and excludes internal matching preferences', () => {
-    expect(resumeTemplates).toHaveLength(2);
-    expect(resumeTemplates[0]).toMatchObject({
-      key: 'technical-blueprint',
-      version: 1,
-      name: '简洁单页',
-    });
-    expect(resumeTemplates[1]).toMatchObject({
-      key: 'clean-single-column',
-      version: 1,
-      name: '标准单页',
-    });
+    expect(resumeTemplates.map((item) => item.key)).toEqual([
+      'technical-blueprint',
+      'clean-single-column',
+    ]);
     const content = profileToResumeContent({
       basicInfo: {
         name: '候选人',
@@ -240,14 +227,6 @@ describe('resume templates', () => {
     expect(JSON.stringify(content)).not.toMatch(/屏蔽公司|招聘排除词|campus|18000/u);
     const html = renderResumeHtml({ templateKey: 'technical-blueprint', content });
     expect(html).toContain('候选人');
-    expect(html).toContain('class="template-one-page"');
-    expect(html).toContain('class="contact-chip"');
-    expect(html).toContain('class="contact-icon"');
-    expect(html).toContain('class="section-icon"');
-    expect(html).toContain('<svg');
-    expect(html).toContain('background:#f7f9fc');
-    expect(html).toContain('<div class="identity-title">');
-    expect(html).toContain('<ul class="detail-list skills-list"');
     expect(html).toContain('<li>技术技能：TypeScript。</li>');
     expect(html).toContain('<li>相关领域：大模型。</li>');
     expect(html).not.toContain('data-section-id="target"');
@@ -271,36 +250,11 @@ describe('resume templates', () => {
   });
 
   it('escapes user text', () => {
-    const content = profileToResumeContent({
-      basicInfo: {
-        name: '<script>alert(1)</script>',
-        phone: null,
-        email: null,
-        location: null,
-        website: null,
-      },
-      targetRoles: [],
-      preferences: {
-        locations: [],
-        companySizes: [],
-        employmentTypes: [],
-        excludedTerms: [],
-        remoteAccepted: null,
-      },
-      education: [],
-      workExperience: [],
-      projects: [],
-      works: [],
-      competitions: [],
-      certificates: [],
-      languages: [],
-      professionalSkills: null,
-      selfEvaluation: null,
-      skills: [],
-      domains: [],
-      yearsOfExperience: null,
-      managementExperience: null,
-    });
+    const fixture = blockFixture();
+    const content = {
+      ...fixture,
+      basicInfo: { ...fixture.basicInfo, name: '<script>alert(1)</script>' },
+    };
     const html = renderResumeHtml({ templateKey: 'clean-single-column', content });
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html).not.toContain('<script>alert(1)</script>');

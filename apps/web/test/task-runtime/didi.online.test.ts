@@ -77,16 +77,6 @@ describe.skipIf(!enabled)('Didi independent production boundary smoke (SWT-013, 
             discoveredCount: 0,
             pages: 1,
           });
-          console.info(
-            JSON.stringify({
-              at: new Date().toISOString(),
-              key,
-              total,
-              coverage: 'complete',
-              detailVerified: false,
-              supportStatus: 'experimental',
-            }),
-          );
           return;
         }
         if (typeof total !== 'number' || total <= 0 || !result.jobs[0])
@@ -153,22 +143,6 @@ describe.skipIf(!enabled)('Didi independent production boundary smoke (SWT-013, 
         expect(normalized.job.description.length).toBeGreaterThan(20);
         expect(normalized.job.recruitmentCategory).toBe(
           site.channel === 'intern' ? 'internship' : site.channel,
-        );
-        console.info(
-          JSON.stringify({
-            at: new Date().toISOString(),
-            key,
-            total,
-            pages,
-            lengths: captured?.pages.map((p) => p.records.length),
-            samples: result.jobs.length,
-            paused,
-            paginationBoundaryPassed: !boundaryFailure,
-            catalogSupportStatus: catalog.source.supportStatus,
-            detailId: first.externalJobId,
-            coverage: result.completion.coverage,
-            reason: result.completion.diagnostics?.reason,
-          }),
         );
       },
       150000,

@@ -1,12 +1,11 @@
-import { assertExamples } from '../../../../scripts/test/examples.js';
-import { readFile } from 'node:fs/promises';
-import { parseId } from '@jobhunter/common/domain';
 import {
-  collectDiscovery,
-  defineSourceContractSuite,
-  type DiscoverContext,
-  type SourceHttpResponse,
-} from '@jobhunter/recruitment/source-contracts';
+  createContext,
+  checkSource,
+  readSample,
+  sampleClient,
+  checkHttpPages,
+} from './offline-http.js';
+import { collectDiscovery, type DiscoverContext } from '@jobhunter/recruitment/source-contracts';
 import { describe, it, expect } from 'vitest';
 import {
   createMihoyoAdapter,
@@ -22,8 +21,10 @@ import {
   type MihoyoDetail,
 } from '../../src/sources/index.js';
 
-const text = await readFile(new URL('./fixtures/mihoyo/jobs.json', import.meta.url), 'utf8');
-const fixture = JSON.parse(text) as Record<'social' | 'intern' | 'campus', MihoyoDetail>;
+const fixture = (await readSample('mihoyo/jobs.json')) as Record<
+  'social' | 'intern' | 'campus',
+  MihoyoDetail
+>;
 /** 合成公开响应，与真实用户或职位正文无关。 */
 function envelope(data: unknown): unknown {
   return { code: 0, success: true, data };
@@ -38,30 +39,16 @@ function context(
   response?: (page: number) => unknown,
 ): DiscoverContext<MihoyoConfig> {
   const job = fixture[mihoyoSites[key].channel];
-  return {
-    companyId: parseId('018f0000-0000-7000-8000-000000000120', 'Company'),
-    sourceId: parseId('018f0000-0000-7000-8000-000000000261', 'JobSource'),
-    requestId: key,
-    config: mihoyoConfigSchema.parse({}),
-    cursor: null,
-    signal: new AbortController().signal,
-    timeoutMs: 1000,
-    http: {
-      request: (request) => {
-        const body = JSON.parse(request.body ?? '{}') as { pageNo: number };
-        return Promise.resolve({
-          status: 200,
-          url: request.url,
-          headers: new Headers(),
-          body: request.url.endsWith('/info')
-            ? envelope(job)
-            : response
-              ? response(body.pageNo)
-              : page([job]),
-        } as SourceHttpResponse<never>);
-      },
-    },
-  };
+  return createContext(
+    key,
+    mihoyoConfigSchema.parse({}),
+  )(
+    sampleClient((request) => {
+      if (request.url.endsWith('/info')) return envelope(job);
+      const body = JSON.parse(request.body ?? '{}') as { pageNo: number };
+      return response ? response(body.pageNo) : page([job]);
+    }),
+  );
 }
 it('expands overlapping directions without a city restriction and keeps unknown types for detail', () => {
   const adapter = createMihoyoAdapter('mihoyo.intern');
@@ -125,20 +112,6 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
   });
   for (const key of Object.keys(mihoyoSites) as MihoyoKey[]) {
     const job = fixture[mihoyoSites[key].channel];
-    const discovered = {
-      externalJobId: job.id,
-      sourceUrl: mihoyoUrl(key, job.id),
-      raw: parseMihoyoJob(job, key),
-    };
-    assertExamples(
-      defineSourceContractSuite(() => createMihoyoAdapter(key), {
-        context: context(key),
-        expectedExternalJobIds: [job.id],
-        expectedCoverage: 'complete',
-        normalizationCases: [{ discovered, detail: job }],
-        fixtureText: text,
-      }),
-    )(`${key}: shared source contract ($name)`, (test) => test.run());
     it(`${key}: uses official filters and requires a matching public detail`, async () => {
       const ctx = context(key);
       const request = mihoyoRequest(key, ctx, 2);
@@ -152,8 +125,14 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
       expect(request.headers).toEqual({ 'Content-Type': 'application/json' });
       const adapter = createMihoyoAdapter(key);
       if (!adapter.fetchDetail) throw new Error('Required detail missing.');
-      const detail = await adapter.fetchDetail(discovered, ctx);
-      const normalized = await adapter.normalize({ discovered, detail }, ctx);
+      const normalized = await checkSource(
+        () => createMihoyoAdapter(key),
+        ctx,
+        [job.id],
+        fixture,
+        true,
+      );
+      const { discovered } = normalized;
       expect(normalized.job.recruitmentCategory).toBe(
         mihoyoSites[key].channel === 'intern' ? 'internship' : mihoyoSites[key].channel,
       );
@@ -167,42 +146,13 @@ describe('Mihoyo protocol and required detail (SWT-019)', () => {
       ).rejects.toThrow();
     });
   }
-  assertExamples([
-    ['complete', (p: number) => page(rows((p - 1) * 100, p === 3 ? 1 : 100), 201, p), null],
-    ['complete', (p: number) => page(rows((p - 1) * 100, p === 3 ? 0 : 100), 201, p), null],
-    ['partial', (p: number) => page(rows(0, p === 3 ? 1 : 100), 201, p), 'pagination_not_advanced'],
-    [
-      'complete',
-      (p: number) => page(rows((p - 1) * 100, p === 3 ? 1 : 100), p === 1 ? 201 : 202, p),
-      null,
-    ],
-  ] as const)('checks pagination %s %s %s', async (coverage, response, reason) => {
-    expect(
-      (
-        await collectDiscovery(
-          createMihoyoAdapter('mihoyo.social').discover(context('mihoyo.social', response)),
-        )
-      ).completion,
-    ).toMatchObject({ coverage, diagnostics: { reason } });
-  });
-  assertExamples([2, 3])('samples %s pages with first and last only', async (maximumPages) => {
-    const calls: number[] = [];
-    const ctx = context('mihoyo.social', (p) => {
-      calls.push(p);
-      return page(rows((p - 1) * 100, p === 6 ? 7 : 100), 507, p);
-    });
-    const result = await collectDiscovery(
-      createMihoyoAdapter('mihoyo.social').discover({
-        ...ctx,
-        config: mihoyoConfigSchema.parse({ maximumPages, pageSampling: 'first-last' }),
-      }),
-    );
-    expect(calls).toEqual(maximumPages === 2 ? [1, 6] : [1, 3, 6]);
-    expect(result.completion).toMatchObject({
-      coverage: 'partial',
-      diagnostics: { reason: 'sampled_pages' },
-    });
-  });
+
+  it('验证分页偏移、末页和首尾采样', () =>
+    checkHttpPages(
+      createMihoyoAdapter('mihoyo.social'),
+      (response) => context('mihoyo.social', response),
+      (start, count, total, number) => page(rows(start, count), total, number),
+    ));
   it('validates page echoes, business envelopes and recruitment boundaries', () => {
     for (const bad of [
       page([], 0, 2),

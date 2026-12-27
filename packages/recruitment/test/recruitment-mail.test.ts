@@ -1,12 +1,10 @@
+import { MemoryAgentRunStore } from '../../../scripts/test/agent-run-store.js';
 import { assertExamples } from '../../../scripts/test/examples.js';
 import {
   AgentRunner,
-  type AgentRunRecord,
-  type AgentRunStore,
   type ModelClient,
   type ModelRequest,
   type ModelResponse,
-  type ToolCallRecord,
 } from '@jobhunter/common/agent';
 import { recruitmentMailClassificationSchema } from '@jobhunter/recruitment/domain';
 import type { ExternalMailMessage } from '@jobhunter/recruitment/mail-contracts';
@@ -14,98 +12,6 @@ import { describe, expect, it } from 'vitest';
 import { RecruitmentMailCandidateScreener } from '../src/mail/application/mail-candidate-screener.js';
 import { RecruitmentMailClassifier } from '../src/mail/application/mail-classifier.js';
 import { prepareRecruitmentMail } from '../src/mail/application/mail-content.js';
-
-/** 保存测试 Agent 运行记录，模拟生产数据库端口。 */
-class MemoryAgentRunStore implements AgentRunStore {
-  public saveModelRequest(): void {
-    /* 邮件单元测试只关注运行和隐私契约。 */
-  }
-  public restartFailed(cacheKey: string, startedAt: number): AgentRunRecord | null {
-    const previous = [...this.runs.values()].find(
-      (run) => run.cacheKey === cacheKey && (run.status === 'failed' || run.status === 'cancelled'),
-    );
-    if (!previous) return null;
-    this.runs.set(previous.id, {
-      ...previous,
-      status: 'running',
-      startedAt,
-      finishedAt: null,
-      output: null,
-      outputHash: null,
-      errorCategory: null,
-      errorSummary: null,
-    });
-    return previous;
-  }
-  public nextToolSequence(id: string): number {
-    return this.toolCalls.filter((call) => call.agentRunId === id).length;
-  }
-  public readonly runs = new Map<string, AgentRunRecord>();
-  public readonly toolCalls: ToolCallRecord[] = [];
-
-  public get(id: string): AgentRunRecord | null {
-    return this.runs.get(id) ?? null;
-  }
-
-  public findSucceeded(cacheKey: string): AgentRunRecord | null {
-    return (
-      [...this.runs.values()].find(
-        (record) => record.cacheKey === cacheKey && record.status === 'succeeded',
-      ) ?? null
-    );
-  }
-
-  public invalidateSucceeded(id: string): void {
-    const record = this.required(id);
-    this.runs.set(id, { ...record, status: 'failed', errorCategory: 'invalid_output' });
-  }
-
-  public createRunning(record: AgentRunRecord): void {
-    this.runs.set(record.id, record);
-  }
-
-  public completeSucceeded(
-    input: Parameters<AgentRunStore['completeSucceeded']>[0],
-  ): ReturnType<AgentRunStore['completeSucceeded']> {
-    const record: AgentRunRecord = {
-      ...this.required(input.id),
-      status: 'succeeded',
-      cacheKey: input.cacheKey,
-      output: input.output,
-      outputHash: input.outputHash,
-      errorCategory: null,
-      errorSummary: null,
-      ...input.usage,
-      finishedAt: input.finishedAt,
-    };
-    this.runs.set(record.id, record);
-    return { kind: 'stored', record };
-  }
-
-  public completeFailed(input: Parameters<AgentRunStore['completeFailed']>[0]): AgentRunRecord {
-    const record: AgentRunRecord = {
-      ...this.required(input.id),
-      status: input.status,
-      errorCategory: input.category,
-      errorSummary: input.summary,
-      ...input.usage,
-      finishedAt: input.finishedAt,
-    };
-    this.runs.set(record.id, record);
-    return record;
-  }
-
-  public saveToolCall(record: ToolCallRecord): void {
-    this.toolCalls.push(record);
-  }
-
-  /** 返回已登记记录，避免测试替身掩盖运行时生命周期错误。 */
-  private required(id: string): AgentRunRecord {
-    const record = this.runs.get(id);
-    if (!record) throw new TypeError('Agent run not found.');
-    return record;
-  }
-}
 
 /** 返回固定结构化结果并记录请求，便于验证模型边界。 */
 class RecordingModel implements ModelClient {
@@ -130,21 +36,7 @@ class RecordingModel implements ModelClient {
         roleTitle: '后端工程师',
         applicationKey: null,
         effectiveAt: '2026-10-15T02:00:00+00:00',
-        schedule: {
-          activityType: 'interview',
-          scheduledStartAt: '2026-10-16T14:00:00+08:00',
-          scheduledEndAt: null,
-          deadlineAt: null,
-          scheduledStartLocalDate: null,
-          scheduledEndLocalDate: null,
-          deadlineLocalDate: null,
-          previousScheduledStartAt: null,
-          previousScheduledStartLocalDate: null,
-          timePrecision: 'exact_time',
-          timezoneSource: 'explicit',
-          timezoneText: '北京时间',
-          stageLabel: '技术一面',
-        },
+        schedule: agentSchedule({ stageLabel: '技术一面' }),
         location: '线上',
         meetingUrl: 'https://meet.example.test/interview',
         actionUrl: null,
@@ -200,6 +92,43 @@ function agentSchedule(
     stageLabel: null,
     ...overrides,
   };
+}
+
+/** 每次独立创建运行记录和模型，避免跨邮件复用缓存。 */
+function mailFixture(id: string): {
+  store: MemoryAgentRunStore;
+  model: RecordingModel;
+  classifier: RecruitmentMailClassifier;
+} {
+  const store = new MemoryAgentRunStore();
+  const model = new RecordingModel();
+  const classifier = new RecruitmentMailClassifier({
+    runner: new AgentRunner({ store, model, createId: () => id, now: () => 100 }),
+    defaultTimezone: 'Asia/Shanghai',
+  });
+  return { store, model, classifier };
+}
+/** 给出一封候选邮件与合成模型输出，核对分类器实际交付的日程。 */
+async function classifySchedule(
+  subject: string,
+  eventType: string,
+  evidence: string,
+  schedule: Record<string, unknown>,
+): Promise<
+  Awaited<ReturnType<RecruitmentMailClassifier['classify']>>['classification']['schedule']
+> {
+  const { model, classifier } = mailFixture('schedule-run');
+  model.outputOverrides = {
+    eventType,
+    meetingUrl: null,
+    schedule: agentSchedule(schedule),
+    evidence: [evidence],
+  };
+  const result = await classifier.classify(
+    mail({ subject, textBody: '北京时间，' + evidence }),
+    new AbortController().signal,
+  );
+  return result.classification.schedule;
 }
 
 describe('recruitment mail classification', () => {
@@ -356,20 +285,17 @@ describe('recruitment mail classification', () => {
     expect(decision.reasonCodes).toContain('known_recruiting_sender_unknown_template');
   });
 
-  it('uses an agent for candidates without persisting extracted mail fields', async () => {
-    const store = new MemoryAgentRunStore();
-    const model = new RecordingModel();
-    const classifier = new RecruitmentMailClassifier({
-      runner: new AgentRunner({ store, model, createId: () => 'mail-run-1', now: () => 100 }),
-      defaultTimezone: 'Asia/Shanghai',
-    });
+  it('uses an agent for candidates without persisting extracted mail fields', async ({
+    signal,
+  }) => {
+    const { store, model, classifier } = mailFixture('mail-run-1');
 
     const result = await classifier.classify(
       mail({
         textBody:
           '示例科技面试邀请。面试时间为北京时间 2026 年 10 月 16 日 14:00，地点线上：https://meet.example.test/interview',
       }),
-      new AbortController().signal,
+      signal,
     );
 
     expect(recruitmentMailClassificationSchema.safeParse(result.classification).success).toBe(true);
@@ -392,202 +318,69 @@ describe('recruitment mail classification', () => {
     expect(store.toolCalls).toEqual([]);
   });
 
-  it('keeps date-only assessment deadlines without inventing a midnight instant', async () => {
-    const model = new RecordingModel();
-    model.outputOverrides = {
+  it.each([
+    {
+      subject: '在线测评邀请',
       eventType: 'assessment_invited',
-      meetingUrl: null,
+      evidence: '请在 2026 年 10 月 22 日前完成在线测评',
       schedule: {
         activityType: 'assessment',
-        scheduledStartAt: null,
-        scheduledEndAt: null,
-        deadlineAt: null,
-        scheduledStartLocalDate: null,
-        scheduledEndLocalDate: null,
         deadlineLocalDate: '2026-10-22',
-        previousScheduledStartAt: null,
-        previousScheduledStartLocalDate: null,
         timePrecision: 'date_only',
-        timezoneSource: 'not_applicable',
-        timezoneText: null,
-        stageLabel: '在线测评',
       },
-      evidence: ['请在 2026 年 10 月 22 日前完成在线测评'],
-    };
-    const classifier = new RecruitmentMailClassifier({
-      runner: new AgentRunner({
-        store: new MemoryAgentRunStore(),
-        model,
-        createId: () => 'date-only-run',
-        now: () => 100,
-      }),
-      defaultTimezone: 'Asia/Shanghai',
-    });
-
-    const result = await classifier.classify(
-      mail({
-        subject: '在线测评邀请',
-        textBody: '请在 2026 年 10 月 22 日前完成在线测评',
-      }),
-      new AbortController().signal,
-    );
-
-    expect(result.classification.schedule).toMatchObject({
-      activityType: 'assessment',
-      deadlineAt: null,
-      deadlineLocalDate: '2026-10-22',
-      timePrecision: 'date_only',
-      timezoneSource: 'not_applicable',
-    });
-  });
-
-  it('extracts the new and previous time for a rescheduled interview', async () => {
-    const model = new RecordingModel();
-    model.outputOverrides = {
-      eventType: 'interview_rescheduled',
-      meetingUrl: null,
-      schedule: {
-        activityType: 'interview',
-        scheduledStartAt: '2026-10-21T15:00:00+08:00',
-        scheduledEndAt: null,
-        deadlineAt: null,
-        scheduledStartLocalDate: null,
-        scheduledEndLocalDate: null,
-        deadlineLocalDate: null,
-        previousScheduledStartAt: '2026-10-20T14:00:00+08:00',
-        previousScheduledStartLocalDate: null,
-        timePrecision: 'exact_time',
-        timezoneSource: 'explicit',
-        timezoneText: '北京时间',
-        stageLabel: '技术一面',
-      },
-      evidence: ['原定 10 月 20 日 14:00，调整至 10 月 21 日 15:00'],
-    };
-    const classifier = new RecruitmentMailClassifier({
-      runner: new AgentRunner({
-        store: new MemoryAgentRunStore(),
-        model,
-        createId: () => 'reschedule-run',
-        now: () => 100,
-      }),
-      defaultTimezone: 'Asia/Shanghai',
-    });
-
-    const result = await classifier.classify(
-      mail({
-        subject: '面试时间调整',
-        textBody: '北京时间，原定 10 月 20 日 14:00，调整至 10 月 21 日 15:00。',
-      }),
-      new AbortController().signal,
-    );
-
-    expect(result.classification.schedule).toMatchObject({
-      scheduledStartAt: Date.parse('2026-10-21T15:00:00+08:00'),
-      previousScheduledStartAt: Date.parse('2026-10-20T14:00:00+08:00'),
-    });
-  });
-
-  it('keeps an assessment date range as local dates', async () => {
-    const model = new RecordingModel();
-    model.outputOverrides = {
+      expected: { deadlineAt: null, timezoneSource: 'not_applicable' },
+    },
+    {
+      subject: '在线笔试邀请',
       eventType: 'assessment_invited',
-      meetingUrl: null,
+      evidence: '笔试开放时间为 2026 年 10 月 18 日至 20 日',
       schedule: {
         activityType: 'written_exam',
-        scheduledStartAt: null,
-        scheduledEndAt: null,
-        deadlineAt: null,
         scheduledStartLocalDate: '2026-10-18',
         scheduledEndLocalDate: '2026-10-20',
-        deadlineLocalDate: null,
-        previousScheduledStartAt: null,
-        previousScheduledStartLocalDate: null,
         timePrecision: 'date_range',
-        timezoneSource: 'not_applicable',
-        timezoneText: null,
-        stageLabel: '在线笔试',
       },
-      evidence: ['笔试开放时间为 2026 年 10 月 18 日至 20 日'],
-    };
-    const classifier = new RecruitmentMailClassifier({
-      runner: new AgentRunner({
-        store: new MemoryAgentRunStore(),
-        model,
-        createId: () => 'date-range-run',
-        now: () => 100,
-      }),
-      defaultTimezone: 'Asia/Shanghai',
-    });
-
-    const result = await classifier.classify(
-      mail({
-        subject: '在线笔试邀请',
-        textBody: '笔试开放时间为 2026 年 10 月 18 日至 20 日',
-      }),
-      new AbortController().signal,
-    );
-
-    expect(result.classification.schedule).toMatchObject({
-      activityType: 'written_exam',
-      scheduledStartLocalDate: '2026-10-18',
-      scheduledEndLocalDate: '2026-10-20',
-      timePrecision: 'date_range',
-    });
-  });
-
-  it('records only the target time for a cancelled interview', async () => {
-    const model = new RecordingModel();
-    model.outputOverrides = {
-      eventType: 'interview_cancelled',
-      meetingUrl: null,
-      schedule: {
-        activityType: 'interview',
-        scheduledStartAt: null,
-        scheduledEndAt: null,
-        deadlineAt: null,
-        scheduledStartLocalDate: null,
-        scheduledEndLocalDate: null,
-        deadlineLocalDate: null,
-        previousScheduledStartAt: '2026-10-20T14:00:00+08:00',
-        previousScheduledStartLocalDate: null,
-        timePrecision: 'exact_time',
-        timezoneSource: 'explicit',
-        timezoneText: '北京时间',
-        stageLabel: '技术一面',
-      },
-      evidence: ['原定 2026 年 10 月 20 日 14:00 的技术一面已取消'],
-    };
-    const classifier = new RecruitmentMailClassifier({
-      runner: new AgentRunner({
-        store: new MemoryAgentRunStore(),
-        model,
-        createId: () => 'cancellation-run',
-        now: () => 100,
-      }),
-      defaultTimezone: 'Asia/Shanghai',
-    });
-
-    const result = await classifier.classify(
-      mail({
-        subject: '面试取消通知',
-        textBody: '北京时间，原定 2026 年 10 月 20 日 14:00 的技术一面已取消。',
-      }),
-      new AbortController().signal,
-    );
-
-    expect(result.classification.schedule).toMatchObject({
+      expected: { scheduledStartAt: null, scheduledEndAt: null },
+    },
+  ])('$subject 只保留本地日期', async ({ subject, eventType, evidence, schedule, expected }) => {
+    const result = await classifySchedule(subject, eventType, evidence, {
+      ...schedule,
       scheduledStartAt: null,
-      previousScheduledStartAt: Date.parse('2026-10-20T14:00:00+08:00'),
+      timezoneText: null,
+      timezoneSource: 'not_applicable',
     });
+    expect(result).toMatchObject({ ...schedule, ...expected });
   });
 
-  it('keeps a candidate for review when the model is unavailable', async () => {
+  it.each([
+    [
+      '面试时间调整',
+      'interview_rescheduled',
+      '原定 10 月 20 日 14:00，调整至 10 月 21 日 15:00',
+      '2026-10-21T15:00:00+08:00',
+    ],
+    [
+      '面试取消通知',
+      'interview_cancelled',
+      '原定 2026 年 10 月 20 日 14:00 的技术一面已取消',
+      null,
+    ],
+  ] as const)('%s 保留原定时间', async (subject, eventType, evidence, scheduledStartAt) => {
+    const previousScheduledStartAt = '2026-10-20T14:00:00+08:00';
+    const result = await classifySchedule(subject, eventType, evidence, {
+      scheduledStartAt,
+      previousScheduledStartAt,
+      stageLabel: '技术一面',
+    });
+    expect(result).toMatchObject({
+      scheduledStartAt: scheduledStartAt ? Date.parse(scheduledStartAt) : null,
+      previousScheduledStartAt: Date.parse(previousScheduledStartAt),
+    });
+  });
+  it('keeps a candidate for review when the model is unavailable', async ({ signal }) => {
     const result = await new RecruitmentMailClassifier({
       defaultTimezone: 'Asia/Shanghai',
-    }).classify(
-      mail({ textBody: '请确认参加后端工程师岗位下一轮面试。' }),
-      new AbortController().signal,
-    );
+    }).classify(mail({ textBody: '请确认参加后端工程师岗位下一轮面试。' }), signal);
 
     expect(result.modelStatus).toBe('unavailable');
     expect(result.classification).toMatchObject({
@@ -596,20 +389,15 @@ describe('recruitment mail classification', () => {
     });
   });
 
-  it('does not call the model for a stable non-recruiting mail', async () => {
-    const store = new MemoryAgentRunStore();
-    const model = new RecordingModel();
-    const classifier = new RecruitmentMailClassifier({
-      runner: new AgentRunner({ store, model, createId: () => 'unused-run', now: () => 100 }),
-      defaultTimezone: 'Asia/Shanghai',
-    });
+  it('does not call the model for a stable non-recruiting mail', async ({ signal }) => {
+    const { store, model, classifier } = mailFixture('unused-run');
 
     const result = await classifier.classify(
       mail({
         subject: '面试体验调查',
         textBody: '请填写候选人满意度评价邀请。',
       }),
-      new AbortController().signal,
+      signal,
     );
 
     expect(result).toMatchObject({
@@ -665,13 +453,8 @@ describe('recruitment mail classification', () => {
     { eventType: 'offer_issued' },
     { eventType: 'not_recruiting', decision: 'accepted' },
   ])('rejects invalid facts after one repair without persisting them: %j', async (overrides) => {
-    const store = new MemoryAgentRunStore();
-    const model = new RecordingModel();
+    const { store, model, classifier } = mailFixture('invalid-mail-run');
     model.outputOverrides = overrides;
-    const classifier = new RecruitmentMailClassifier({
-      runner: new AgentRunner({ store, model, createId: () => 'invalid-mail-run', now: () => 100 }),
-      defaultTimezone: 'Asia/Shanghai',
-    });
 
     await expect(
       classifier.classify(

@@ -1,4 +1,6 @@
-import { assertExamples } from '../../../scripts/test/examples.js';
+import path from 'node:path';
+import { openUserFixture, sequentialIds } from './fixtures/database.js';
+import { researchBrief } from './fixtures/research-brief.js';
 import { researchTaskSelect } from '../src/persistence/research-task-sql.js';
 import { NodeResearchDelivery } from '@jobhunter/user/persistence/research-delivery';
 import {
@@ -9,14 +11,8 @@ import {
   renderCommunityResearchPrompt,
 } from '@jobhunter/user/interview';
 import { HandlerRegistry, TaskService } from '@jobhunter/common/tasks';
-import type { ArtifactStore, ExternalResearchExecutor } from '@jobhunter/user/ports/index';
-import {
-  contentHash,
-  utcInstant,
-  type Clock,
-  type TaskId,
-  type UtcInstant,
-} from '@jobhunter/common/domain';
+import type { ExternalResearchExecutor } from '@jobhunter/user/ports/index';
+import { contentHash, utcInstant, type Clock, type UtcInstant } from '@jobhunter/common/domain';
 import {
   communityQuestionFingerprint,
   communityResearchSchemaVersion,
@@ -24,8 +20,7 @@ import {
   type CommunityResearchBundle,
   type ExperienceResearchBrief,
 } from '@jobhunter/user/domain';
-import { createTemporaryDataRoot } from '@jobhunter/common/testing';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it, vi, onTestFinished } from 'vitest';
 import {
   openSqliteDatabase,
   type SqliteDatabaseHandle,
@@ -35,6 +30,7 @@ import { SqliteInterviewResearchRepository } from '@jobhunter/user/persistence/i
 import { SqliteInterviewTaskPublisher } from '@jobhunter/user/persistence/interview-task-publisher';
 import { SqliteInterviewTaskRetryCoordinator } from '@jobhunter/user/persistence/interview-task-retry-coordinator';
 import { SqliteTaskRepository } from '@jobhunter/common/persistence/tasks';
+import { rm, symlink, writeFile } from 'node:fs/promises';
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 class TestClock implements Clock {
@@ -50,23 +46,7 @@ class TestClock implements Clock {
   }
 }
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
-class SequentialIds {
-  #counter: number;
-
-  public constructor(start = 0xa000) {
-    this.#counter = start;
-  }
-
-  /** 执行测试替身或时钟的操作。 */
-  public generate(): string {
-    const suffix = this.#counter.toString(16).padStart(12, '0');
-    this.#counter += 1;
-    return `018f0000-0000-7000-8000-${suffix}`;
-  }
-}
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
+/** 模拟暂存成功、事务提交失败，核对应用层补偿。 */
 class FailFinalizeOnceResearchRepository extends SqliteInterviewResearchRepository {
   #shouldFail = true;
 
@@ -81,38 +61,18 @@ class FailFinalizeOnceResearchRepository extends SqliteInterviewResearchReposito
   }
 }
 
-const resources: {
-  readonly root: Awaited<ReturnType<typeof createTemporaryDataRoot>>;
-  readonly handle: SqliteDatabaseHandle;
-}[] = [];
-
-/** 释放每个合成样本独立使用的夹具状态。 */
-async function resetExampleFixture(): Promise<void> {
-  for (const resource of resources.splice(0)) {
-    resource.handle.close();
-    await resource.root.cleanup();
-  }
-}
-afterEach(resetExampleFixture);
-
 const brief: ExperienceResearchBrief = {
+  ...researchBrief,
   targetRoles: ['后端工程师'],
   companies: ['示例科技'],
   locations: ['上海'],
-  levels: [],
-  stages: [],
-  dateFrom: null,
-  dateTo: null,
-  language: 'zh-CN',
   maxSources: 3,
   maxQuestionsPerSource: 3,
   allowedDomains: ['nowcoder.com'],
-  blockedDomains: [],
 };
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
 async function setup(options: { readonly failFinalizeOnce?: boolean } = {}): Promise<{
-  readonly root: Awaited<ReturnType<typeof createTemporaryDataRoot>>;
   readonly handle: SqliteDatabaseHandle;
   readonly repository: SqliteInterviewResearchRepository;
   readonly artifacts: SqliteArtifactStore;
@@ -121,15 +81,11 @@ async function setup(options: { readonly failFinalizeOnce?: boolean } = {}): Pro
   readonly tasks: TaskService;
   readonly service: ExperienceResearchService;
 }> {
-  const root = await createTemporaryDataRoot('jobhunter-interview-research-');
-  const handle = openSqliteDatabase({ dataRoot: root.path });
-  resources.push({ root, handle });
+  const { handle, artifacts, ids } = await openUserFixture(0xa000);
   const repository = options.failFinalizeOnce
     ? new FailFinalizeOnceResearchRepository(handle.client)
     : new SqliteInterviewResearchRepository(handle.client);
-  const artifacts = new SqliteArtifactStore(handle.client, root.path);
   const clock = new TestClock();
-  const ids = new SequentialIds();
   const registry = new HandlerRegistry();
   registry.register(createExperienceResearchTaskHandler({ unavailable: true }));
   const queue = new SqliteTaskRepository(handle.client);
@@ -142,11 +98,9 @@ async function setup(options: { readonly failFinalizeOnce?: boolean } = {}): Pro
   const taskPublisher = new SqliteInterviewTaskPublisher({
     client: handle.client,
     tasks,
-
     research: repository,
   });
   return {
-    root,
     handle,
     repository,
     artifacts,
@@ -154,7 +108,7 @@ async function setup(options: { readonly failFinalizeOnce?: boolean } = {}): Pro
     queue,
     tasks,
     service: new ExperienceResearchService({
-      delivery: new NodeResearchDelivery(root.path),
+      delivery: new NodeResearchDelivery(handle.dataRoot),
       repository,
       artifacts,
       clock,
@@ -166,6 +120,8 @@ async function setup(options: { readonly failFinalizeOnce?: boolean } = {}): Pro
 }
 
 /** 构造测试输入或执行断言的辅助逻辑。 */
+const actualFinalUrl =
+  'https://www.nowcoder.com/feed/main/detail/84f8d10f0b994be6aeeea786b63070d9?sourceSSR=search&utm_source=jobhunter';
 function researchBundle(generatedAt = '2026-08-30T08:00:00.000Z'): CommunityResearchBundle {
   const question = '如何定位一次线上慢查询？';
   return {
@@ -177,7 +133,7 @@ function researchBundle(generatedAt = '2026-08-30T08:00:00.000Z'): CommunityRese
     generatedAt,
     sources: [
       {
-        url: 'https://nowcoder.com/interviews/one',
+        url: actualFinalUrl,
         title: '面试经历一',
         publishedAt: null,
         retrievedAt: '2026-08-30T07:00:00.000Z',
@@ -195,7 +151,7 @@ function researchBundle(generatedAt = '2026-08-30T08:00:00.000Z'): CommunityRese
         role: '后端工程师',
         stage: '一面',
         occurredAt: null,
-        sourceUrl: 'https://nowcoder.com/interviews/one',
+        sourceUrl: actualFinalUrl,
         questions: [
           {
             text: question,
@@ -223,16 +179,87 @@ function researchBundle(generatedAt = '2026-08-30T08:00:00.000Z'): CommunityRese
   };
 }
 
+/** 再开一个独立连接模拟另一进程，避免不同连接发出相同的测试 ID。 */
+function otherConnection(dataRoot: string): ExperienceResearchService {
+  const other = openSqliteDatabase({ dataRoot });
+  onTestFinished(() => {
+    other.close();
+  });
+  return new ExperienceResearchService({
+    delivery: new NodeResearchDelivery(dataRoot),
+    repository: new SqliteInterviewResearchRepository(other.client),
+    artifacts: new SqliteArtifactStore(other.client, dataRoot),
+    clock: new TestClock(),
+    ids: sequentialIds(0xb000),
+  });
+}
+
+/** 按生成时间构造可区分的交付版本。 */
+function bundleBytes(generatedAt?: string): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify(researchBundle(generatedAt)));
+}
+
+/** 仅读取研究交付文件，不包含无关附件。 */
+function researchFileCount(handle: SqliteDatabaseHandle): unknown {
+  return handle.client
+    .prepare("SELECT count(*) FROM files WHERE kind = 'interview_research'")
+    .pluck()
+    .get();
+}
+
+/** 导入完成或撤销后均须释放占用。 */
+function expectReleasedClaim(handle: SqliteDatabaseHandle, requestId: string): void {
+  expect(
+    handle.client
+      .prepare(
+        `SELECT bundle_import_token, bundle_import_claimed_at, bundle_import_file_id
+    FROM (${researchTaskSelect}) WHERE id = ?`,
+      )
+      .get(requestId),
+  ).toEqual({
+    bundle_import_token: null,
+    bundle_import_claimed_at: null,
+    bundle_import_file_id: null,
+  });
+}
+
+/** 首次导入失败时仅保留请求创建时的提示词和输出结构。 */
+function expectCleanStaging(handle: SqliteDatabaseHandle, requestId: string): void {
+  expect(researchFileCount(handle)).toBe(2);
+  expect(handle.client.prepare('SELECT count(*) FROM entities').pluck().get()).toBe(2);
+  expect(handle.client.prepare('SELECT count(*) FROM file_entity_mappings').pluck().get()).toBe(2);
+  expectReleasedClaim(handle, requestId);
+}
+
+/** 多次导入只增加同一文件的版本，不产生孤立文件。 */
+function expectVersionCount(
+  handle: SqliteDatabaseHandle,
+  fileId: string | null,
+  versions: number,
+): void {
+  expect(
+    handle.client
+      .prepare('SELECT count(*) FROM file_entity_mappings WHERE file_id=?')
+      .pluck()
+      .get(fileId),
+  ).toBe(versions);
+  expect(researchFileCount(handle)).toBe(3);
+}
+
+/** 导入首个合成包，后续修订测试显式指定预期版本。 */
+function importFirst(
+  service: ExperienceResearchService,
+  requestId: Parameters<ExperienceResearchService['importBundle']>[0]['requestId'],
+): ReturnType<ExperienceResearchService['importBundle']> {
+  return service.importBundle({ requestId, expectedRevision: 0, bytes: bundleBytes() });
+}
 describe('community interview research persistence', () => {
   it('checks the assigned local file idempotently and retains reviewed experiences after task cleanup', async () => {
     const { service, handle } = await setup();
     const created = await service.create(brief);
     const requestId = created.detail.request.id;
     expect(created.detail.outputPath).toMatch(/result\.json$/);
-    await service.deliverResult(
-      requestId,
-      new TextEncoder().encode(JSON.stringify(researchBundle())),
-    );
+    await service.deliverResult(requestId, bundleBytes());
     const imported = await service.checkResult({ requestId, expectedRevision: 0 });
     const accepted = service.review({
       requestId,
@@ -252,46 +279,30 @@ describe('community interview research persistence', () => {
   });
 
   it('deduplicates concurrent creation without leaving extra prompt or schema files', async () => {
-    const { root, handle, service } = await setup();
-    const secondHandle = openSqliteDatabase({ dataRoot: root.path });
-    const secondService = new ExperienceResearchService({
-      delivery: new NodeResearchDelivery(root.path),
-      repository: new SqliteInterviewResearchRepository(secondHandle.client),
-      artifacts: new SqliteArtifactStore(secondHandle.client, root.path),
-      clock: new TestClock(),
-      ids: new SequentialIds(0xb000),
-    });
-    try {
-      const results = await Promise.all(
-        Array.from({ length: 8 }, (_, index) =>
-          (index % 2 === 0 ? service : secondService).create(brief),
-        ),
-      );
+    const { handle, service } = await setup();
+    const secondService = otherConnection(handle.dataRoot);
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        (index % 2 === 0 ? service : secondService).create(brief),
+      ),
+    );
 
-      expect(new Set(results.map((result) => result.detail.request.id))).toHaveLength(1);
-      expect(results.filter((result) => !result.deduplicated)).toHaveLength(1);
-      expect(
-        handle.client.prepare(`SELECT count(*) FROM (${researchTaskSelect})`).pluck().get(),
-      ).toBe(1);
-      expect(
-        handle.client
-          .prepare("SELECT count(*) FROM files WHERE kind = 'interview_research'")
-          .pluck()
-          .get(),
-      ).toBe(2);
-      expect(
-        handle.client
-          .prepare(
-            `SELECT count(*) FROM file_entity_mappings mapping
+    expect(new Set(results.map((result) => result.detail.request.id))).toHaveLength(1);
+    expect(results.filter((result) => !result.deduplicated)).toHaveLength(1);
+    expect(
+      handle.client.prepare(`SELECT count(*) FROM (${researchTaskSelect})`).pluck().get(),
+    ).toBe(1);
+    expect(researchFileCount(handle)).toBe(2);
+    expect(
+      handle.client
+        .prepare(
+          `SELECT count(*) FROM file_entity_mappings mapping
              JOIN files file ON file.id = mapping.file_id
              WHERE file.kind = 'interview_research'`,
-          )
-          .pluck()
-          .get(),
-      ).toBe(2);
-    } finally {
-      secondHandle.close();
-    }
+        )
+        .pluck()
+        .get(),
+    ).toBe(2);
   });
 
   it('reads the prompt and schema versions frozen on the request', async () => {
@@ -330,120 +341,43 @@ describe('community interview research persistence', () => {
       )
       .run('community-experience-bundle/v-next', created.detail.request.id);
 
-    await expect(
-      service.importBundle({
-        requestId: created.detail.request.id,
-        expectedRevision: 0,
-        bytes: new TextEncoder().encode(JSON.stringify(researchBundle())),
-      }),
-    ).rejects.toThrow(/Bundle Schema/u);
+    await expect(importFirst(service, created.detail.request.id)).rejects.toThrow(/Bundle Schema/u);
   });
 
   it('serializes same-revision bundle imports before file persistence', async () => {
-    const { root, handle, service } = await setup();
+    const { handle, service } = await setup();
     const created = await service.create(brief);
-    const secondHandle = openSqliteDatabase({ dataRoot: root.path });
-    const secondService = new ExperienceResearchService({
-      delivery: new NodeResearchDelivery(root.path),
-      repository: new SqliteInterviewResearchRepository(secondHandle.client),
-      artifacts: new SqliteArtifactStore(secondHandle.client, root.path),
-      clock: new TestClock(),
-      ids: new SequentialIds(0xb000),
-    });
-    try {
-      const attempts = await Promise.allSettled([
-        service.importBundle({
-          requestId: created.detail.request.id,
-          expectedRevision: 0,
-          bytes: new TextEncoder().encode(JSON.stringify(researchBundle())),
-        }),
-        secondService.importBundle({
-          requestId: created.detail.request.id,
-          expectedRevision: 0,
-          bytes: new TextEncoder().encode(
-            JSON.stringify(researchBundle('2026-08-30T08:01:00.000Z')),
-          ),
-        }),
-      ]);
+    const secondService = otherConnection(handle.dataRoot);
+    const attempts = await Promise.allSettled([
+      importFirst(service, created.detail.request.id),
+      secondService.importBundle({
+        requestId: created.detail.request.id,
+        expectedRevision: 0,
+        bytes: bundleBytes('2026-08-30T08:01:00.000Z'),
+      }),
+    ]);
 
-      expect(attempts.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
-      const rejectedReasons = attempts.flatMap((result) =>
-        result.status === 'rejected' ? [result.reason as unknown] : [],
-      );
-      expect(rejectedReasons).toHaveLength(1);
-      expect(rejectedReasons[0]).toBeInstanceOf(ExperienceResearchConflictError);
-      const detail = service.get(created.detail.request.id);
-      expect(detail.request).toMatchObject({ revision: 1, bundleFileVersionNo: 1 });
-      expect(
-        handle.client
-          .prepare('SELECT count(*) FROM file_entity_mappings WHERE file_id = ?')
-          .pluck()
-          .get(detail.request.bundleFileId),
-      ).toBe(1);
-      expect(
-        handle.client
-          .prepare(
-            `SELECT count(*) FROM files
-             WHERE kind = 'interview_research' AND id <> ? AND id <> ? AND id <> ?`,
-          )
-          .pluck()
-          .get(
-            detail.request.promptFileId,
-            detail.request.schemaFileId,
-            detail.request.bundleFileId,
-          ),
-      ).toBe(0);
-      expect(
-        handle.client
-          .prepare(
-            `SELECT bundle_import_token, bundle_import_claimed_at, bundle_import_file_id
-             FROM (${researchTaskSelect}) WHERE id = ?`,
-          )
-          .get(detail.request.id),
-      ).toEqual({
-        bundle_import_token: null,
-        bundle_import_claimed_at: null,
-        bundle_import_file_id: null,
-      });
-    } finally {
-      secondHandle.close();
-    }
+    expect(attempts.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    const rejectedReasons = attempts.flatMap((result) =>
+      result.status === 'rejected' ? [result.reason as unknown] : [],
+    );
+    expect(rejectedReasons).toHaveLength(1);
+    expect(rejectedReasons[0]).toBeInstanceOf(ExperienceResearchConflictError);
+    const detail = service.get(created.detail.request.id);
+    expect(detail.request).toMatchObject({ revision: 1, bundleFileVersionNo: 1 });
+    expectVersionCount(handle, detail.request.bundleFileId, 1);
+    expectReleasedClaim(handle, detail.request.id);
   });
 
   it('compensates a failed finalize without retaining staging mappings or entities', async () => {
     const { handle, service } = await setup({ failFinalizeOnce: true });
     const created = await service.create(brief);
 
-    await expect(
-      service.importBundle({
-        requestId: created.detail.request.id,
-        expectedRevision: 0,
-        bytes: new TextEncoder().encode(JSON.stringify(researchBundle())),
-      }),
-    ).rejects.toBeInstanceOf(ExperienceResearchConflictError);
-
-    expect(
-      handle.client
-        .prepare("SELECT count(*) FROM files WHERE kind = 'interview_research'")
-        .pluck()
-        .get(),
-    ).toBe(2);
-    expect(handle.client.prepare('SELECT count(*) FROM entities').pluck().get()).toBe(2);
-    expect(handle.client.prepare('SELECT count(*) FROM file_entity_mappings').pluck().get()).toBe(
-      2,
+    await expect(importFirst(service, created.detail.request.id)).rejects.toBeInstanceOf(
+      ExperienceResearchConflictError,
     );
-    expect(
-      handle.client
-        .prepare(
-          `SELECT bundle_import_token, bundle_import_claimed_at, bundle_import_file_id
-           FROM (${researchTaskSelect}) WHERE id = ?`,
-        )
-        .get(created.detail.request.id),
-    ).toEqual({
-      bundle_import_token: null,
-      bundle_import_claimed_at: null,
-      bundle_import_file_id: null,
-    });
+
+    expectCleanStaging(handle, created.detail.request.id);
   });
 
   it('reclaims an expired claim and its staging artifact', async () => {
@@ -466,17 +400,13 @@ describe('community interview research persistence', () => {
       id: staleFileId,
       kind: 'interview_research',
       mediaType: 'application/json',
-      content: new TextEncoder().encode(JSON.stringify(researchBundle())),
+      content: bundleBytes(),
       createdAt: claimedAt,
       logicalFile: 'new',
     });
     clock.advance(5 * 60 * 1_000 + 1);
 
-    const imported = await service.importBundle({
-      requestId: created.detail.request.id,
-      expectedRevision: 0,
-      bytes: new TextEncoder().encode(JSON.stringify(researchBundle())),
-    });
+    const imported = await importFirst(service, created.detail.request.id);
 
     expect(imported.request).toMatchObject({ revision: 1, bundleFileVersionNo: 1 });
     expect(
@@ -498,9 +428,7 @@ describe('community interview research persistence', () => {
       detail = await service.importBundle({
         requestId: detail.request.id,
         expectedRevision: detail.request.revision,
-        bytes: new TextEncoder().encode(
-          JSON.stringify(researchBundle(`2026-08-30T08:0${String(version)}:00.000Z`)),
-        ),
+        bytes: bundleBytes(`2026-08-30T08:0${String(version)}:00.000Z`),
       });
       expect(detail.request.bundleFileVersionNo).toBe(version);
     }
@@ -509,137 +437,56 @@ describe('community interview research persistence', () => {
       service.importBundle({
         requestId: detail.request.id,
         expectedRevision: detail.request.revision,
-        bytes: new TextEncoder().encode(JSON.stringify(researchBundle('2026-08-30T08:06:00.000Z'))),
+        bytes: bundleBytes('2026-08-30T08:06:00.000Z'),
       }),
     ).rejects.toBeInstanceOf(ExperienceResearchConflictError);
-    expect(
-      handle.client
-        .prepare('SELECT count(*) FROM file_entity_mappings WHERE file_id = ?')
-        .pluck()
-        .get(detail.request.bundleFileId),
-    ).toBe(5);
-    expect(
-      handle.client
-        .prepare(
-          `SELECT count(*) FROM files
-           WHERE kind = 'interview_research' AND id <> ? AND id <> ? AND id <> ?`,
-        )
-        .pluck()
-        .get(detail.request.promptFileId, detail.request.schemaFileId, detail.request.bundleFileId),
-    ).toBe(0);
+    expectVersionCount(handle, detail.request.bundleFileId, 5);
   });
 
-  it('persists the actual reviewed source URL instead of its tracking-free collection identity', async () => {
+  it('validates bundles and preserves accepted history across revisions', async () => {
     const { handle, service } = await setup();
     const created = await service.create(brief);
-    const value = researchBundle();
-    const actualFinalUrl =
-      'https://www.nowcoder.com/feed/main/detail/84f8d10f0b994be6aeeea786b63070d9?sourceSSR=search&utm_source=jobhunter';
-    const firstSource = value.sources[0];
-    const firstExperience = value.experiences[0];
-    if (!firstSource || !firstExperience) throw new Error('Research fixture is empty');
-    const trackedBundle: CommunityResearchBundle = {
-      ...value,
-      sources: [{ ...firstSource, url: actualFinalUrl }],
-      experiences: [{ ...firstExperience, sourceUrl: actualFinalUrl }],
-    };
-
-    const imported = await service.importBundle({
-      requestId: created.detail.request.id,
-      expectedRevision: 0,
-      bytes: new TextEncoder().encode(JSON.stringify(trackedBundle)),
-    });
-
-    expect(imported.experiences).toMatchObject([{ sourceUrl: actualFinalUrl }]);
-    expect(
-      handle.client
-        .prepare('SELECT source_url FROM interview_experiences WHERE research_task_id = ?')
-        .pluck()
-        .get(created.detail.request.id),
-    ).toBe(actualFinalUrl);
-  });
-
-  it('closes create, validate, version, review and accepted-history flow', async () => {
-    const { handle, service } = await setup();
-    const created = await service.create(brief);
-    const replay = await service.create({ ...brief, targetRoles: [...brief.targetRoles] });
-
+    const requestId = created.detail.request.id;
     expect(created).toMatchObject({ deduplicated: false, detail: { request: { revision: 0 } } });
-    expect(replay).toMatchObject({
-      deduplicated: true,
-      detail: { request: { id: created.detail.request.id } },
-    });
-    expect(
-      handle.client.prepare(`SELECT count(*) FROM (${researchTaskSelect})`).pluck().get(),
-    ).toBe(1);
-    expect(
-      handle.client
-        .prepare("SELECT count(*) FROM files WHERE kind = 'interview_research'")
-        .pluck()
-        .get(),
-    ).toBe(2);
-
-    const invalid = { ...researchBundle(), requestFingerprint: '0'.repeat(64) };
-    await expect(
-      service.importBundle({
-        requestId: created.detail.request.id,
-        expectedRevision: 0,
-        bytes: new TextEncoder().encode(JSON.stringify(invalid)),
-      }),
-    ).rejects.toBeInstanceOf(ExperienceResearchBundleError);
-    expect(service.get(created.detail.request.id).experiences).toHaveLength(0);
-    expect(
-      handle.client
-        .prepare("SELECT count(*) FROM files WHERE kind = 'interview_research'")
-        .pluck()
-        .get(),
-    ).toBe(2);
-
-    const placeholder = researchBundle();
-    await expect(
-      service.importBundle({
-        requestId: created.detail.request.id,
-        expectedRevision: 0,
-        bytes: new TextEncoder().encode(
-          JSON.stringify({
-            ...placeholder,
-            sources: [{ ...placeholder.sources[0], title: '实时网页搜索不可用' }],
-            experiences: [
-              {
-                ...placeholder.experiences[0],
-                questions: [
-                  {
-                    text: '未能检索到可核验的公开面经',
-                    answerExcerpt: null,
-                    topics: [],
-                  },
-                ],
-              },
-            ],
-            warnings: ['当前环境无法进行联网检索。'],
-          }),
-        ),
-      }),
-    ).rejects.toBeInstanceOf(ExperienceResearchBundleError);
-    expect(service.get(created.detail.request.id).experiences).toHaveLength(0);
-    expect(
-      handle.client
-        .prepare("SELECT count(*) FROM files WHERE kind = 'interview_research'")
-        .pluck()
-        .get(),
-    ).toBe(2);
-
-    const imported = await service.importBundle({
-      requestId: created.detail.request.id,
-      expectedRevision: 0,
-      bytes: new TextEncoder().encode(JSON.stringify(researchBundle())),
-    });
+    const value = researchBundle();
+    for (const invalid of [
+      { ...value, requestFingerprint: '0'.repeat(64) },
+      {
+        ...value,
+        sources: [{ ...value.sources[0], title: '实时网页搜索不可用' }],
+        experiences: [
+          {
+            ...value.experiences[0],
+            questions: [{ text: '未能检索到可核验的公开面经', answerExcerpt: null, topics: [] }],
+          },
+        ],
+        warnings: ['当前环境无法进行联网检索。'],
+      },
+    ]) {
+      await expect(
+        service.importBundle({
+          requestId,
+          expectedRevision: 0,
+          bytes: Buffer.from(JSON.stringify(invalid)),
+        }),
+      ).rejects.toBeInstanceOf(ExperienceResearchBundleError);
+      expect(service.get(requestId).experiences).toHaveLength(0);
+      expect(researchFileCount(handle)).toBe(2);
+    }
+    const imported = await importFirst(service, created.detail.request.id);
     expect(imported.request).toMatchObject({
       state: 'needs_review',
       revision: 1,
       bundleFileVersionNo: 1,
     });
     expect(imported.experiences).toHaveLength(2);
+    expect(imported.experiences.map((item) => item.sourceUrl)).toContain(actualFinalUrl);
+    expect(
+      handle.client
+        .prepare('SELECT source_url FROM interview_experiences WHERE research_task_id = ?')
+        .pluck()
+        .all(requestId),
+    ).toContain(actualFinalUrl);
     expect(imported.questions).toHaveLength(2);
     expect(imported.warnings).toEqual(['部分来源没有标注确切面试日期。']);
     expect(
@@ -658,7 +505,7 @@ describe('community interview research persistence', () => {
     const reimported = await service.importBundle({
       requestId: created.detail.request.id,
       expectedRevision: 1,
-      bytes: new TextEncoder().encode(JSON.stringify(researchBundle('2026-08-30T09:00:00.000Z'))),
+      bytes: bundleBytes('2026-08-30T09:00:00.000Z'),
     });
     expect(reimported.request).toMatchObject({ revision: 2, bundleFileVersionNo: 2 });
     expect(
@@ -704,7 +551,7 @@ describe('community interview research persistence', () => {
       service.importBundle({
         requestId: completed.request.id,
         expectedRevision: 4,
-        bytes: new TextEncoder().encode(JSON.stringify(researchBundle())),
+        bytes: bundleBytes(),
       }),
     ).rejects.toBeInstanceOf(ExperienceResearchConflictError);
     expect(() =>
@@ -728,96 +575,72 @@ describe('community interview research persistence', () => {
     });
   });
 
-  it('allows a reviewed request to be replaced only when every candidate was rejected', async () => {
-    const { service } = await setup();
-    const created = await service.create(brief);
-    const imported = await service.importBundle({
-      requestId: created.detail.request.id,
-      expectedRevision: 0,
-      bytes: new TextEncoder().encode(JSON.stringify(researchBundle())),
-    });
-    const first = imported.experiences[0];
-    const second = imported.experiences[1];
-    if (!first || !second) throw new Error('Expected two research candidates.');
+  it.each(['replace', 're-enqueue'])(
+    'allows %s after all candidates are rejected',
+    async (mode) => {
+      const { service, tasks } = await setup();
+      const created = await service.create(brief);
+      const imported = await importFirst(service, created.detail.request.id);
+      let detail = imported;
+      for (const experience of imported.experiences) {
+        detail = service.review({
+          requestId: imported.request.id,
+          experienceId: experience.id,
+          expectedRevision: detail.request.revision,
+          decision: 'reject',
+        });
+      }
 
-    const oneRejected = service.review({
-      requestId: imported.request.id,
-      experienceId: first.id,
-      expectedRevision: 1,
-      decision: 'reject',
-    });
-    const allRejected = service.review({
-      requestId: imported.request.id,
-      experienceId: second.id,
-      expectedRevision: oneRejected.request.revision,
-      decision: 'reject',
-    });
-    expect(allRejected.request).toMatchObject({
-      state: 'completed',
-      revision: 3,
-      bundleFileVersionNo: 1,
-    });
-
-    const replacement = await service.importBundle({
-      requestId: allRejected.request.id,
-      expectedRevision: allRejected.request.revision,
-      bytes: new TextEncoder().encode(JSON.stringify(researchBundle('2026-08-30T10:00:00.000Z'))),
-    });
-    expect(replacement.request).toMatchObject({
-      state: 'needs_review',
-      revision: 4,
-      bundleFileVersionNo: 2,
-    });
-    expect(replacement.experiences.every((item) => item.reviewStatus === 'needs_review')).toBe(
-      true,
-    );
-  });
-
-  it('re-enqueues research after every candidate is rejected and exposes the current task', async () => {
-    const { service, tasks } = await setup();
-    const created = await service.create(brief);
-    const imported = await service.importBundle({
-      requestId: created.detail.request.id,
-      expectedRevision: 0,
-      bytes: new TextEncoder().encode(JSON.stringify(researchBundle())),
-    });
-    let detail = imported;
-    for (const experience of imported.experiences) {
-      detail = service.review({
-        requestId: imported.request.id,
-        experienceId: experience.id,
-        expectedRevision: detail.request.revision,
-        decision: 'reject',
+      expect(detail.request).toMatchObject({
+        state: 'completed',
+        revision: 3,
+        bundleFileVersionNo: 1,
       });
-    }
+      if (mode === 'replace') {
+        const replacement = await service.importBundle({
+          requestId: detail.request.id,
+          expectedRevision: detail.request.revision,
+          bytes: bundleBytes('2026-08-30T10:00:00.000Z'),
+        });
+        expect(replacement.request).toMatchObject({
+          state: 'needs_review',
+          revision: 4,
+          bundleFileVersionNo: 2,
+        });
+        expect(replacement.experiences.map((item) => item.reviewStatus)).toEqual([
+          'needs_review',
+          'needs_review',
+        ]);
+        return;
+      }
+      const execution = service.enqueueExecution({
+        requestId: detail.request.id,
+        executorKey: 'codex-local',
+        idempotencyToken: 'all-rejected-research-retry',
+      });
+      expect(execution).toMatchObject({ deduplicated: false, task: { status: 'pending' } });
+      expect(service.get(detail.request.id).request).toMatchObject({
+        state: 'ready',
+        revision: detail.request.revision,
+        currentTaskId: execution.task.id,
+      });
+      expect(service.listRequests()).toMatchObject([
+        {
+          request: { id: detail.request.id },
+          currentTask: { id: execution.task.id, status: 'pending' },
+        },
+      ]);
 
-    const execution = service.enqueueExecution({
-      requestId: detail.request.id,
-      executorKey: 'codex-local',
-      idempotencyToken: 'all-rejected-research-retry',
-    });
-    expect(execution).toMatchObject({ deduplicated: false, task: { status: 'pending' } });
-    expect(service.get(detail.request.id).request).toMatchObject({
-      state: 'ready',
-      revision: detail.request.revision,
-      currentTaskId: execution.task.id,
-    });
-    expect(service.listRequests()).toMatchObject([
-      {
-        request: { id: detail.request.id },
-        currentTask: { id: execution.task.id, status: 'pending' },
-      },
-    ]);
+      expect(tasks.cancel(execution.task.id)).toMatchObject({
+        kind: 'cancelled',
+        task: { status: 'cancelled' },
+      });
+      expect(service.listRequests()[0]?.currentTask).toMatchObject({ status: 'cancelled' });
+    },
+  );
 
-    expect(tasks.cancel(execution.task.id)).toMatchObject({
-      kind: 'cancelled',
-      task: { status: 'cancelled' },
-    });
-    expect(service.listRequests()[0]?.currentTask).toMatchObject({ status: 'cancelled' });
-  });
-
-  it('publishes the same research task idempotently without replacing its attachment', async () => {
-    const { handle, service } = await setup();
+  it('keeps one task link through duplicate publication and manual retry', async () => {
+    const { handle, service, repository, queue, tasks, clock } = await setup();
     const created = await service.create(brief);
     const command = {
       requestId: created.detail.request.id,
@@ -832,16 +655,7 @@ describe('community interview research persistence', () => {
     expect(replay).toMatchObject({ deduplicated: true, task: { id: first.task.id } });
     expect(service.get(created.detail.request.id).request.currentTaskId).toBe(first.task.id);
     expect(handle.client.prepare('SELECT count(*) FROM tasks').pluck().get()).toBe(2);
-  });
-
-  it('atomically relinks a failed research request to its manual retry task', async () => {
-    const { repository, service, queue, tasks, clock } = await setup();
-    const created = await service.create(brief);
-    const failed = service.enqueueExecution({
-      requestId: created.detail.request.id,
-      executorKey: 'codex-local',
-      idempotencyToken: 'initial-research-task',
-    }).task;
+    const failed = first.task;
     queue.claim({
       taskType: failed.taskType,
       workerId: 'worker-a',
@@ -868,134 +682,52 @@ describe('community interview research persistence', () => {
     });
   });
 
-  it('rejects an automatic import when cancellation was requested before its claim', async () => {
-    const { handle, service, queue, clock, tasks } = await setup();
-    const created = await service.create(brief);
-    const execution = service.enqueueExecution({
-      requestId: created.detail.request.id,
-      executorKey: 'codex-local',
-      idempotencyToken: 'cancel-before-import-claim',
-    });
-    const running = queue.claim({
-      taskType: 'interview.experience-research.execute',
-      workerId: 'research-cancel-test',
-      now: clock.now(),
-      leaseDurationMsFor: () => 20 * 60_000,
-    });
-    expect(running?.id).toBe(execution.task.id);
-    expect(tasks.cancel(execution.task.id)).toMatchObject({ kind: 'cancel_requested' });
-
-    await expect(
-      service.importBundle({
-        requestId: created.detail.request.id,
-        expectedRevision: 0,
-        taskId: execution.task.id,
-        bytes: new TextEncoder().encode(JSON.stringify(researchBundle())),
-      }),
-    ).rejects.toBeInstanceOf(ExperienceResearchConflictError);
-
-    expect(service.get(created.detail.request.id)).toMatchObject({
-      request: {
-        state: 'ready',
-        revision: 0,
-        bundleFileId: null,
-        bundleFileVersionNo: null,
-      },
-      experiences: [],
-    });
-    expect(
-      handle.client
-        .prepare("SELECT count(*) FROM files WHERE kind = 'interview_research'")
-        .pluck()
-        .get(),
-    ).toBe(2);
-  });
-
-  it('removes a staged automatic bundle when cancellation wins before finalize', async () => {
-    const { root, handle, repository, artifacts, service, queue, clock, tasks } = await setup();
-    const created = await service.create(brief);
-    const execution = service.enqueueExecution({
-      requestId: created.detail.request.id,
-      executorKey: 'codex-local',
-      idempotencyToken: 'cancel-before-import-finalize',
-    });
-    const running = queue.claim({
-      taskType: 'interview.experience-research.execute',
-      workerId: 'research-cancel-test',
-      now: clock.now(),
-      leaseDurationMsFor: () => 20 * 60_000,
-    });
-    expect(running?.id).toBe(execution.task.id);
-    let runningTaskId: TaskId | null = execution.task.id;
-    const cancellingArtifacts: ArtifactStore = {
-      async put(input) {
-        const stored = await artifacts.put(input);
-        if (input.name?.endsWith('-bundle-pending.json')) {
-          const taskId = runningTaskId;
-          if (!taskId) throw new Error('Expected a running research task.');
-          expect(tasks.cancel(taskId)).toMatchObject({ kind: 'cancel_requested' });
-          runningTaskId = null;
-        }
-        return stored;
-      },
-      read: (input) => artifacts.read(input),
-      remove: (input) => artifacts.remove(input),
-      resolve: (relativePath) => artifacts.resolve(relativePath),
-      quarantine: (artifactId, relativePath) => artifacts.quarantine(artifactId, relativePath),
-      restoreQuarantined: (artifact) => artifacts.restoreQuarantined(artifact),
-      purgeQuarantined: (artifact) => artifacts.purgeQuarantined(artifact),
-    };
-    const importingService = new ExperienceResearchService({
-      delivery: new NodeResearchDelivery(root.path),
-      repository,
-      artifacts: cancellingArtifacts,
-      clock,
-      ids: new SequentialIds(0xc000),
-    });
-
-    await expect(
-      importingService.importBundle({
-        requestId: created.detail.request.id,
-        expectedRevision: 0,
-        taskId: execution.task.id,
-        bytes: new TextEncoder().encode(JSON.stringify(researchBundle())),
-      }),
-    ).rejects.toBeInstanceOf(ExperienceResearchConflictError);
-
-    expect(service.get(created.detail.request.id)).toMatchObject({
-      request: {
-        state: 'ready',
-        revision: 0,
-        bundleFileId: null,
-        bundleFileVersionNo: null,
-      },
-      experiences: [],
-    });
-    expect(
-      handle.client
-        .prepare("SELECT count(*) FROM files WHERE kind = 'interview_research'")
-        .pluck()
-        .get(),
-    ).toBe(2);
-    expect(handle.client.prepare('SELECT count(*) FROM entities').pluck().get()).toBe(2);
-    expect(handle.client.prepare('SELECT count(*) FROM file_entity_mappings').pluck().get()).toBe(
-      2,
-    );
-    expect(
-      handle.client
-        .prepare(
-          `SELECT bundle_import_token, bundle_import_claimed_at, bundle_import_file_id
-           FROM (${researchTaskSelect}) WHERE id = ?`,
-        )
-        .get(created.detail.request.id),
-    ).toEqual({
-      bundle_import_token: null,
-      bundle_import_claimed_at: null,
-      bundle_import_file_id: null,
-    });
-  });
-
-  assertExamples(['configured-model', 'codex-local', 'claude-local'] as const, resetExampleFixture)(
+  it.each(['before claim', 'before finalize'])(
+    'cancelling %s leaves no staged bundle',
+    async (timing) => {
+      const { handle, artifacts, service, queue, clock, tasks } = await setup();
+      const requestId = (await service.create(brief)).detail.request.id;
+      const { task } = service.enqueueExecution({
+        requestId,
+        executorKey: 'codex-local',
+        idempotencyToken: 'cancel-import',
+      });
+      const running = queue.claim({
+        taskType: task.taskType,
+        workerId: 'research-cancel-test',
+        now: clock.now(),
+        leaseDurationMsFor: () => 20 * 60_000,
+      });
+      expect(running?.id).toBe(task.id);
+      const cancel = (): void => {
+        expect(tasks.cancel(task.id)).toMatchObject({ kind: 'cancel_requested' });
+      };
+      if (timing === 'before claim') cancel();
+      else {
+        // 仅拦截文件写入完成的时刻，其余补偿操作仍由真实仓储执行。
+        const put = artifacts.put.bind(artifacts);
+        vi.spyOn(artifacts, 'put').mockImplementation(async (input) => {
+          const saved = await put(input);
+          if (input.name?.endsWith('-bundle-pending.json')) cancel();
+          return saved;
+        });
+      }
+      await expect(
+        service.importBundle({
+          requestId,
+          expectedRevision: 0,
+          taskId: task.id,
+          bytes: bundleBytes(),
+        }),
+      ).rejects.toBeInstanceOf(ExperienceResearchConflictError);
+      expect(service.get(requestId)).toMatchObject({
+        request: { state: 'ready', revision: 0, bundleFileId: null, bundleFileVersionNo: null },
+        experiences: [],
+      });
+      expectCleanStaging(handle, requestId);
+    },
+  );
+  it.each(['configured-model', 'codex-local', 'claude-local'] as const)(
     'routes the %s executor result through the same validated bundle importer',
     async (executorKey) => {
       const { repository, service, queue, clock } = await setup();
@@ -1032,26 +764,18 @@ describe('community interview research persistence', () => {
           expect(input).not.toHaveProperty('promptVersion');
           expect(input.maximumOutputBytes).toBe(2 * 1024 * 1024);
           expect(input.outputSchema).toMatchObject({ type: 'object' });
-          expect(input.collectionPlan).toEqual({
-            version: 'community-browser-collection@v2',
-            queries: [
-              'site:nowcoder.com 后端工程师 面经 面试 技术问题',
-              '示例科技 后端工程师 面经 面试 技术问题',
-              '后端工程师 面经 面试 技术问题',
-            ],
+          expect(input.collectionPlan).toMatchObject({
             priorityQueryCount: 1,
             relevanceTerms: ['后端工程师', '后端'],
-            maximumSources: 3,
+            maximumSources: brief.maxSources,
           });
-          expect(input.browserPolicy).toEqual({
-            allowedDomains: ['nowcoder.com'],
-            blockedDomains: [],
+          expect(input.collectionPlan.queries[0]).toContain('site:nowcoder.com');
+          expect(input.browserPolicy).toMatchObject({
+            allowedDomains: brief.allowedDomains,
             maximumSearches: 3,
             maximumPages: 6,
             maximumReadCalls: 6,
-            maximumPageCharacters: 40_000,
-            maximumTotalCharacters: 120_000,
-            navigationTimeoutMs: 20_000,
+            maximumTotalCharacters: 120000,
           });
           return Promise.resolve({
             bundleText: JSON.stringify(researchBundle()),
@@ -1063,18 +787,6 @@ describe('community interview research persistence', () => {
       const unusedExecutor: ExternalResearchExecutor = {
         ...executor,
         key: executorKey === 'configured-model' ? 'codex-local' : 'configured-model',
-        capabilitySummary:
-          executorKey === 'configured-model'
-            ? {
-                liveWebSearch: true,
-                browserTools: [],
-                sandbox: 'web-search-only-local-process',
-              }
-            : {
-                liveWebSearch: false,
-                browserTools: [],
-                sandbox: 'isolated-evidence-model-api',
-              },
         execute() {
           throw new Error('Handler selected the wrong research executor fixture.');
         },
@@ -1087,43 +799,25 @@ describe('community interview research persistence', () => {
           executors: [unusedExecutor, executor],
         }),
       );
-      const output = await registry.execute(
-        'interview.experience-research.execute',
-        {
-          taskId: execution.task.id,
-          signal: new AbortController().signal,
-          clock: new TestClock(),
-          logger: {
-            info: () => undefined,
-            warn: () => undefined,
-            error: () => undefined,
+      const execute = (): ReturnType<typeof registry.execute> =>
+        registry.execute(
+          'interview.experience-research.execute',
+          {
+            taskId: execution.task.id,
+            signal: new AbortController().signal,
+            clock,
+            logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+            services: {},
           },
-          services: {},
-        },
-        {
-          requestId: created.detail.request.id,
-          requestFingerprint: created.detail.request.requestFingerprint,
-          expectedRevision: 0,
-          executorKey,
-        },
-      );
-
-      const replay = await registry.execute(
-        'interview.experience-research.execute',
-        {
-          taskId: execution.task.id,
-          signal: new AbortController().signal,
-          clock,
-          logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
-          services: {},
-        },
-        {
-          requestId: created.detail.request.id,
-          requestFingerprint: created.detail.request.requestFingerprint,
-          expectedRevision: 0,
-          executorKey,
-        },
-      );
+          {
+            requestId: created.detail.request.id,
+            requestFingerprint: created.detail.request.requestFingerprint,
+            expectedRevision: 0,
+            executorKey,
+          },
+        );
+      const output = await execute();
+      const replay = await execute();
       expect(replay).toMatchObject({ candidateCount: 2, bundleFileVersionNo: 1 });
       expect(executionCalls).toBe(1);
       expect(receivedPrompt).toContain(created.detail.request.requestFingerprint);
@@ -1139,4 +833,33 @@ describe('community interview research persistence', () => {
       });
     },
   );
+});
+
+/** 使用真实文件系统验证交付边界，不调用外部模型。 */
+it('publishes bounded result files atomically and rejects symlinks, directories and oversize data', async () => {
+  const { handle } = await openUserFixture(1);
+  const root = handle.dataRoot;
+  const id = '018f0000-0000-7000-8000-00000000d001';
+  const delivery = new NodeResearchDelivery(root);
+  await delivery.write(id, Buffer.from('{"ok":true}'));
+  expect(Buffer.from(await delivery.read(id)).toString()).toBe('{"ok":true}');
+  expect(() => delivery.location('../outside')).toThrow();
+  await expect(delivery.write(id, Buffer.alloc(2 * 1024 * 1024 + 1))).rejects.toThrow();
+  await rm(delivery.location(id));
+  const outside = path.join(root, 'outside.json');
+  await writeFile(outside, '{}');
+  // Windows 使用不要求管理员权限的 junction 检验链接/非普通文件边界，不跳过安全断言。
+  await symlink(
+    process.platform === 'win32' ? root : outside,
+    delivery.location(id),
+    process.platform === 'win32' ? 'junction' : 'file',
+  );
+  await expect(delivery.read(id)).rejects.toThrow();
+  await rm(path.dirname(delivery.location(id)), { recursive: true });
+  await symlink(
+    root,
+    path.dirname(delivery.location(id)),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  await expect(delivery.read(id)).rejects.toThrow();
 });

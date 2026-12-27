@@ -1,5 +1,8 @@
+import { researchBrief } from './fixtures/research-brief.js';
 import {
   communityResearchSchemaVersion,
+  normalizePublicResearchUrl,
+  communityQuestionFingerprint,
   experienceResearchBriefSchema,
   researchRequestFingerprint,
   type CommunityResearchBundle,
@@ -15,58 +18,56 @@ import {
 } from '@jobhunter/user/interview';
 
 const brief: ExperienceResearchBrief = {
+  ...researchBrief,
   targetRoles: ['后端工程师'],
-  companies: [],
-  locations: [],
-  levels: [],
-  stages: [],
-  dateFrom: null,
-  dateTo: null,
-  language: 'zh-CN',
-  maxSources: 2,
   maxQuestionsPerSource: 2,
   allowedDomains: ['nowcoder.com'],
   blockedDomains: ['ads.nowcoder.com'],
 };
 
-/** 构造测试输入或执行断言的辅助逻辑。 */
-function bundle(): CommunityResearchBundle {
-  const fingerprint = researchRequestFingerprint(brief);
-  return {
-    schemaVersion: communityResearchSchemaVersion,
-    requestFingerprint: fingerprint,
-    generatedAt: '2026-08-30T08:00:00.000Z',
-    sources: [
-      {
-        url: 'https://NOWCODER.com/interview/1#questions',
-        title: '后端面试经历',
-        publishedAt: null,
-        retrievedAt: '2026-08-30T07:00:00.000Z',
-      },
-    ],
-    experiences: [
-      {
-        company: '示例科技',
-        role: '后端工程师',
-        stage: '一面',
-        occurredAt: null,
-        sourceUrl: 'https://nowcoder.com/interview/1',
-        questions: [
-          {
-            text: '如何  定位\n慢查询？',
-            answerExcerpt: '原文只提到了执行计划。',
-            topics: ['数据库', '数据库'],
-          },
-          {
-            text: '如何 定位 慢查询?',
-            answerExcerpt: null,
-            topics: ['SQL'],
-          },
-        ],
-      },
-    ],
-    warnings: [],
-  };
+const fingerprint = researchRequestFingerprint(brief);
+/** 单一来源和重复问题构成基准样本，异常场景只替换待验证的字段。 */
+const sample: CommunityResearchBundle = {
+  schemaVersion: communityResearchSchemaVersion,
+  requestFingerprint: fingerprint,
+  generatedAt: '2026-08-30T08:00:00.000Z',
+  sources: [
+    {
+      url: 'https://NOWCODER.com/interview/1#questions',
+      title: '后端面试经历',
+      publishedAt: null,
+      retrievedAt: '2026-08-30T07:00:00.000Z',
+    },
+  ],
+  experiences: [
+    {
+      company: '示例科技',
+      role: '后端工程师',
+      stage: '一面',
+      occurredAt: null,
+      sourceUrl: 'https://nowcoder.com/interview/1',
+      questions: [
+        {
+          text: '如何  定位\n慢查询？',
+          answerExcerpt: '原文只提到了执行计划。',
+          topics: ['数据库', '数据库'],
+        },
+        {
+          text: '如何 定位 慢查询?',
+          answerExcerpt: null,
+          topics: ['SQL'],
+        },
+      ],
+    },
+  ],
+  warnings: [],
+};
+const source = sample.sources[0];
+const article = sample.experiences[0];
+if (!source || !article) throw new Error('Missing interview sample');
+/** 仅向真实校验入口提交待验证的结果。 */
+function normalize(value: unknown): CommunityResearchBundle {
+  return normalizeCommunityResearchBundle({ value, brief, expectedFingerprint: fingerprint });
 }
 
 describe('community research prompt and normalization', () => {
@@ -79,7 +80,6 @@ describe('community research prompt and normalization', () => {
   });
 
   it('renders a frozen prompt and a strict machine-readable output schema', () => {
-    const fingerprint = researchRequestFingerprint(brief);
     const prompt = renderCommunityResearchPrompt(brief, fingerprint);
     const schema = communityResearchJsonSchema();
 
@@ -97,25 +97,9 @@ describe('community research prompt and normalization', () => {
   });
 
   it('rejects legacy bundles that still contain evidence excerpts', () => {
-    const value = bundle();
-    const firstExperience = value.experiences[0];
-    const firstQuestion = firstExperience?.questions[0];
-    if (!firstExperience || !firstQuestion) throw new Error('Expected a research fixture.');
-
+    const question = { ...article.questions[0], evidenceExcerpt: '不应进入本地存储的正文。' };
     expect(() =>
-      normalizeCommunityResearchBundle({
-        value: {
-          ...value,
-          experiences: [
-            {
-              ...firstExperience,
-              questions: [{ ...firstQuestion, evidenceExcerpt: '不应进入本地存储的正文。' }],
-            },
-          ],
-        },
-        brief,
-        expectedFingerprint: researchRequestFingerprint(brief),
-      }),
+      normalize({ ...sample, experiences: [{ ...article, questions: [question] }] }),
     ).toThrow();
   });
 
@@ -129,16 +113,13 @@ describe('community research prompt and normalization', () => {
       answerExcerpt: null,
       topics: [],
     }));
-    const sourceBundle = bundle();
-    const experience = { ...sourceBundle.experiences[0], questions };
+    const experience = { ...sample.experiences[0], questions };
     const deliverySchema = z.fromJSONSchema(communityResearchJsonSchema());
-    expect(deliverySchema.safeParse({ ...sourceBundle, experiences: [experience] }).success).toBe(
-      true,
-    );
+    expect(deliverySchema.safeParse({ ...sample, experiences: [experience] }).success).toBe(true);
     const extraQuestion = { text: '如何恢复数据库副本？', answerExcerpt: null, topics: [] };
     expect(
       deliverySchema.safeParse({
-        ...sourceBundle,
+        ...sample,
         experiences: [{ ...experience, questions: [...questions, extraQuestion] }],
       }).success,
     ).toBe(false);
@@ -148,7 +129,7 @@ describe('community research prompt and normalization', () => {
     ): CommunityResearchBundle {
       const fingerprint = researchRequestFingerprint(frozenBrief);
       return normalizeCommunityResearchBundle({
-        value: { ...sourceBundle, requestFingerprint: fingerprint, experiences },
+        value: { ...sample, requestFingerprint: fingerprint, experiences },
         brief: frozenBrief,
         expectedFingerprint: fingerprint,
       });
@@ -222,11 +203,7 @@ describe('community research prompt and normalization', () => {
   });
 
   it('canonicalizes source URLs and removes only exact duplicate questions', () => {
-    const normalized = normalizeCommunityResearchBundle({
-      value: bundle(),
-      brief,
-      expectedFingerprint: researchRequestFingerprint(brief),
-    });
+    const normalized = normalize(sample);
 
     expect(normalized.sources[0]?.url).toBe('https://nowcoder.com/interview/1');
     expect(normalized.experiences[0]?.questions).toEqual([
@@ -238,151 +215,120 @@ describe('community research prompt and normalization', () => {
     ]);
   });
 
-  it('rejects fingerprint, domain and per-source limit violations', () => {
-    const value = bundle();
+  it('rejects fingerprints and source domains outside the request', () => {
+    expect(() => normalize({ ...sample, requestFingerprint: '0'.repeat(64) })).toThrow(
+      /fingerprint/u,
+    );
+    const url = 'https://outside.acme.dev/interview/1';
     expect(() =>
-      normalizeCommunityResearchBundle({
-        value: { ...value, requestFingerprint: '0'.repeat(64) },
-        brief,
-        expectedFingerprint: researchRequestFingerprint(brief),
-      }),
-    ).toThrow(/fingerprint/u);
-    expect(() =>
-      normalizeCommunityResearchBundle({
-        value: {
-          ...value,
-          sources: [{ ...value.sources[0], url: 'https://outside.acme.dev/interview/1' }],
-          experiences: [
-            { ...value.experiences[0], sourceUrl: 'https://outside.acme.dev/interview/1' },
-          ],
-        },
-        brief,
-        expectedFingerprint: researchRequestFingerprint(brief),
+      normalize({
+        ...sample,
+        sources: [{ ...source, url }],
+        experiences: [{ ...article, sourceUrl: url }],
       }),
     ).toThrow(/allowed domains/u);
-    expect(() =>
-      normalizeCommunityResearchBundle({
-        value: {
-          ...value,
-          experiences: [
-            ...value.experiences,
-            {
-              ...value.experiences[0],
-              questions: [
-                {
-                  ...value.experiences[0]?.questions[0],
-                  text: '如何设计备份策略？',
-                },
-                {
-                  ...value.experiences[0]?.questions[0],
-                  text: '如何验证恢复流程？',
-                },
-              ],
-            },
-          ],
-        },
-        brief,
-        expectedFingerprint: researchRequestFingerprint(brief),
-      }),
-    ).toThrow(/per-source question limit/u);
   });
 
-  it('rejects a bundle made entirely of retrieval-failure placeholders', () => {
-    const value = bundle();
+  it.each([
+    [
+      'Live web search is unavailable',
+      'Unable to retrieve any interview reports or results.',
+      'Web browsing is disabled, so this is placeholder data.',
+    ],
+    ['当前环境不支持联网检索', '未能检索到可核验的公开面经', '无可用研究结果。'],
+  ])('rejects placeholder results: %s', (title, text, warning) => {
+    const question = { text, answerExcerpt: null, topics: [] };
     expect(() =>
-      normalizeCommunityResearchBundle({
-        value: {
-          ...value,
-          sources: [
-            {
-              ...value.sources[0],
-              title: 'Live web search is unavailable',
-            },
-          ],
-          experiences: [
-            {
-              ...value.experiences[0],
-              questions: [
-                {
-                  text: 'Unable to retrieve any interview reports or results.',
-                  answerExcerpt: null,
-                  topics: [],
-                },
-              ],
-            },
-          ],
-          warnings: ['Web browsing is disabled, so this is placeholder data.'],
-        },
-        brief,
-        expectedFingerprint: researchRequestFingerprint(brief),
+      normalize({
+        ...sample,
+        sources: [{ ...source, title }],
+        experiences: [{ ...article, questions: [question] }],
+        warnings: [warning],
       }),
     ).toThrow(/no verifiable interview findings/u);
   });
 
-  it('rejects Chinese no-result wording without depending on one exact failure sentence', () => {
-    const value = bundle();
+  it.each([
+    ['如何  定位\n慢查询？', 'Unable to retrieve one additional interview source.'],
+    ['RAG 没有找到来源或结果时，如何设计降级策略？', '另一个来源未能检索到相关内容。'],
+  ])('keeps real findings despite retrieval warnings: %s', (text, warning) => {
+    const question = { text, answerExcerpt: null, topics: [] };
+    const result = normalize({
+      ...sample,
+      experiences: [{ ...article, questions: [question] }],
+      warnings: [warning],
+    });
+    expect(result.experiences[0]?.questions[0]?.text).toBe(text);
+  });
+});
+
+describe('community interview research', () => {
+  const policy = {
+    ...brief,
+    targetRoles: ['后端工程师', '平台工程师'],
+    dateFrom: '2025-01-01',
+    dateTo: '2026-08-30',
+    allowedDomains: ['nowcoder.com', 'interview.nowcoder.com'],
+  };
+  it('builds a stable request fingerprint for set-like filters', () => {
+    const first = researchRequestFingerprint(policy);
+    const reordered = researchRequestFingerprint({
+      ...policy,
+      targetRoles: [' 平台工程师 ', '后端工程师', '后端工程师'],
+      allowedDomains: ['INTERVIEW.NOWCODER.COM.', 'Nowcoder.com'],
+    });
+
+    expect(reordered).toBe(first);
+    expect(first).toMatch(/^[0-9a-f]{64}$/u);
+  });
+
+  it('rejects contradictory date and domain policies', () => {
     expect(() =>
-      normalizeCommunityResearchBundle({
-        value: {
-          ...value,
-          sources: [{ ...value.sources[0], title: '当前环境不支持联网检索' }],
-          experiences: [
-            {
-              ...value.experiences[0],
-              questions: [
-                {
-                  text: '未能检索到可核验的公开面经',
-                  answerExcerpt: null,
-                  topics: [],
-                },
-              ],
-            },
-          ],
-          warnings: ['无可用研究结果。'],
-        },
-        brief,
-        expectedFingerprint: researchRequestFingerprint(brief),
+      experienceResearchBriefSchema.parse({
+        ...policy,
+        dateFrom: '2026-08-31',
+        dateTo: '2026-08-30',
       }),
-    ).toThrow(/no verifiable interview findings/u);
+    ).toThrow();
+    expect(() =>
+      experienceResearchBriefSchema.parse({
+        ...policy,
+        blockedDomains: ['NOWCODER.COM'],
+      }),
+    ).toThrow();
+    expect(() =>
+      experienceResearchBriefSchema.parse({
+        ...policy,
+        allowedDomains: ['https://example.com/path'],
+      }),
+    ).toThrow(/domain is invalid/u);
   });
 
-  it('does not reject real findings merely because the bundle includes a search warning', () => {
-    const value = bundle();
-    const normalized = normalizeCommunityResearchBundle({
-      value: {
-        ...value,
-        warnings: ['Unable to retrieve one additional interview source.'],
-      },
-      brief,
-      expectedFingerprint: researchRequestFingerprint(brief),
-    });
-
-    expect(normalized.experiences[0]?.questions[0]?.text).toBe('如何  定位\n慢查询？');
+  it('canonicalizes public URLs and rejects local or credential-bearing sources', () => {
+    expect(normalizePublicResearchUrl('https://Nowcoder.com/posts/1?q=java#answer')).toBe(
+      'https://nowcoder.com/posts/1?q=java',
+    );
+    for (const url of ['https://token@example.com/private', 'file:///etc/passwd']) {
+      expect(() => normalizePublicResearchUrl(url)).toThrow(/public HTTP URL/u);
+    }
   });
 
-  it('keeps an explicit interview question about no-result fallback despite a search warning', () => {
-    const value = bundle();
-    const normalized = normalizeCommunityResearchBundle({
-      value: {
-        ...value,
-        experiences: [
-          {
-            ...value.experiences[0],
-            questions: [
-              {
-                text: 'RAG 没有找到来源或结果时，如何设计降级策略？',
-                answerExcerpt: null,
-                topics: ['RAG'],
-              },
-            ],
-          },
-        ],
-        warnings: ['另一个来源未能检索到相关内容。'],
-      },
-      brief,
-      expectedFingerprint: researchRequestFingerprint(brief),
-    });
+  it.each([
+    'http://127.0.0.1/private',
+    'http://[::1]/private',
+    'http://[::ffff:127.0.0.1]/private',
+    'https://placeholder.invalid/result',
+    'https://research.example/result',
+    'https://research.test/result',
+    'https://example.com/result',
+    'https://subdomain.example.org/result',
+  ])('rejects non-public source URL %s', (url) => {
+    expect(() => normalizePublicResearchUrl(url)).toThrow(/publicly addressable/u);
+  });
 
-    expect(normalized.experiences[0]?.questions[0]?.text).toContain('如何设计降级策略？');
+  it('deduplicates semantically identical question whitespace', () => {
+    expect(communityQuestionFingerprint('如何  定位\n慢查询？')).toBe(
+      communityQuestionFingerprint('如何 定位 慢查询?'),
+    );
   });
 });

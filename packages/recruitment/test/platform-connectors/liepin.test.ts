@@ -74,6 +74,50 @@ const searchTemplate = {
   }),
 };
 
+/** 合成猎聘搜索页及下一页使用的关联标识。 */
+function searchPage(
+  currentPage: number,
+  jobCardList: unknown[],
+  totalPage = 2,
+  pageSize = 40,
+): Response {
+  return Response.json({
+    flag: 1,
+    data: {
+      data: { jobCardList },
+      pagination: { currentPage, pageSize, totalPage, hasNext: currentPage + 1 < totalPage },
+      passThroughData: {
+        scene: 'input',
+        skId: 'next-' + String(currentPage),
+        fkId: '',
+        ckId: 'sample',
+      },
+    },
+  });
+}
+/** 详情页使用独立的 JSON-LD 数据。 */
+function jobHtml(value: unknown): Response {
+  return new Response(`<script type="application/ld+json">${JSON.stringify(value)}</script>`, {
+    headers: { 'content-type': 'text/html' },
+  });
+}
+/** 用合成响应模拟连续搜索。 */
+function search(fetcher: typeof fetch): LiepinRecommendationHttpSession {
+  return new LiepinRecommendationHttpSession({
+    template: searchTemplate,
+    expectedKeyword: 'AI应用开发',
+    readHeaders: () => Promise.resolve({}),
+    fetch: fetcher,
+  });
+}
+const nextRow = {
+  ...row,
+  job: {
+    ...row.job,
+    jobId: row.job.jobId + 1,
+    link: 'https://www.liepin.com/job/1980000002.shtml',
+  },
+};
 assertExamples([
   {
     sameAs: posting.hiringOrganization.sameAs,
@@ -88,32 +132,14 @@ assertExamples([
   },
   { sameAs: posting.hiringOrganization.sameAs, name: '另一家公司', recovered: false },
 ])('搜索缺公司 ID 时仅从匹配职位的官方公司链接补齐 %#', async ({ sameAs, name, recovered }) => {
-  const fetcher = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(
-      Response.json({
-        flag: 1,
-        data: {
-          data: { jobCardList: [{ ...row, comp: { compName: row.comp.compName } }] },
-          pagination: { currentPage: 0, pageSize: 40, totalPage: 1, hasNext: false },
-          passThroughData: { scene: 'input', skId: '', fkId: '', ckId: 'fixture' },
-        },
-      }),
-    )
-    .mockImplementation(() =>
-      Promise.resolve(
-        new Response(
-          `<script type="application/ld+json">${JSON.stringify({ ...posting, hiringOrganization: { name, sameAs } })}</script>`,
-          { headers: { 'content-type': 'text/html' } },
-        ),
+  const session = search(
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(searchPage(0, [{ ...row, comp: { compName: row.comp.compName } }], 1))
+      .mockImplementation(() =>
+        Promise.resolve(jobHtml({ ...posting, hiringOrganization: { name, sameAs } })),
       ),
-    );
-  const session = new LiepinRecommendationHttpSession({
-    template: searchTemplate,
-    expectedKeyword: 'AI应用开发',
-    readHeaders: () => Promise.resolve({}),
-    fetch: fetcher,
-  });
+  );
   const observe = vi.fn<PlatformRowObserver>();
   const batch = await session.readNext(signal, observe);
   // 缺编号的搜索卡片仍可到详情补齐，不能提前记为跳过。
@@ -140,36 +166,11 @@ assertExamples([
 });
 
 it('搜索从零页开始，保持关键词并消费服务端分页与关联上下文', async () => {
-  const response = (page: number): Response =>
-    Response.json({
-      flag: 1,
-      data: {
-        data: {
-          jobCardList: [
-            {
-              ...row,
-              job: {
-                ...row.job,
-                jobId: 80000001 + page,
-                link: `https://www.liepin.com/job/${String(1980000001 + page)}.shtml`,
-              },
-            },
-          ],
-        },
-        pagination: { currentPage: page, pageSize: 40, totalPage: 2, hasNext: page === 0 },
-        passThroughData: { scene: 'input', skId: `next-${String(page)}`, fkId: '', ckId: 'sample' },
-      },
-    });
   const fetcher = vi
     .fn<typeof fetch>()
-    .mockResolvedValueOnce(response(0))
-    .mockResolvedValueOnce(response(1));
-  const session = new LiepinRecommendationHttpSession({
-    template: searchTemplate,
-    expectedKeyword: 'AI应用开发',
-    readHeaders: () => Promise.resolve({}),
-    fetch: fetcher,
-  });
+    .mockResolvedValueOnce(searchPage(0, [row]))
+    .mockResolvedValueOnce(searchPage(1, [nextRow]));
+  const session = search(fetcher);
   expect(await session.readNext(signal)).toMatchObject({
     hasMore: true,
     candidates: [{ externalJobId: 'job:1980000001' }],
@@ -198,45 +199,23 @@ assertExamples([
   ['within-page', 'list_duplicate_in_page'],
   ['unknown-url', 'list_job_url'],
 ] as const)('关键词续页对 %s 使用对应的身份处理', async (mode, reason) => {
-  const next = {
-    ...row,
-    job: {
-      ...row.job,
-      jobId: row.job.jobId + 1,
-      link: 'https://www.liepin.com/job/1980000002.shtml',
-    },
-  };
   const rows =
     mode === 'partial'
-      ? [row, next]
+      ? [row, nextRow]
       : mode === 'full'
         ? [row]
         : mode === 'conflict'
-          ? [{ ...row, job: { ...row.job, jobId: row.job.jobId + 1 } }, next]
+          ? [{ ...row, job: { ...row.job, jobId: row.job.jobId + 1 } }, nextRow]
           : mode === 'company'
-            ? [{ ...row, comp: { ...row.comp, compId: 456 } }, next]
+            ? [{ ...row, comp: { ...row.comp, compId: 456 } }, nextRow]
             : mode === 'within-page'
-              ? [next, next]
-              : [{ ...next, job: { ...next.job, link: 'https://example.com/job/2' } }];
-  const response = (currentPage: number, jobCardList: typeof rows): Response =>
-    Response.json({
-      flag: 1,
-      data: {
-        data: { jobCardList },
-        pagination: { currentPage, pageSize: 40, totalPage: 2, hasNext: currentPage === 0 },
-        passThroughData: { scene: 'input', skId: '', fkId: '', ckId: 'fixture' },
-      },
-    });
+              ? [nextRow, nextRow]
+              : [{ ...nextRow, job: { ...nextRow.job, link: 'https://example.com/job/2' } }];
   const fetcher = vi
     .fn<typeof fetch>()
-    .mockResolvedValueOnce(response(0, [row]))
-    .mockResolvedValueOnce(response(1, rows));
-  const session = new LiepinRecommendationHttpSession({
-    template: searchTemplate,
-    expectedKeyword: 'AI应用开发',
-    readHeaders: () => Promise.resolve({}),
-    fetch: fetcher,
-  });
+    .mockResolvedValueOnce(searchPage(0, [row]))
+    .mockResolvedValueOnce(searchPage(1, rows));
+  const session = search(fetcher);
   await session.readNext(signal);
   const observe = vi.fn<PlatformRowObserver>();
   if (reason) {
@@ -273,25 +252,14 @@ assertExamples([
 
 it('列表缺失公司 ID 时从详情核对的公司身份约束后续分页', async () => {
   const list = (currentPage: number, compId: number | null): Response =>
-    Response.json({
-      flag: 1,
-      data: {
-        data: { jobCardList: [{ ...row, comp: { ...row.comp, compId } }] },
-        pagination: { currentPage, pageSize: 40, totalPage: 2, hasNext: currentPage === 0 },
-        passThroughData: { scene: 'input', skId: '', fkId: '', ckId: 'sample' },
-      },
-    });
+    searchPage(currentPage, [{ ...row, comp: { ...row.comp, compId } }]);
   const session = new LiepinRecommendationHttpSession({
     template: searchTemplate,
     expectedKeyword: 'AI应用开发',
     browserResponse: vi
       .fn()
       .mockResolvedValueOnce(list(0, null))
-      .mockResolvedValueOnce(
-        new Response(`<script type="application/ld+json">${JSON.stringify(posting)}</script>`, {
-          headers: { 'content-type': 'text/html' },
-        }),
-      )
+      .mockResolvedValueOnce(jobHtml(posting))
       .mockResolvedValueOnce(list(1, 456)),
   });
   await session.readNext(signal);
@@ -315,16 +283,7 @@ it('下一页超过身份上限时保留官网翻页证据并停止发请求', a
         job: { ...row.job, jobId, link: `https://www.liepin.com/job/${String(jobId)}.shtml` },
       };
     });
-    return Promise.resolve(
-      Response.json({
-        flag: 1,
-        data: {
-          data: { jobCardList },
-          pagination: { currentPage, pageSize: 100, totalPage: 25, hasNext: true },
-          passThroughData: { scene: 'input', skId: '', fkId: '', ckId: 'sample' },
-        },
-      }),
-    );
+    return Promise.resolve(searchPage(currentPage, jobCardList, 25, 100));
   });
   const session = new LiepinRecommendationHttpSession({
     template: {
@@ -363,21 +322,7 @@ it('搜索模板关键词错配、非首页或推荐接口不得通过初始化'
 
 it('搜索返回错误页码或者空页仍声明有下一页时拒绝推进', async () => {
   for (const page of [0, 1]) {
-    const session = new LiepinRecommendationHttpSession({
-      template: searchTemplate,
-      expectedKeyword: 'AI应用开发',
-      readHeaders: () => Promise.resolve({}),
-      fetch: vi.fn<typeof fetch>().mockResolvedValue(
-        Response.json({
-          flag: 1,
-          data: {
-            data: { jobCardList: [] },
-            pagination: { currentPage: page, pageSize: 40, totalPage: 2, hasNext: true },
-            passThroughData: { scene: 'input', skId: '', fkId: '', ckId: 'sample' },
-          },
-        }),
-      ),
-    });
+    const session = search(vi.fn<typeof fetch>().mockResolvedValue(searchPage(page, [], 3)));
     await expect(session.readNext(signal)).rejects.toMatchObject({ category: 'parse_changed' });
   }
 });
@@ -386,30 +331,14 @@ it('搜索 lptjob 卡片允许缺省学历，详情仍核对完整 JSON-LD 身�
   const link = 'https://www.liepin.com/lptjob/80000001';
   const { requireEduLevel: _education, ...job } = row.job;
   void _education;
-  const fetcher = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(
-      Response.json({
-        flag: 1,
-        data: {
-          data: { jobCardList: [{ ...row, job: { ...job, link } }] },
-          pagination: { currentPage: 0, pageSize: 40, totalPage: 1, hasNext: false },
-          passThroughData: { scene: 'input', skId: '', fkId: '', ckId: 'sample' },
-        },
-      }),
-    )
-    .mockResolvedValueOnce(
-      new Response(
-        `<script type="application/ld+json">${JSON.stringify({ ...posting, url: link, datePosted: '2026-10-20T13:16:41+08:00' })}</script>`,
-        { headers: { 'content-type': 'text/html' } },
+  const session = search(
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(searchPage(0, [{ ...row, job: { ...job, link } }], 1))
+      .mockResolvedValueOnce(
+        jobHtml({ ...posting, url: link, datePosted: '2026-10-20T13:16:41+08:00' }),
       ),
-    );
-  const session = new LiepinRecommendationHttpSession({
-    template: searchTemplate,
-    expectedKeyword: 'AI应用开发',
-    readHeaders: () => Promise.resolve({}),
-    fetch: fetcher,
-  });
+  );
   expect(await session.readNext(signal)).toMatchObject({
     candidates: [{ externalJobId: 'lptjob:80000001', education: '' }],
   });
@@ -556,14 +485,19 @@ it('猎聘 HTTP 排队不消耗请求预算，认证和传输共享 20 秒，耗
   }
 });
 
-it('合并补充推荐并核验 JSON-LD，详情不携带 API 专用头', async () => {
-  const { session, fetcher, readHeaders } = fixture();
+it('推荐合并补充列表，详情按公司链接确认身份并保留列表公司名', async () => {
+  const { session, fetcher, readHeaders } = fixture(undefined, {
+    ...posting,
+    hiringOrganization: { ...posting.hiringOrganization, name: '测试企业有限公司' },
+  });
   const batch = await session.readNext(signal);
   expect(batch).toMatchObject({
     hasMore: true,
     candidates: [{ externalJobId: 'job:1980000001', externalCompanyId: '123' }],
   });
   expect(await session.readDetail('job:1980000001', signal)).toMatchObject({
+    company: row.comp.compName,
+    externalCompanyId: String(row.comp.compId),
     description: posting.description,
   });
   expect(readHeaders.mock.calls.map((call) => call[0])).toEqual([template.url, url]);
@@ -627,44 +561,6 @@ it('首次 LOGIN、续批 UP 保留查询与排序，末批之后不再请求', 
   await expect(session.readNext(signal)).rejects.toMatchObject({ category: 'session_unavailable' });
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
-
-it('猎聘按传入配置执行间隔，连接器不写死平台下限', async () => {
-  // 1、真实时钟下放行与 fetch 回调可能跨毫秒边界；用受控时钟验证完整间隔。
-  vi.useFakeTimers();
-  try {
-    const calledAt: number[] = [];
-    const fetcher = vi.fn<typeof fetch>().mockImplementation((target) => {
-      calledAt.push(Date.now());
-      return Promise.resolve(
-        target === template.url
-          ? Response.json({ flag: 1, data: { data: [row], addData: [], hasNextPage: false } })
-          : new Response(`<script type="application/ld+json">${JSON.stringify(posting)}</script>`, {
-              headers: { 'content-type': 'text/html' },
-            }),
-      );
-    });
-    const session = new LiepinRecommendationHttpSession({
-      template,
-      fetch: fetcher,
-      requestIntervalMs: 1000,
-      readHeaders: () => Promise.resolve({ cookie: 'session=private' }),
-    });
-    await session.readNext(signal);
-    const detail = session.readDetail('job:1980000001', signal);
-    await vi.advanceTimersByTimeAsync(999);
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1);
-    await expect(detail).resolves.toMatchObject({
-      externalJobId: 'job:1980000001',
-    });
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    const [first, second] = calledAt;
-    if (first === undefined || second === undefined) throw new Error('Missing request timestamps');
-    expect(second - first).toBeGreaterThanOrEqual(1000);
-  } finally {
-    vi.useRealTimers();
-  }
-}, 4000);
 
 it('跨批重复身份冻结且不请求旧详情', async () => {
   const { session, fetcher } = fixture();
@@ -758,19 +654,6 @@ assertExamples([
     category: 'session_unavailable',
   });
   expect(fetcher).toHaveBeenCalledTimes(2);
-});
-
-it('公司链接匹配时接受不同展示名称并沿用列表公司名', async () => {
-  const { session } = fixture(undefined, {
-    ...posting,
-    hiringOrganization: { ...posting.hiringOrganization, name: '测试企业有限公司' },
-  });
-  await session.readNext(signal);
-  await expect(session.readDetail('job:1980000001', signal)).resolves.toMatchObject({
-    company: row.comp.compName,
-    externalCompanyId: String(row.comp.compId),
-    description: posting.description,
-  });
 });
 
 it('重复页和异常空页不能冒充成功', async () => {

@@ -1,7 +1,6 @@
 import { assertExamples } from '../../../../scripts/test/examples.js';
-import { parseId } from '@jobhunter/common/domain';
-import { parseNormalizedJob } from '@jobhunter/recruitment/domain';
-import { z } from 'zod';
+import { fixtureIndustry } from '../fixtures/industry-packages.js';
+import { composeSourceRuntime } from '../../src/sources/catalog/runtime.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   AdapterRegistry,
@@ -10,21 +9,17 @@ import {
   canonicalizeOfficialUrl,
   collectDiscovery,
   createExternalIdFingerprint,
-  defineSourceContractSuite,
   FetchSourceHttpClient,
   sourceTransport,
   validProbe,
   SourceError,
   TokenBucketSourceRateLimitGate,
-  type DiscoverContext,
-  type DiscoveryEvent,
-  type JobSourceAdapter,
-  type SourceHttpClient,
   type SourceHttpResponse,
 } from '../../src/source-core/index.js';
+import { discoverNumberedPages } from '@jobhunter/recruitment/source-contracts';
 
 describe('TokenBucketSourceRateLimitGate', () => {
-  it('paces each source independently and preserves FIFO order', async () => {
+  it('paces each source independently and preserves FIFO order', async ({ signal }) => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
     try {
@@ -34,7 +29,6 @@ describe('TokenBucketSourceRateLimitGate', () => {
           ['source-b', { requestsPerMinute: 60_000, burst: 1 }],
         ]),
       );
-      const signal = new AbortController().signal;
       await gate.beforeRequest({ sourceKey: 'source-a', signal });
       const order: number[] = [];
       const second = gate
@@ -55,7 +49,7 @@ describe('TokenBucketSourceRateLimitGate', () => {
     }
   });
 
-  it('removes cancelled requests from a source queue', async () => {
+  it('removes cancelled requests from a source queue', async ({ signal }) => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
     try {
@@ -64,7 +58,7 @@ describe('TokenBucketSourceRateLimitGate', () => {
       );
       await gate.beforeRequest({
         sourceKey: 'source-a',
-        signal: new AbortController().signal,
+        signal: signal,
       });
       const abort = new AbortController();
       const waiting = gate.beforeRequest({ sourceKey: 'source-a', signal: abort.signal });
@@ -75,146 +69,6 @@ describe('TokenBucketSourceRateLimitGate', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-});
-
-const sourceId = parseId('018f0000-0000-7000-8000-000000000001', 'JobSource');
-const companyId = parseId('018f0000-0000-7000-8000-000000000002', 'Company');
-
-const unusedHttp: SourceHttpClient = {
-  request: () => Promise.reject(new Error('HTTP is not expected in this fixture.')),
-};
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
-interface FixtureConfig {
-  readonly partial: boolean;
-}
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
-function fixtureAdapter(): JobSourceAdapter<FixtureConfig, never> {
-  return {
-    metadata: {
-      key: 'fixture.structured',
-      version: '1.0.0',
-      company: { slug: 'fixture', name: 'Fixture' },
-      recruitmentType: 'social',
-      canonicalEntryUrl: 'https://careers.example.com/jobs',
-      officialHosts: ['careers.example.com'],
-      capabilities: { detail: 'inline', pagination: 'page', transport: 'json' },
-      defaultRateLimit: { requestsPerMinute: 20, burst: 2 },
-      externalIdFingerprintVersion: null,
-    },
-    configSchema: z.object({ partial: z.boolean() }).strict(),
-    async *discover(context): AsyncIterable<DiscoveryEvent> {
-      await Promise.resolve();
-      for (const [index, externalJobId] of ['job-1', 'job-2'].entries()) {
-        if (context.signal.aborted) {
-          throw new SourceError('temporary', 'Discovery was aborted.');
-        }
-        yield {
-          type: 'job',
-          job: {
-            externalJobId,
-            sourceUrl: `https://careers.example.com/jobs/${externalJobId}`,
-            raw: { id: externalJobId, title: index === 0 ? 'Agent Engineer' : 'LLM Engineer' },
-          },
-        };
-        yield { type: 'page', page: index + 1, discoveredCount: index + 1 };
-      }
-      yield {
-        type: 'complete',
-        coverage: context.config.partial ? 'partial' : 'complete',
-        diagnostics: {
-          reason: context.config.partial ? 'maximum_pages_reached' : null,
-          retryable: false,
-          absenceReliable: !context.config.partial,
-        },
-        cursor: null,
-        pages: 2,
-        discoveredCount: 2,
-      };
-    },
-    normalize(input, context) {
-      const raw = z.object({ id: z.string(), title: z.string() }).parse(input.discovered.raw);
-      return Promise.resolve({
-        job: parseNormalizedJob({
-          companyId: context.companyId,
-          sourceId: context.sourceId,
-          externalJobId: raw.id,
-          title: raw.title,
-          department: null,
-          jobFamily: null,
-          locations: [],
-          employmentType: null,
-          experienceText: null,
-          educationText: null,
-          description: 'Fixture description',
-          detailUrl: canonicalizeOfficialUrl(
-            `${input.discovered.sourceUrl};jsessionid=secret?utm_source=test`,
-            ['careers.example.com'],
-          ),
-          applyUrl: `https://careers.example.com/jobs/${raw.id}/apply`,
-          publishedAt: null,
-        }),
-        provenance: { title: '$.title' },
-        sourcePrivateJson: {},
-      });
-    },
-    healthCheck: () =>
-      Promise.resolve({
-        status: 'healthy',
-        checkedAt: 1,
-        latencyMs: 1,
-        signals: [{ key: 'list_shape', ok: true, diagnostic: null }],
-        errorCategory: null,
-      }),
-  };
-}
-
-/** 构造测试输入或执行断言的辅助逻辑。 */
-function context(config: FixtureConfig = { partial: false }): DiscoverContext<FixtureConfig> {
-  return {
-    sourceId,
-    companyId,
-    requestId: 'fixture-request',
-    config,
-    signal: new AbortController().signal,
-    timeoutMs: 1_000,
-    http: unusedHttp,
-    cursor: null,
-  };
-}
-
-describe('source adapter contract', () => {
-  const normalizationCase = {
-    discovered: {
-      externalJobId: 'job-1',
-      sourceUrl: 'https://careers.example.com/jobs/job-1',
-      raw: { id: 'job-1', title: 'Agent Engineer' },
-    },
-    detail: null,
-  };
-  const cases = defineSourceContractSuite(fixtureAdapter, {
-    context: context(),
-    expectedExternalJobIds: ['job-1', 'job-2'],
-    expectedCoverage: 'complete',
-    normalizationCases: [normalizationCase],
-    fixtureText: JSON.stringify(normalizationCase),
-  });
-  assertExamples(cases)('shared source contract ($name)', (contractCase) => contractCase.run());
-
-  it('reports partial rather than complete when a page cannot be trusted', async () => {
-    const result = await collectDiscovery(fixtureAdapter().discover(context({ partial: true })));
-    expect(result.completion.coverage).toBe('partial');
-  });
-
-  it('stops discovery after cancellation', async () => {
-    const abort = new AbortController();
-    abort.abort();
-    const cancelled = { ...context(), signal: abort.signal };
-    await expect(collectDiscovery(fixtureAdapter().discover(cancelled))).rejects.toMatchObject({
-      category: 'temporary',
-    });
   });
 });
 
@@ -262,17 +116,19 @@ describe('source identity, URL and registry policy', () => {
   });
 
   it('validates registration, unique keys and source configuration', () => {
+    const { adapter } = composeSourceRuntime([fixtureIndustry('fixture', 71)]).registry.resolve(
+      'fixture.intern',
+      {},
+    );
     const registry = new AdapterRegistry();
-    registry.register(fixtureAdapter());
-    expect(registry.resolve('fixture.structured', { partial: false }).config).toEqual({
-      partial: false,
-    });
+    registry.register(adapter);
+    expect(registry.resolve('fixture.intern', {}).config).toEqual({});
     expect(() => {
-      registry.register(fixtureAdapter());
+      registry.register(adapter);
     }).toThrow(/Duplicate adapter key/);
-    expect(() => {
-      registry.resolve('fixture.structured', {});
-    }).toThrow(/configuration is invalid/);
+    expect(() => registry.resolve('fixture.intern', { unexpected: true })).toThrow(
+      /configuration is invalid/,
+    );
     expect(() => {
       registry.resolve('missing', {});
     }).toThrow(/No adapter is registered/);
@@ -315,7 +171,7 @@ function fetchReturning(response: Response): typeof fetch {
 }
 
 describe('FetchSourceHttpClient', () => {
-  it('子站及其重定向均按注册来源限流', async () => {
+  it('子站及其重定向均按注册来源限流', async ({ signal }) => {
     const keys: string[] = [];
     const permits: string[] = [];
     const client = new FetchSourceHttpClient({
@@ -345,7 +201,7 @@ describe('FetchSourceHttpClient', () => {
       requestId: 'check',
       url: 'https://careers.example.com/jobs',
       allowedHosts: ['careers.example.com'],
-      signal: new AbortController().signal,
+      signal: signal,
       responseType: 'json',
     });
     expect(keys).toEqual(['registered', 'registered']);
@@ -407,7 +263,9 @@ describe('FetchSourceHttpClient', () => {
     await expect(request(client)).rejects.toMatchObject({ category });
   });
 
-  it('preserves Retry-After and refuses verification pages or oversized bodies', async () => {
+  it('preserves Retry-After and refuses verification pages or oversized bodies', async ({
+    signal,
+  }) => {
     const response = new Response('busy', { status: 429, headers: { 'retry-after': '60' } });
     const limited = new FetchSourceHttpClient({ fetchImplementation: fetchReturning(response) });
     const rateLimitError: unknown = await request(limited).catch((error: unknown) => error);
@@ -427,7 +285,7 @@ describe('FetchSourceHttpClient', () => {
         requestId: 'request-2',
         url: 'https://careers.example.com/jobs',
         allowedHosts: ['careers.example.com'],
-        signal: new AbortController().signal,
+        signal: signal,
         responseType: 'text',
       }),
     ).rejects.toMatchObject({ category: 'access_blocked' });
@@ -473,5 +331,70 @@ describe('FetchSourceHttpClient', () => {
     const pending = request(client, { signal: abort.signal });
     abort.abort();
     await expect(pending).rejects.toMatchObject({ category: 'temporary' });
+  });
+});
+
+/** 以独立样本模拟原始页长，未预期的下一页请求直接失败。 */
+function scan(
+  pages: (string | null)[][],
+  maximum = 1000,
+  navigation?: boolean[],
+): ReturnType<typeof collectDiscovery> {
+  return collectDiscovery(
+    discoverNumberedPages(
+      new AbortController().signal,
+      2,
+      (page) => {
+        const rows = pages[page - 1];
+        if (!rows) throw new Error('Unexpected page');
+        return Promise.resolve({
+          total: page === 1 ? 1 : 7,
+          ...(navigation ? { hasNext: navigation[page - 1] === true } : {}),
+          jobs: rows.map((id) =>
+            id ? { externalJobId: id, sourceUrl: 'https://example.com/', raw: { id } } : null,
+          ),
+        });
+      },
+      maximum,
+    ),
+  );
+}
+
+describe('官网分页证据', () => {
+  it('重叠页和参考总数变化不影响后续职位，实际空页才结束满页列表', async () => {
+    expect(await scan([['a', 'b'], ['b', 'c'], ['a', 'b'], []])).toMatchObject({
+      ids: ['a', 'b', 'c'],
+      completion: {
+        coverage: 'complete',
+        pages: 4,
+        diagnostics: { duplicateIds: 3, totalChanged: true, absenceReliable: false },
+      },
+    });
+  });
+  it('相邻满页乱序重复、截断与缺失身份分别提供证据', async () => {
+    expect(
+      (
+        await scan([
+          ['a', 'b'],
+          ['b', 'a'],
+        ])
+      ).completion.diagnostics?.reason,
+    ).toBe('pagination_not_advanced');
+    expect((await scan([['a', 'b']], 1)).completion.diagnostics?.reason).toBe(
+      'maximum_pages_reached',
+    );
+    expect(await scan([['a', null], ['b']])).toMatchObject({
+      ids: ['a', 'b'],
+      completion: {
+        coverage: 'partial',
+        diagnostics: { reason: 'missing_job_identity', absenceReliable: false },
+      },
+    });
+  });
+  it('官网明确的下一页和末页标记优先于页长', async () => {
+    expect(await scan([['a'], ['b', 'c']], 2, [true, false])).toMatchObject({
+      ids: ['a', 'b', 'c'],
+      completion: { coverage: 'complete', pages: 2 },
+    });
   });
 });

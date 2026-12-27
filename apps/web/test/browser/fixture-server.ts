@@ -9,13 +9,16 @@ import { createServer } from 'node:http';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { makeCandidateProfile } from '@jobhunter/user/testing';
 import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { SqliteRecruitmentMailRepository } from '@jobhunter/recruitment/persistence/sqlite-recruitment-mail-repository';
 import { seedPlatformJobs } from '../fixtures/platform-jobs.js';
-import { browserFixtureAddress } from '../../src/server/browser-test-isolation.js';
+import {
+  assertBrowserBuildDirectory,
+  browserFixtureAddress,
+} from '../../src/server/browser-test-isolation.js';
 import { calculateDeterministicMatch } from '@jobhunter/matching';
 import { contentHash, utcInstant } from '@jobhunter/common/domain';
 import { parseNormalizedJob, type NormalizedJob } from '@jobhunter/recruitment/domain';
@@ -669,6 +672,9 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
 
 // 1、在创建夹具数据前核验地址，直接启动也不能回退到日常 Web 端口。
 const fixtureAddress = browserFixtureAddress(process.env);
+assertBrowserBuildDirectory(process.env);
+const require = createRequire(import.meta.url);
+const nextBin = require.resolve('next/dist/bin/next');
 const dataRoot = await mkdtemp(path.join(os.tmpdir(), 'jobhunter-web-browser-'));
 const fixtureCredentialRef = 'os:jobhunter/mail/browser-fixture-qq';
 seedFixture(dataRoot);
@@ -764,13 +770,11 @@ if (!modelAddress || typeof modelAddress === 'string') {
   throw new Error('Browser fixture model server did not bind a TCP port.');
 }
 
-const require = createRequire(import.meta.url);
-const nextBin = require.resolve('next/dist/bin/next');
 const workspaceRoot = path.resolve(import.meta.dirname, '../../../..');
 const port = fixtureAddress.port;
 await writeFile(path.join(dataRoot, 'config.toml'), '[model]\nmodel = "browser-fixture"\n');
-const child = spawn(process.execPath, [nextBin, 'dev', '--hostname', '127.0.0.1', '--port', port], {
-  stdio: 'inherit',
+const nextOptions = {
+  stdio: 'inherit' as const,
   env: {
     ...process.env,
     DATA_ROOT: dataRoot,
@@ -786,9 +790,8 @@ const child = spawn(process.execPath, [nextBin, 'dev', '--hostname', '127.0.0.1'
     BASE_URL: `http://127.0.0.1:${String(modelAddress.port)}/v1`,
     MODEL: undefined,
     API_KEY: 'browser-fixture-key',
-    NEXT_DIST_DIR: process.env.NEXT_DIST_DIR ?? '.next-browser-fixture',
   },
-});
+};
 
 let cleaned = false;
 const cleanup = async (): Promise<void> => {
@@ -807,6 +810,18 @@ const cleanup = async (): Promise<void> => {
   await rm(dataRoot, { recursive: true, force: true });
 };
 
+// 构建和运行共用隔离环境。等编译器退出后再启动服务，避免逐个编译路由累积原生内存。
+try {
+  execFileSync(process.execPath, [nextBin, 'build'], nextOptions);
+} catch (error) {
+  await cleanup();
+  throw error;
+}
+const child = spawn(
+  process.execPath,
+  [nextBin, 'start', '--hostname', '127.0.0.1', '--port', port],
+  nextOptions,
+);
 child.once('exit', (code, signal) => {
   void cleanup().finally(() => {
     process.exitCode = code ?? (signal ? 1 : 0);

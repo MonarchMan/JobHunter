@@ -3,9 +3,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { expect, it } from 'vitest';
-import { createTemporaryDataRoot } from '@jobhunter/common/testing';
+import { commandDatabase } from './fixtures/database.js';
 import { createProductionTaskApplication } from '../src/task-runtime.js';
-import { openSqliteDatabase } from '@jobhunter/common/persistence/connection';
 import { SqliteTaskRepository } from '@jobhunter/common/persistence/tasks';
 import { SqlitePlatformRepository } from '@jobhunter/recruitment/persistence/platform-repository';
 import { parseId, SystemIdGenerator } from '@jobhunter/common/domain';
@@ -26,36 +25,29 @@ async function execute(
 }
 
 it('猎聘 CLI 在创建任务前拒绝浏览器模式借用标签', async () => {
-  const root = await createTemporaryDataRoot('platform-connect-cli-');
-  const db = openSqliteDatabase({ dataRoot: root.path });
-  try {
-    await expect(
-      execute(process.execPath, [
-        path.resolve(import.meta.dirname, '../dist/platform-main.js'),
-        '--data-root',
-        root.path,
-        '--provider',
-        'liepin',
-        'connect',
-        '--target-id',
-        'page',
-      ]),
-    ).rejects.toThrow('Platform command failed');
-    expect(db.client.prepare('SELECT count(*) FROM tasks').pluck().get()).toBe(0);
-  } finally {
-    db.close();
-    await root.cleanup();
-  }
+  const db = await commandDatabase({ initialize: false });
+  await expect(
+    execute(process.execPath, [
+      path.resolve(import.meta.dirname, '../dist/platform-main.js'),
+      '--data-root',
+      db.dataRoot,
+      '--provider',
+      'liepin',
+      'connect',
+      '--target-id',
+      'page',
+    ]),
+  ).rejects.toThrow('Platform command failed');
+  expect(db.client.prepare('SELECT count(*) FROM tasks').pluck().get()).toBe(0);
 });
 
 it('BOSS 恢复 CLI 必须显式确认并保留原失败任务引用，其他平台不得发布', async () => {
-  const root = await createTemporaryDataRoot('platform-resume-cli-');
-  const db = openSqliteDatabase({ dataRoot: root.path });
+  const db = await commandDatabase({ initialize: false });
   const sourceTaskId = new SystemIdGenerator().generate();
   const args = [
     path.resolve(import.meta.dirname, '../dist/platform-main.js'),
     '--data-root',
-    root.path,
+    db.dataRoot,
     '--provider',
     'boss',
     'resume',
@@ -64,101 +56,89 @@ it('BOSS 恢复 CLI 必须显式确认并保留原失败任务引用，其他平
     '--source-task-id',
     sourceTaskId,
   ];
-  try {
-    // 1、未确认官网恢复或平台不支持时，不得发布后台请求。
-    await expect(execute(process.execPath, args)).rejects.toThrow();
-    await expect(
-      execute(
-        process.execPath,
-        args.map((value) => (value === 'boss' ? 'zhilian' : value)).concat('--browser-recovered'),
-      ),
-    ).rejects.toThrow();
-    expect(db.client.prepare('SELECT count(*) FROM tasks').pluck().get()).toBe(0);
-    // 2、显式确认仅发布任务，不在 CLI 内连接浏览器或请求职位。
-    const { stdout } = await execute(process.execPath, [...args, '--browser-recovered']);
-    const submitted = JSON.parse(stdout) as { task: { id: string } };
-    const task = new SqliteTaskRepository(db.client).get(parseId(submitted.task.id, 'Task'));
-    expect(task).toMatchObject({
-      status: 'failed',
-      payload: { action: 'resume', generation: 1, sourceTaskId, browserRecovered: true },
-    });
-  } finally {
-    db.close();
-    await root.cleanup();
-  }
+  // 1、未确认官网恢复或平台不支持时，不得发布后台请求。
+  await expect(execute(process.execPath, args)).rejects.toThrow();
+  await expect(
+    execute(
+      process.execPath,
+      args.map((value) => (value === 'boss' ? 'zhilian' : value)).concat('--browser-recovered'),
+    ),
+  ).rejects.toThrow();
+  expect(db.client.prepare('SELECT count(*) FROM tasks').pluck().get()).toBe(0);
+  // 2、显式确认仅发布任务，不在 CLI 内连接浏览器或请求职位。
+  const { stdout } = await execute(process.execPath, [...args, '--browser-recovered']);
+  const submitted = JSON.parse(stdout) as { task: { id: string } };
+  const task = new SqliteTaskRepository(db.client).get(parseId(submitted.task.id, 'Task'));
+  expect(task).toMatchObject({
+    status: 'failed',
+    payload: { action: 'resume', generation: 1, sourceTaskId, browserRecovered: true },
+  });
 }, 600_000);
 
 it('四平台 CLI 观察分别识别末批且不会创建详情或干扰另一平台失败', async () => {
-  const root = await createTemporaryDataRoot('platform-observation-isolated-');
-  const db = openSqliteDatabase({ dataRoot: root.path });
-  try {
-    for (const provider of ['boss', 'zhilian', '51job', 'liepin'] as const) {
-      const repository = new SqlitePlatformRepository(db.client, provider);
-      repository.reset(Date.now());
-      repository.setStatus(1, 'available', Date.now());
-      const id = new SystemIdGenerator().generate();
-      db.client
-        .prepare(
-          `INSERT INTO tasks(id,task_type,private_state,status,idempotency_key,available_at,created_at,public_state)
-        VALUES (?,?,?,'succeeded',?,0,0,?)`,
-        )
-        .run(
-          id,
-          `platform.${provider}`,
-          JSON.stringify({ action: 'next', generation: 1 }),
-          `${provider}:stability:1:0:next`,
-          JSON.stringify({
-            generation: 1,
-            status: 'available',
-            candidates: [],
-            savedCount: 0,
-            hasMore: false,
-          }),
-        );
-    }
+  const db = await commandDatabase({ initialize: false });
+  for (const provider of ['boss', 'zhilian', '51job', 'liepin'] as const) {
+    const repository = new SqlitePlatformRepository(db.client, provider);
+    repository.reset(Date.now());
+    repository.setStatus(1, 'available', Date.now());
+    const id = new SystemIdGenerator().generate();
     db.client
       .prepare(
-        `INSERT INTO tasks(id,task_type,private_state,status,idempotency_key,available_at,created_at)
-      VALUES (?,'platform.boss','{}','failed',?,0,1)`,
+        `INSERT INTO tasks(id,task_type,private_state,status,idempotency_key,available_at,created_at,public_state)
+        VALUES (?,?,?,'succeeded',?,0,0,?)`,
       )
-      .run(new SystemIdGenerator().generate(), crypto.randomUUID());
-    for (const provider of ['boss', 'zhilian', '51job', 'liepin']) {
-      const result = await execute(process.execPath, [
-        path.resolve(import.meta.dirname, '../dist/platform-stability-main.js'),
-        '--provider',
-        provider,
-        '--data-root',
-        root.path,
-        '--generation',
-        '1',
-        '--round',
-        '1',
-        '--not-before',
-        new Date(Date.now() - 1000).toISOString(),
-        '--deadline',
-        new Date(Date.now() + 180000).toISOString(),
-      ]);
-      expect(JSON.parse(result.stdout)).toMatchObject({
-        provider,
-        status: 'exhausted',
-        detailVerified: false,
-      });
-    }
-    expect(db.client.prepare('SELECT count(*) FROM tasks').pluck().get()).toBe(5);
-  } finally {
-    db.close();
-    await root.cleanup();
+      .run(
+        id,
+        `platform.${provider}`,
+        JSON.stringify({ action: 'next', generation: 1 }),
+        `${provider}:stability:1:0:next`,
+        JSON.stringify({
+          generation: 1,
+          status: 'available',
+          candidates: [],
+          savedCount: 0,
+          hasMore: false,
+        }),
+      );
   }
+  db.client
+    .prepare(
+      `INSERT INTO tasks(id,task_type,private_state,status,idempotency_key,available_at,created_at)
+      VALUES (?,'platform.boss','{}','failed',?,0,1)`,
+    )
+    .run(new SystemIdGenerator().generate(), crypto.randomUUID());
+  for (const provider of ['boss', 'zhilian', '51job', 'liepin']) {
+    const result = await execute(process.execPath, [
+      path.resolve(import.meta.dirname, '../dist/platform-stability-main.js'),
+      '--provider',
+      provider,
+      '--data-root',
+      db.dataRoot,
+      '--generation',
+      '1',
+      '--round',
+      '1',
+      '--not-before',
+      new Date(Date.now() - 1000).toISOString(),
+      '--deadline',
+      new Date(Date.now() + 180000).toISOString(),
+    ]);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      provider,
+      status: 'exhausted',
+      detailVerified: false,
+    });
+  }
+  expect(db.client.prepare('SELECT count(*) FROM tasks').pluck().get()).toBe(5);
 }, 600_000);
 
 it('CLI 直接预览平台职位保留范围，不创建任务，确认启用与停用仍由 Worker 执行', async () => {
-  const root = await createTemporaryDataRoot('platform-cli-');
-  const worker = createProductionTaskApplication({ dataRoot: root.path });
-  const db = openSqliteDatabase({ dataRoot: root.path });
+  const db = await commandDatabase({ initialize: false });
+  const worker = createProductionTaskApplication({ dataRoot: db.dataRoot });
   const cli = [
     path.resolve(import.meta.dirname, '../dist/platform-main.js'),
     '--data-root',
-    root.path,
+    db.dataRoot,
   ];
   /** CLI 宿主发布任务、在线程中执行并等待结束；策略操作不接触浏览器。 */
   const run = async (
@@ -213,52 +193,37 @@ it('CLI 直接预览平台职位保留范围，不创建任务，确认启用与
     ).toBe(1);
   } finally {
     await worker.close();
-    db.close();
-    await root.cleanup();
   }
 }, 600_000);
 
 it('does not enqueue an observation outside its window or after an incomplete previous round', async () => {
-  const root = await createTemporaryDataRoot('platform-observation-');
-  const db = openSqliteDatabase({ dataRoot: root.path });
+  const db = await commandDatabase({ initialize: false });
   const repository = new SqlitePlatformRepository(db.client);
   repository.reset(Date.now());
   repository.setStatus(1, 'connected', Date.now());
   const args = [
     path.resolve(import.meta.dirname, '../dist/platform-stability-main.js'),
     '--data-root',
-    root.path,
+    db.dataRoot,
     '--generation',
     '1',
     '--round',
     '1',
   ];
-  try {
+  for (const [start, diagnostic] of [
+    [60000, 'Outside observation window'],
+    [-1000, 'Previous observation did not complete'],
+  ] as const) {
+    const now = Date.now();
     await expect(
       execute(process.execPath, [
         ...args,
         '--not-before',
-        new Date(Date.now() + 60000).toISOString(),
+        new Date(now + start).toISOString(),
         '--deadline',
-        new Date(Date.now() + 120000).toISOString(),
+        new Date(now + 120000).toISOString(),
       ]),
-    ).rejects.toMatchObject({
-      stderr: expect.stringContaining('Outside observation window') as unknown,
-    });
-    await expect(
-      execute(process.execPath, [
-        ...args,
-        '--not-before',
-        new Date(Date.now() - 1000).toISOString(),
-        '--deadline',
-        new Date(Date.now() + 60000).toISOString(),
-      ]),
-    ).rejects.toMatchObject({
-      stderr: expect.stringContaining('Previous observation did not complete') as unknown,
-    });
-    expect(db.client.prepare('SELECT count(*) FROM tasks').pluck().get()).toBe(0);
-  } finally {
-    db.close();
-    await root.cleanup();
+    ).rejects.toMatchObject({ stderr: expect.stringContaining(diagnostic) as unknown });
   }
+  expect(db.client.prepare('SELECT count(*) FROM tasks').pluck().get()).toBe(0);
 }, 600_000);
