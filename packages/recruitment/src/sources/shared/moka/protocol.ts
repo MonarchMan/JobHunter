@@ -31,6 +31,49 @@ const hirainSocial = {
   channel: 'social',
 } as const;
 
+// 中兴应届与实习共用校园门户，职位性质优先于网站类别。
+const zteCampus = {
+  orgId: 'zte',
+  name: '中兴通讯',
+  siteId: '46903',
+  site: 'campus',
+  route: 'campus-recruitment',
+  projects: new Map([
+    ['100022014', 'campus'],
+    ['100076448', 'internship'],
+  ] as const),
+} as const;
+const fiberhome = { orgId: 'whfhtx', companySlug: 'fiberhome', name: '烽火通信' } as const;
+const ruijie = { orgId: 'ruijie', name: '锐捷网络' } as const;
+const metax = {
+  orgId: 'metax-tech',
+  companySlug: 'metax',
+  name: '沐曦股份',
+  host: 'recruitment.metax-tech.com',
+} as const;
+const futu = { orgId: 'futu5', companySlug: 'futu', name: '富途' } as const;
+const ubiquant = {
+  orgId: 'ubiquantrecruit',
+  companySlug: 'ubiquant',
+  name: '九坤投资',
+  // 职能只有详情才公开；部分“开发类”也正式标注为实习生，不能只读职能或列表。
+  detailInternCategory: '实习招聘',
+} as const;
+const thfund = {
+  orgId: 'thfund',
+  name: '天弘基金',
+  // 两个门户的详情均不标用工性质，只有明确的实习职称或实习项目才可分流。
+  listedInternRole: /实习生(?=$|[（(\s\-—/])|[（(]日常实习可转暑期[-—）)]/u,
+} as const;
+const webank = {
+  orgId: 'webankhr',
+  companySlug: 'webank',
+  name: '微众银行',
+  host: 'campus.webank.com',
+} as const;
+const campus = { site: 'campus', route: 'campus-recruitment', channel: 'campus' } as const;
+const social = { site: 'social', route: 'social-recruitment', channel: 'social' } as const;
+
 // 速腾聚创的天才罗伯特项目发布实习与正式岗位，招聘性质逐条取自官网。
 const robosense = { orgId: 'robosense', name: '速腾聚创' } as const;
 const robosenseIntern = {
@@ -54,6 +97,54 @@ const talent = {
 
 /** 已核实的官方入口及分类边界；同一门户的实习项目与校招通过字段分流。 */
 export const mokaSites = {
+  'metax.campus': { ...metax, ...campus, siteId: '58131', listedInternRole: /实习生$/u },
+  'metax.intern': {
+    ...metax,
+    ...campus,
+    siteId: '58131',
+    channel: 'intern',
+    listedInternRole: /实习生$/u,
+  },
+  'metax.social': { ...metax, ...social, siteId: '58147' },
+  'futu.campus': { ...futu, ...campus, siteId: '141186' },
+  'futu.intern': { ...futu, ...campus, siteId: '141186', channel: 'intern' },
+  'futu.social': { ...futu, ...social, siteId: '141927' },
+  'futu.intern.social': { ...futu, ...social, siteId: '141927', channel: 'intern' },
+  'ubiquant.campus': { ...ubiquant, ...campus, siteId: '37031' },
+  'ubiquant.intern': { ...ubiquant, ...campus, siteId: '37031', channel: 'intern' },
+  'webank.campus': { ...webank, ...campus, siteId: '20060' },
+  'webank.intern': { ...webank, ...campus, siteId: '16056', channel: 'intern' },
+  'ruijie.campus': { ...ruijie, ...campus, siteId: '136206' },
+  'ruijie.campus.star': { ...ruijie, ...campus, siteId: '188133' },
+  'ruijie.social': { ...ruijie, ...social, siteId: '26518', route: 'apply' },
+  'thfund.campus': { ...thfund, ...campus, siteId: '46219' },
+  'thfund.intern': { ...thfund, ...campus, siteId: '46219', channel: 'intern' },
+  'thfund.social': { ...thfund, ...social, siteId: '46218' },
+  'thfund.intern.social': { ...thfund, ...social, siteId: '46218', channel: 'intern' },
+  'zte.intern': { ...zteCampus, channel: 'intern' },
+  'zte.campus': { ...zteCampus, channel: 'campus' },
+  'zte.social': {
+    orgId: 'zte',
+    name: '中兴通讯',
+    siteId: '47588',
+    site: 'social',
+    route: 'social-recruitment',
+    channel: 'social',
+  },
+  'fiberhome.campus': {
+    ...fiberhome,
+    siteId: '73922',
+    site: 'campus',
+    route: 'campus-recruitment',
+    channel: 'campus',
+  },
+  'fiberhome.social': {
+    ...fiberhome,
+    siteId: '73921',
+    site: 'social',
+    route: 'social-recruitment',
+    channel: 'social',
+  },
   'weride.intern': { ...werideCampus, channel: 'intern' },
   'weride.intern.social': { ...werideSocial, channel: 'intern' },
   'weride.campus': { ...werideCampus, channel: 'campus' },
@@ -153,14 +244,15 @@ export function supportsMokaCategory(key: MokaKey): boolean {
 /** 官方入口同时用于匿名导航和稳定详情链接，不保存会话参数。 */
 export function mokaEntry(key: MokaKey): string {
   const s = mokaSites[key];
-  return `https://app.mokahr.com/${s.route}/${s.orgId}/${s.siteId}#/jobs`;
+  const host = 'host' in s ? s.host : 'app.mokahr.com';
+  return `https://${host}/${s.route}/${s.orgId}/${s.siteId}#/jobs`;
 }
 /** 公开字段白名单；内部审批、候选人、联系人及会话字段均不进入采集契约。 */
 const publicJobSchema = z.object({
   id: z.uuid(),
   title: z.string().trim().min(1),
   status: z.enum(['open', 'pause', 'closed']),
-  category: z.enum(['internship', 'campus', 'social']),
+  category: z.enum(['internship', 'campus', 'social', 'program']),
   description: z.string(),
   officialBodyChecked: z.boolean().default(false),
   locations: z.array(z.string()),
@@ -182,7 +274,7 @@ const rawJobSchema = z.object({
   hireMode: z.union([z.literal(1), z.literal(2)]),
   commitment: z.string().nullish(),
   jobDescription: z.string().nullish(),
-  projectFolder: z.object({ name: z.string() }).nullish(),
+  projectFolder: z.object({ name: z.string(), id: z.unknown().optional() }).nullish(),
   department: z.object({ name: z.string() }).nullish(),
   education: z.string().nullish(),
   zhineng: z.object({ name: z.string(), id: z.int().positive().nullish().catch(null) }).nullish(),
@@ -211,14 +303,41 @@ export function parseMokaJob(value: unknown, key: MokaKey, full = false): MokaPu
   const job = parsed.data;
   const site = mokaSites[key];
   if (job.orgId !== site.orgId) throw new SourceError('parse_changed', 'Moka job company differs.');
+  // 项目式门户的校园列表同时含实习与应届生。新项目未确认性质前不允许推断下架。
+  if ('projects' in site) {
+    const projects: ReadonlyMap<string, string> = site.projects;
+    const id = job.projectFolder?.id;
+    const category = projects.get(
+      typeof id === 'number' || typeof id === 'string' ? String(id) : '',
+    );
+    if (
+      !category ||
+      job.hireMode !== 2 ||
+      (category === 'internship') !== /实习|intern/i.test(job.projectFolder?.name ?? '')
+    )
+      throw new SourceError('parse_changed', 'Moka recruitment project differs.');
+  }
   const internship =
     /实习|intern/i.test(job.commitment ?? '') ||
     /实习|intern/i.test(job.projectFolder?.name ?? '') ||
+    ('detailInternCategory' in site &&
+      !job.commitment &&
+      (job.zhineng?.name === site.detailInternCategory ||
+        (!job.projectFolder?.name && /实习生(?=$|[（(\s\-—/])/u.test(job.title)))) ||
     (!job.commitment &&
       !job.projectFolder?.name &&
       'listedInternRole' in site &&
       site.listedInternRole.test(job.title));
   const description = convert(job.jobDescription ?? '', { wordwrap: false }).trim();
+  // 在校生交流和联赛报名共用职位详情模板，只纳入原始分页核对。
+  const program =
+    (key === 'ruijie.campus.star' &&
+      job.title === '星辰-非应届在校生' &&
+      description.includes('本职位不进入校园招聘流程')) ||
+    (site.orgId === 'ubiquantrecruit' &&
+      /量化联赛.*报名入口$/u.test(job.title) &&
+      description.includes('赛事报名'));
+  const category = internship ? 'internship' : job.hireMode === 2 ? 'campus' : 'social';
   // 字段整体缺失时无法判断职能。只有明确标为“其它”且没有编号的行可复用官网 0。
   const other =
     otherSites.has(site.siteId) && job.zhineng?.name === '其它' && job.zhineng.id === undefined;
@@ -227,7 +346,7 @@ export function parseMokaJob(value: unknown, key: MokaKey, full = false): MokaPu
     id: job.id,
     title: job.title,
     status: job.status,
-    category: internship ? 'internship' : job.hireMode === 2 ? 'campus' : 'social',
+    category: program ? 'program' : category,
     description,
     officialBodyChecked: full || Boolean(description),
     locations: job.locations

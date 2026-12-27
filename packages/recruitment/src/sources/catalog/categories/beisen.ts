@@ -3,6 +3,27 @@ import type { OfficialCategory } from '@jobhunter/recruitment/source-contracts';
 /** 北森按套件核实 Classification 字段，响应为名称，请求为数字。 */
 // prettier-ignore
 export const beisenCategories: readonly [readonly string[], readonly OfficialCategory[]][] = [
+  [['mthreads.intern', 'mthreads.campus', 'mthreads.social'], [
+    ['2', 'AI类', ['研发', '数据', '测试']],
+    ['3', '软件类', ['研发', '测试', '数据']],
+    ['5', '芯片类', ['研发', '测试', '工艺', '设备']],
+    ['7', '其他类', []],
+  ]],
+  [['cxmt.intern', 'cxmt.campus', 'cxmt.social'], [
+    ['1', '信息技术类', ['研发', '数据', '测试', '运营']],
+    ['2', '市场营销类', ['市场', '销售']],
+    ['3', '生产运营类', ['运营', '供应链', '设备', '工艺']],
+    ['4', '量产技术类', ['研发', '工艺', '设备', '测试']],
+    ['5', '电路设计类', ['研发', '测试']],
+    ['6', '业务赋能类', []],
+    ['7', '研发技术类', ['研发', '工艺', '设备', '测试']],
+  ]],
+  [['primarius.campus'], [
+    ['2', '销售', '销售'],
+    ['3', '运营', '运营'],
+    ['4', '产品', '产品'],
+    ['5', '研发', '研发'],
+  ]],
   [['vivo.intern'], [
     ['3', '研发类', '研发'],
     ['4', '供应链类', '供应链'],

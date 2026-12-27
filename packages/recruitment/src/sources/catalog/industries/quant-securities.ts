@@ -12,6 +12,10 @@ import { companySourceMember as foundersc } from '../../companies/foundersc/cata
 import { companySourceMember as ebscn } from '../../companies/ebscn/catalog.js';
 import { companySourceMember as guosen } from '../../companies/guosen/catalog.js';
 import { companySourceMember as cicc } from '../../companies/cicc/catalog.js';
+import { companySourceMember as ubiquant } from '../../companies/ubiquant/catalog.js';
+import { companySourceMember as mhfunds } from '../../companies/mhfunds/catalog.js';
+import { companySourceMember as htsec } from '../../companies/htsec/catalog.js';
+import { companySourceMember as thfund } from '../../companies/thfund/catalog.js';
 
 /** 量化机构、衍生品公司和证券公司按公开招聘主体独立接入。 */
 export const quantSecuritiesIndustryPackage: IndustrySourcePackage = {
@@ -34,6 +38,10 @@ export const quantSecuritiesIndustryPackage: IndustrySourcePackage = {
       'company.ebscn': 'ebscn.png',
       'company.guosen': 'guosen.png',
       'company.cicc': 'cicc.png',
+      'company.ubiquant': 'ubiquant.png',
+      'company.mhfunds': 'mhfunds.jpg',
+      'company.htsec': 'htsec.png',
+      'company.thfund': 'thfund.png',
     },
     description:
       '证券市场把需要融资的企业和寻找投资机会的投资者联系起来。企业发行股票、债券时，证券公司可以协助准备发行材料，向投资者销售证券。证券上市交易后，券商还为投资者提供交易渠道、研究报告和资产管理等服务。\n\n' +
@@ -60,5 +68,9 @@ export const quantSecuritiesIndustryPackage: IndustrySourcePackage = {
     ebscn,
     guosen,
     cicc,
+    ubiquant,
+    mhfunds,
+    htsec,
+    thfund,
   ],
 };

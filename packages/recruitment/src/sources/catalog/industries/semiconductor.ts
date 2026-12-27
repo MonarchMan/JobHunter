@@ -10,8 +10,13 @@ import { companySourceMember as omnivision } from '../../companies/omnivision/ca
 import { companySourceMember as montage } from '../../companies/montage/catalog.js';
 import { companySourceMember as hygon } from '../../companies/hygon/catalog.js';
 import { companySourceMember as cambricon } from '../../companies/cambricon/catalog.js';
+import { companySourceMember as mthreads } from '../../companies/mthreads/catalog.js';
+import { companySourceMember as metax } from '../../companies/metax/catalog.js';
+import { companySourceMember as cxmt } from '../../companies/cxmt/catalog.js';
+import { companySourceMember as naura } from '../../companies/naura/catalog.js';
+import { companySourceMember as primarius } from '../../companies/primarius/catalog.js';
 
-/** 半导体十家公司纯清单，包版本保持用户已批准的初始版本。 */
+/** 半导体企业及其本地品牌标识，招聘协议由各公司目录提供。 */
 export const semiconductorIndustryPackage: IndustrySourcePackage = {
   ...semiconductorDirections,
   industry: '半导体',
@@ -29,6 +34,11 @@ export const semiconductorIndustryPackage: IndustrySourcePackage = {
       'company.montage': 'montage.svg',
       'company.hygon': 'hygon.ico',
       'company.cambricon': 'cambricon.png',
+      'company.mthreads': 'mthreads.png',
+      'company.metax': 'metax.svg',
+      'company.cxmt': 'cxmt.svg',
+      'company.naura': 'naura.png',
+      'company.primarius': 'primarius.svg',
     },
     description:
       '半导体是一类导电能力介于导体和绝缘体之间的材料，硅是其中常见的一种。利用这类材料制成的晶体管，可以像微小的开关一样控制电流。把大量晶体管按特定方式连接起来，就能组成执行运算、存储数据的电路。手机里的处理器和存储芯片都用到了这项技术。\n\n' +
@@ -41,5 +51,21 @@ export const semiconductorIndustryPackage: IndustrySourcePackage = {
       '## 分清「验证」和「测试」\n\n' +
       '在「来源」同步目标公司的招聘渠道后，进入「职位」多选这几家公司，分别搜索「验证」和「测试」。如果你想继续做仿真，留意职责里的覆盖率分析、波形调试等内容。如果更喜欢在实验室操作实物，看看岗位是否涉及样片测量和自动测试设备。',
   },
-  companies: [smic, ymtc, huahong, amec, jcet, unisoc, omnivision, montage, hygon, cambricon],
+  companies: [
+    smic,
+    ymtc,
+    huahong,
+    amec,
+    jcet,
+    unisoc,
+    omnivision,
+    montage,
+    hygon,
+    cambricon,
+    mthreads,
+    metax,
+    cxmt,
+    naura,
+    primarius,
+  ],
 };

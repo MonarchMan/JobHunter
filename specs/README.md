@@ -62,6 +62,7 @@
 | `043-industry-expansion` | [招聘行业插件扩展](./043-industry-expansion/spec.md) | 035, 038, 040, 041, 042 |
 | `044-consumer-electronics` | [智能终端与智能制造企业招聘接入](./044-consumer-electronics/spec.md) | 004, 005, 035, 038, 041, 042 |
 | `045-auto-manufacturing-expansion` | [智能汽车和智能制造招聘扩充](./045-auto-manufacturing-expansion/spec.md) | 035, 036, 037, 041, 042, 044 |
+| `046-industry-recruitment` | [半导体、金融与通信招聘扩充](./046-industry-recruitment/spec.md) | 035, 038, 039, 041, 042, 043 |
 
 ## 首期里程碑
 

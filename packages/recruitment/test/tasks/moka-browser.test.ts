@@ -58,6 +58,59 @@ function harness(): {
   return { page, request, run: () => collectMokaJobs(page as unknown as Page, request) };
 }
 describe('semiconductor Moka anonymous browser lifecycle', () => {
+  it('自有域名门户只在声明的源站取数，重定向到其他租户时停止', async () => {
+    const h = harness();
+    const request = {
+      ...h.request,
+      sourceKey: 'metax.campus',
+      url: 'https://recruitment.metax-tech.com/campus-recruitment/metax-tech/58131#/jobs',
+      allowedHosts: ['recruitment.metax-tech.com'],
+    };
+    await expect(collectMokaJobs(h.page as unknown as Page, request)).rejects.toMatchObject({
+      category: 'access_blocked',
+    });
+    expect(h.page.evaluate).not.toHaveBeenCalled();
+    expect(h.page.close).toHaveBeenCalledOnce();
+  });
+
+  it('中兴只回查当前项目的详情，实习与校招仍共享分页证据', async () => {
+    const h = harness();
+    const entry = mokaEntry('zte.intern');
+    h.page.url.mockReturnValue(entry);
+    const intern = {
+      ...fixture,
+      orgId: 'zte',
+      commitment: null,
+      projectFolder: { name: '实习生招聘', id: 100076448 },
+    };
+    const graduate = {
+      ...intern,
+      id: '018f0000-0000-4000-8000-000000009012',
+      projectFolder: { name: '应届生招聘', id: 100022014 },
+    };
+    h.page.evaluate
+      .mockResolvedValueOnce({
+        jobStats: { orgId: 'zte', total: 2 },
+        jobs: [graduate, intern].map((row) => ({ ...row, jobDescription: null })),
+      })
+      .mockResolvedValueOnce(intern);
+    const list = await collectMokaJobs(h.page as unknown as Page, {
+      ...h.request,
+      sourceKey: 'zte.intern',
+      url: entry,
+    });
+    expect(h.page.evaluate).toHaveBeenCalledTimes(2);
+    expect(h.page.evaluate.mock.calls[1]?.[1]).toMatchObject({
+      operation: 'detail',
+      id: intern.id,
+    });
+    expect(list.pages[0]?.records).toMatchObject([
+      { id: graduate.id, category: 'campus' },
+      { id: intern.id, category: 'internship', officialBodyChecked: true },
+    ]);
+    expect(list.diagnostics?.discoveredCount).toBe(2);
+  });
+
   it('隐藏职能只发一次列表请求，不反查职位，探活不携带条件', async () => {
     const h = harness();
     const first = fixture;

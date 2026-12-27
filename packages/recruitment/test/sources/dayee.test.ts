@@ -224,6 +224,34 @@ describe('大易企业分区与主体核对', () => {
       ),
     ).rejects.toThrow(/description/);
   });
+  it('华泰详情缺招聘主体时，列表与详情的职位、组织路径、类型须全部吻合', async () => {
+    const listed = { ...row, orgCode: employer.orgCode };
+    const ctx = context(() => ({
+      pageForm: { currentPage: 1, pageSize: 12, dataCount: 1, pageData: [listed] },
+    }));
+    const [event] = await discover(ctx);
+    if (event?.type !== 'job' || !adapter.fetchDetail) throw new Error('缺少列表或详情');
+    const detail = { ...listed, company: undefined };
+    const found = await adapter.fetchDetail(
+      event.job,
+      context(() => detail),
+    );
+    expect(found.description).toContain('招聘主体：样本组织');
+    expect(found.provenance?.description).toContain('list.company');
+    for (const changes of [
+      { postId: 'ab13' },
+      { orgCode: undefined },
+      { orgCode: '0/91' },
+      { recruitType: 2 },
+    ]) {
+      await expect(
+        adapter.fetchDetail(
+          event.job,
+          context(() => ({ ...detail, ...changes })),
+        ),
+      ).rejects.toMatchObject({ category: 'parse_changed' });
+    }
+  });
   it('零页码零容量可确认有效空列表，总数仅作参考，携带职位则报告结构异常', async () => {
     const empty = { currentPage: 0, pageSize: 0, dataCount: 0, pageData: [] };
     expect((await discover(context(() => ({ pageForm: empty })))).at(-1)).toMatchObject({

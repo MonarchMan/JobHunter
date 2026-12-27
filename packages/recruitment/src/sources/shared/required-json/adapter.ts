@@ -52,6 +52,8 @@ export interface RequiredJsonProtocol {
   readDetail(
     context: SourceRequestContext<RequiredJsonConfig>,
     id: string,
+    /** 仅供协议核对列表与详情中的同一职位身份，消费前按来源校验。 */
+    raw: unknown,
   ): Promise<InlineJobFields>;
   detailUrl(id: string): string;
 }
@@ -189,7 +191,7 @@ export function createRequiredJsonAdapter(
       };
     },
     async fetchDetail(job, context) {
-      return check(await p.readDetail(context, job.externalJobId), job.externalJobId);
+      return check(await p.readDetail(context, job.externalJobId, job.raw), job.externalJobId);
     },
     normalize(input, context) {
       if (!input.detail)

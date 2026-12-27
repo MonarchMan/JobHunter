@@ -1,11 +1,14 @@
 import { z } from 'zod';
 import { mokaPageSize } from '../../catalog/official-page-size.js';
 import {
+  type AdapterRegistry,
   SourceError,
   type JobSourceAdapter,
   type SourcePageClient,
 } from '@jobhunter/recruitment/source-contracts';
 import { createInlinePagedJsonAdapter } from '../paged-json/adapter.js';
+import type { CompanySourceMember } from '../../catalog/industry-package.js';
+import type { CompanySourceRuntime } from '../../catalog/runtime.js';
 import {
   mokaSites,
   mokaEntry,
@@ -15,10 +18,29 @@ import {
   type MokaKey,
 } from './protocol.js';
 
+/** 仅注册与已核实 Moka 站点及逻辑渠道相符的物理来源，避免实习和校招串用。 */
+export function createMokaJobsRuntime(member: CompanySourceMember): CompanySourceRuntime {
+  const adapters = member.catalog.flatMap(({ channel, sources }) =>
+    sources.map(({ adapterKey }) => {
+      const key = adapterKey as MokaKey;
+      if (!Object.hasOwn(mokaSites, key) || mokaSites[key].channel !== channel.type)
+        throw new TypeError(`Invalid Moka source: ${key}`);
+      return [
+        key,
+        (registry: AdapterRegistry) => {
+          registry.register(createMokaAdapter(key));
+        },
+      ] as const;
+    }),
+  );
+  return { member, adapters: Object.fromEntries(adapters) };
+}
+
 /** Moka 浏览器核实官方正文，缺正文保留已见身份并交由同步服务单独计数。 */
 export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string, never>, never> {
   const site = mokaSites[key];
   const entry = mokaEntry(key);
+  const hosts = [new URL(entry).hostname];
   const category = site.channel === 'intern' ? 'internship' : site.channel;
   const unavailable = (): never => {
     throw new SourceError('access_blocked', 'Moka requires its anonymous official browser client.');
@@ -30,7 +52,7 @@ export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string,
       company: { slug: 'companySlug' in site ? site.companySlug : site.orgId, name: site.name },
       recruitmentType: site.site,
       canonicalEntryUrl: entry,
-      officialHosts: ['app.mokahr.com'],
+      officialHosts: hosts,
       capabilities: { detail: 'inline', pagination: 'page', transport: 'browser' },
       defaultRateLimit: { requestsPerMinute: 60, burst: 1 },
       externalIdFingerprintVersion: null,
@@ -64,10 +86,14 @@ export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string,
         provenance: {
           title: '$.title',
           description: '$.jobDescription (official detail when missing from list)',
-          recruitmentCategory:
-            'listedInternRole' in site
-              ? '$.commitment + projectFolder.name + hireMode + title'
-              : '$.commitment + projectFolder.name + hireMode',
+          recruitmentCategory: [
+            '$.commitment',
+            'projectFolder.name',
+            'hireMode',
+            ...('projects' in site ? ['projectFolder.id'] : []),
+            ...('detailInternCategory' in site ? ['zhineng.name'] : []),
+            ...('listedInternRole' in site || 'detailInternCategory' in site ? ['title'] : []),
+          ].join(' + '),
         },
       };
     },
@@ -119,7 +145,7 @@ export function createMokaAdapter(key: MokaKey): JobSourceAdapter<Record<string,
         sourceKey: key,
         requestId: context.requestId,
         url: entry,
-        allowedHosts: ['app.mokahr.com'],
+        allowedHosts: hosts,
         signal: context.signal,
         timeoutMs: context.timeoutMs,
         maximumPages: 1000,

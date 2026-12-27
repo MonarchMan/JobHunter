@@ -112,6 +112,21 @@ describe('Feishu logical channel coverage (AUTO-011)', () => {
     await expect(read('pine.social', campus)).rejects.toMatchObject({ category: 'parse_changed' });
   });
 
+  it('明汯仅将有明确届次尾标的社招全职分给校招，实习性质优先且其他门户不变', async () => {
+    const full = { ...types.social, name: '全职' };
+    const rows = [
+      { recruit_type: full, title: '量化研究员（2027校招）' },
+      { recruit_type: full, title: '量化开发(2028校招)' },
+      { recruit_type: full, title: '2027校招负责人' },
+      { recruit_type: full, title: '量化开发' },
+      { recruit_type: { ...full, id: '301', name: '实习' }, title: '量化开发（2027校招）' },
+    ];
+    await expect(read('mhfunds.intern', rows)).resolves.toEqual(['5']);
+    await expect(read('mhfunds.campus', rows)).resolves.toEqual(['1', '2']);
+    await expect(read('mhfunds.social', rows)).resolves.toEqual(['3', '4']);
+    await expect(read('waterdrop.social', rows)).resolves.toEqual(['1', '2', '3', '4']);
+  });
+
   it('库洛以官方项目区分实习与校招，拒绝未识别项目', async () => {
     const rows = ['日常实习生招聘', '2027届秋季校园招聘'].map((name) => ({
       recruit_type: null,

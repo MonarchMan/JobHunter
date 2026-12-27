@@ -13,6 +13,7 @@ import { companySourceMember as fjhxbank } from '../../companies/fjhxbank/catalo
 import { companySourceMember as bolz } from '../../companies/bolz/catalog.js';
 import { companySourceMember as zzbank } from '../../companies/zzbank/catalog.js';
 import { companySourceMember as szrcb } from '../../companies/szrcb/catalog.js';
+import { companySourceMember as webank } from '../../companies/webank/catalog.js';
 
 /** 银行及独立招聘的专营机构，门户中保留实际发布单位。 */
 export const bankingIndustryPackage: IndustrySourcePackage = {
@@ -36,6 +37,7 @@ export const bankingIndustryPackage: IndustrySourcePackage = {
       'company.bolz': 'bolz.png',
       'company.zzbank': 'zzbank.png',
       'company.szrcb': 'szrcb.png',
+      'company.webank': 'webank.png',
     },
     description:
       '商业银行为个人和企业办理存款、贷款与支付结算业务。比如一家工厂接到新订单，要先采购原料，等交货后才能收到货款。银行可以根据工厂的经营状况和还款能力提供流动资金贷款，填补从备料到回款之间的资金缺口。\n\n' +
@@ -63,5 +65,6 @@ export const bankingIndustryPackage: IndustrySourcePackage = {
     bolz,
     zzbank,
     szrcb,
+    webank,
   ],
 };

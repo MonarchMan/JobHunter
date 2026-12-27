@@ -10,6 +10,7 @@ import { companySourceMember as duxiaoman } from '../../companies/duxiaoman/cata
 import { companySourceMember as lianlian } from '../../companies/lianlian/catalog.js';
 import { companySourceMember as ths } from '../../companies/ths/catalog.js';
 import { companySourceMember as lexin } from '../../companies/lexin/catalog.js';
+import { companySourceMember as futu } from '../../companies/futu/catalog.js';
 
 /** 金融信息、消费金融、保险和银行软件企业。 */
 export const fintechIndustryPackage: IndustrySourcePackage = {
@@ -30,6 +31,7 @@ export const fintechIndustryPackage: IndustrySourcePackage = {
       'company.lianlian': 'lianlian.ico',
       'company.ths': 'ths.ico',
       'company.lexin': 'lexin.ico',
+      'company.futu': 'futu.webp',
     },
     description:
       '金融科技指的是用软件、数据分析等技术改进金融服务，或创造新的服务方式。过去办理一项业务，客户常常要把纸质材料交到柜台，等工作人员录入和核对。如今，部分业务可以在手机上完成身份核验、提交申请、查询办理进度。\n\n' +
@@ -54,5 +56,6 @@ export const fintechIndustryPackage: IndustrySourcePackage = {
     lianlian,
     ths,
     lexin,
+    futu,
   ],
 };

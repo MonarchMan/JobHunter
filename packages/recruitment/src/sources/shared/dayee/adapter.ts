@@ -23,6 +23,11 @@ const summary = z.object({
   direction: direction.optional(),
   family: z.enum(canonicalJobFamilies).optional(),
 });
+const listedEmployer = z.object({
+  id: z.string().min(1),
+  company: z.string().trim().min(1),
+  orgCode: direction,
+});
 
 const rowSchema = z.object({
   postType: direction.nullish().catch(null),
@@ -146,6 +151,7 @@ export function createDayeeAdapter(
         records: data.pageForm.pageData.map((r) => ({
           id: r.postId,
           category,
+          ...(r.orgCode ? { company: r.company, orgCode: r.orgCode } : {}),
           ...(r.postType && site.direction ? { direction: r.postType } : {}),
           ...(r.postTypeName && site.summaryFamily
             ? {
@@ -159,14 +165,20 @@ export function createDayeeAdapter(
         })),
       };
     },
-    async readDetail(context, id) {
-      const r = parsePublic(
+    async readDetail(context, id, raw) {
+      const detail = parsePublic(
         rowSchema.extend({
+          company: z.string().optional(),
           workContent: z.string().trim().nullish(),
           serviceCondition: z.string().trim().nullish(),
         }),
         await read(context, suite, 'listPositionDetail', { postId: id }),
       );
+      // 华泰详情只回传组织编码。职位、组织路径和招聘类别全部匹配时才可沿用列表名称。
+      const listed = detail.company === undefined ? parsePublic(listedEmployer, raw) : undefined;
+      if (listed && (id !== listed.id || id !== detail.postId || listed.orgCode !== detail.orgCode))
+        throw new SourceError('parse_changed', 'Dayee listed employer differs from detail.');
+      const r = { ...detail, company: detail.company ?? listed?.company ?? '' };
       if (!belongs(r))
         throw new SourceError('parse_changed', 'Dayee detail employer or channel differs.');
       // 部分招聘主体将职责与要求合填在一个字段，仍要求至少有一段官网正文。
@@ -204,7 +216,9 @@ export function createDayeeAdapter(
         taxonomyText: r.postTypeName ?? r.postName,
         educationText: r.educationStr ?? r.education ?? null,
         provenance: {
-          description: '$.company + $.workContent + $.serviceCondition',
+          description: listed
+            ? 'list.company + $.workContent + $.serviceCondition'
+            : '$.company + $.workContent + $.serviceCondition',
           recruitmentCategory: '$.recruitType',
         },
       };

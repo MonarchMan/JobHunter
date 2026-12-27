@@ -42,12 +42,15 @@ const identitySchema = recordSchema.pick({
   recruit_type: true,
   job_subject: true,
 });
+/** 只有声明按校招尾标分流的门户需要使用职位名来核对招聘类别。 */
+const labeledIdentitySchema = identitySchema.extend({ title: recordSchema.shape.title });
 
 /** 招聘类型只依赖官方字段或已验证门户回退；无法归类时不能假定为非目标岗位。 */
 function recruitmentCategory(
-  row: z.infer<typeof identitySchema>,
+  row: z.infer<typeof identitySchema> & { title?: string },
   fallback?: 'internship' | 'campus' | 'social',
   subjects?: Pick<ReadonlyMap<string, 'internship' | 'campus'>, 'get'>,
+  campusYearSuffix?: true,
 ): 'internship' | 'campus' | 'social' {
   const type = row.recruit_type;
   // 1、部分混合校园门户隐藏招聘性质，只有该企业核实过的项目名才足以分流。
@@ -56,7 +59,16 @@ function recruitmentCategory(
     if (!mapped) throw new SourceError('parse_changed', 'Feishu recruitment project is unknown.');
     return mapped;
   }
-  // 2、实习优先于父级校招；正式职位使用父类；无类型时使用已验证分区。
+  // 2、明汯将校招和社招都标为全职。仅在全职 101 上采信官网明确的届次尾标。
+  if (
+    campusYearSuffix &&
+    type?.id === '101' &&
+    type.name === '全职' &&
+    type.parent?.id === '1' &&
+    /(?:（20\d{2}校招）|\(20\d{2}校招\))$/u.test(row.title ?? '')
+  )
+    return 'campus';
+  // 3、实习优先于父级校招；正式职位使用父类；无类型时使用已验证分区。
   const category =
     type?.id === '202' || type?.name === '实习'
       ? 'internship'
@@ -82,12 +94,19 @@ export function createFeishuChannelAdapter(input: {
   recruitment?: SourcePageCollectionRequest['feishuRecruitment'];
   portalCategory?: 'internship' | 'campus' | 'social';
   subjects?: Pick<ReadonlyMap<string, 'internship' | 'campus'>, 'get'>;
+  campusYearSuffix?: true;
   /** 官网共用同一列表时按每条官方类型入库，只采一次。 */
   mixedList?: boolean;
 }): JobSourceAdapter<ScriptedConfig, never> {
   const key = input.key ?? `${input.company.slug}.${input.channel}`;
   const { direction } = input;
   const portal = new URL(input.entryUrl);
+  const identity = input.campusYearSuffix ? labeledIdentitySchema : identitySchema;
+  /** 完整正文、空正文与异常隔离均采用同一套渠道判定。 */
+  const categoryOf = (
+    row: z.infer<typeof identitySchema> & { title?: string },
+  ): ReturnType<typeof recruitmentCategory> =>
+    recruitmentCategory(row, input.portalCategory, input.subjects, input.campusYearSuffix);
   // 分区依赖路径，职位类别筛选、页码和末尾斜杠不会改变门户归属。
   const assertPageUrl = (url: string): void => {
     const actual = URL.parse(url);
@@ -108,17 +127,17 @@ export function createFeishuChannelAdapter(input: {
       browser: {
         ...(direction ? { direction } : {}),
         ...(input.recruitment ? { feishuRecruitment: input.recruitment } : {}),
-        ...(input.portalCategory || input.subjects ? { assertPageUrl } : {}),
+        ...(input.portalCategory || input.subjects || input.campusYearSuffix
+          ? { assertPageUrl }
+          : {}),
         listEndpointPath: '/api/v1/search/job/posts',
         responseShape: 'ats-job-posts',
         minimumRequestIntervalMs: 1000,
         pageSize: officialSyncPageSize,
         operationTimeoutMs: 300_000,
         identifyCategory(record) {
-          const row = identitySchema.safeParse(record);
-          return row.success
-            ? recruitmentCategory(row.data, input.portalCategory, input.subjects)
-            : null;
+          const row = identity.safeParse(record);
+          return row.success ? categoryOf(row.data) : null;
         },
         skipRecord(record) {
           // 原始分页包含空正文记录；只跳过内容处理，避免把已见 ID 当成缺失。
@@ -129,18 +148,14 @@ export function createFeishuChannelAdapter(input: {
             return undefined;
           return {
             reason: 'missing_official_body',
-            recruitmentCategory: recruitmentCategory(
-              recordSchema.parse(record),
-              input.portalCategory,
-              input.subjects,
-            ),
+            recruitmentCategory: categoryOf(recordSchema.parse(record)),
           };
         },
       },
       recordSchema: {
         parse(value) {
           const r = recordSchema.parse(value);
-          const category = recruitmentCategory(r, input.portalCategory, input.subjects);
+          const category = categoryOf(r);
           return {
             ...r,
             id: r.id,

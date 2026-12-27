@@ -29,9 +29,10 @@ export async function collectMokaJobs(
   const key = request.sourceKey as MokaKey;
   const site = mokaSites[key];
   const entry = mokaEntry(key);
+  const origin = new URL(entry);
   if (
     request.url !== entry ||
-    !request.allowedHosts.includes('app.mokahr.com') ||
+    !request.allowedHosts.includes(origin.hostname) ||
     request.pageSize !== mokaPageSize ||
     request.listEndpointPath !== '/api/outer/ats-apply/website/jobs/v2'
   )
@@ -95,7 +96,7 @@ export async function collectMokaJobs(
         timeout: request.timeoutMs,
       });
     });
-    if (new URL(page.url()).hostname !== 'app.mokahr.com')
+    if (new URL(page.url()).origin !== origin.origin)
       throw new SourceError('access_blocked', 'Moka browser left the official host.');
     await checkMokaNavigation(page, navigation);
     const ready = await page.waitForFunction(mokaRuntimeReady, undefined, {
@@ -108,19 +109,20 @@ export async function collectMokaJobs(
     let stalled = false;
     // 3、每个入口完整分页；仅在列表和详情的招聘性质一致时才允许按分区预筛详情。
     const target = site.channel === 'intern' ? 'internship' : site.channel;
+    const classified = 'listedInternRole' in site || 'projects' in site;
     for (let number = 1; number <= request.maximumPages; number++) {
       const parsed = parseMokaPage(await invoke({ operation: 'list', page: number }), key);
       const records = [];
       for (const listed of parsed.records) {
         let job = listed;
-        const selected = !('listedInternRole' in site) || listed.category === target;
+        const selected = !classified || listed.category === target;
         if (!request.probe && selected && job.status === 'open' && !job.description) {
           job = parseMokaJob(await invoke({ operation: 'detail', id: listed.id }), key, true);
           if (job.id !== listed.id)
             throw new SourceError('parse_changed', 'Moka detail identity differs.');
           // 详情只补正文等信息，分类证据须来自可筛选的列表。
           if (listed.categoryId) job = { ...job, categoryId: listed.categoryId };
-          if ('listedInternRole' in site && job.category !== listed.category)
+          if (classified && job.category !== listed.category)
             throw new SourceError('parse_changed', 'Moka detail category differs from listing.');
         }
         records.push(job);

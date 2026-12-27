@@ -7,7 +7,17 @@ export const fintechDirections = {
     { family: '数据', name: '风控策略', aliases: ['信贷风险策略', '风险策略分析'] },
     { family: '数据', name: '风险建模', aliases: ['风险模型', '风控模型', '风控建模'] },
     { family: '产品', name: '支付产品', aliases: ['支付产品经理', '支付收银产品'] },
-    { family: '产品', name: '金融产品', aliases: ['券商产品经理', '监管报送产品经理'] },
+    {
+      family: '产品',
+      name: '金融产品',
+      aliases: ['券商产品经理', '监管报送产品经理', '金融产品经理', '产品实习生（行情）'],
+    },
+    {
+      family: '研发',
+      name: '行情系统开发',
+      aliases: ['行情系统研发', '行情开发工程师', 'Mobile Engineer (Market Data)'],
+    },
+    { family: '运营', name: '财富管理运营' },
     { family: '运营', name: '支付运营' },
     { family: '运营', name: '策略运营' },
   ],

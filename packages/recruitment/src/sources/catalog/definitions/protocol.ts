@@ -13,6 +13,8 @@ export interface BeisenPortalSource {
   readonly detailRouteByCategory?: Readonly<Record<string, string>>;
   /** 已核实校园、社招栏目混发实习时，按 Kind 优先识别实习，其他公司仍按栏目分流。 */
   readonly separateInterns?: true;
+  /** 已核实「其他」为校园项目时沿用校招归属，仅对该混合栏目生效。 */
+  readonly allowOtherCampusKind?: true;
   readonly supportStatus?: SourceSupportStatus;
 }
 
@@ -35,6 +37,8 @@ export interface DayeeSite {
 export type PortalProtocol =
   | {
       readonly kind: 'feishu';
+      /** 明汯的社会门户将带明确届别的校招标为普通全职。 */
+      readonly campusYearSuffix?: true;
       /** 官网职位类别与职能使用不同的请求参数和结果字段。 */
       readonly direction?: 'category' | 'functionCategory';
       /** 不同门户的分类协议可能不同，按完整物理来源键覆盖。 */
@@ -50,6 +54,7 @@ export type PortalProtocol =
     }
   | { readonly kind: 'moka'; readonly employer?: string }
   | { readonly kind: 'moka-card'; readonly employer?: string }
+  | { readonly kind: 'moka-jobs' }
   | { readonly kind: 'xym'; readonly ctmId: string };
 
 /** 标准协议仅携带纯数据。执行工厂由 Worker 静态选择，目录不导入适配器。 */
@@ -87,6 +92,7 @@ export function sourceProtocolSettings(
     case 'feishu':
       return {
         kind: protocol.kind,
+        campusYearSuffix: protocol.campusYearSuffix,
         direction: protocol.directionBySource?.[key] ?? protocol.direction,
         fallback: protocol.fallback?.[channel],
         recruitment: protocol.recruitment?.[key],
@@ -98,6 +104,7 @@ export function sourceProtocolSettings(
       return protocol;
     case 'moka':
     case 'moka-card':
+    case 'moka-jobs':
       return protocol;
     default:
       throw new TypeError(`Unknown source protocol: ${key}`);

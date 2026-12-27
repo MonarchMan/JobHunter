@@ -43,6 +43,22 @@ export async function invokeMoka(input: {
     }) & { m: Record<string, unknown> };
   };
   const permitted = {
+    'metax-tech:58131': 'campus',
+    'metax-tech:58147': 'social',
+    'futu5:141186': 'campus',
+    'futu5:141927': 'social',
+    'ubiquantrecruit:37031': 'campus',
+    'webankhr:20060': 'campus',
+    'webankhr:16056': 'campus',
+    'ruijie:136206': 'campus',
+    'ruijie:188133': 'campus',
+    'ruijie:26518': 'social',
+    'thfund:46219': 'campus',
+    'thfund:46218': 'social',
+    'zte:46903': 'campus',
+    'zte:47588': 'social',
+    'whfhtx:73922': 'campus',
+    'whfhtx:73921': 'social',
     'jingchi:2137': 'campus',
     'jingchi:2138': 'social',
     'robosense:141961': 'campus',

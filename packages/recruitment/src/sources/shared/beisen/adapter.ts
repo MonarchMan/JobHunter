@@ -34,9 +34,17 @@ const mixedIdentity = identitySchema.extend({
   Kind: z.enum(['实习', '全职', '兼职']),
   CategoryId: z.enum(['1', '2']),
 });
+const otherCampusIdentity = identitySchema.extend({
+  Kind: z.literal('其他'),
+  CategoryId: z.literal('2'),
+});
 
 /** 混合入口中非实习职位仍归属原项目。拒绝未知类型，避免推断其他渠道的岗位消失。 */
-function mixedCategory(value: unknown): 'internship' | 'campus' | 'social' {
+function mixedCategory(
+  value: unknown,
+  portal: BeisenPortalSource,
+): 'internship' | 'campus' | 'social' {
+  if (portal.allowOtherCampusKind && otherCampusIdentity.safeParse(value).success) return 'campus';
   const { Kind, CategoryId } = parsePublic(mixedIdentity, value);
   if (Kind === '实习') return 'internship';
   return CategoryId === '2' ? 'campus' : 'social';
@@ -126,7 +134,7 @@ export function createBeisenManufacturingAdapter(
       return {
         externalJobId: identity.data.Id,
         sourceUrl: detailUrl(identity.data),
-        ...(portal?.separateInterns ? { category: mixedCategory(value) } : {}),
+        ...(portal?.separateInterns ? { category: mixedCategory(value, portal) } : {}),
       };
     },
     parseRecord: (value) => parsePublic(jobSchema, value),
@@ -150,7 +158,7 @@ export function createBeisenManufacturingAdapter(
           .filter(Boolean)
           .join('\n\n'),
         recruitmentCategory: portal?.separateInterns
-          ? mixedCategory(row)
+          ? mixedCategory(row, portal)
           : channel === 'intern'
             ? 'internship'
             : channel,

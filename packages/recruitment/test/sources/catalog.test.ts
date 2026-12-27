@@ -73,7 +73,7 @@ describe('first-party source catalog', () => {
 
   it('每家公司保留三个独立渠道和唯一的物理入口', () => {
     const companies = Map.groupBy(firstPartySourceCatalog, ({ company }) => company.id);
-    expect(companies.size).toBe(200);
+    expect(companies.size).toBe(215);
     expect(new Set(firstPartySourceCatalog.map(({ company }) => company.slug)).size).toBe(
       companies.size,
     );
@@ -119,7 +119,7 @@ describe('first-party source catalog', () => {
     const initialIndustries = new Set(['互联网/科技', '智能汽车', '智能制造', '半导体']);
     expect(
       socialSources.filter(({ company }) => initialIndustries.has(company.industry ?? '')),
-    ).toHaveLength(72);
+    ).toHaveLength(77);
     for (const record of socialSources) {
       if (record.company.industry === '新能源')
         expect(['social', 'mixed']).toContain(record.source.recruitmentType);

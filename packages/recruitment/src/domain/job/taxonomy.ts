@@ -125,11 +125,13 @@ const terms = jobDirections
 
 /** 1、优先识别明确职责；2、同类取最具体的专业方向；3、证据不足才退回大类。 */
 export function normalizeJobTaxonomy(value: string | null | undefined): JobTaxonomy {
+  // 职称常在中英文交界加入空格（如 GPU 架构），英文词间的分隔仍需保留。
   const text = value
     ?.trim()
     .toLowerCase()
     .replace(trainingResearchQualifier, '')
-    .replace(/([\u4e00-\u9fff])\s+(?=[a-z])/gu, '$1');
+    .replace(/光模块[/／]器件工程师/gu, '光模块或器件工程师')
+    .replace(/(?<=\p{Script=Han})\s+(?=[a-z])|(?<=[a-z])\s+(?=\p{Script=Han})/gu, '');
   if (!text) return { jobFamily: '其他', jobSubfamily: null };
   // 资料和已归一化字段可直接传入一级名称，避免将其当作任意标题中的子串。
   const named = exactDirections.get(text);

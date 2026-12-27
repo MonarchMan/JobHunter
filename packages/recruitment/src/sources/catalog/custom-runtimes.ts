@@ -47,6 +47,7 @@ export { companySourceRuntime as omnivision } from '../companies/omnivision/runt
 export { companySourceRuntime as oppo } from '../companies/oppo/runtime.js';
 export { companySourceRuntime as opt } from '../companies/opt/runtime.js';
 export { companySourceRuntime as pinduoduo } from '../companies/pinduoduo/runtime.js';
+export { companySourceRuntime as primarius } from '../companies/primarius/runtime.js';
 export { companySourceRuntime as qihoo360 } from '../companies/qihoo360/runtime.js';
 export { companySourceRuntime as robosense } from '../companies/robosense/runtime.js';
 export { companySourceRuntime as shoto } from '../companies/shoto/runtime.js';

@@ -28,6 +28,7 @@ export function createFeishuCompanyRuntime(member: CompanySourceMember): Company
               channel: channel.type,
               entryUrl: source.baseUrl,
               mixedList: source.recruitmentType === 'mixed',
+              ...(protocol.campusYearSuffix ? { campusYearSuffix: true } : {}),
               ...(direction ? { direction } : {}),
               ...(recruitment ? { recruitment } : {}),
               ...(subjects && source.recruitmentType === 'campus' ? { subjects } : {}),

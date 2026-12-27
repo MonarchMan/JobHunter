@@ -9,9 +9,28 @@ export const telecomDirections = {
       name: '通信协议开发',
       aliases: ['通信协议栈', '协议软件设计师', '物理层软件设计师'],
     },
-    { family: '研发', name: '射频设计', aliases: ['射频工程师', '射频仿真'] },
+    { family: '研发', name: '射频设计', aliases: ['射频工程师', '射频仿真', '射频开发'] },
     { family: '研发', name: '天线设计', aliases: ['天线工程师', '天线专家'] },
-    { family: '研发', name: '硅光设计', aliases: ['硅光版图'] },
+    { family: '研发', name: '硅光设计', aliases: ['硅光版图', '硅光芯片设计'] },
+    // 光模块也有转产、采购与质量岗，只在明确从事硬件或器件开发时识别研发方向。
+    {
+      family: '研发',
+      name: '光模块研发',
+      aliases: ['光模块设计', '光模块硬件工程师', '光模块或器件工程师', '光器件开发'],
+    },
+    { family: '研发', name: '光纤光缆研发', aliases: ['光纤光缆设计'] },
+    // 星辰计划以实验室命名具体研究岗位。限定到对应项目，避免按一般部门名判断。
+    {
+      family: '研发',
+      name: '光电互连研发',
+      aliases: ['光电互连设计', '光互连研发', '星辰-光电互连实验室'],
+    },
+    {
+      family: '研发',
+      name: '智算网络研发',
+      aliases: ['智算网络开发', '智算网络架构师', '星辰-智算和智算网络实验室'],
+    },
     { family: '测试', name: '硅光测试', aliases: ['硅光芯片测试'] },
+    { family: '测试', name: '光互连测试', aliases: ['光互联测试', '光模块测试'] },
   ],
 } as const satisfies IndustryDirections;

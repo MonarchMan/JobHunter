@@ -3,6 +3,7 @@ import { createDayeeRuntime } from '../shared/dayee/runtime.js';
 import { createFeishuCompanyRuntime } from '../shared/feishu/runtime.js';
 import { createMokaCardCompanyRuntime } from '../shared/moka/cards.js';
 import { createMokaCompanyRuntime } from '../shared/moka/runtime.js';
+import { createMokaJobsRuntime } from '../shared/moka/adapter.js';
 import { createXymCampusRuntime } from '../shared/official-portal/xym.js';
 import type { CompanySourceMember } from './industry-package.js';
 import type { CompanySourceRuntime } from './runtime.js';
@@ -22,6 +23,8 @@ export function createProtocolRuntime(member: CompanySourceMember): CompanySourc
       return createMokaCompanyRuntime(member, protocol.employer);
     case 'moka-card':
       return createMokaCardCompanyRuntime(member, undefined, protocol.employer);
+    case 'moka-jobs':
+      return createMokaJobsRuntime(member);
     case 'xym':
       return createXymCampusRuntime(member, protocol.ctmId);
   }

@@ -10,6 +10,10 @@ import { companySourceMember as haige } from '../../companies/haige/catalog.js';
 import { companySourceMember as yealink } from '../../companies/yealink/catalog.js';
 import { companySourceMember as cudt } from '../../companies/cudt/catalog.js';
 import { companySourceMember as milesight } from '../../companies/milesight/catalog.js';
+import { companySourceMember as zte } from '../../companies/zte/catalog.js';
+import { companySourceMember as innolight } from '../../companies/innolight/catalog.js';
+import { companySourceMember as ruijie } from '../../companies/ruijie/catalog.js';
+import { companySourceMember as fiberhome } from '../../companies/fiberhome/catalog.js';
 
 /** 通信行业按企业独立招聘主体组织，运营商子公司仅代表本企业。 */
 export const telecomIndustryPackage: IndustrySourcePackage = {
@@ -30,6 +34,10 @@ export const telecomIndustryPackage: IndustrySourcePackage = {
       'company.yealink': 'yealink.png',
       'company.cudt': 'cudt.png',
       'company.milesight': 'milesight.png',
+      'company.zte': 'zte.png',
+      'company.innolight': 'innolight.png',
+      'company.ruijie': 'ruijie.svg',
+      'company.fiberhome': 'fiberhome.png',
     },
     description:
       '通信行业解决的是如何把声音、图像和数据从一处传到另一处。用手机流量打视频电话时，手机先把声音和画面编码成数据，通过无线信号发给附近的基站。数据再经过运营商网络，沿途可能通过光纤跨越数百公里，最后由对方的设备还原成声音和画面。\n\n' +
@@ -43,5 +51,20 @@ export const telecomIndustryPackage: IndustrySourcePackage = {
       '在「来源」同步新易盛和曦智科技的校招职位，再到「官网职位」同时选中两家公司。先用「光模块」或「硅光」搜索，了解团队做的产品，再查看工作内容。\n\n' +
       '例如，同样写着「测试开发」，有的岗位需要用仪器测量器件性能，有的负责把测试流程做成自动化软件。可以对照岗位列出的实验设备和编程要求判断侧重点。',
   },
-  companies: [h3c, aspire, sunwave, tfcsz, xztechai, eoptolink, haige, yealink, cudt, milesight],
+  companies: [
+    h3c,
+    aspire,
+    sunwave,
+    tfcsz,
+    xztechai,
+    eoptolink,
+    haige,
+    yealink,
+    cudt,
+    milesight,
+    zte,
+    innolight,
+    ruijie,
+    fiberhome,
+  ],
 };
