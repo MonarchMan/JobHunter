@@ -96,7 +96,7 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
     taskPageSize: String(listPageSize(parameters, 'taskPageSize')),
     agentPageSize: String(listPageSize(parameters, 'agentPageSize')),
   };
-  const { diagnostics, range, statuses, taskType, taskQuery, taskOrder } = readDiagnostics(
+  const { diagnostics, range, statuses, taskType, taskQuery, taskOrder } = await readDiagnostics(
     container.services,
     {
       ...parameters,

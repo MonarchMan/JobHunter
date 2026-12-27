@@ -9,7 +9,7 @@ import { positionPopup } from './select-popup.js';
 import selectStyles from './select-field.module.css';
 import styles from './multi-select-field.module.css';
 
-/** 多个独立叶子选项，表单按同名字段提交；空数组代表全部。 */
+/** 表单按同名字段提交；筛选场景默认空数组代表全部，必选场景不提供清空项。 */
 interface MultiSelectFieldProperties {
   readonly name: string;
   readonly label: string;
@@ -22,6 +22,8 @@ interface MultiSelectFieldProperties {
   readonly separator?: string;
   readonly disabled?: boolean;
   readonly compact?: boolean;
+  readonly required?: boolean;
+  readonly maxSelected?: number;
 }
 
 /** 共用下拉样式的多选列表，首次打开才挂载选项，关闭不丢失当前选择。 */
@@ -36,6 +38,8 @@ export function MultiSelectField({
   separator,
   disabled = false,
   compact = false,
+  required = false,
+  maxSelected,
 }: MultiSelectFieldProperties): ReactElement {
   const [uncontrolled, setUncontrolled] = useState(defaultValue);
   const previousDefault = useRef(defaultValue);
@@ -48,6 +52,7 @@ export function MultiSelectField({
     (value ?? uncontrolled).includes(option.value),
   );
   const selected = selectedOptions.map((option) => option.value);
+  const choices = required ? options : [{ value: null, label: allLabel }, ...options];
   const summary =
     selectedOptions.length === 0
       ? allLabel
@@ -126,6 +131,7 @@ export function MultiSelectField({
         aria-haspopup="listbox"
         aria-controls={popupId}
         aria-expanded={open}
+        aria-required={required || undefined}
         aria-autocomplete="none"
         disabled={disabled}
         title={selectedOptions.map((option) => option.label).join('、') || allLabel}
@@ -206,19 +212,27 @@ export function MultiSelectField({
         }}
       >
         {prepared
-          ? [{ value: null, label: allLabel }, ...options].map((option) => {
+          ? choices.map((option) => {
               const checked =
                 option.value === null ? selected.length === 0 : selected.includes(option.value);
+              // 边界项保留键盘焦点，不能通过鼠标或键盘取消最后一项或超额选择。
+              const locked =
+                option.value !== null &&
+                (checked
+                  ? required && selected.length === 1
+                  : maxSelected !== undefined && selected.length >= maxSelected);
               return (
                 <button
                   key={option.value === null ? 'clear' : `option:${option.value}`}
                   type="button"
                   role="option"
                   aria-selected={checked}
+                  aria-disabled={locked || undefined}
+                  title={option.label}
                   tabIndex={-1}
                   className={styles.option}
                   onClick={() => {
-                    choose(option.value);
+                    if (!locked) choose(option.value);
                   }}
                 >
                   <span className={styles.checkbox} aria-hidden="true">

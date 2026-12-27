@@ -24,7 +24,6 @@
 }
 
 .runtimeGroup .modelFields,
-.mailboxEditForm,
 .mailboxForm {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -40,6 +39,7 @@
 }
 
 .runtimeGroup label,
+.mailboxFolders,
 .mailboxEditForm label,
 .mailboxForm label {
   display: grid;
@@ -224,6 +224,7 @@
 }
 
 .mailboxCard {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto;
   gap: 0.8rem;
@@ -273,8 +274,81 @@
 }
 
 .mailboxEditForm {
-  padding-top: 1rem;
+  --edit-control-height: 2rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6rem;
+  align-items: end;
+  gap: 0.625rem;
+  padding-top: 0.75rem;
   border-top: 1px solid var(--line);
+}
+
+.mailboxEditForm > label,
+.mailboxEditForm > .mailboxFolders {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.3rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.mailboxFolderHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mailboxFolderHeading > button {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+}
+
+.mailboxEditForm input,
+.mailboxEditForm [role='combobox'],
+.mailboxEditForm > button {
+  min-height: var(--edit-control-height);
+  height: var(--edit-control-height);
+  font-size: 0.875rem;
+}
+
+.mailboxEditForm [role='combobox'] {
+  width: 100%;
+}
+
+.mailboxEditForm > button {
+  grid-column: -2 / -1;
+  padding: 0 1rem;
+}
+
+/* 两侧导航随窗口宽度切换，字段排布以邮箱卡片实际可用宽度为准。 */
+@container (min-width: 30rem) {
+  .mailboxEditForm {
+    grid-template-columns: minmax(0, 1fr) 6.5rem 6rem 6rem;
+  }
+
+  .mailboxPassword {
+    grid-column: 1 / -2;
+  }
+}
+
+@container (min-width: 35rem) {
+  .mailboxEditForm:not(:has(.mailboxPassword)) {
+    grid-template-columns: minmax(0, 1fr) 6.5rem 6rem 6rem auto;
+  }
+}
+
+@container (min-width: 45rem) {
+  .mailboxEditForm:has(.mailboxPassword) {
+    grid-template-columns: minmax(0, 1fr) 6.5rem 6rem 6rem minmax(0, 1fr) auto;
+    column-gap: 0.75rem;
+  }
+
+  .mailboxPassword {
+    grid-column: auto;
+  }
 }
 
 .mailboxForm {
@@ -296,9 +370,7 @@
   font-size: 1rem;
 }
 
-.mailboxForm > :is(div, p),
-.mailboxEditForm > :is(div, p),
-.mailboxEditForm > label:last-of-type {
+.mailboxForm > :is(div, p) {
   grid-column: 1 / -1;
 }
 
@@ -378,6 +450,14 @@
 }
 
 @media (max-width: 760px) {
+  .mailboxEditForm {
+    --edit-control-height: 2.75rem;
+  }
+
+  .mailboxEditForm > label > [role='group'] {
+    height: var(--edit-control-height);
+  }
+
   /* 二级操作不能被吸顶分区目录或底部导航遮住。 */
   .mailboxProviderPicker,
   .mailboxAddButton,
@@ -401,8 +481,7 @@
 @media (max-width: 540px) {
   .runtimeGroup .modelFields,
   .mailboxCard,
-  .mailboxForm,
-  .mailboxEditForm {
+  .mailboxForm {
     grid-template-columns: minmax(0, 1fr);
   }
 

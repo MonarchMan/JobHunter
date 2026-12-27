@@ -117,7 +117,8 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.sourceFacts > div {
+.sourceFacts > div,
+.mailboxAddress {
   min-width: 0;
   overflow-wrap: anywhere;
 }

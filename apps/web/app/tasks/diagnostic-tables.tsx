@@ -1,9 +1,8 @@
 'use client';
-import type { WebTask, WebTaskOrder } from '@jobhunter/recruitment/contracts/web';
+import type { WebDiagnostics, WebTask, WebTaskOrder } from '@jobhunter/recruitment/contracts/web';
 import type { ReactElement, ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation.js';
 import { useTaskPause } from './task-auto-refresh.js';
-import type { readDiagnostics } from '../../src/server/task-list-page.js';
 import { usePageSnapshot } from '../../src/client/use-page-snapshot.js';
 import { pageHref } from '../../src/shared/page-href.js';
 import type { SearchParameterSource } from '../../src/server/job-query.js';
@@ -81,7 +80,7 @@ export function DiagnosticTables({
   currencyHrefs,
   rate,
 }: {
-  initial: ReturnType<typeof readDiagnostics>['diagnostics'];
+  initial: WebDiagnostics;
   at: number;
   search: string;
   parameters: SearchParameterSource;
@@ -163,6 +162,11 @@ export function DiagnosticTables({
                       openFromUrl={selectedTask === task.id}
                     />
                   </strong>
+                  {task.taskType === 'mailbox.sync@v1' && task.mailboxAddress ? (
+                    <small>
+                      <TruncatedText value={task.mailboxAddress} />
+                    </small>
+                  ) : null}
                 </td>
                 <td role="cell">
                   <span className={`status status-${presentation.status}`}>

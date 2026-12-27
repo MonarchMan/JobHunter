@@ -553,6 +553,11 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
           'fixture-pending-sync', 0, 1, 2)`,
       )
       .run(ids.task);
+    // 历史同步只保留邮箱键，设置页和任务记录从同一份合成凭据读取展示地址。
+    database.client.exec(`INSERT INTO tasks
+      (id,task_type,private_state,status,idempotency_key,attempt_count,available_at,created_at,started_at,finished_at)
+      VALUES('018f0000-0000-7000-8000-00000000070d','mailbox.sync@v1','{"mailboxKey":"browser-fixture-qq"}',
+      'succeeded','fixture-mailbox-sync',1,1,1,1,2)`);
     // 1、维护记录仅用于只读审计展示，不应提供普通队列的重试/取消入口。
     database.client.exec(`INSERT INTO tasks
       (id,task_type,private_state,status,idempotency_key,attempt_count,available_at,created_at,started_at,finished_at)

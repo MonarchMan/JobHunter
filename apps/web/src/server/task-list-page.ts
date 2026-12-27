@@ -15,17 +15,17 @@ function positivePage(source: SearchParameterSource, name: string): number {
 }
 
 /** 诊断接口未指定条数时沿用服务默认值。页面显式带上两个表各自的条数。 */
-export function readDiagnostics(
+export async function readDiagnostics(
   services: Awaited<ReturnType<typeof getWebContainer>>['services'],
   parameters: SearchParameterSource,
-): {
+): Promise<{
   diagnostics: WebDiagnostics;
   range: string;
   statuses: readonly WebTaskFilterStatus[];
   taskType: string | undefined;
   taskQuery: string;
   taskOrder: WebTaskOrder | undefined;
-} {
+}> {
   const rawStatuses = parameters.status;
   const requested = new Set(
     (typeof rawStatuses === 'string' ? [rawStatuses] : (rawStatuses ?? [])).flatMap((value) =>
@@ -63,5 +63,13 @@ export function readDiagnostics(
       ? { agentPageSize: listPageSize(parameters, 'agentPageSize') }
       : {}),
   });
-  return { diagnostics, range, statuses, taskType, taskQuery, taskOrder };
+  const tasks = await services.diagnostics.withMailboxAddresses(diagnostics.tasks);
+  return {
+    diagnostics: { ...diagnostics, tasks },
+    range,
+    statuses,
+    taskType,
+    taskQuery,
+    taskOrder,
+  };
 }

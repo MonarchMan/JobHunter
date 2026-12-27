@@ -359,6 +359,8 @@ export const webTaskSchema = z
     kind: z.literal('task'),
     id: z.uuid(),
     taskType: z.string(),
+    /** 仅在本地展示邮箱同步任务时按需解析，历史连接可能已删除。 */
+    mailboxAddress: z.string().min(1).max(320).optional(),
     /** 由已注册处理器决定执行归属，不用业务类型白名单控制重试。 */
     queueManaged: z.boolean().default(false),
     managementHref: z.string().startsWith('/').nullable().default(null),

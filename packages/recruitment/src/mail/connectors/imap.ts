@@ -1,4 +1,4 @@
-import type { ImapFlow, FetchMessageObject, MessageStructureObject } from 'imapflow';
+import type { ImapFlow, FetchMessageObject, ListResponse, MessageStructureObject } from 'imapflow';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
@@ -44,6 +44,29 @@ interface ImapCredentials {
   tls?: string;
 }
 
+/** 目录读取只依赖标识和标记，缺少展示名或订阅状态时按路径判断。 */
+type ImapFolder = Pick<ListResponse, 'path' | 'flags' | 'specialUse'> &
+  Partial<Pick<ListResponse, 'name' | 'listed'>>;
+
+/** 目录选择与移信恢复共用读取边界，避免访问占位目录、垃圾邮件和已删除邮件。 */
+function isReadableFolder({
+  path,
+  name = path,
+  listed = true,
+  flags,
+  specialUse,
+}: ImapFolder): boolean {
+  // 1、仅订阅记录可能在目录删除后残留，服务端标记的不可选项也不能打开。
+  if (!path.trim() || !listed) return false;
+  const excluded = /^\\(?:Noselect|NonExistent|Junk|Spam|Trash)$/iu;
+  if (excluded.test(specialUse ?? '') || [...flags].some((flag) => excluded.test(flag)))
+    return false;
+  // 2、部分服务未标记特殊用途，只匹配完整目录名，避免误排名称中包含关键词的自建目录。
+  return !/^(?:junk(?: (?:e-?)?mail)?|spam|trash|deleted(?: items| messages)?|垃圾邮件|垃圾箱|已删除(?:邮件)?|废纸篓)$/iu.test(
+    name,
+  );
+}
+
 /** 通用 IMAP over TLS 连接器；所有邮箱操作使用 EXAMINE 和 BODY.PEEK，避免修改已读状态。 */
 export class ImapConnector implements MailboxConnector {
   public readonly metadata = imapConnectorMetadata;
@@ -58,18 +81,40 @@ export class ImapConnector implements MailboxConnector {
     this.#credentials = credentials;
   }
 
+  /** 只读取目录元数据，取消或超时时主动断开连接，避免设置页等待 IMAP 长连接。 */
   public async listFolders(context: MailboxReadContext): Promise<readonly MailFolder[]> {
-    const client = await this.#connect(context);
+    const client = await this.#createClient(context);
+    const close = (): void => {
+      client.close();
+    };
+    const timer = setTimeout(close, context.timeoutMs ?? 30_000);
+    context.signal?.addEventListener('abort', close, { once: true });
+    client.on('error', close);
     try {
+      context.signal?.throwIfAborted();
+      await client.connect();
       const boxes = await client.list();
-      return boxes.map((box) => ({
-        id: box.path,
-        displayName: box.name,
-        kind: box.path.toUpperCase() === 'INBOX' ? 'inbox' : 'user',
-        selectable: !box.flags.has('\\Noselect'),
-      }));
+      // 1、仅 INBOX 不区分大小写，其他目录保留完整路径以区分不同父目录下的同名项。
+      return boxes.filter(isReadableFolder).map((box) => {
+        const inbox = box.path.toUpperCase() === 'INBOX' || box.specialUse === '\\Inbox';
+        return {
+          id: inbox ? 'INBOX' : box.path,
+          displayName: inbox ? '收件箱' : box.path,
+          kind: inbox ? 'inbox' : 'user',
+          selectable: true,
+        };
+      });
+    } catch (error) {
+      throw new MailConnectorError(
+        context.signal?.aborted ? 'cancelled' : 'network_temporary',
+        'Unable to list IMAP folders.',
+        { cause: error },
+      );
     } finally {
-      await client.logout().catch(() => undefined);
+      // 2、退出也受同一时限约束，迟到的取消信号不能再触碰已释放的客户端。
+      await client.logout().catch(close);
+      clearTimeout(timer);
+      context.signal?.removeEventListener('abort', close);
     }
   }
 
@@ -226,15 +271,7 @@ export class ImapConnector implements MailboxConnector {
     const sentBefore = new Date(message.receivedAt + 4 * dayMs);
     for (const folder of await client.list()) {
       context.signal?.throwIfAborted();
-      if (
-        folder.path === message.folderId ||
-        folder.flags.has('\\Noselect') ||
-        folder.specialUse === '\\Junk' ||
-        folder.specialUse === '\\Trash' ||
-        folder.flags.has('\\Junk') ||
-        folder.flags.has('\\Trash')
-      )
-        continue;
+      if (folder.path === message.folderId || !isReadableFolder(folder)) continue;
       await client.mailboxOpen(folder.path, { readOnly: true });
       const candidates = await client.search({ sentSince, sentBefore }, { uid: true });
       if (!candidates || candidates.length === 0 || candidates.length > 2000) continue;
@@ -265,7 +302,8 @@ export class ImapConnector implements MailboxConnector {
     return { status: 'healthy', checkedAt: Date.now() };
   }
 
-  async #connect(
+  /** 从凭据引用创建独立客户端，调用方负责连接和释放。 */
+  async #createClient(
     context: MailboxReadContext,
     provided?: Readonly<Record<string, string>>,
   ): Promise<ImapFlow> {
@@ -275,13 +313,21 @@ export class ImapConnector implements MailboxConnector {
       throw new MailConnectorError('invalid_config', 'IMAP host, user and password are required.');
     // 连接器注册与配置校验都不需要加载 IMAP 协议实现。
     const { ImapFlow } = await import('imapflow');
-    const client = new ImapFlow({
+    return new ImapFlow({
       host: values.host,
       port: Number(values.port ?? 993),
       secure: values.tls !== 'starttls',
       auth: { user: values.user, pass: values.password },
       logger: false,
     });
+  }
+
+  /** 建立同步、正文读取和健康检查所需的 IMAP 连接。 */
+  async #connect(
+    context: MailboxReadContext,
+    provided?: Readonly<Record<string, string>>,
+  ): Promise<ImapFlow> {
+    const client = await this.#createClient(context, provided);
     try {
       await client.connect();
       return client;

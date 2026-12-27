@@ -11,10 +11,25 @@ import {
   type MailboxConnector,
   type MailboxReadContext,
 } from '@jobhunter/recruitment/mail-contracts';
+import { z } from 'zod';
 import { safeMessage, safeRef } from './shared.js';
 import { OAuthMailClient, type OAuthCredentialVault } from './oauth-mail-client.js';
 import type { OAuthClientConfig } from './oauth.js';
 import { graphConnectorMetadata } from './metadata.js';
+
+/** Graph 目录响应只接收用于识别、展示及遍历的属性，异常时不返回不完整的可选范围。 */
+const graphFolderIdentity = z.object({ id: z.string().min(1) });
+const graphFolderPage = z.object({
+  value: z.array(
+    graphFolderIdentity.extend({
+      displayName: z.string().min(1),
+      childFolderCount: z.number().int().nonnegative().optional(),
+      isHidden: z.boolean().optional(),
+      '@odata.type': z.string().optional(),
+    }),
+  ),
+  '@odata.nextLink': z.string().min(1).optional(),
+});
 
 interface GraphPage<T> {
   value?: T[];
@@ -45,18 +60,67 @@ export class MicrosoftGraphConnector implements MailboxConnector {
     this.#client = new OAuthMailClient(this.metadata.providerKey, vault, config);
   }
 
+  /** 只列出可同步的实际目录，子目录用完整名称区分，保存时只使用 Graph 标识。 */
   public async listFolders(context: MailboxReadContext): Promise<readonly MailFolder[]> {
-    const result = await this.#client.get<
-      GraphPage<{ id: string; displayName?: string; isHidden?: boolean }>
-    >(`${this.#baseUrl}/mailFolders?$select=id,displayName,isHidden`, context);
-    return (result.value ?? [])
-      .filter((folder) => !folder.isHidden)
-      .map((folder) => ({
-        id: folder.id,
-        displayName: folder.displayName ?? folder.id,
-        kind: folder.displayName?.toLowerCase() === 'inbox' ? 'inbox' : 'user',
-        selectable: true,
-      }));
+    // 1、按已知名称取得真实 ID，避免将多语言收件箱或用户自建的同名文件夹误判。
+    const inbox = await this.#folderId('inbox', context);
+    const [junk, deleted] = await Promise.all([
+      this.#folderId('junkemail', context),
+      this.#folderId('deleteditems', context),
+    ]);
+    const visited = new Set([junk, deleted]);
+    const pages = new Set<string>();
+    const folders: MailFolder[] = [];
+    const root = `${this.#baseUrl}/mailFolders`;
+    const directories = [{ url: root, prefix: '' }];
+    // 2、根目录接口只列出直接子项。按层追加非空子目录，跳过整个不可选分支。
+    for (const directory of directories) {
+      let url = `${directory.url}?$select=id,displayName,isHidden,childFolderCount&$top=100`;
+      while (url) {
+        if (pages.has(url))
+          throw new MailConnectorError('parse_changed', 'Repeated Graph folder page.');
+        pages.add(url);
+        // 2.a、所有续页链接仍由 OAuth 客户端校验来源后再附加令牌。
+        const page = graphFolderPage.safeParse(await this.#client.get(url, context));
+        if (!page.success)
+          throw new MailConnectorError('parse_changed', 'Invalid Graph folder page.');
+        for (const item of page.data.value) {
+          if (
+            visited.has(item.id) ||
+            item.isHidden ||
+            item['@odata.type'] === '#microsoft.graph.mailSearchFolder'
+          )
+            continue;
+          visited.add(item.id);
+          const displayName = directory.prefix + item.displayName;
+          folders.push({
+            id: item.id === inbox ? 'inbox' : item.id,
+            displayName,
+            kind: item.id === inbox ? 'inbox' : 'user',
+            selectable: true,
+          });
+          if (item.childFolderCount)
+            directories.push({
+              url: `${root}/${encodeURIComponent(item.id)}/childFolders`,
+              prefix: `${displayName} / `,
+            });
+        }
+        url = page.data['@odata.nextLink'] ?? '';
+      }
+    }
+    return folders;
+  }
+
+  /** 系统目录标识无法确认时中止，防止误开放垃圾邮件或已删除目录。 */
+  async #folderId(
+    name: 'inbox' | 'junkemail' | 'deleteditems',
+    context: MailboxReadContext,
+  ): Promise<string> {
+    const url = `${this.#baseUrl}/mailFolders/${name}?$select=id`;
+    const folder = graphFolderIdentity.safeParse(await this.#client.get(url, context));
+    if (!folder.success)
+      throw new MailConnectorError('parse_changed', 'Missing Graph system folder ID.');
+    return folder.data.id;
   }
 
   public async *discoverChanges(
@@ -128,7 +192,8 @@ export class MicrosoftGraphConnector implements MailboxConnector {
   }
 
   public async healthCheck(context: MailboxReadContext): Promise<MailHealthResult> {
-    await this.listFolders(context);
+    // 健康检查只需验证收件箱可读，避免遍历所有目录。
+    await this.#folderId('inbox', context);
     return { status: 'healthy', checkedAt: Date.now() };
   }
 

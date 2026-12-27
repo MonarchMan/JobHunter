@@ -8,10 +8,11 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const { services } = await getWebContainer();
     const query = new URL(request.url).searchParams;
-    return dataResponse(
-      readDiagnostics(services, { ...queryRecord(query), status: query.getAll('status') })
-        .diagnostics,
-    );
+    const { diagnostics } = await readDiagnostics(services, {
+      ...queryRecord(query),
+      status: query.getAll('status'),
+    });
+    return dataResponse(diagnostics, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return errorResponse(error, request);
   }

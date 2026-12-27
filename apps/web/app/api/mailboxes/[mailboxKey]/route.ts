@@ -25,7 +25,7 @@ export async function PATCH(
     const mailbox = await (
       await getWebMutationContainer()
     ).services.mailboxes.update(mailboxKey, input);
-    return dataResponse(mailbox);
+    return dataResponse(mailbox, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     if (error instanceof MailboxSettingsError && error.code === 'not_found')
       return notFoundResponse('邮箱配置不存在。');
@@ -44,7 +44,10 @@ export async function DELETE(
   try {
     const { mailboxKey } = await context.params;
     await (await getWebMutationContainer()).services.mailboxes.disconnect(mailboxKey);
-    return dataResponse({ mailboxKey, disconnected: true });
+    return dataResponse(
+      { mailboxKey, disconnected: true },
+      { headers: { 'Cache-Control': 'no-store' } },
+    );
   } catch (error) {
     if (error instanceof MailboxSettingsError && error.code === 'not_found')
       return notFoundResponse('邮箱配置不存在。');

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  imapMailboxCreateSchema,
   MailboxSettingsService,
   type MailboxConfigStorePort,
   type MailboxRuntimeStatePort,
@@ -101,7 +102,70 @@ const metadata: readonly MailConnectorMetadata[] = [
 ];
 
 describe('MailboxSettingsService', () => {
-  it('keeps IMAP password in the credential vault and exposes only a masked address', async () => {
+  it('只按本地凭据列出可选目录，收件箱置顶，选中的路径在配置中原样保留', async () => {
+    const configs = new MemoryConfigStore();
+    const runtime = new MemoryRuntime();
+    const readFolders = vi.fn().mockResolvedValue([
+      { id: '组/笔试,面试 ', displayName: '笔试,面试', kind: 'user', extra: 'private' },
+      { id: '组', displayName: '组', selectable: false },
+      { id: 'INBOX', displayName: 'Inbox', kind: 'inbox' },
+      { id: 'INBOX', displayName: 'Inbox', kind: 'inbox' },
+    ]);
+    const service = new MailboxSettingsService({
+      configs,
+      credentials: new MemoryCredentials(),
+      runtimeState: runtime,
+      metadata,
+      readFolders,
+      createMailboxKey: () => 'folders',
+    });
+    const mailbox = await service.createImap(
+      imapMailboxCreateSchema.parse({ preset: 'qq', address: 'test@qq.com', password: 'private' }),
+    );
+    const { mailboxKey } = mailbox;
+    expect(mailbox.folders).toEqual(['INBOX']);
+    await service.snapshot();
+    const { signal } = new AbortController();
+    await expect(service.listFolders('missing', signal)).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    expect(readFolders).not.toHaveBeenCalled();
+    await expect(service.listFolders(mailboxKey, signal)).resolves.toEqual([
+      { id: 'INBOX', displayName: '收件箱' },
+      { id: '组/笔试,面试 ', displayName: '笔试,面试' },
+    ]);
+    expect(readFolders).toHaveBeenCalledWith('imap', {
+      mailboxKey,
+      credentialRef: 'os:jobhunter/mail/imap-folders',
+      timeoutMs: 15_000,
+      signal: expect.any(AbortSignal) as unknown,
+    });
+    expect(configs.values[0]?.folders).toEqual(['INBOX']);
+    const folders = ['INBOX', '组/笔试,面试 '];
+    await service.update(mailboxKey, { folders });
+    for (const invalid of [
+      [],
+      [' '],
+      ['INBOX', 'INBOX'],
+      Array.from({ length: 21 }, (_, i) => String(i)),
+    ]) {
+      await expect(service.update(mailboxKey, { folders: invalid })).rejects.toThrow();
+    }
+
+    // 空列表、连接失败及取消只影响本次查询；不泄露原始错误，也不清除已保存的范围。
+    readFolders.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('private'));
+    for (const requestSignal of [signal, signal, AbortSignal.abort()]) {
+      await expect(service.listFolders(mailboxKey, requestSignal)).rejects.toMatchObject({
+        code: 'folders_unavailable',
+        message: '暂时无法获取邮箱文件夹。',
+      });
+    }
+    expect(readFolders).toHaveBeenCalledTimes(3);
+    expect(configs.values[0]?.folders).toEqual(folders);
+    expect(runtime.removed).toEqual([]);
+  });
+
+  it('IMAP 设置显示登录地址，普通配置只保留脱敏地址，快照不包含授权码', async () => {
     const configs = new MemoryConfigStore();
     const credentials = new MemoryCredentials();
     const runtime = new MemoryRuntime();
@@ -110,6 +174,7 @@ describe('MailboxSettingsService', () => {
       credentials,
       runtimeState: runtime,
       metadata,
+      readFolders: vi.fn(),
       createMailboxKey: () => 'abc123',
     });
 
@@ -124,6 +189,11 @@ describe('MailboxSettingsService', () => {
     });
 
     expect(mailbox.maskedAddress).toBe('1***@qq.com');
+    expect(mailbox.displayAddress).toBe('123456789@qq.com');
+    const snapshot = await service.snapshot();
+    expect(snapshot.mailboxes).toEqual([mailbox]);
+    expect(JSON.stringify(snapshot)).not.toContain('authorization-code');
+    expect(JSON.stringify(configs.values)).not.toContain('123456789@qq.com');
     expect(configs.values[0]).not.toHaveProperty('password');
     expect(JSON.stringify(configs.values)).not.toContain('authorization-code');
     expect(credentials.values.has(`os:jobhunter/mail/${mailbox.mailboxKey}`)).toBe(true);
@@ -145,6 +215,7 @@ describe('MailboxSettingsService', () => {
       credentials,
       runtimeState: runtime,
       metadata,
+      readFolders: vi.fn(),
       createMailboxKey: () => 'disconnect-me',
     });
     const mailbox = await service.createImap({
@@ -159,13 +230,15 @@ describe('MailboxSettingsService', () => {
 
     const paused = await service.update(mailbox.mailboxKey, { enabled: false });
     expect(paused.enabled).toBe(false);
+    expect(paused.displayAddress).toBe('u@qq.com');
     await service.disconnect(mailbox.mailboxKey);
+    expect(await service.displayAddresses(new Set([mailbox.mailboxKey]))).toEqual(new Map());
     expect(configs.values).toHaveLength(0);
     expect(credentials.revoked).toHaveLength(1);
     expect(runtime.removed).toEqual([mailbox.mailboxKey]);
   });
 
-  it('stores OAuth tokens only in the credential vault and exposes a masked identity', async () => {
+  it('OAuth 已验证地址与令牌一起加密保存，快照只提取地址', async () => {
     const configs = new MemoryConfigStore();
     const credentials = new MemoryCredentials();
     const service = new MailboxSettingsService({
@@ -173,6 +246,7 @@ describe('MailboxSettingsService', () => {
       credentials,
       runtimeState: new MemoryRuntime(),
       metadata,
+      readFolders: vi.fn(),
       createMailboxKey: () => 'oauth-mailbox',
     });
 
@@ -191,11 +265,18 @@ describe('MailboxSettingsService', () => {
     expect(mailbox).toMatchObject({
       providerKey: 'gmail',
       maskedAddress: 'c***@gmail.com',
+      displayAddress: 'candidate@gmail.com',
       folders: ['INBOX'],
     });
+    const snapshot = await service.snapshot();
+    expect(snapshot.mailboxes).toEqual([mailbox]);
+    expect(JSON.stringify(snapshot)).not.toContain('access-secret');
+    expect(JSON.stringify(snapshot)).not.toContain('refresh-secret');
+    expect(JSON.stringify(configs.values)).not.toContain('candidate@gmail.com');
     expect(JSON.stringify(configs.values)).not.toContain('access-secret');
     expect(JSON.stringify(configs.values)).not.toContain('refresh-secret');
     expect(credentials.values.get(`os:jobhunter/mail/${mailbox.mailboxKey}`)).toEqual({
+      address: 'candidate@gmail.com',
       accessToken: 'access-secret',
       refreshToken: 'refresh-secret',
       expiresAt: '1800000',
@@ -213,6 +294,7 @@ describe('MailboxSettingsService', () => {
       credentials,
       runtimeState: new MemoryRuntime(),
       metadata,
+      readFolders: vi.fn(),
       createMailboxKey: () => 'editable',
       onChange: () => {
         changes += 1;
@@ -244,6 +326,7 @@ describe('MailboxSettingsService', () => {
     for (const syncWeekday of [-1, 1.5, 7]) {
       await expect(service.update(mailbox.mailboxKey, { syncWeekday })).rejects.toThrow();
     }
+    expect(updated.displayAddress).toBe('editable@qq.com');
     expect(changes).toBe(2);
     expect(credentials.values.get(`os:jobhunter/mail/${mailbox.mailboxKey}`)).toEqual({
       host: 'imap.qq.com',
@@ -256,6 +339,56 @@ describe('MailboxSettingsService', () => {
     expect(JSON.stringify(configs.values)).not.toContain('new-code');
   });
 
+  it('只解析请求且已配置的邮箱，凭据缺失、过旧或无效时逐个使用脱敏地址', async () => {
+    const configs = new MemoryConfigStore();
+    const credentials = new MemoryCredentials();
+    const runtime = new MemoryRuntime();
+    const service = new MailboxSettingsService({
+      configs,
+      credentials,
+      runtimeState: runtime,
+      metadata,
+      readFolders: vi.fn(),
+      createMailboxKey: () => 'unused',
+    });
+    for (const key of ['imap', 'graph', 'legacy', 'invalid', 'missing', 'other']) {
+      await configs.upsert({
+        mailboxKey: key,
+        providerKey: key === 'imap' ? 'imap' : 'microsoft-graph',
+        maskedAddress: key.slice(0, 1) + '***@example.test',
+        credentialRef: 'ref-' + key,
+        folders: ['inbox'],
+        initialLookbackDays: 30,
+        enabled: true,
+      });
+    }
+    await credentials.put('ref-imap', { user: 'imap@example.test', password: 'secret' });
+    await credentials.put('ref-graph', { address: 'graph@example.test' });
+    await credentials.put('ref-legacy', { accessToken: 'private@example.test' });
+    await credentials.put('ref-invalid', { address: 'invalid' });
+    const list = vi.spyOn(configs, 'list');
+    const get = vi.spyOn(credentials, 'get');
+    const read = vi.spyOn(runtime, 'read');
+    expect(await service.displayAddresses(new Set())).toEqual(new Map());
+    expect(list).not.toHaveBeenCalled();
+    const keys = new Set(['imap', 'graph', 'legacy', 'invalid', 'missing', 'unknown']);
+    expect(await service.displayAddresses(keys)).toEqual(
+      new Map([
+        ['imap', 'imap@example.test'],
+        ['graph', 'graph@example.test'],
+        ['legacy', 'l***@example.test'],
+        ['invalid', 'i***@example.test'],
+        ['missing', 'm***@example.test'],
+      ]),
+    );
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(5);
+    expect(get).not.toHaveBeenCalledWith('ref-other');
+    expect(read).not.toHaveBeenCalled();
+    list.mockRejectedValueOnce(new Error('unavailable'));
+    expect(await service.displayAddresses(keys)).toEqual(new Map());
+  });
+
   it('never exposes OAuth tokens through the credential read endpoint', async () => {
     const credentials = new MemoryCredentials();
     const service = new MailboxSettingsService({
@@ -263,6 +396,7 @@ describe('MailboxSettingsService', () => {
       credentials,
       runtimeState: new MemoryRuntime(),
       metadata,
+      readFolders: vi.fn(),
       createMailboxKey: () => 'oauth-only',
     });
     const mailbox = await service.createOAuth({

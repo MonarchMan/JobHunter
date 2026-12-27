@@ -5,7 +5,7 @@ import type {
   MailboxSettingsView,
 } from '@jobhunter/recruitment/mail-application';
 import type { ReactElement } from 'react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { mutationHeaders } from '../../src/client/csrf.js';
 import { ConfirmDialog } from '../components/confirm-dialog.js';
 import { Icon } from '../components/ui-icon.js';
@@ -18,6 +18,7 @@ import { useSettingsForm } from './settings-save.js';
 import styles from './settings-details.module.css';
 import layout from './settings.module.css';
 import { PreferenceToggle } from './preference-toggle.js';
+import { MailboxFolderField } from './mailbox-folder-field.js';
 import { GmailSetupDialog } from './gmail-setup-dialog.js';
 import {
   SyncFrequencyField,
@@ -90,10 +91,10 @@ export function MailboxSettings({
   const [showPassword, setShowPassword] = useState(false);
   const [host, setHost] = useState('');
   const [port, setPort] = useState('993');
-  const [folders, setFolders] = useState('INBOX');
   const [lookback, setLookback] = useState('30');
+  const [connectedKey, setConnectedKey] = useState<string | null>(null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
-  const [editFolders, setEditFolders] = useState('INBOX');
+  const [editFolders, setEditFolders] = useState<readonly string[]>([]);
   const [editLookback, setEditLookback] = useState('30');
   const [editFrequency, setEditFrequency] = useState<SyncFrequency>({
     frequency: 'daily',
@@ -121,12 +122,12 @@ export function MailboxSettings({
   }, [showProviderPicker]);
 
   /** 隐藏时同时撤销读取意图，避免切换编辑状态后迟到的响应重新显示明文。 */
-  const hideSavedPassword = (): void => {
+  const hideSavedPassword = useCallback((): void => {
     credentialRead.current?.abort();
     credentialRead.current = null;
     setSavedPassword(null);
     setSavedPasswordBusy(false);
-  };
+  }, []);
 
   useEffect(
     () => () => {
@@ -152,6 +153,10 @@ export function MailboxSettings({
       return;
     }
     // 单独打开回调页时仍在当前页显示结果。
+    if (connected) {
+      const added = initial.mailboxes.findLast((item) => item.providerKey === connected);
+      if (added) setConnectedKey(added.mailboxKey);
+    }
     if (connected === 'gmail') showToast('Gmail 已连接，OAuth 凭据已加密保存。');
     if (connected === 'microsoft-graph') showToast('Microsoft 邮箱已连接，OAuth 凭据已加密保存。');
     if (error) showToast(oauthErrorMessage(error), 'error');
@@ -164,15 +169,21 @@ export function MailboxSettings({
       `${window.location.pathname}${search ? `?${search}` : ''}#settings-mailbox`,
     );
     document.getElementById('settings-mailbox')?.scrollIntoView();
-  }, [showToast]);
+  }, [initial.mailboxes, showToast]);
 
   /** 只刷新邮箱列表，保留原页其他表单的未保存内容。 */
-  const refreshMailboxes = async (): Promise<void> => {
+  const refreshMailboxes = async (provider: AddMailboxProvider): Promise<void> => {
     try {
       const response = await fetch('/api/mailboxes', { cache: 'no-store' });
       const body = (await response.json()) as ApiResponse<MailboxSettingsSnapshot>;
       if (!response.ok || !body.data) throw new Error();
       setMailboxes(body.data.mailboxes);
+      const added = body.data.mailboxes.findLast(
+        (item) =>
+          item.providerKey === provider &&
+          !mailboxes.some((known) => known.mailboxKey === item.mailboxKey),
+      );
+      if (added) setConnectedKey(added.mailboxKey);
       showToast('邮箱已连接。');
     } catch {
       showToast('邮箱已连接，列表刷新失败，请刷新页面。', 'warning');
@@ -226,7 +237,7 @@ export function MailboxSettings({
         oauthWindow.current = null;
         if (data === provider) {
           if (provider === 'gmail') setGmailImported(true);
-          void refreshMailboxes();
+          void refreshMailboxes(provider);
         } else showToast(oauthErrorMessage(data), 'error');
       };
       popup.location.replace(authorizationUrl);
@@ -250,18 +261,12 @@ export function MailboxSettings({
     setShowPassword(false);
     setHost('');
     setPort('993');
-    setFolders('INBOX');
     setLookback('30');
   };
 
   const adding =
     showImapForm &&
-    (preset !== 'qq' ||
-      address !== '' ||
-      password !== '' ||
-      port !== '993' ||
-      folders !== 'INBOX' ||
-      lookback !== '30');
+    (preset !== 'qq' || address !== '' || password !== '' || port !== '993' || lookback !== '30');
   const addForm = useSettingsForm('添加邮箱', adding, async () => {
     const response = await fetch('/api/mailboxes', {
       method: 'POST',
@@ -273,10 +278,7 @@ export function MailboxSettings({
         ...(preset === 'custom' ? { host } : {}),
         port: Number(port),
         tls: 'ssl',
-        folders: folders
-          .split(',')
-          .map((value) => value.trim())
-          .filter((value) => value.length > 0),
+        folders: ['INBOX'],
         initialLookbackDays: Number(lookback),
       }),
     });
@@ -284,6 +286,7 @@ export function MailboxSettings({
     const created = body.data;
     if (!response.ok || !created) throw new Error(body.error?.message ?? '邮箱添加失败。');
     setMailboxes((current) => [...current, created]);
+    setConnectedKey(created.mailboxKey);
     resetMailbox();
   });
 
@@ -346,16 +349,20 @@ export function MailboxSettings({
     else add?.focus();
   }, [deletion, addForm.ref]);
 
-  const beginEditing = (mailbox: MailboxSettingsView): void => {
-    hideSavedPassword();
-    setEditingKey(mailbox.mailboxKey);
-    setEditFolders(mailbox.folders.join(', '));
-    setEditLookback(String(mailbox.initialLookbackDays));
-    setEditFrequency({ frequency: mailbox.syncFrequency, weekday: mailbox.syncWeekday });
-    setEditTime(mailbox.syncTime);
-    setEditPassword('');
-    setShowEditPassword(false);
-  };
+  /** 文件夹始终按标识数组编辑，展示名和分隔符不参与序列化。 */
+  const beginEditing = useCallback(
+    (mailbox: MailboxSettingsView): void => {
+      hideSavedPassword();
+      setEditingKey(mailbox.mailboxKey);
+      setEditFolders(mailbox.folders);
+      setEditLookback(String(mailbox.initialLookbackDays));
+      setEditFrequency({ frequency: mailbox.syncFrequency, weekday: mailbox.syncWeekday });
+      setEditTime(mailbox.syncTime);
+      setEditPassword('');
+      setShowEditPassword(false);
+    },
+    [hideSavedPassword],
+  );
 
   /** 只在用户点击眼睛时读取授权码，并在再次隐藏或切换邮箱时清理明文。 */
   const toggleSavedPassword = async (mailbox: MailboxSettingsView): Promise<void> => {
@@ -391,22 +398,32 @@ export function MailboxSettings({
   const editing = mailboxes.find((item) => item.mailboxKey === editingKey);
   const editDirty =
     !!editing &&
-    (editFolders !== editing.folders.join(', ') ||
+    (editFolders.length !== editing.folders.length ||
+      editFolders.some((id) => !editing.folders.includes(id)) ||
       editLookback !== String(editing.initialLookbackDays) ||
       editFrequency.frequency !== editing.syncFrequency ||
       (editFrequency.frequency === 'weekly' && editFrequency.weekday !== editing.syncWeekday) ||
       editTime !== editing.syncTime ||
       editPassword !== '');
+
+  // 新连接自动展开以加载目录；已有编辑草稿时等其保存或取消，避免覆盖未提交的设置。
+  useEffect(() => {
+    if (!connectedKey || editDirty || addForm.inert) return;
+    setConnectedKey(null);
+    const connected = mailboxes.find((item) => item.mailboxKey === connectedKey);
+    if (connected) {
+      editTrigger.current = menuTrigger.current;
+      beginEditing(connected);
+    }
+  }, [connectedKey, editDirty, addForm.inert, mailboxes, beginEditing]);
+
   const editForm = useSettingsForm('编辑邮箱', editDirty, async () => {
     if (!editing) return;
     const response = await fetch(`/api/mailboxes/${encodeURIComponent(editing.mailboxKey)}`, {
       method: 'PATCH',
       headers: await mutationHeaders(),
       body: JSON.stringify({
-        folders: editFolders
-          .split(',')
-          .map((value) => value.trim())
-          .filter((value) => value.length > 0),
+        folders: editFolders,
         initialLookbackDays: Number(editLookback),
         syncFrequency: editFrequency.frequency,
         syncWeekday: editFrequency.frequency === 'weekly' ? editFrequency.weekday : undefined,
@@ -576,7 +593,7 @@ export function MailboxSettings({
               <div className={styles.account}>
                 <MailProviderMark provider={mailbox.providerKey} />
                 <div className={styles.accountIdentity}>
-                  <strong>{mailbox.maskedAddress}</strong>
+                  <strong>{mailbox.displayAddress}</strong>
                   <small
                     className={styles.syncStatus}
                     data-status={mailbox.enabled ? mailbox.syncStatus : 'paused'}
@@ -604,7 +621,7 @@ export function MailboxSettings({
                 {mailbox.providerKey === 'imap' ? (
                   <span className={styles.savedCredential}>
                     <input
-                      aria-label={`已保存授权码 ${mailbox.maskedAddress}`}
+                      aria-label={`已保存授权码 ${mailbox.displayAddress}`}
                       type={savedPassword?.mailboxKey === mailbox.mailboxKey ? 'text' : 'password'}
                       value={
                         savedPassword?.mailboxKey === mailbox.mailboxKey
@@ -619,8 +636,8 @@ export function MailboxSettings({
                       className={styles.secretToggle}
                       aria-label={
                         savedPassword?.mailboxKey === mailbox.mailboxKey
-                          ? '隐藏已保存授权码'
-                          : '显示已保存授权码'
+                          ? `隐藏已保存授权码 ${mailbox.displayAddress}`
+                          : `显示已保存授权码 ${mailbox.displayAddress}`
                       }
                       aria-pressed={savedPassword?.mailboxKey === mailbox.mailboxKey}
                       disabled={savedPasswordBusy}
@@ -640,7 +657,7 @@ export function MailboxSettings({
                 <button
                   type="button"
                   className={[styles.mailboxAction, 'button-secondary'].join(' ')}
-                  aria-label={`${mailbox.enabled ? '暂停' : '启用'}邮箱同步 ${mailbox.maskedAddress}`}
+                  aria-label={`${mailbox.enabled ? '暂停' : '启用'}邮箱同步 ${mailbox.displayAddress}`}
                   title={mailbox.enabled ? '暂停邮箱同步' : '启用邮箱同步'}
                   aria-busy={mailbox.toggling}
                   disabled={mailbox.toggling}
@@ -653,7 +670,7 @@ export function MailboxSettings({
                 <button
                   type="button"
                   className={[styles.mailboxAction, 'button-secondary'].join(' ')}
-                  aria-label={`编辑邮箱连接 ${mailbox.maskedAddress}`}
+                  aria-label={`编辑邮箱连接 ${mailbox.displayAddress}`}
                   title="编辑邮箱连接"
                   disabled={editDirty || mailbox.toggling}
                   onClick={(event) => {
@@ -668,7 +685,7 @@ export function MailboxSettings({
                   className={[styles.mailboxAction, styles.removeAction, 'button-secondary'].join(
                     ' ',
                   )}
-                  aria-label={`删除邮箱连接 ${mailbox.maskedAddress}`}
+                  aria-label={`删除邮箱连接 ${mailbox.displayAddress}`}
                   title="删除邮箱连接"
                   disabled={mailbox.toggling}
                   aria-haspopup="dialog"
@@ -683,22 +700,14 @@ export function MailboxSettings({
                 <form
                   {...editForm}
                   className={styles.mailboxEditForm}
-                  aria-label={`编辑邮箱连接 ${mailbox.maskedAddress}`}
+                  aria-label={`编辑邮箱连接 ${mailbox.displayAddress}`}
                   tabIndex={-1}
                 >
-                  <p className={styles.fieldHelp}>
-                    邮箱账号与服务器身份不可原地替换；如需更换账号，请删除连接后重新添加。
-                  </p>
-                  <label>
-                    文件夹（逗号分隔）
-                    <input
-                      required
-                      value={editFolders}
-                      onChange={(event) => {
-                        setEditFolders(event.target.value);
-                      }}
-                    />
-                  </label>
+                  <MailboxFolderField
+                    mailboxKey={mailbox.mailboxKey}
+                    value={editFolders}
+                    onChange={setEditFolders}
+                  />
                   <label>
                     初次回溯天数
                     <NumberField
@@ -712,25 +721,25 @@ export function MailboxSettings({
                       }}
                     />
                   </label>
-                  <div className={styles.compactFields}>
-                    <label>
-                      同步频率
-                      <SyncFrequencyField
-                        name="mailbox-sync-frequency"
-                        value={editFrequency}
-                        onChange={setEditFrequency}
-                      />
-                    </label>
-                    <label>
-                      同步时间
-                      <TimePicker label="同步时间" value={editTime} onChange={setEditTime} />
-                    </label>
-                  </div>
+                  <label>
+                    同步频率
+                    <SyncFrequencyField
+                      name="mailbox-sync-frequency"
+                      value={editFrequency}
+                      onChange={setEditFrequency}
+                    />
+                  </label>
+                  <label>
+                    同步时间
+                    <TimePicker label="同步时间" value={editTime} onChange={setEditTime} />
+                  </label>
                   {mailbox.providerKey === 'imap' ? (
-                    <label>
-                      新授权码（不修改请留空）
+                    <label className={styles.mailboxPassword}>
+                      新授权码
                       <span className={styles.secretInput}>
                         <input
+                          aria-label="新授权码（不修改请留空）"
+                          placeholder="留空不改"
                           type={showEditPassword ? 'text' : 'password'}
                           value={editPassword}
                           autoComplete="new-password"
@@ -751,27 +760,21 @@ export function MailboxSettings({
                         </button>
                       </span>
                     </label>
-                  ) : (
-                    <p className={styles.fieldHelp}>
-                      OAuth 凭据不可直接编辑；如需更换账号，请删除连接后重新授权。
-                    </p>
-                  )}
-                  <div className="inline-actions">
-                    <button
-                      type="button"
-                      className="button-secondary"
-                      onClick={() => {
-                        hideSavedPassword();
-                        setEditingKey(null);
-                        setEditPassword('');
-                        setShowEditPassword(false);
-                        // 草稿清空、触发按钮恢复启用后再还原焦点。
-                        requestAnimationFrame(() => editTrigger.current?.focus());
-                      }}
-                    >
-                      取消
-                    </button>
-                  </div>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    onClick={() => {
+                      hideSavedPassword();
+                      setEditingKey(null);
+                      setEditPassword('');
+                      setShowEditPassword(false);
+                      // 草稿清空、触发按钮恢复启用后再还原焦点。
+                      requestAnimationFrame(() => editTrigger.current?.focus());
+                    }}
+                  >
+                    取消
+                  </button>
                 </form>
               ) : null}
             </article>
@@ -890,16 +893,6 @@ export function MailboxSettings({
               />
             </label>
           </div>
-          <label>
-            文件夹（逗号分隔）
-            <input
-              required
-              value={folders}
-              onChange={(event) => {
-                setFolders(event.target.value);
-              }}
-            />
-          </label>
         </form>
       ) : null}
       <details className={styles.configLocation}>
@@ -928,7 +921,7 @@ export function MailboxSettings({
             setDeletion(null);
           }}
         >
-          将停止同步 <strong>{deletion.mailbox.maskedAddress}</strong>
+          将停止同步 <strong>{deletion.mailbox.displayAddress}</strong>
           ，删除本地配置、撤销本机凭据并清除同步进度。已有申请记录和时间线会保留。
         </ConfirmDialog>
       )}

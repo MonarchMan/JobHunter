@@ -77,6 +77,7 @@ import {
   reconcileMailboxSchedules,
 } from '@jobhunter/recruitment/mail-application';
 import { mailOAuthClients } from '@jobhunter/recruitment/mail-oauth';
+import type { MailConnectorRegistry } from '@jobhunter/recruitment/mail-contracts';
 import type { AppConfig } from '@jobhunter/common/config/index';
 import { SqliteArtifactStore } from '@jobhunter/user/persistence/artifact-store';
 import { NodeResumeFileReader } from '@jobhunter/user/persistence/resume-file-reader';
@@ -220,11 +221,28 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
   const credentialVault =
     fixtureIdentity !== null ? createBrowserFixtureCredentialVault() : encryptedCredentialVault;
   const mailOAuth = mailOAuthClients(config.mail);
+  let mailConnectors: MailConnectorRegistry | undefined;
   const mailboxes = new MailboxSettingsService({
     configs: mailboxStore,
     credentials: credentialVault,
     runtimeState: mailboxRuntimeState,
     metadata: mailConnectorMetadata,
+    async readFolders(provider, context) {
+      // 1、浏览器夹具只读合成目录，禁止用测试凭据连接真实邮箱。
+      if (fixtureIdentity !== null) {
+        return [
+          { id: 'INBOX', displayName: 'INBOX', kind: 'inbox', selectable: true },
+          { id: 'Jobs', displayName: '求职', kind: 'user', selectable: true },
+          { id: 'Jobs/笔试,面试', displayName: '笔试,面试', kind: 'user', selectable: true },
+        ];
+      }
+      // 2、首次列目录时才装配协议实现，同一实例的 OAuth 请求共享续期。
+      const { createMailConnectorRegistry } = await import('@jobhunter/recruitment/mail-runtime');
+      mailConnectors ??= createMailConnectorRegistry(encryptedCredentialVault, mailOAuth);
+      const connector = mailConnectors.get(provider);
+      if (!connector) throw new Error('邮箱连接器不可用。');
+      return connector.listFolders(context);
+    },
     createMailboxKey: () => ids.generate().replaceAll('-', '').slice(0, 16).toLowerCase(),
     onChange: () => {
       reconcileMailboxSchedules({
@@ -422,6 +440,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     activity: () => queue.activity(),
     diagnostics: new WebDiagnosticsService({
       tasks,
+      mailboxes,
       repository: new SqliteWebDiagnosticsRepository(database.client),
     }),
     resumeDeletion: new WebResumeDeletionService({ deletion: resumeDeletion, tasks }),
@@ -532,7 +551,10 @@ function createBrowserFixtureCredentialVault(): {
   revoke(ref: string): Promise<void>;
 } {
   const values = new Map<string, Readonly<Record<string, string>>>([
-    ['os:jobhunter/mail/browser-fixture-qq', { password: 'fixture-authorization-code' }],
+    [
+      'os:jobhunter/mail/browser-fixture-qq',
+      { user: 'fixture@qq.com', password: 'fixture-authorization-code' },
+    ],
   ]);
   return {
     put(ref, credential) {

@@ -20,6 +20,8 @@ function isSensitiveKey(key: string): boolean {
     normalized.endsWith('password') ||
     normalized.endsWith('secret') ||
     normalized.startsWith('email') ||
+    normalized === 'mailboxaddress' ||
+    normalized === 'displayaddress' ||
     normalized.startsWith('phone') ||
     normalized.startsWith('mobile') ||
     normalized === 'resumetext' ||

@@ -73,6 +73,9 @@ export const mailboxRuntimeStateSchema = z.object({
 });
 export type MailboxRuntimeState = z.infer<typeof mailboxRuntimeStateSchema>;
 
+/** 单个邮箱通过设置页最多可选择的同步目录数。 */
+export const mailboxFolderLimit = 20;
+
 /** 邮箱文件夹或 Gmail 标签。 */
 export const mailFolderSchema = z.object({
   id: z.string().min(1),

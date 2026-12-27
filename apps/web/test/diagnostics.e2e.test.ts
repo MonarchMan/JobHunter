@@ -1,7 +1,10 @@
 import { webFixture } from './fixtures/web.js';
 import { parseId } from '@jobhunter/common/domain';
+import type { WebTask } from '@jobhunter/recruitment/contracts/web';
+import type { MailboxSettingsView } from '@jobhunter/recruitment/mail-application';
 import { describe, expect, it } from 'vitest';
 
+import { readDiagnostics } from '../src/server/task-list-page.js';
 import { taskTimeRange } from '../src/server/task-time-range.js';
 const failedTaskId = '018f0000-0000-7000-8000-000000000701';
 const pendingTaskId = '018f0000-0000-7000-8000-000000000702';
@@ -247,6 +250,49 @@ describe('Web diagnostics', () => {
       expect(result.tasks).toHaveLength(1);
       expect(result.agentRuns).toHaveLength(1);
     }
+  });
+  it('通过邮箱键区分脱敏相同的历史任务，断开后不再展示地址', async () => {
+    const root = await webFixture();
+    const container = root.open();
+
+    // 1、两个账号的非敏感配置都只显示 f***@qq.com，历史任务不保存地址。
+    const create = (address: string): Promise<MailboxSettingsView> =>
+      container.services.mailboxes.createImap({
+        preset: 'qq',
+        address,
+        password: 'synthetic-password',
+        port: 993,
+        tls: 'ssl',
+        folders: ['INBOX'],
+        initialLookbackDays: 30,
+      });
+    const first = await create('first@qq.com');
+    const second = await create('followup@qq.com');
+    expect(first.maskedAddress).toBe(second.maskedAddress);
+    const insert = root.client.prepare(`INSERT INTO tasks
+        (id,task_type,private_state,status,idempotency_key,attempt_count,available_at,created_at)
+        VALUES (?, 'mailbox.sync@v1', json_object('mailboxKey', ?), 'pending', ?, 0, 1, ?)`);
+    insert.run(pendingTaskId, first.mailboxKey, 'first', 2);
+    insert.run(batchTaskId, second.mailboxKey, 'second', 1);
+    // 2、地址仅在当前请求中解析，断开一个账号不会误用另一个账号的地址。
+    const list = async (): Promise<WebTask[]> => {
+      const { diagnostics } = await readDiagnostics(container.services, {
+        range: 'all',
+        type: 'mail',
+      });
+      return diagnostics.tasks;
+    };
+    expect(await list()).toMatchObject([
+      { id: pendingTaskId, mailboxAddress: 'first@qq.com' },
+      { id: batchTaskId, mailboxAddress: 'followup@qq.com' },
+    ]);
+    await container.services.mailboxes.disconnect(first.mailboxKey);
+    const history = await list();
+    expect(history.map((task) => task.id)).toEqual([pendingTaskId, batchTaskId]);
+    expect(history[0]).not.toHaveProperty('mailboxAddress');
+    expect(history[1]?.mailboxAddress).toBe('followup@qq.com');
+    const records = root.client.prepare('SELECT * FROM tasks').all();
+    expect(JSON.stringify(records)).not.toMatch(/@qq\.com|synthetic-password/);
   });
   it('retries mailbox synchronization with its original ID and page checkpoint', async () => {
     const root = await webFixture();

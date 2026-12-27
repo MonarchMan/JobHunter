@@ -43,6 +43,14 @@
   transform: none;
 }
 
+.option[aria-disabled='true'] {
+  cursor: default;
+}
+
+.option[aria-disabled='true'][aria-selected='false'] {
+  opacity: 0.55;
+}
+
 .checkbox {
   display: inline-grid;
   flex: 0 0 1rem;

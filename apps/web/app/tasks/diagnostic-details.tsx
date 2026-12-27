@@ -214,6 +214,12 @@ export function TaskDetailsDialog({
                     <dt>任务名称</dt>
                     <dd>{displayName}</dd>
                   </div>
+                  {task.taskType === 'mailbox.sync@v1' && task.mailboxAddress ? (
+                    <div className={styles.mailboxAddress}>
+                      <dt>邮箱</dt>
+                      <dd>{task.mailboxAddress}</dd>
+                    </div>
+                  ) : null}
                   <div>
                     <dt>任务类型</dt>
                     <dd>{taskGroupLabels[group]}</dd>

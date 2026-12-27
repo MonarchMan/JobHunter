@@ -27,6 +27,7 @@ function request(index: number): Request {
 /** 只替换网络和凭据存储，授权与邮箱请求使用正式连接器。 */
 function mailbox(provider: 'gmail' | 'microsoft-graph', lifetimeMs: number): MailboxConnector {
   stored = {
+    address: 'candidate@example.test',
     accessToken: 'old-access',
     refreshToken: 'old-refresh',
     expiresAt: String(Date.now() + lifetimeMs),
@@ -78,7 +79,11 @@ describe('mailbox OAuth refresh', () => {
     for (const index of [1, 2])
       expect(request(index).headers.get('Authorization')).toBe('Bearer new-access');
     expect(replaceIfCurrent).toHaveBeenCalledTimes(1);
-    expect(stored).toMatchObject({ accessToken: 'new-access', refreshToken: 'old-refresh' });
+    expect(stored).toMatchObject({
+      address: 'candidate@example.test',
+      accessToken: 'new-access',
+      refreshToken: 'old-refresh',
+    });
     expect(Number(stored.expiresAt)).toBeGreaterThan(Date.now() + 3_000_000);
   });
 
@@ -104,7 +109,11 @@ describe('mailbox OAuth refresh', () => {
     expect(form.get('client_id')).toBe('graph-id');
     expect(form.has('client_secret')).toBe(false);
     expect(request(2).headers.get('Authorization')).toBe('Bearer new-access');
-    expect(stored).toMatchObject({ accessToken: 'new-access', refreshToken: 'rotated' });
+    expect(stored).toMatchObject({
+      address: 'candidate@example.test',
+      accessToken: 'new-access',
+      refreshToken: 'rotated',
+    });
   });
 
   it('replays only the rejected Graph page with the renewed token', async () => {

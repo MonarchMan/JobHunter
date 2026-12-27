@@ -13,6 +13,10 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     const container = await getWebContainer();
     const task = container.services.diagnostics.getTask(id);
     if (!task) return notFoundResponse('任务不存在。');
+    if (task.taskType === 'mailbox.sync@v1') {
+      const [detail] = await container.services.diagnostics.withMailboxAddresses([task]);
+      return dataResponse(detail, { headers: { 'Cache-Control': 'no-store' } });
+    }
     // 由 Web 装配向业务所有者核对目标，历史任务可能引用已删除的资料或研究。
     const navigation = task.navigation;
     if (!navigation) return dataResponse(task);

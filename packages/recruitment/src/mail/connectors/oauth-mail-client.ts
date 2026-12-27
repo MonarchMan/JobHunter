@@ -90,7 +90,7 @@ export class OAuthMailClient {
     }
   }
 
-  /** 刷新失败不写入；成功时保留供应商省略的刷新令牌和授权范围。 */
+  /** 刷新仅覆盖令牌相关字段，保留已验证邮箱地址和供应商省略的刷新令牌、授权范围。 */
   async #refresh(
     ref: string,
     current: Readonly<Record<string, string>>,

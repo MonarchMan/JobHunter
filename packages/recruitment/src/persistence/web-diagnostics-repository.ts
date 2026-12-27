@@ -109,6 +109,19 @@ export class SqliteWebDiagnosticsRepository implements WebDiagnosticsRepository 
     this.#client = client;
   }
 
+  /** 从当前页邮箱任务中批量提取关联键，缺失关联的历史记录仍保留在原页。 */
+  public taskMailboxKeys(ids: readonly string[]): ReadonlyMap<string, string> {
+    const rows = this.#client
+      .prepare(
+        `SELECT id, json_extract(private_state, '$.mailboxKey') AS mailboxKey
+         FROM tasks
+         WHERE task_type = 'mailbox.sync@v1' AND id IN (SELECT value FROM json_each(?))
+           AND json_type(private_state, '$.mailboxKey') = 'text'`,
+      )
+      .all(JSON.stringify(ids)) as { id: string; mailboxKey: string }[];
+    return new Map(rows.map(({ id, mailboxKey }) => [id, mailboxKey]));
+  }
+
   /** 当前页普通任务一次关联来源和同步运行，仅投影 WebTask 所需安全字段。 */
   public getTaskDetails(
     ids: readonly string[],

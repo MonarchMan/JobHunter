@@ -18,6 +18,7 @@ import {
 } from '@jobhunter/common/web-contracts';
 import type { TaskService } from '@jobhunter/common/tasks';
 import type { TaskGroup } from '../contracts/task-presentation.js';
+import type { MailboxSettingsService } from '../mail/application/mailbox-settings-service.js';
 
 /** 任务过滤条件仅作用于任务列表，Agent 只复用时间窗口。 */
 interface TaskFilters {
@@ -35,6 +36,8 @@ interface TaskFilters {
 export interface WebDiagnosticsRepository {
   /** 列表仅取展示摘要，单项详情才读取同步评分明细。 */
   getTaskDetails(ids: readonly string[], view?: 'list' | 'detail'): readonly WebTask[];
+  /** 只读取选定任务关联的邮箱键，禁止向外返回任务载荷。 */
+  taskMailboxKeys(ids: readonly string[]): ReadonlyMap<string, string>;
   /** 时间边界为 UTC 毫秒、含首不含尾；对完整筛选结果排序后分页。 */
   listTaskEntries(input: TaskFilters & { readonly limit: number; readonly offset: number }): {
     readonly items: readonly WebTaskListEntry[];
@@ -70,13 +73,16 @@ export type WebTaskMutationResult =
 export class WebDiagnosticsService {
   readonly #tasks: TaskService;
   readonly #repository: WebDiagnosticsRepository;
+  readonly #mailboxes: Pick<MailboxSettingsService, 'displayAddresses'>;
 
   public constructor(input: {
     readonly tasks: TaskService;
     readonly repository: WebDiagnosticsRepository;
+    readonly mailboxes: Pick<MailboxSettingsService, 'displayAddresses'>;
   }) {
     this.#tasks = input.tasks;
     this.#repository = input.repository;
+    this.#mailboxes = input.mailboxes;
   }
 
   /** 执行应用组件对外暴露的操作。 */
@@ -160,6 +166,19 @@ export class WebDiagnosticsService {
   public getTask(id: string): WebTask | null {
     const task = this.#repository.getTaskDetails([parseId(id, 'Task')], 'detail')[0];
     return task ? this.#withExecution(task) : null;
+  }
+
+  /** 只有 Web 展示读取地址。按页合并同一账号的查询，不影响执行、重试与日志。 */
+  public async withMailboxAddresses(tasks: WebTask[]): Promise<WebTask[]> {
+    const ids = tasks.filter((task) => task.taskType === 'mailbox.sync@v1').map((task) => task.id);
+    if (!ids.length) return tasks;
+    const keys = this.#repository.taskMailboxKeys(ids);
+    const addresses = await this.#mailboxes.displayAddresses(new Set(keys.values()));
+    return tasks.map((task) => {
+      const key = keys.get(task.id);
+      const mailboxAddress = key && addresses.get(key);
+      return mailboxAddress ? { ...task, mailboxAddress } : task;
+    });
   }
 
   /** 真实任务按 Handler 判断独立执行能力；外部流程链接只负责导航。 */

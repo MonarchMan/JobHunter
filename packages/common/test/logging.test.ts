@@ -12,6 +12,17 @@ import { sanitizeTaskErrorSummary } from '../src/tasks/scheduling/retry-policy.j
 
 const temporaryDirectories: string[] = [];
 
+it('在结构化日志中隐藏任务和设置的邮箱展示字段，异常文本继续脱敏', () => {
+  const value = redactLogValue({
+    task: { mailboxAddress: 'a.person+jobs@example.com' },
+    settings: { displayAddress: 'f***@qq.com' },
+    error: new Error('Cannot connect to a.person+jobs@example.com'),
+  });
+  const output = JSON.stringify(value);
+  expect(output).not.toMatch(/a\.person|@example\.com|@qq\.com/);
+  expect(output).toContain('[REDACTED_EMAIL]');
+});
+
 it('summarizes retries in one line with masked credentials and a UTC deadline', async () => {
   const lines: string[] = [];
   const logger = createSafeLogger({

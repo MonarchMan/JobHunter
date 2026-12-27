@@ -1,9 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { WebDiagnostics, WebTask } from '@jobhunter/recruitment/contracts/web';
 import { saveSettingsButton, saveSettingsPatch } from './settings-actions.js';
+import { writeHeaders } from './request-headers.js';
 
 const settings = '/settings#settings-mailbox';
 const mailboxPath = '/api/mailboxes/browser-fixture-qq';
-const address = 'f***@qq.com';
+const address = 'fixture@qq.com';
 /** 将编辑和启停操作限定在夹具中已有的连接。 */
 const fixtureMailbox = (page: Page): Locator =>
   page.getByRole('article').filter({ hasText: address });
@@ -38,9 +40,21 @@ test('Gmail 导入个人客户端配置，微软直接授权，独立弹窗回�
   await context.route(/^https:\/\/(accounts\.google\.com|auth\.example\.test)\//, (route) =>
     route.fulfill({ contentType: 'text/html', body: '授权' }),
   );
-  const gmail = { ...added, providerKey: 'gmail', maskedAddress: 't***@gmail.com' };
+  const gmail = { ...added, providerKey: 'gmail', displayAddress: 'test@gmail.com' };
   await page.route('**/api/mailboxes', (route) =>
     route.fulfill({ json: { data: { mailboxes: [gmail] } } }),
+  );
+  await page.route('**/api/mailboxes/fixture-new/folders', (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          folders: [
+            { id: 'INBOX', displayName: '收件箱' },
+            { id: 'Label_42', displayName: '面试邀请' },
+          ],
+        },
+      },
+    }),
   );
   const microsoft = 'https://auth.example.test/microsoft-graph';
   await page.route('**/api/mailboxes/oauth/microsoft-graph/start', (route) =>
@@ -66,7 +80,7 @@ test('Gmail 导入个人客户端配置，微软直接授权，独立弹窗回�
     buffer: Buffer.from(JSON.stringify({ web })),
   });
   for (const [provider, result, expected] of [
-    ['gmail', 'mailboxConnected=gmail', gmail.maskedAddress],
+    ['gmail', 'mailboxConnected=gmail', gmail.displayAddress],
     ['microsoft', 'mailboxError=authorization_cancelled', '邮箱授权已取消。'],
   ] as const) {
     const opened = context.waitForEvent('page');
@@ -84,6 +98,11 @@ test('Gmail 导入个人客户端配置，微软直接授权，独立弹窗回�
     await closed;
     await expect(page.getByText(expected, { exact: true })).toBeVisible();
     await expect(saveSettingsButton(page)).toBeEnabled();
+    if (provider === 'gmail') {
+      await page.getByRole('combobox', { name: '文件夹' }).click();
+      await expect(page.getByRole('option', { name: '面试邀请' })).toBeVisible();
+      await page.keyboard.press('Escape');
+    }
   }
 });
 
@@ -98,6 +117,9 @@ test('窄屏同时添加 IMAP 与保存模型，密钥仅发往对应接口且�
   await expect(password).toHaveAttribute('type', 'password');
   await key.fill('fixture-model-key');
   await page.route('**/api/mailboxes', (route) => route.fulfill({ json: { data: added } }));
+  await page.route('**/api/mailboxes/fixture-new/folders', (route) =>
+    route.fulfill({ json: { data: { folders: [{ id: 'INBOX', displayName: '收件箱' }] } } }),
+  );
   await page.route('**/api/settings/runtime', (route) =>
     route.fulfill({
       json: { data: { model: 'fixture', baseUrl: 'https://example.test', hasKey: true } },
@@ -115,15 +137,72 @@ test('窄屏同时添加 IMAP 与保存模型，密钥仅发往对应接口且�
   expect(mail.postData()).not.toContain('fixture-model-key');
   expect(model.postDataJSON()).toMatchObject({ group: 'model', apiKey: 'fixture-model-key' });
   expect(model.postData()).not.toContain('fixture-mail-password');
-  await expect(page.getByText(added.maskedAddress, { exact: true })).toBeVisible();
+  await expect(page.getByText(added.displayAddress, { exact: true })).toBeVisible();
   await expect(key).toHaveValue('');
   await chooseProvider(page, /IMAP 邮箱/);
   await expect(password).toHaveValue('');
 });
 
+test('目录获取失败仍保留收件箱和草稿，重试后按标识选择多个文件夹', async ({ page }) => {
+  const endpoint = mailboxPath + '/folders';
+  expect((await page.request.post(endpoint)).status()).toBe(403);
+  const headers = await writeHeaders(page.request);
+  expect((await page.request.post('/api/mailboxes/missing/folders', { headers })).status()).toBe(
+    404,
+  );
+  await page.route('**' + endpoint, (route) => route.fulfill({ status: 503, json: {} }), {
+    times: 1,
+  });
+  await page.goto(settings);
+  const card = fixtureMailbox(page);
+  const folders = card.getByRole('combobox', { name: '文件夹' });
+  await card.getByRole('button', { name: /编辑邮箱连接/ }).click();
+  const retry = card.getByRole('button', { name: '重新获取文件夹' });
+  await expect(retry).toBeVisible();
+  await expect(folders).toBeDisabled();
+  await expect(folders).toHaveText('收件箱');
+  const days = card.getByLabel('初次回溯天数', { exact: true });
+  await days.fill('60');
+  const listed = page.waitForResponse('**' + endpoint);
+  await retry.click();
+  const directory = await listed;
+  expect(directory.headers()['cache-control']).toContain('no-store');
+  expect(directory.request().method()).toBe('POST');
+  expect(directory.request().postData()).toBeNull();
+  await expect(days).toHaveValue('60');
+  await folders.click();
+  const inbox = card.getByRole('option', { name: '收件箱' });
+  await expect(inbox).toBeDisabled();
+  await card.getByRole('option', { name: '求职' }).click();
+  await card.getByRole('option', { name: '笔试,面试' }).click();
+  await inbox.click();
+  await page.keyboard.press('Escape');
+  // 含逗号的文件夹也应提交完整 ID，模拟成功响应避免覆盖共享连接的目录。
+  await page.route('**' + mailboxPath, (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          ...added,
+          ...(route.request().postDataJSON() as object),
+          mailboxKey: 'browser-fixture-qq',
+          displayAddress: address,
+        },
+      },
+    }),
+  );
+  const response = await saveSettingsPatch(page, mailboxPath);
+  expect(response.request().postDataJSON()).toMatchObject({
+    folders: ['Jobs', 'Jobs/笔试,面试'],
+    initialLookbackDays: 60,
+  });
+  await expect(folders).toHaveCount(0);
+  await card.getByRole('button', { name: /编辑邮箱连接/ }).click();
+  await expect(folders).toHaveAttribute('title', '求职、笔试,面试');
+});
+
 test('邮箱授权码按需读取，编辑与保存后隐藏，邮件分析与同步计划可重载', async ({ page }) => {
   const snapshot = await page.request.get('/api/mailboxes');
-  await expect(snapshot).toBeOK();
+  expect(snapshot.headers()['cache-control']).toContain('no-store');
   expect(await snapshot.text()).not.toContain('fixture-authorization-code');
   await page.goto(settings);
   const card = fixtureMailbox(page);
@@ -135,7 +214,7 @@ test('邮箱授权码按需读取，编辑与保存后隐藏，邮件分析与�
   await expect(credential).toHaveValue('fixture-authorization-code');
   await card.getByRole('button', { name: /编辑邮箱连接/ }).click();
   await expect(credential).toHaveValue(/^•+$/);
-  await expect(card.getByLabel('文件夹（逗号分隔）')).toHaveValue('INBOX');
+  await expect(card.getByRole('combobox', { name: '文件夹' })).toBeEnabled();
   await card.getByRole('textbox', { name: '同步时间', exact: true }).fill('08:15');
   await card.getByRole('combobox', { name: '同步频率' }).click();
   await page.getByRole('option', { name: '每周', exact: true }).click();
@@ -200,4 +279,38 @@ test('删除邮箱失败时在弹窗中提示，保留原连接并允许手动�
   await expect(mailbox).toHaveCount(0);
   await expect(page.getByRole('button', { name: '添加邮箱连接' })).toBeFocused();
   expect(attempts).toBe(2);
+});
+
+const listPath = '/tasks?range=all&type=mail';
+const id = '018f0000-0000-7000-8000-00000000070d';
+const detailPath = `/api/tasks/${id}`;
+/** 邮箱同步任务只公开展示用地址，凭据引用和任务原始参数必须留在服务端。 */
+function expectMailboxTask(task: WebTask | undefined): void {
+  expect(task).toMatchObject({ id, taskType: 'mailbox.sync@v1', mailboxAddress: address });
+  expect(JSON.stringify(task)).not.toMatch(
+    /payload|private_state|mailboxKey|credentialRef|fixture-authorization-code/u,
+  );
+}
+
+test('邮箱任务展示地址，列表与详情不缓存且不暴露凭据和原始参数', async ({ page }) => {
+  const response = await page.request.get(`/api${listPath}`);
+  await expect(response).toBeOK();
+  expect(response.headers()['cache-control']).toContain('no-store');
+  const { data } = (await response.json()) as { data: WebDiagnostics };
+  expectMailboxTask(data.tasks.find((task) => task.id === id));
+
+  await page.goto(listPath);
+  await page.getByRole('button', { name: '暂停自动刷新' }).click();
+  const table = page.getByRole('table', { name: '后台任务列表' });
+  const row = table.getByRole('row').filter({ hasText: address });
+
+  const [detail] = await Promise.all([
+    page.waitForResponse((result) => new URL(result.url()).pathname === detailPath),
+    row.getByRole('button', { name: '邮箱同步', exact: true }).click(),
+  ]);
+  expect(detail.headers()['cache-control']).toContain('no-store');
+  expectMailboxTask(((await detail.json()) as { data: WebTask }).data);
+  const dialog = page.getByRole('dialog', { name: '任务详情' });
+  await expect(dialog.getByText('邮箱', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(address, { exact: true })).toBeVisible();
 });
