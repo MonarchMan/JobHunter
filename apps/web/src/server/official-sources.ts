@@ -59,7 +59,9 @@ export function readOfficialSources(
     pageRows,
     keyword,
     industries,
-    channelIds: total ? services.webSources.listSyncableChannelIds() : [],
+    channelIds: sourcePage.total
+      ? services.webSources.listSyncableChannelIds(keyword, industryChannelIds)
+      : [],
     search,
   };
 }

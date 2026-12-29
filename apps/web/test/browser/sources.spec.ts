@@ -44,6 +44,7 @@ test('行业扩展入口保留多选、跨页搜索和清空条件', async ({ pa
   await industry.click();
   await page.getByRole('option', { name: '互联网/科技' }).click();
   await expect(page.getByRole('heading', { name: '没有匹配的公司' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^全部同步/ })).toBeDisabled();
   await page.getByRole('option', { name: '全部' }).click();
   await expect(page.getByRole('heading', { name: '华为', exact: true })).toBeVisible();
   expect(new URL(page.url()).searchParams.has('industry')).toBe(false);

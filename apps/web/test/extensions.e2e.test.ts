@@ -113,6 +113,24 @@ it('按启用行业组合职位类别并保留公共方向', async () => {
 });
 
 describe('host industry selection', () => {
+  it('全部同步覆盖选中行业的所有分页，排除其他启用行业', async () => {
+    const { services } = (await webFixture()).open();
+    const keys = ['smart-manufacturing', 'smart-auto'];
+    for (const key of [...keys, 'internet-technology'])
+      services.extensions.set(`industry.${key}`, true);
+    const { channelIds, sourcePage } = readOfficialSources(services, {
+      industry: keys.join(','),
+      pageSize: '3',
+      pageRows: '3',
+      page: '2',
+    });
+    const selected = new Set(services.extensions.sourceIndustryFilter(keys).channelIds);
+    const all = services.webSources.listSyncableChannelIds();
+    expect(sourcePage.current).toBe(2);
+    expect(channelIds.length).toBeGreaterThan(sourcePage.pageSize);
+    expect(channelIds.length).toBeLessThan(all.length);
+    expect(channelIds).toEqual(all.filter((id) => selected.has(id)));
+  });
   it('目录新增成员后保留已有行业、招聘类型和手动停用偏好', async () => {
     const db = await webFixture();
     const internet = 'industry.internet-technology';
@@ -169,11 +187,15 @@ describe('host industry selection', () => {
       expect(combined.sourcePage.total).toBe(1);
       expect(combined.companies).toHaveLength(1);
       expect(combined.companies[0]?.[1]).toHaveLength(3);
-      expect(combined.channelIds).toEqual(webSources.listSyncableChannelIds());
+      const companyIds = new Set(channels().map((row) => row.id));
+      expect(combined.channelIds).toEqual(
+        webSources.listSyncableChannelIds().filter((id) => companyIds.has(id)),
+      );
       expect(combined.search).toBe(filtered(`${added},${original}`).search);
       extensions.set(`industry.${original}`, false);
       expect(channels()).toHaveLength(3);
       expect(filtered(original).companies).toEqual([]);
+      expect(filtered(original).channelIds).toEqual([]);
       expect(filtered(added).sourcePage.total).toBe(1);
       extensions.set(`industry.${added}`, false);
       expect(channels()).toEqual([]);

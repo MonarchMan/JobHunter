@@ -198,8 +198,13 @@ export function OfficialSources({
         {total > 0 ? (
           <div className={styles.syncAll}>
             <SourceChannelSyncAction
-              channelIds={channelIds}
-              contextLabel="全部官网来源"
+              // 输入防抖和切换筛选期间仍显示上一批卡片，禁止提交旧渠道。
+              channelIds={
+                loading || composing || nextKeyword !== keyword || snapshot.isError
+                  ? []
+                  : channelIds
+              }
+              contextLabel={keyword || industryKeys.length ? '筛选结果' : '全部官网来源'}
               actionLabel="全部同步"
               syncReady={syncReady}
             />

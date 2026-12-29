@@ -64,7 +64,7 @@ it('分离轻量目录、当前页诊断与跨页同步范围', async () => {
     expect(queries.mock.calls.some(([sql]) => /\bjobs\b/i.test(sql))).toBe(false);
     queries.mockRestore();
 
-    // 3、按名称或别名先匹配可见公司，再分页；搜索不会改变全部同步范围。
+    // 3、分页与全部同步共用行业、名称和别名条件，批量操作不能回退到未筛选的目录。
     expect(repository.countVisibleCompanies('GY')).toBe(1);
     expect(repository.listCompanyChannels(0, 1, 'power')).toEqual(original.slice(0, 1));
     expect(repository.countVisibleCompanies('SHARED')).toBe(2);
@@ -77,7 +77,12 @@ it('分离轻量目录、当前页诊断与跨页同步范围', async () => {
     expect(repository.listCompanyChannels(1, 1, 'shared', industry)).toEqual([]);
     expect(repository.countVisibleCompanies('', [])).toBe(0);
     expect(repository.listCompanyChannels(0, 10, '', [])).toEqual([]);
-    expect(repository.listSyncableChannelIds()).toEqual([
+    expect(repository.listSyncableChannelIds('', [])).toEqual([]);
+    expect(repository.listSyncableChannelIds('power', industry)).toEqual([]);
+    expect(repository.listSyncableChannelIds('SHARED', industry)).toEqual([
+      channelId('manufacturing'),
+    ]);
+    expect(repository.listSyncableChannelIds('shared')).toEqual([
       channelId('energy'),
       channelId('manufacturing'),
     ]);

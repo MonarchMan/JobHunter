@@ -41,8 +41,11 @@ export interface WebSourceRepository {
     keyword?: string,
     industryChannelIds?: readonly string[],
   ): readonly WebSourceChannel[];
-  /** 全目录中具备可执行物理来源的可见渠道，不受分页限制。 */
-  listSyncableChannelIds(): readonly string[];
+  /** 筛选范围内具备可执行物理来源的可见渠道，不受分页限制。 */
+  listSyncableChannelIds(
+    keyword?: string,
+    industryChannelIds?: readonly string[],
+  ): readonly string[];
   getChannel(id: SourceChannelId): WebSourceChannel | null;
   setChannelEnabled(id: SourceChannelId, enabled: boolean): void;
 }
@@ -113,8 +116,11 @@ export class WebSourceService {
   }
 
   /** 供全部同步提交渠道标识；每次写入仍由同步用例校验。 */
-  public listSyncableChannelIds(): readonly string[] {
-    return this.#repository.listSyncableChannelIds();
+  public listSyncableChannelIds(
+    keyword?: string,
+    industryChannelIds?: readonly string[],
+  ): readonly string[] {
+    return this.#repository.listSyncableChannelIds(keyword, industryChannelIds);
   }
 
   /** 只投影本页的覆盖项和站点能力，不把适配器配置或其他公司的偏好发给前端。 */

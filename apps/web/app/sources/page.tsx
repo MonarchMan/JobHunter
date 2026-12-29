@@ -85,7 +85,7 @@ export default async function SourcesPage({
   );
 }
 
-/** 先按公司分页，再加载当前页卡片；全部同步单独读取全目录的可执行渠道 ID。 */
+/** 先按公司分页，再加载当前页卡片；全部同步跨页读取筛选范围内的可执行渠道 ID。 */
 async function renderOfficialSources({
   services,
   total,

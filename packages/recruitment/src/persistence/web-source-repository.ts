@@ -27,7 +27,7 @@ const companySearch = `AND (
     WHERE alias.type = 'text' AND instr(lower(alias.value), @keyword) > 0)
 )`;
 
-/** 计数与分页先按可见渠道取行业并集，再与公司关键词求交集。空行业集合不匹配任何渠道。 */
+/** 计数、分页和批量同步先按可见渠道取行业并集，再与公司关键词求交集。空行业集合不匹配任何渠道。 */
 function companyFilter(
   visibility: IndustrySourceVisibility | undefined,
   keyword: string,
@@ -357,28 +357,32 @@ export class SqliteWebSourceRepository implements WebSourceRepository {
   }
 
   /** 不读取历史，只投影至少有一个有效物理来源的渠道 ID。 */
-  public listSyncableChannelIds(): readonly string[] {
+  public listSyncableChannelIds(
+    keyword = '',
+    industryChannelIds?: readonly string[],
+  ): readonly string[] {
     const visibility = this.extensionVisibility?.();
+    const filter = companyFilter(visibility, keyword, industryChannelIds);
     return z.array(z.string()).parse(
       this.#client
         .prepare(
           `SELECT channel.id FROM source_channels channel
            JOIN companies company ON company.id = channel.company_id
-           WHERE channel.enabled = 1 AND company.enabled = 1
-             AND channel.id NOT IN (SELECT value FROM json_each(?))
+           ${filter.where}
+             AND channel.enabled = 1 AND company.enabled = 1
              AND EXISTS (
                SELECT 1 FROM job_sources source
                WHERE source.channel_id = channel.id AND source.enabled = 1
                  AND source.support_status <> 'blocked'
-                 AND source.id NOT IN (SELECT value FROM json_each(?))
+                 AND source.id NOT IN (SELECT value FROM json_each(@blockedSources))
              )
            ORDER BY company.name, company.id, channel.channel`,
         )
         .pluck()
-        .all(
-          JSON.stringify([...(visibility?.blockedChannels ?? [])]),
-          JSON.stringify([...(visibility?.blockedSources ?? [])]),
-        ),
+        .all({
+          ...filter.parameters,
+          blockedSources: JSON.stringify([...(visibility?.blockedSources ?? [])]),
+        }),
     );
   }
 
