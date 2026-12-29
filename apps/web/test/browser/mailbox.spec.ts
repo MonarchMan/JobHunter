@@ -292,7 +292,7 @@ function expectMailboxTask(task: WebTask | undefined): void {
   );
 }
 
-test('邮箱任务展示地址，列表与详情不缓存且不暴露凭据和原始参数', async ({ page }) => {
+test('邮箱同步列表只显示任务名，详情显示地址，接口不缓存或泄露凭据', async ({ page }) => {
   const response = await page.request.get(`/api${listPath}`);
   await expect(response).toBeOK();
   expect(response.headers()['cache-control']).toContain('no-store');
@@ -302,11 +302,12 @@ test('邮箱任务展示地址，列表与详情不缓存且不暴露凭据和�
   await page.goto(listPath);
   await page.getByRole('button', { name: '暂停自动刷新' }).click();
   const table = page.getByRole('table', { name: '后台任务列表' });
-  const row = table.getByRole('row').filter({ hasText: address });
+  const task = table.getByRole('cell', { name: '邮箱同步', exact: true });
+  await expect(task).toHaveText('邮箱同步');
 
   const [detail] = await Promise.all([
     page.waitForResponse((result) => new URL(result.url()).pathname === detailPath),
-    row.getByRole('button', { name: '邮箱同步', exact: true }).click(),
+    task.getByRole('button', { name: '邮箱同步', exact: true }).click(),
   ]);
   expect(detail.headers()['cache-control']).toContain('no-store');
   expectMailboxTask(((await detail.json()) as { data: WebTask }).data);

@@ -166,11 +166,6 @@ export function DiagnosticTables({
                       openFromUrl={selectedTask === task.id}
                     />
                   </strong>
-                  {task.taskType === 'mailbox.sync@v1' && task.mailboxAddress ? (
-                    <small>
-                      <TruncatedText value={task.mailboxAddress} />
-                    </small>
-                  ) : null}
                 </td>
                 <td role="cell">
                   <span className={`status status-${presentation.status}`}>
