@@ -22,6 +22,8 @@
   <a href="docs/cli.md"><strong>CLI 指南</strong></a>
 </p>
 
+https://github.com/user-attachments/assets/ca423d1b-14e9-4d0d-afb7-e1c6c7c06d7c
+
 JobHunter 帮助个人求职者减少重复搜索和信息整理：先从简历建立结构化资料，再同步企业官网职位，最后通过筛选和可追溯的匹配依据辅助判断。系统不会替你自动投递，最终申请仍由你在企业官网完成。
 
 > [!IMPORTANT]
