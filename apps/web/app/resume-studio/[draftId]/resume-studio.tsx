@@ -328,7 +328,8 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
   const previewButton = useRef<HTMLButtonElement>(null);
   const pendingFocus = useRef<string | null>(null);
   const pendingContent = useRef(initializedContent);
-  const savedJson = useRef(JSON.stringify(initial.draft.content));
+  // 补齐章节状态属于初始化。未编辑时与画布共用同一份不可变快照，无需序列化整份简历。
+  const savedContent = useRef(initializedContent);
   const revisionRef = useRef(initial.draft.revision);
   const saveQueue = useRef(Promise.resolve(true));
 
@@ -369,7 +370,6 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
   );
 
   const save = async (next = pendingContent.current): Promise<boolean> => {
-    const snapshot = JSON.stringify(next);
     // 1、排到队首再与服务端快照比较。前一笔写入可能尚未完成，改回原值也需要保存。
     const perform = async (): Promise<boolean> => {
       const markSaved = (): void => {
@@ -378,7 +378,10 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
         setSaveState('saved');
         setMessage('已保存');
       };
-      if (snapshot === savedJson.current) {
+      if (
+        next === savedContent.current ||
+        JSON.stringify(next) === JSON.stringify(savedContent.current)
+      ) {
         markSaved();
         return true;
       }
@@ -400,7 +403,7 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
         }
         revisionRef.current = body.data.draft.revision;
         setRevision(body.data.draft.revision);
-        savedJson.current = snapshot;
+        savedContent.current = next;
         markSaved();
         return true;
       } catch {
@@ -620,9 +623,12 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
     };
   }, [html]);
 
+  /** 等待失焦保存，返回来源页。只接受固定入口，档案身份始终取自当前草稿。 */
   const leaveStudio = async (): Promise<void> => {
-    if (await save())
-      router.push(`/profile?profile=${encodeURIComponent(initial.draft.profileId)}#resume-basic`);
+    if (!(await save())) return;
+    const from = new URLSearchParams(window.location.search).get('from');
+    const path = from === 'my' ? '/my' : '/profile';
+    router.push(`${path}?profile=${encodeURIComponent(initial.draft.profileId)}#resume-basic`);
   };
 
   const refresh = async (): Promise<void> => {
@@ -639,7 +645,7 @@ export function ResumeStudio({ initial }: Readonly<{ initial: ResumeDraftDetail 
       if (!response.ok || !body.data) throw new Error(body.error?.message ?? '重新生成失败。');
       pendingContent.current = initializeResumeSections(body.data.draft.content);
       setContent(pendingContent.current);
-      savedJson.current = JSON.stringify(body.data.draft.content);
+      savedContent.current = pendingContent.current;
       revisionRef.current = body.data.draft.revision;
       setRevision(body.data.draft.revision);
       setStale(false);

@@ -19,7 +19,6 @@ export function PageTabs({
         <ContextTabLink
           key={item.href}
           href={item.href}
-          prefetch={item.active ? false : null}
           aria-current={item.active ? 'page' : undefined}
         >
           {item.active && heading ? <h1>{item.label}</h1> : item.label}

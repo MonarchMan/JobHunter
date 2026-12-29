@@ -1,9 +1,14 @@
 import type { AppConfig } from '@jobhunter/common/config/index';
 import { SqliteAgentRunStore } from '@jobhunter/common/persistence/agent-runs';
+import { SqliteTaskRelationStatusReader } from '@jobhunter/common/persistence/task-relation-status-reader';
 import { SqliteUsageRepository } from '@jobhunter/common/persistence/usage-repository';
 import { UsageService } from '@jobhunter/common/usage';
+import { WebJobDetailService } from '@jobhunter/matching/application/web-job-detail-service';
 import { WebJobQueryService } from '@jobhunter/matching/application/web-job-query-service';
 import { SqliteJobScoreReader } from '@jobhunter/matching/persistence/job-score-reader';
+import { SqliteWebJobTraceRepository } from '@jobhunter/matching/persistence/web-job-trace-repository';
+import { ApplicationProgressQueryService } from '@jobhunter/recruitment/applications/application-progress-service';
+import { WebApplicationProgressService } from '@jobhunter/recruitment/applications/web-application-progress-service';
 import { CalendarQueryService } from '@jobhunter/recruitment/calendar/calendar-query-service';
 import { WebCalendarQueryService } from '@jobhunter/recruitment/calendar/web-calendar-query-service';
 import {
@@ -14,6 +19,7 @@ import {
 import { ExtensionService } from '@jobhunter/recruitment/extensions';
 import { JobQueryService } from '@jobhunter/recruitment/jobs/job-query-service';
 import { SqliteExtensionPreferences } from '@jobhunter/recruitment/persistence/extension-preferences';
+import { SqliteJobHistoryReader } from '@jobhunter/recruitment/persistence/job-history-reader';
 import {
   SqliteCompanyLookupRepository,
   SqliteJobQueryRepository,
@@ -101,16 +107,28 @@ function extendQueries(
     dashboard: new DashboardQueryService(createDashboardReadModel(client)),
     usage: new UsageService(new SqliteUsageRepository(client), config.model.usdToCnyRate.value),
     calendar: new WebCalendarQueryService(new CalendarQueryService(recruitmentMailRepository)),
+    applications: new WebApplicationProgressService(
+      new ApplicationProgressQueryService(recruitmentMailRepository),
+    ),
     settings,
     extensions,
     webSources,
     webJobs: new WebJobQueryService(jobs, () => extensions.enabledCompanyIds()),
+    // 详情与列表共用只读端口，查询评分任务状态无需初始化任务调度器。
+    webJobDetails: new WebJobDetailService({
+      jobs,
+      trace: new SqliteWebJobTraceRepository(
+        client,
+        new SqliteJobHistoryReader(client),
+        profileRepository,
+        new SqliteTaskRelationStatusReader(client),
+      ),
+    }),
     webProfiles,
   };
   return {
     ...base,
     preferences,
-    recruitmentMailRepository,
     jobs,
     candidateProfiles,
     profiles,
@@ -127,13 +145,14 @@ export interface WebQueries {
   extensions: Pick<ExtensionService, 'list' | 'enabledJobSubfamilies'>;
   webSources: Pick<SqliteWebSourceRepository, 'companyNames' | 'jobCounts'>;
   webJobs: Pick<WebJobQueryService, 'list'>;
-  webProfiles: Pick<WebProfileService, 'list'>;
+  webJobDetails: Pick<WebJobDetailService, 'get'>;
+  webProfiles: Pick<WebProfileService, 'list' | 'get' | 'resumeSources'>;
+  applications: Pick<WebApplicationProgressService, 'list'>;
 }
 
 /** 仅供组合根扩展完整容器：连接和投影均来自同一次受保护的装配。 */
 export interface WebQueryRuntime extends WebDataRuntime {
   readonly preferences: SqliteExtensionPreferences;
-  readonly recruitmentMailRepository: SqliteRecruitmentMailRepository;
   readonly jobs: JobQueryService;
   readonly candidateProfiles: CandidateProfileService;
   readonly profiles: ProfileManagementService;
@@ -141,10 +160,12 @@ export interface WebQueryRuntime extends WebDataRuntime {
     readonly dashboard: DashboardQueryService;
     readonly usage: UsageService;
     readonly calendar: WebCalendarQueryService;
+    readonly applications: WebApplicationProgressService;
     readonly settings: SystemSettingsService;
     readonly extensions: ExtensionService;
     readonly webSources: SqliteWebSourceRepository;
     readonly webJobs: WebJobQueryService;
+    readonly webJobDetails: WebJobDetailService;
     readonly webProfiles: WebProfileService;
   };
 }

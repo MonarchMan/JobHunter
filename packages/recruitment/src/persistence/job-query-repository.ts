@@ -1,5 +1,4 @@
 import { platformProviderKeys } from '@jobhunter/recruitment/contracts/platform';
-import { currentJobContentSql } from './current-job-sql.js';
 import { taskJobIdsSql } from './task-job-ids-sql.js';
 import type {
   CompanyLookupRepository,
@@ -76,7 +75,7 @@ interface JobQueryRow {
 }
 
 /** 数据库查询结果对应的行结构。 */
-interface JobDetailRow extends JobQueryRow {
+interface JobDetailRow extends Omit<JobQueryRow, 'score' | 'sort_value'> {
   readonly company_name: string;
   readonly source_id: string;
   readonly source_kind: 'official' | 'platform';
@@ -383,20 +382,12 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
     };
   }
 
-  /** 执行数据库组件对外暴露的操作。 */
+  /** 按职位主键读取详情，评分只关联该职位的当前内容。 */
   public get(
     jobId: Parameters<JobQueryRepository['get']>[0],
     profileVersionId?: Parameters<JobQueryRepository['get']>[1],
   ): JobDetail | null {
-    const scoreRelation = profileVersionId
-      ? this.scoreReader.relation(profileVersionId)
-      : undefined;
-    const scoreExpression = scoreRelation
-      ? `(SELECT MAX(snapshot.score)
-          FROM (${scoreRelation.sql}) snapshot
-          JOIN ${currentJobContentSql} jr ON jr.id = snapshot.content_id
-          WHERE jr.job_id = j.id)`
-      : 'NULL';
+    // 1、先定位职位，无需聚合整个画像的历史评分。
     const row = this.#client
       .prepare<unknown[], JobDetailRow>(
         `
@@ -404,15 +395,19 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
                j.external_job_id, j.title, j.department, j.job_family, j.job_subfamily, j.locations_json,
                j.employment_type, j.recruitment_category, j.experience_text, j.education_text, j.description,
                j.status, j.detail_url, j.apply_url, j.published_at, j.updated_at,
-               j.first_seen_at, j.last_seen_at, j.closed_at,
-               ${scoreExpression} AS score, j.updated_at AS sort_value
+               j.first_seen_at, j.last_seen_at, j.closed_at
         FROM jobs j
         JOIN companies company ON company.id = j.company_id
         JOIN job_sources source ON source.id = j.source_id
         WHERE j.id = ?`,
       )
-      .get(...(scoreRelation?.parameters ?? []), jobId);
+      .get(jobId);
     if (!row) return null;
+    // 2、沿用列表的按内容查询端口。缺少画像、当前内容或评分时保留空分数。
+    const score =
+      profileVersionId && row.content_id
+        ? (this.scoreReader.scores(profileVersionId, [row.content_id])[0]?.totalScore ?? null)
+        : null;
     return {
       id: parseId(row.id, 'Job'),
       companyId: parseId(row.company_id, 'Company'),
@@ -435,7 +430,7 @@ export class SqliteJobQueryRepository implements JobQueryRepository {
       applyUrl: row.apply_url,
       publishedAt: row.published_at === null ? null : utcInstant(row.published_at),
       updatedAt: utcInstant(row.updated_at),
-      score: scoreSchema.parse(row.score),
+      score: scoreSchema.parse(score),
       firstSeenAt: utcInstant(row.first_seen_at),
       lastSeenAt: utcInstant(row.last_seen_at),
       closedAt: row.closed_at === null ? null : utcInstant(row.closed_at),

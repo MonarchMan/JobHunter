@@ -47,7 +47,13 @@ export default async function TasksPage({
     (view === 'usage' ? firstSearchParameter(parameters, 'currency') : undefined) ??
     saved.get('usage-currency')?.value;
   const currency = requestedCurrency === 'CNY' ? 'CNY' : 'USD';
-  const report = view === 'usage' ? readUsagePage(parameters, currency) : null;
+  // 只启动当前页签的读取，让分区边界直接等待结果，避免已就绪的数据再走一轮占位。
+  const content =
+    view === 'pricing'
+      ? renderPricing()
+      : view === 'usage'
+        ? renderUsage(readUsagePage(parameters, currency))
+        : renderTasks(parameters);
   return (
     <main id="main-content" tabIndex={-1}>
       <ContextReturnLink />
@@ -63,31 +69,32 @@ export default async function TasksPage({
             }[view]
           }
         >
-          <TableRequestScope>
-            {view === 'pricing' ? (
-              <UsagePricing />
-            ) : report ? (
-              <UsageContent result={report} />
-            ) : (
-              <TasksContent parameters={parameters} />
-            )}
-          </TableRequestScope>
+          {content.then((table) => (
+            <TableRequestScope>{table}</TableRequestScope>
+          ))}
         </NavigationPanel>
       </TaskRefreshScope>
     </main>
   );
 }
 
-type TaskContentProperties = Readonly<{ parameters: SearchParameterSource }>;
+/** 仅定价页读取一次目录，读取失败仍在原面板内提示，保留其他任务页签。 */
+async function renderPricing(): Promise<ReactElement> {
+  try {
+    return <UsagePricing initial={(await getWebContainer()).pricing.list()} />;
+  } catch {
+    return <UsagePricing initial={null} />;
+  }
+}
 
 /** 用量报告独立流式呈现。 */
-async function UsageContent({ result }: { result: Promise<UsageSnapshot> }): Promise<ReactElement> {
+async function renderUsage(result: Promise<UsageSnapshot>): Promise<ReactElement> {
   await browserTestRenderDelay('usage');
   return <UsagePanel initial={await result} />;
 }
 
 /** 读取任务与 Agent 列表，明细仍由原有入口按需查询。 */
-async function TasksContent({ parameters }: TaskContentProperties): Promise<ReactElement> {
+async function renderTasks(parameters: SearchParameterSource): Promise<ReactElement> {
   const requestedCurrency = firstSearchParameter(parameters, 'currency');
   const displayCurrency: 'USD' | 'CNY' = requestedCurrency === 'CNY' ? 'CNY' : 'USD';
   const container = await getWebContainer();

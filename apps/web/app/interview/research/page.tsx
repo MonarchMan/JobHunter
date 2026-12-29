@@ -6,6 +6,7 @@ import { getWebContainer } from '../../../src/server/container.js';
 import { firstSearchParameter, type SearchParameterSource } from '../../../src/server/job-query.js';
 import { ContextReturnLink } from '../../components/layout/context-navigation.js';
 import { InterviewSectionNav } from '../interview-section-nav.js';
+import { renderInterviewSection } from '../section-loading.js';
 import { ResearchIndex } from './research-index.js';
 
 export const dynamic = 'force-dynamic';
@@ -17,10 +18,14 @@ function facetValues(values: readonly (string | null)[]): readonly string[] {
   );
 }
 /** 公开调研结果须逐条核对来源，只有接受的候选才进入网友面经。 */
-export default async function ResearchPage({
+export default function ResearchPage({
   searchParams,
 }: Readonly<{ searchParams: Promise<SearchParameterSource> }>): Promise<ReactElement> {
-  const parameters = await searchParams;
+  return renderInterviewSection(searchParams.then(renderResearch));
+}
+
+/** 未筛选时目录与筛选选项共用一次查询，选择条件后仍按仓储规则匹配。 */
+async function renderResearch(parameters: SearchParameterSource): Promise<ReactElement> {
   const filterResult = webCommunityExperienceFilterSchema.safeParse({
     ...(firstSearchParameter(parameters, 'company')
       ? { company: firstSearchParameter(parameters, 'company') }
@@ -42,7 +47,9 @@ export default async function ResearchPage({
       <ResearchIndex
         maximumQuestionsPerSource={maximumResearchQuestionsPerSource}
         requests={service.listRequests()}
-        accepted={service.listAccepted(acceptedFilter)}
+        accepted={
+          Object.keys(acceptedFilter).length ? service.listAccepted(acceptedFilter) : allAccepted
+        }
         acceptedFilter={acceptedFilter}
         returnTo={firstSearchParameter(parameters, 'returnTo')}
         acceptedTotal={allAccepted.length}

@@ -57,7 +57,7 @@ export class SqliteWebJobTraceRepository implements WebJobTraceRepository {
     this.#client = client;
   }
 
-  /** 执行数据库组件对外暴露的操作。 */
+  /** 只返回该职位当前内容和生效画像对应的评分及建议。 */
   public get(jobId: string): WebJobTrace {
     // 1、通过所有者的公开只读端口取得最新职位修订和当前画像身份。
     const revisions = this.history.revisions(jobId);
@@ -65,34 +65,29 @@ export class SqliteWebJobTraceRepository implements WebJobTraceRepository {
       const version = this.profiles.getCurrentVersion(profile.id);
       return version ? [version.id] : [];
     });
-    // 2、只查询匹配模块拥有的结果、规则和建议表，不读取招聘或用户表。
+    const revisionId = revisions[0]?.id;
+    if (!revisionId || !profileIds.length)
+      return { revisions: [...revisions], matches: [], standaloneAdvice: null };
+    // 2、每个职位每类元数据至多一条。先按唯一索引定位，再校验内容、画像和建议关联。
+    const profiles = JSON.stringify(profileIds);
     const matches = this.#client
       .prepare(
-        `WITH candidates AS (
-         SELECT mr.*,
-                ROW_NUMBER() OVER (PARTITION BY mr.profile_version_id ORDER BY mr.created_at DESC, mr.id DESC) AS preference
+        `SELECT mr.id, mr.profile_version_id, mr.filter_status, mr.total_score, mr.components_json,
+                mr.risks_json, mr.created_at, ma.result_json AS advice_json
          FROM ${matchMetadataSql} mr
-         WHERE mr.job_revision_id = ? AND mr.profile_version_id IN (SELECT value FROM json_each(?))
-       )
-       SELECT c.id, c.profile_version_id, c.filter_status, c.total_score, c.components_json,
-              c.risks_json, c.created_at,
-              (SELECT ma.result_json FROM ${adviceMetadataSql} ma WHERE ma.match_result_id = c.id ORDER BY ma.created_at DESC, ma.id DESC LIMIT 1) AS advice_json
-       FROM candidates c WHERE c.preference = 1 ORDER BY c.total_score DESC, c.created_at DESC`,
+         LEFT JOIN ${adviceMetadataSql} ma ON ma.job_id = mr.job_id AND ma.match_result_id = mr.id
+         WHERE mr.job_id = ? AND mr.job_revision_id = ?
+           AND mr.profile_version_id IN (SELECT value FROM json_each(?))`,
       )
-      .all(revisions[0]?.id ?? null, JSON.stringify(profileIds)) as Omit<
-      MatchRow,
-      'advice_task_status'
-    >[];
-    // 3、任务状态由通用任务端口读取；按原语义组合安全展示结果。
+      .all(jobId, revisionId, profiles) as Omit<MatchRow, 'advice_task_status'>[];
+    // 3、无关联评分的建议也须限定在当前职位，避免扫描其他职位的建议正文。
     const standalone = this.#client
       .prepare(
         `SELECT result_json AS advice_json FROM ${adviceMetadataSql}
-       WHERE match_result_id IS NULL AND job_revision_id = ?
-       AND profile_version_id IN (SELECT value FROM json_each(?))
-       ORDER BY created_at DESC, id DESC LIMIT 1`,
+         WHERE job_id = ? AND match_result_id IS NULL AND job_revision_id = ?
+           AND profile_version_id IN (SELECT value FROM json_each(?))`,
       )
-      .get(revisions[0]?.id ?? null, JSON.stringify(profileIds)) as
-      Pick<MatchRow, 'advice_json'> | undefined;
+      .get(jobId, revisionId, profiles) as Pick<MatchRow, 'advice_json'> | undefined;
     const standaloneAdvice = standalone
       ? advice({ ...standalone, advice_task_status: null })
       : null;
@@ -109,11 +104,9 @@ export class SqliteWebJobTraceRepository implements WebJobTraceRepository {
         createdAt: new Date(row.created_at).toISOString(),
         advice: advice({
           ...row,
-          advice_task_status: this.taskStatus.latest(
-            'match.score-job',
-            'jobRevisionId',
-            revisions[0]?.id ?? '',
-          ),
+          advice_task_status: row.advice_json
+            ? null
+            : this.taskStatus.latest('match.score-job', 'jobRevisionId', revisionId),
         }),
       })),
     };

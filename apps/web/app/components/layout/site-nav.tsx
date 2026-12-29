@@ -50,8 +50,6 @@ const MenuLink = memo(function MenuLink({
         .filter(Boolean)
         .join(' ')}
       href={link.href}
-      // 非当前菜单悬停即完整预热，避免点击后才编译路由和拉取页面数据。
-      prefetch={!current ? 'intent' : false}
       aria-current={current ? 'page' : undefined}
     >
       <Icon name={link.icon} />
@@ -110,7 +108,6 @@ export function SiteNav(): ReactElement {
                   .filter(Boolean)
                   .join(' ')}
                 href={link.href}
-                prefetch={!current ? 'intent' : false}
                 aria-current={current ? 'page' : undefined}
                 key={link.href}
                 onClick={() => moreNavigationReference.current?.removeAttribute('open')}

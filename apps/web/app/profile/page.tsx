@@ -6,7 +6,8 @@ import { EmptyStateIcon } from '../components/empty-state-icon.js';
 import type { ReactElement } from 'react';
 import { PageHeader } from '../components/layout/page-header.js';
 import { NavigationLink } from '../components/layout/navigation-pending.js';
-import { getWebContainer } from '../../src/server/container.js';
+import { resumeTemplates } from '@jobhunter/user/templates';
+import { getWebQueries } from '../../src/server/web-queries.js';
 import { firstSearchParameter, type SearchParameterSource } from '../../src/server/job-query.js';
 import { ResumeImport } from './resume-import.js';
 
@@ -24,8 +25,9 @@ export default async function ProfilePage({
 }: ProfilePageProperties): Promise<ReactElement> {
   const Container = embedded ? 'div' : 'main';
   const query = await searchParams;
-  const container = await getWebContainer();
-  const profiles = container.services.webProfiles.list();
+  // 查看档案只需查询投影与内置模板目录，导出或编辑时才装配写服务。
+  const { webProfiles } = await getWebQueries();
+  const profiles = webProfiles.list();
   const selectedId = firstSearchParameter(query, 'profile') ?? profiles[0]?.id;
   if (!selectedId) {
     return (
@@ -68,7 +70,7 @@ export default async function ProfilePage({
       </Container>
     );
   }
-  const detail = container.services.webProfiles.get(selectedId);
+  const detail = webProfiles.get(selectedId);
   const candidate = detail.versions.find(
     (version) => version.isCandidate && version.baseVersionId === detail.current.id,
   );
@@ -96,18 +98,13 @@ export default async function ProfilePage({
         }
       />
       <ResumeEditor
-        templateOptions={container.services.resumeTemplates
-          .listTemplates()
-          .map(({ key, name }) => ({ value: key, label: name }))}
+        templateOptions={resumeTemplates.map(({ key, name }) => ({ value: key, label: name }))}
         key={detail.current.id}
         profileId={detail.profile.id}
         versionId={detail.current.id}
         profile={effective}
       />
-      <ProfileVersions
-        detail={detail}
-        sources={container.services.webProfiles.resumeSources(selectedId)}
-      />
+      <ProfileVersions detail={detail} sources={webProfiles.resumeSources(selectedId)} />
     </Container>
   );
 }

@@ -3,6 +3,13 @@ import { expect, test } from '@playwright/test';
 import { expectQuery } from './table-actions.js';
 
 test('关键词筛选保留官网投递入口和详情返回条件', async ({ page }) => {
+  // 延迟真实详情读取，确认列表不提前请求，等待期间仍能看到返回入口。
+  await page.setExtraHTTPHeaders({ 'x-jobhunter-test-delay-section': 'job-detail' });
+  const details: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (/^\/(?:api\/)?jobs\/[a-f0-9-]{36}$/u.test(path)) details.push(path);
+  });
   await page.goto('/jobs');
   await expect(page.getByRole('link', { name: '历史算法实习生', exact: true })).toHaveCount(0);
   await page.getByText('筛选职位', { exact: true }).click();
@@ -16,8 +23,14 @@ test('关键词筛选保留官网投递入口和详情返回条件', async ({ pa
   await expect(link).toHaveAttribute('target', '_blank');
   await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   const list = page.url();
-  await page.getByRole('link', { name: '查看职位详情：大模型应用实习生' }).press('Enter');
+  const detail = page.getByRole('link', { name: '查看职位详情：大模型应用实习生' });
+  await detail.focus();
+  expect(details).toHaveLength(0);
+  await detail.press('Enter');
+  await expect(page.getByRole('status', { name: '正在加载职位详情' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '← 返回职位列表' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '职位描述' })).toBeVisible();
+  expect(details).toEqual([new URL(page.url()).pathname]);
   await page.getByRole('link', { name: '← 返回职位列表' }).click();
   await expect(page).toHaveURL(list);
   await expect(keyword).toHaveValue('大模型');

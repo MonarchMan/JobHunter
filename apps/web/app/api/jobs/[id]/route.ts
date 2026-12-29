@@ -6,7 +6,7 @@ import {
   errorResponse,
   notFoundResponse,
 } from '../../../../src/server/http.js';
-import { getWebContainer } from '../../../../src/server/container.js';
+import { getWebQueries } from '../../../../src/server/web-queries.js';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,8 +20,8 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
   try {
     const { id } = await context.params;
     const profile = new URL(request.url).searchParams.get('profile') ?? undefined;
-    const container = await getWebContainer();
-    return dataResponse(container.services.webJobDetails.get(id, profile));
+    const { webJobDetails } = await getWebQueries();
+    return dataResponse(webJobDetails.get(id, profile));
   } catch (error) {
     if (error instanceof JobNotFoundError) return notFoundResponse('职位不存在。');
     if (error instanceof ZodError || error instanceof TypeError) return badRequestResponse();

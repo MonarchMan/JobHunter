@@ -1,7 +1,9 @@
 import path from 'node:path';
 import type { RevisionSnapshot } from '../../src/data-revisions.js';
 import { taskServiceRequestSchema } from '../../src/tasks/host/host-bridge-protocol.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resolveRuntimeText, SecretString } from '../../src/config/index.js';
+import { taskHostConfiguration } from '../../src/tasks/host/host-client.js';
 import { mkdtemp, rm, symlink, access, rename, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fork, type ChildProcess, spawn } from 'node:child_process';
@@ -34,6 +36,26 @@ function waitForShutdown(signal: AbortSignal): Promise<void> {
 }
 const roots: string[] = [];
 const services: { close(): Promise<void>; finished: Promise<void> }[] = [];
+it('页面和写接口分别加载配置模块时，宿主仍能识别相同和不同的密钥', async () => {
+  const input = { workspaceRoot: tmpdir(), environment: {} };
+  const settings = 'API_KEY=example-model\nGMAIL_CLIENT_SECRET=example-mail';
+  const local = resolveRuntimeText(input, settings, '');
+  // 模拟生产分块独立加载的类，写接口复用页面初始化的配置。
+  vi.resetModules();
+  const other = await import('../../src/config/index.js');
+  const shared = other.resolveRuntimeText(input, settings, '');
+  expect(shared.model.apiKey.value).not.toBeInstanceOf(SecretString);
+  expect(taskHostConfiguration(shared)).toBe(taskHostConfiguration(local));
+  for (const key of ['API_KEY', 'GMAIL_CLIENT_SECRET']) {
+    const changed = other.resolveRuntimeText(
+      { ...input, environment: { [key]: 'different' } },
+      settings,
+      '',
+    );
+    expect(taskHostConfiguration(changed)).not.toBe(taskHostConfiguration(local));
+  }
+});
+
 it('keeps owner diagnostics separate from the authoritative process lock', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'jh-owner-'));
   roots.push(root);

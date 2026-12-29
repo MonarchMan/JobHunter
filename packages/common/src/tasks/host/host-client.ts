@@ -9,7 +9,7 @@ export { requestTaskService, HostBridgeConnectionError } from './host-bridge-cli
 /** 配置来源标签不影响等价性；密钥参与摘要但绝不通过 IPC 或日志传输明文。 */
 export function taskHostConfiguration(config: AppConfig): string {
   function values(value: unknown): unknown {
-    if (value instanceof SecretString) return value.reveal();
+    if (SecretString.is(value)) return value.reveal();
     if (Array.isArray(value)) return value.map(values);
     if (value && typeof value === 'object') {
       if ('value' in value && 'source' in value) return values(value.value);

@@ -2,7 +2,6 @@
 import {
   memo,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -10,7 +9,7 @@ import {
   type SubmitEvent,
 } from 'react';
 import type { ManagedPrice, PriceSetting } from '@jobhunter/common/config/pricing-settings';
-import { useSearchParams } from 'next/navigation.js';
+import { useRouter, useSearchParams } from 'next/navigation.js';
 import { parsePageSize } from '../../src/shared/page-size.js';
 import { NumberField } from '../components/forms/number-field.js';
 import { SelectField } from '../components/forms/select-field.js';
@@ -33,13 +32,16 @@ const priceFormat = new Intl.NumberFormat('zh-CN', {
 });
 
 /** 价格目录只在进入管理页后加载，留空的单价继承当前配置。 */
-export function UsagePricing(): ReactElement {
-  const [rows, setRows] = useState<ManagedPrice[] | null>(null);
+export function UsagePricing({
+  initial,
+}: Readonly<{ initial: ManagedPrice[] | null }>): ReactElement {
+  const [rows, setRows] = useState(initial);
+  const router = useRouter();
   const search = useSearchParams();
   const pageSize = parsePageSize(search.get('pricePageSize'));
   const query = search.get('priceQuery') ?? '';
   const [edit, setEdit] = useState<ManagedPrice | 'new' | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initial ? '' : '无法读取定价。');
   const [busy, setBusy] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const add = useRef<HTMLButtonElement>(null);
@@ -68,21 +70,6 @@ export function UsagePricing(): ReactElement {
     alert.current.focus({ preventScroll: true });
     alert.current.scrollIntoView({ block: 'center' });
   }, [error]);
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetch('/api/settings/pricing', { signal: controller.signal, cache: 'no-store' })
-      .then(async (response) => {
-        if (!response.ok) throw Error();
-        const body = (await response.json()) as { data: ManagedPrice[] };
-        if (!controller.signal.aborted) setRows(body.data);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setError('无法读取定价。');
-      });
-    return () => {
-      controller.abort();
-    };
-  }, []);
   async function save(event: SubmitEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -104,30 +91,34 @@ export function UsagePricing(): ReactElement {
     });
   }
   /** 写入后始终使用最新目录，筛选词变化不重建行操作。 */
-  const update = useCallback(async function update(
-    method: 'PATCH' | 'DELETE',
-    entry: object,
-  ): Promise<void> {
-    setBusy(true);
-    setError('');
-    try {
-      const response = await fetch('/api/settings/pricing', {
-        method,
-        headers: await mutationHeaders(),
-        body: JSON.stringify(entry),
-      });
-      if (!response.ok) throw Error();
-      const body = (await response.json()) as { data: ManagedPrice[] };
-      setRows(body.data);
-      setEdit(null);
-    } catch {
-      setError(
-        method === 'DELETE' ? '删除定价失败，请重试。' : '保存失败，请检查供应商主机、模型和单价。',
-      );
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+  const update = useCallback(
+    async function update(method: 'PATCH' | 'DELETE', entry: object): Promise<void> {
+      setBusy(true);
+      setError('');
+      try {
+        const response = await fetch('/api/settings/pricing', {
+          method,
+          headers: await mutationHeaders(),
+          body: JSON.stringify(entry),
+        });
+        if (!response.ok) throw Error();
+        const body = (await response.json()) as { data: ManagedPrice[] };
+        setRows(body.data);
+        setEdit(null);
+        // 先应用写响应，再使导航缓存失效，避免快速切回页签时恢复修改前的目录。
+        router.refresh();
+      } catch {
+        setError(
+          method === 'DELETE'
+            ? '删除定价失败，请重试。'
+            : '保存失败，请检查供应商主机、模型和单价。',
+        );
+      } finally {
+        setBusy(false);
+      }
+    },
+    [router],
+  );
   const beginEdit = useCallback((item: ManagedPrice | 'new', button: HTMLButtonElement) => {
     origin.current = { button, top: window.scrollY };
     setEdit(item);

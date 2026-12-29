@@ -4,8 +4,8 @@ import { PageTabs } from '../components/layout/page-tabs.js';
 import { NavigationPanel } from '../components/layout/navigation-panel.js';
 import { ContextReturnLink } from '../components/layout/context-navigation.js';
 import { firstSearchParameter, type SearchParameterSource } from '../../src/server/job-query.js';
-import ProfilePage from '../profile/page.js';
-import { ApplicationsProgressContent } from '../applications/page.js';
+import renderProfile from '../profile/page.js';
+import { ApplicationsProgressContent as renderProgress } from '../applications/page.js';
 import styles from './my.module.css';
 
 export const dynamic = 'force-dynamic';
@@ -34,13 +34,9 @@ export default async function MyPage({ searchParams }: MyPageProperties): Promis
           viewKey={tab}
           loadingLabel={tab === 'applications' ? '正在加载应聘进展' : '正在加载个人资料'}
         >
-          {tab === 'applications' ? (
-            <ApplicationsProgressContent
-              selectedApplicationId={firstSearchParameter(query, 'application')}
-            />
-          ) : (
-            <ProfilePage searchParams={Promise.resolve(query)} embedded />
-          )}
+          {tab === 'applications'
+            ? renderProgress({ selectedApplicationId: firstSearchParameter(query, 'application') })
+            : renderProfile({ searchParams, embedded: true })}
         </NavigationPanel>
       </section>
     </main>

@@ -6,7 +6,7 @@ import { NavigationLink } from '../components/layout/navigation-pending.js';
 import { ContextLink, ContextReturnLink } from '../components/layout/context-navigation.js';
 import { firstSearchParameter, type SearchParameterSource } from '../../src/server/job-query.js';
 import { CompanyLogo } from '../components/company-logo.js';
-import { getWebContainer } from '../../src/server/container.js';
+import { getWebQueries } from '../../src/server/web-queries.js';
 import type { WebApplicationProgress } from '@jobhunter/recruitment/contracts/application-progress-web';
 import styles from './applications-progress.module.css';
 
@@ -74,8 +74,7 @@ export async function ApplicationsProgressContent({
 }: Readonly<{
   selectedApplicationId?: string | undefined;
 }> = {}): Promise<ReactElement> {
-  const container = await getWebContainer();
-  const progress = container.services.applications.list();
+  const progress = (await getWebQueries()).applications.list();
   return (
     <>
       {progress.companies.length === 0 ? (

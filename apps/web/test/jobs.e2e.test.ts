@@ -241,7 +241,13 @@ describe('Web job listing', () => {
       }
       expect(repository.query({ ...filter, page: 1, minimumScore: 0 }).total).toBe(3);
       expect(repository.query({ ...filter, page: 1, minimumScore: 100 }).items).toEqual([]);
+      // 4、详情只请求所选职位的当前内容。无画像不查分，零分与无分数保持区分。
+      scores.mockClear();
+      expect(repository.get(parseId(jobId(401), 'Job'))?.score).toBeNull();
+      expect(scores).not.toHaveBeenCalled();
       expect(repository.get(parseId(jobId(401), 'Job'), profile)?.score).toBe(78);
+      expect(scores).toHaveBeenCalledExactlyOnceWith(profile, [jobId(503)]);
+      expect(repository.get(parseId(jobId(404), 'Job'), profile)?.score).toBe(0);
       expect(repository.get(parseId(jobId(405), 'Job'), profile)?.score).toBeNull();
       const otherProfile = parseId(jobId(998), 'ProfileVersion');
       expect(

@@ -1,4 +1,4 @@
-import { Fragment, Suspense, type ReactElement } from 'react';
+import { Fragment, type ReactElement } from 'react';
 import { renderSection } from './render-section.js';
 import { SectionLoading } from './section-loading.js';
 
@@ -12,16 +12,8 @@ export function NavigationPanel({
   viewKey: string;
   loadingLabel: string;
   fallbackClassName?: string | undefined;
-  children: ReactElement | Promise<ReactElement>;
+  children: Promise<ReactElement>;
 }>): ReactElement {
   const fallback = <SectionLoading label={loadingLabel} className={fallbackClassName} />;
-  // 已经启动的读取可直接判断是否就绪，嵌套组件仍由 React 管理等待。
-  if (children instanceof Promise) {
-    return <Fragment key={viewKey}>{renderSection(children, fallback)}</Fragment>;
-  }
-  return (
-    <Suspense key={viewKey} fallback={fallback}>
-      {children}
-    </Suspense>
-  );
+  return <Fragment key={viewKey}>{renderSection(children, fallback)}</Fragment>;
 }

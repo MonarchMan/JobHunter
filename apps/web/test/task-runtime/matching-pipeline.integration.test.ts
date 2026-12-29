@@ -198,14 +198,23 @@ describe('matching persistence pipeline', () => {
       progress: { items: [{ status: 'succeeded' }] },
     });
     expect(model.requests).toHaveLength(Number(modelEnabled || adviceEnabled));
+    const latest = vi.fn(() => null);
     const traceRepository = new SqliteWebJobTraceRepository(
       fixture.handle.client,
       new SqliteJobHistoryReader(fixture.handle.client),
       fixture.profiles,
-      { latest: () => null },
+      { latest },
     );
     const trace = traceRepository.get(jobId);
     expect(trace.matches).toHaveLength(Number(rulesEnabled || modelEnabled));
+    // 有建议时直接显示正文，只有缺少建议的评分才需要查询任务状态。
+    if (adviceEnabled) expect(latest).not.toHaveBeenCalled();
+    else
+      expect(latest).toHaveBeenCalledExactlyOnceWith(
+        'match.score-job',
+        'jobRevisionId',
+        revisionId,
+      );
     if (modelEnabled && !rulesEnabled) {
       expect(trace.matches[0]).toMatchObject({
         totalScore: 90,

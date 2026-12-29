@@ -5,12 +5,19 @@ test('菜单与标签导航保留页面，后退恢复任务列表，窄屏可�
   await page.goto('/jobs');
   const origin = await page.evaluate(() => performance.timeOrigin);
   const nav = page.getByRole('navigation', { name: '主导航' });
+  // 快速进入菜单和页签时，指针经过与聚焦不应额外请求目标页面。
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === '/tasks') requests.push(url.searchParams.get('tab') ?? 'tasks');
+  });
   await nav.getByRole('link', { name: '任务', exact: true }).click();
   const tabs = page.getByRole('navigation', { name: '任务视图' });
   const usage = tabs.getByRole('link', { name: '用量统计' });
   await usage.click();
   await expect(usage).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/\/tasks\?tab=usage$/);
+  expect(requests).toEqual(['tasks', 'usage']);
   await page.goBack();
   await expect(page.getByRole('table', { name: '后台任务列表' })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });

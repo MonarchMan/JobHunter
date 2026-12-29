@@ -18,8 +18,6 @@ import { SqliteAgentRunCleanup } from '@jobhunter/common/persistence/agent-run-c
 import { SqliteAgentRunStore } from '@jobhunter/common/persistence/agent-runs';
 import { SqliteMatchingJobReader } from '@jobhunter/recruitment/persistence/matching-job-reader';
 import { SqliteProfileIdentityReader } from '@jobhunter/user/persistence/profile-identity-reader';
-import { SqliteJobHistoryReader } from '@jobhunter/recruitment/persistence/job-history-reader';
-import { SqliteTaskRelationStatusReader } from '@jobhunter/common/persistence/task-relation-status-reader';
 import { WebPlatformService } from '@jobhunter/recruitment/platform-application/web-platforms';
 import { PlatformActivityService } from '@jobhunter/recruitment/platform-application/platform-activity';
 import { createPlatformTaskHandler } from '@jobhunter/recruitment/platform-application/platforms';
@@ -39,11 +37,10 @@ import type { WebProfileService } from '@jobhunter/user/profile/web-profile-serv
 import { WebResumeDeletionService } from '@jobhunter/user/profile/web-resume-deletion-service';
 import { ResumePolishService } from '@jobhunter/user/profile/resume-polish-service';
 import type { WebCalendarQueryService } from '@jobhunter/recruitment/calendar/web-calendar-query-service';
-import { ApplicationProgressQueryService } from '@jobhunter/recruitment/applications/application-progress-service';
-import { WebApplicationProgressService } from '@jobhunter/recruitment/applications/web-application-progress-service';
+import type { WebApplicationProgressService } from '@jobhunter/recruitment/applications/web-application-progress-service';
 import type { DashboardQueryService } from './dashboard/query-service.js';
 import type { JobQueryService } from '@jobhunter/recruitment/jobs/job-query-service';
-import { WebJobDetailService } from '@jobhunter/matching/application/web-job-detail-service';
+import type { WebJobDetailService } from '@jobhunter/matching/application/web-job-detail-service';
 import type { WebJobQueryService } from '@jobhunter/matching/application/web-job-query-service';
 import {
   createJobAnalysis,
@@ -82,7 +79,6 @@ import type { AppConfig } from '@jobhunter/common/config/index';
 import { SqliteArtifactStore } from '@jobhunter/user/persistence/artifact-store';
 import { NodeResumeFileReader } from '@jobhunter/user/persistence/resume-file-reader';
 import { SqliteMatchingRepository } from '@jobhunter/matching/persistence';
-import { SqliteWebJobTraceRepository } from '@jobhunter/matching/persistence/web-job-trace-repository';
 import { SqliteSourceManagementRepository } from '@jobhunter/recruitment/persistence/source-management-repository';
 import { SqliteTaskRepository } from '@jobhunter/common/persistence/tasks';
 import { SqliteWebDiagnosticsRepository } from '@jobhunter/recruitment/persistence/web-diagnostics-repository';
@@ -198,7 +194,6 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     options,
     database,
     preferences,
-    recruitmentMailRepository,
     ids,
     clock,
     jobs,
@@ -418,15 +413,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     dashboard: base.services.dashboard,
     jobs,
     webJobs,
-    webJobDetails: new WebJobDetailService({
-      jobs,
-      trace: new SqliteWebJobTraceRepository(
-        database.client,
-        new SqliteJobHistoryReader(database.client),
-        profileRepository,
-        new SqliteTaskRelationStatusReader(database.client),
-      ),
-    }),
+    webJobDetails: base.services.webJobDetails,
     sources,
     webSources: new WebSourceService({
       repository: base.services.webSources,
@@ -481,9 +468,7 @@ export function completeWebContainer(base: WebQueryRuntime): WebApplicationConta
     mailboxes,
     maintenance,
     calendar: base.services.calendar,
-    applications: new WebApplicationProgressService(
-      new ApplicationProgressQueryService(recruitmentMailRepository),
-    ),
+    applications: base.services.applications,
     sourceSchedules,
     experiences: new InterviewExperienceService({
       repository: new SqliteInterviewExperienceRepository(database.client),

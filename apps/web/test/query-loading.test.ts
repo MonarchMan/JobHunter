@@ -48,6 +48,8 @@ it('同库宿主的并发查询不求值写模块，首次完整装配只扩展�
   const full = { ensureTaskHost: vi.fn().mockResolvedValue(undefined) };
   probes.complete.mockReturnValue(full);
   const { getWebContainer, getWebMutationContainer } = await import('../src/server/container.js');
+  // 导入页面入口不应求值写实现，跨分块复用已有容器时也无需重新加载。
+  expect(probes.loadFullModule).not.toHaveBeenCalled();
   const containers = await Promise.all([
     getCompleteWebRuntime(runtime),
     getWebContainer(),
@@ -123,6 +125,26 @@ it('来源校验失败不销毁已发布的对话连接，重试成功后写容�
   await getWebContainer();
   expect(probes.complete).toHaveBeenCalledExactlyOnceWith(queries);
   expect(probes.loadBase).toHaveBeenCalledOnce();
+});
+
+it('已初始化宿主首次读取职位详情时复用查询实例，保留画像且不加载写模块', async () => {
+  const id = '018f0000-0000-7000-8000-000000000401';
+  const profile = '018f0000-0000-7000-8000-000000000602';
+  const get = vi.fn().mockReturnValue({ id });
+  probes.loadBase.mockResolvedValue({
+    options: { sourcesInitializedByHost: true },
+    services: { webJobDetails: { get } },
+  });
+  const { GET } = await import('../app/api/jobs/[id]/route.js');
+  const response = await GET(
+    new Request(`http://127.0.0.1:3210/api/jobs/${id}?profile=${profile}`),
+    {
+      params: Promise.resolve({ id }),
+    },
+  );
+  expect(await response.json()).toEqual({ data: { id } });
+  expect(get).toHaveBeenCalledExactlyOnceWith(id, profile);
+  expect(probes.loadFullModule).not.toHaveBeenCalled();
 });
 
 it('平台浏览记录在任务宿主不可用时仍可通过本地写入口保存', async () => {

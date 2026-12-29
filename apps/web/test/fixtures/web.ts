@@ -3,7 +3,7 @@ import { resolveAppConfig, resolveBootstrapConfig } from '@jobhunter/common/conf
 import {
   createLocalWebContainer,
   type WebApplicationContainer,
-} from '../../src/server/container.js';
+} from '../../src/server/write-runtime.js';
 import { testDatabase } from './database.js';
 
 /** 使用独立数据目录装配 Web 服务，保留显式播种和重启的能力，不启动任务宿主。 */

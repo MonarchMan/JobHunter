@@ -20,10 +20,27 @@ export interface SourcedValue<T> {
 /** 根据模型 Base URL 推断出的传输协议类型。 */
 export type ModelProvider = 'openai-compatible' | 'anthropic';
 
-/** A secret can only be exposed through an explicit call and serializes as redacted text. */
+// Web 页面和接口可能各自加载配置模块，无法依赖同一个类构造器。
+const secretStringBrand = Symbol.for('jobhunter.config.SecretString');
+
 /** 防止密钥在日志、JSON 和字符串插值中意外泄露。 */
 export class SecretString {
   readonly #value: string;
+
+  /** 标记放在原型上，对象展开和序列化不会复制密钥身份。 */
+  public get [secretStringBrand](): boolean {
+    return #value in this;
+  }
+
+  /** 仅用于识别已解析配置中的密钥包装对象，兼容不同构建分块。 */
+  public static is(value: unknown): value is SecretString {
+    return (
+      typeof value === 'object' &&
+      value !== null &&
+      secretStringBrand in value &&
+      value[secretStringBrand] === true
+    );
+  }
 
   public constructor(value: string) {
     if (value.trim().length === 0) throw new TypeError('Secret value must not be empty.');

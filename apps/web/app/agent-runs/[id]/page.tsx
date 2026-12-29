@@ -12,6 +12,7 @@ import {
 import { PageHeader } from '../../components/layout/page-header.js';
 import { TruncatedText } from '../../components/lists/truncated-text.js';
 import { getWebContainer } from '../../../src/server/container.js';
+import { isDevelopmentPlaceholder } from '../../../src/server/dev-route-placeholder.js';
 import dataTableStyles from '../../components/lists/data-table.module.css';
 import styles from './page.module.css';
 
@@ -20,8 +21,9 @@ export const metadata: Metadata = { title: 'Agent 运行详情' };
 
 export default async function AgentRunPage({
   params,
-}: Readonly<{ params: Promise<{ readonly id: string }> }>): Promise<ReactElement> {
+}: Readonly<{ params: Promise<{ readonly id: string }> }>): Promise<ReactElement | null> {
   const { id } = await params;
+  if (isDevelopmentPlaceholder(id)) return null;
   const container = await getWebContainer();
   const run = container.services.diagnostics.getAgentRun(id);
   if (!run) notFound();

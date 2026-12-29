@@ -87,6 +87,11 @@ test('切换币种保留请求数与用量，图表支持时段筛选', async ({
 });
 
 test('定价分页与搜索可用，自定义报价展示四位小数且编辑保留原值，删除需确认', async ({ page }) => {
+  const reads: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/settings/pricing')
+      reads.push(request.url());
+  });
   await page.goto('/tasks?tab=pricing');
   const table = page.getByRole('table', { name: '模型定价' });
   const rows = table.locator('tbody tr');
@@ -97,6 +102,7 @@ test('定价分页与搜索可用，自定义报价展示四位小数且编辑�
     .getByRole('link', { name: '2', exact: true })
     .click();
   await expect(rows.first().getByRole('rowheader')).not.toHaveText(first);
+  expect(reads).toEqual([]);
   await page.getByRole('button', { name: '新增定价' }).click();
   await page.getByLabel('供应商主机').fill('unused.example.test');
   await page.getByLabel('模型', { exact: true }).fill('unused-fixture');
@@ -106,6 +112,12 @@ test('定价分页与搜索可用，自定义报价展示四位小数且编辑�
   const price = page.getByLabel('输出', { exact: true });
   await price.fill('2.257891');
   await page.getByRole('button', { name: '保存' }).click();
+  await expect(page.getByRole('searchbox')).toBeVisible();
+  // 短时间内切回定价页也必须使用保存后的目录。
+  const tabs = page.getByRole('navigation', { name: '任务视图' });
+  await tabs.getByRole('link', { name: '用量统计' }).click();
+  await expect(page.getByRole('combobox', { name: '供应商 / 模型' })).toBeVisible();
+  await tabs.getByRole('link', { name: '模型定价' }).click();
   await page.getByRole('searchbox').fill('unused.example.test');
   const row = table.getByRole('row', { name: /unused-fixture/ });
   await expect(row).toContainText('2.2579');

@@ -3,10 +3,10 @@ import { MatchAnalysis } from './match-analysis.js';
 import type { Metadata } from 'next';
 import type { WebJobDetail } from '@jobhunter/matching/contracts/web';
 import { notFound } from 'next/navigation.js';
-import { Suspense, type ReactElement } from 'react';
+import { Fragment, type ReactElement } from 'react';
 import { JobStatus } from '../job-status.js';
 import { JobViewActivity } from '../job-view-activity.js';
-import { getWebContainer } from '../../../src/server/container.js';
+import { getWebQueries } from '../../../src/server/web-queries.js';
 import { browserTestRenderDelay } from '../../../src/server/browser-test-render-delay.js';
 import { firstSearchParameter, type SearchParameterSource } from '../../../src/server/job-query.js';
 import { JobScoreAction } from '../job-score-action.js';
@@ -14,6 +14,8 @@ import { CompanyLogo } from '../../components/company-logo.js';
 import { safeReturnHref } from '../../../src/shared/context-navigation.js';
 import { NavigationLink } from '../../components/layout/navigation-pending.js';
 import { PageHeader } from '../../components/layout/page-header.js';
+import { renderSection } from '../../components/layout/render-section.js';
+import { isDevelopmentPlaceholder } from '../../../src/server/dev-route-placeholder.js';
 import { SectionLoading } from '../../components/layout/section-loading.js';
 import styles from './page.module.css';
 
@@ -82,8 +84,10 @@ function JobAdviceBlock({
 export default async function JobDetailPage({
   params,
   searchParams,
-}: JobDetailPageProperties): Promise<ReactElement> {
+}: JobDetailPageProperties): Promise<ReactElement | null> {
   const [{ id }, query] = await Promise.all([params, searchParams]);
+  // 开发宿主只加载路由代码。占位段不可能是职位 UUID，不进入查询或浏览记录流程。
+  if (isDevelopmentPlaceholder(id)) return null;
   const profile = firstSearchParameter(query, 'profile');
   // 1、仅接受已知业务页面，保留来自列表或任务的真实上下文。
   const returnTo = safeReturnHref(firstSearchParameter(query, 'returnTo'));
@@ -96,37 +100,31 @@ export default async function JobDetailPage({
           ? '← 返回职位列表'
           : '← 返回上一页'}
       </NavigationLink>
-      <Suspense
-        key={id}
-        fallback={
+      <Fragment key={id}>
+        {renderSection(
+          renderJobDetail(id, profile),
           <>
             <PageHeader title="职位详情" />
             <SectionLoading label="正在加载职位详情" />
-          </>
-        }
-      >
-        <JobDetailContent id={id} profile={profile} />
-      </Suspense>
+          </>,
+        )}
+      </Fragment>
     </main>
   );
 }
 
 /** 平台职位存在且实际展示后才挂载浏览记录。 */
-async function JobDetailContent({
-  id,
-  profile,
-}: Readonly<{ id: string; profile: string | undefined }>): Promise<ReactElement> {
+async function renderJobDetail(id: string, profile: string | undefined): Promise<ReactElement> {
   await browserTestRenderDelay('job-detail');
-  const container = await getWebContainer();
-  const currentProfileVersionId =
-    profile ?? container.services.webProfiles.list()[0]?.currentVersionId ?? undefined;
-  let job: ReturnType<typeof container.services.webJobDetails.get>;
+  const { webJobDetails, webProfiles } = await getWebQueries();
+  let job: WebJobDetail;
   try {
-    job = container.services.webJobDetails.get(id, profile);
+    job = webJobDetails.get(id, profile);
   } catch (error) {
     if (error instanceof JobNotFoundError) notFound();
     throw error;
   }
+  const currentProfileVersionId = profile ?? webProfiles.list()[0]?.currentVersionId ?? undefined;
   return (
     <>
       {job.sourceKind === 'platform' ? <JobViewActivity key={job.id} jobId={job.id} /> : null}

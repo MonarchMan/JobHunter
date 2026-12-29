@@ -42,7 +42,9 @@ export function ResumeTemplateEntry({
       };
       if (!response.ok || !body.data?.draft?.id)
         throw new Error(body.error?.message ?? '无法打开简历制作页。');
-      const href = `/resume-studio/${encodeURIComponent(body.data.draft.id)}`;
+      // 仅传递入口标识，返回时复用已经访问过的资料路由。
+      const from = window.location.pathname === '/my' ? '?from=my' : '';
+      const href = `/resume-studio/${encodeURIComponent(body.data.draft.id)}${from}`;
       startNavigation(() => {
         router.push(href);
       });

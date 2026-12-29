@@ -41,7 +41,7 @@ interface TaskHostInput {
 /** 线程配置快照仅通过内部通道传递，SecretString 在目标线程恢复。 */
 function serializeConfig(config: AppConfig): string {
   function visit(value: unknown): unknown {
-    if (value instanceof SecretString) return { __taskSecret: value.reveal() };
+    if (SecretString.is(value)) return { __taskSecret: value.reveal() };
     if (Array.isArray(value)) return value.map(visit);
     if (value && typeof value === 'object')
       return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, visit(item)]));
