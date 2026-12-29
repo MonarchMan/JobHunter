@@ -15,8 +15,8 @@ import {
 import { TableRequestScope } from '../components/lists/table-request.js';
 import { TruncatedText } from '../components/lists/truncated-text.js';
 import { DataTable, type TableColumn } from '../components/lists/data-table.js';
-import { TaskActions } from './task-actions.js';
-import { taskPresentation } from './task-presentation.js';
+import { TaskActions, TaskActionScope } from './task-actions.js';
+import { diagnosticTime as time, taskPresentation } from './task-presentation.js';
 import { TaskFilterForm } from './task-filter-form.js';
 import {
   AgentRunDetailsDialog,
@@ -26,17 +26,6 @@ import {
 import { CurrencySelect } from './currency-select.js';
 import dataTableStyles from '../components/lists/data-table.module.css';
 import styles from './page.module.css';
-
-const timeFormatter = new Intl.DateTimeFormat('zh-CN', {
-  dateStyle: 'short',
-  timeZone: 'Asia/Shanghai',
-  timeStyle: 'medium',
-});
-
-/** 列表共享格式化器，避免为每个时间单元格重复创建实例。 */
-function time(value: string | null): string {
-  return value ? timeFormatter.format(new Date(value)) : '—';
-}
 
 /** 根据开始和完成时间显示执行耗时；时间缺失时不推算未完成任务的最终耗时。 */
 function taskDuration({
@@ -163,38 +152,39 @@ export function DiagnosticTables({
             const presentation = taskPresentation(task);
             const duration = taskDuration(task);
             return (
-              <DiagnosticRecord key={task.id}>
-                <td role="cell">
-                  <strong>
-                    <TaskDetailsDialog
-                      id={task.id}
-                      kind={task.kind}
-                      taskType={task.taskType}
-                      revision={diagnosticsRevision}
-                      openFromUrl={selectedTask === task.id}
-                      onComplete={refreshAfterAction}
+              <TaskActionScope key={task.id} onComplete={refreshAfterAction}>
+                <DiagnosticRecord>
+                  <td role="cell">
+                    <strong>
+                      <TaskDetailsDialog
+                        id={task.id}
+                        kind={task.kind}
+                        taskType={task.taskType}
+                        revision={diagnosticsRevision}
+                        openFromUrl={selectedTask === task.id}
+                      />
+                    </strong>
+                  </td>
+                  <td role="cell">
+                    <span className={`status status-${presentation.status}`}>
+                      {presentation.label}
+                    </span>
+                  </td>
+                  <td role="cell">{String(task.attemptCount)}</td>
+                  <td role="cell">
+                    {presentation.error ? <TruncatedText value={presentation.error} /> : '—'}
+                  </td>
+                  <td role="cell">
+                    <TruncatedText
+                      value={duration}
+                      tooltip={`${time(task.startedAt)} - ${time(task.finishedAt)}`}
                     />
-                  </strong>
-                </td>
-                <td role="cell">
-                  <span className={`status status-${presentation.status}`}>
-                    {presentation.label}
-                  </span>
-                </td>
-                <td role="cell">{String(task.attemptCount)}</td>
-                <td role="cell">
-                  {presentation.error ? <TruncatedText value={presentation.error} /> : '—'}
-                </td>
-                <td role="cell">
-                  <TruncatedText
-                    value={duration}
-                    tooltip={`${time(task.startedAt)} - ${time(task.finishedAt)}`}
-                  />
-                </td>
-                <td role="cell">
-                  <TaskActions task={task} onComplete={refreshAfterAction} />
-                </td>
-              </DiagnosticRecord>
+                  </td>
+                  <td role="cell">
+                    <TaskActions task={task} />
+                  </td>
+                </DiagnosticRecord>
+              </TaskActionScope>
             );
           })}
         </DataTable>
@@ -207,7 +197,9 @@ export function DiagnosticTables({
           data-agent-section
         >
           <div className={styles.sectionHeading}>
-            <h2 id="agent-heading">Agent 运行</h2>
+            <h2 id="agent-heading" tabIndex={-1} className={styles.tableAnchor}>
+              Agent 运行
+            </h2>
             <CurrencySelect value={displayCurrency} hrefs={currencyHrefs} />
           </div>
           <DataTable
@@ -234,13 +226,18 @@ export function DiagnosticTables({
               currentPage: diagnostics.agentPagination.current,
               totalPages: diagnostics.agentPagination.totalPages,
               label: 'Agent 运行分页',
+              scrollTargetId: 'agent-heading',
               createHref: (page) => `/tasks${pageHref(parameters, 'agentPage', page)}`,
             }}
           >
             {diagnostics.agentRuns.map((run) => (
               <DiagnosticRecord key={run.id}>
                 <td role="cell">
-                  <AgentRunDetailsDialog run={run} openFromUrl={selectedAgent === run.id} />
+                  <AgentRunDetailsDialog
+                    run={run}
+                    revision={run.status === 'running' ? diagnosticsRevision : 0}
+                    openFromUrl={selectedAgent === run.id}
+                  />
                 </td>
                 <td role="cell">
                   <span className={`status status-${run.status}`}>

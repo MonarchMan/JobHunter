@@ -3,6 +3,20 @@ import { openTasks, expectQuery } from './table-actions.js';
 import { webTaskSchema } from '@jobhunter/recruitment/contracts/web';
 import { detailBatchIds as ids } from '../fixtures/task-detail-batches.js';
 
+test('默认地址清除未提交的筛选，不改变暂停状态', async ({ page }) => {
+  await openTasks(page, '');
+  const form = page.getByRole('form', { name: '任务筛选' });
+  const search = form.getByRole('searchbox');
+  const type = form.getByRole('combobox', { name: '类型' });
+  await search.fill('未提交搜索');
+  await type.click();
+  await page.getByRole('option', { name: '简历处理' }).click();
+  await form.getByRole('link', { name: '清除' }).click();
+  await expect(search).toHaveValue('');
+  await expect(type).toHaveText('全部');
+  await expect(form.getByRole('button', { name: '恢复自动刷新' })).toBeVisible();
+});
+
 test('任务组合筛选重置分页，详情显示失败位置且不暴露采集原文', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await openTasks(page, 'taskPage=2&taskPageSize=10');
@@ -49,6 +63,7 @@ test('任务组合筛选重置分页，详情显示失败位置且不暴露采�
 test('列表重试批次失败项，阻止重叠点击，拒绝不带 CSRF 的写请求', async ({ page }) => {
   await openTasks(page, 'range=all&type=source.job-detail');
   const button = page.getByRole('button', { name: `重试任务 ${ids.otherBatch}`, exact: true });
+  const row = page.getByRole('row').filter({ has: button });
   await expect(button).toBeVisible();
   const denied = await page.request.post(`/api/tasks/${ids.otherBatch}/retry`, {
     data: { targetKind: 'task', idempotencyToken: 'forbidden-retry' },
@@ -69,6 +84,10 @@ test('列表重试批次失败项，阻止重叠点击，拒绝不带 CSRF 的�
     await expect(button).toBeDisabled();
     await expect.poll(() => requests.length).toBe(1);
     expect(requests[0]).toMatchObject({ targetKind: 'task' });
+    await row.getByRole('button', { name: '职位详情同步' }).click();
+    const dialog = page.getByRole('dialog', { name: '任务详情' });
+    await expect(dialog.getByRole('button', { name: /重试任务/ })).toBeDisabled();
+    await page.keyboard.press('Escape');
   } finally {
     hold.resolve(undefined);
   }
@@ -80,6 +99,25 @@ test('列表重试批次失败项，阻止重叠点击，拒绝不带 CSRF 的�
     pending: 2,
     failed: 0,
   });
+});
+
+test('重新打开 Agent 详情时显示最新请求明细', async ({ page }) => {
+  await openTasks(page);
+  const open = page.getByRole('button', { name: '职位分析', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Agent 运行详情' });
+  let attempt = 0;
+  await page.route('**/api/agent-runs/*', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { data: { billingCalls: [{ model: string }] } };
+    body.data.billingCalls[0].model = `model-${String(++attempt)}`;
+    await route.fulfill({ response, json: body });
+  });
+  for (const model of ['model-1', 'model-2']) {
+    await open.click();
+    await expect(dialog.getByText(model, { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(open).toBeFocused();
+  }
 });
 
 test('取消失败后可重试，取消回执不打断翻页，返回后显示已取消', async ({ page }) => {
@@ -186,4 +224,9 @@ test('同步详情展示扫描结果，查看来源职位后可返回任务', as
     agentPage: '2',
     taskPageSize: '10',
   });
+  await page.keyboard.press('Escape');
+  await expectQuery(page, { task: null });
+  await page.getByRole('link', { name: '按耗时降序排列' }).click();
+  await expectQuery(page, { taskSort: 'duration', task: null });
+  await expect(dialog).toBeHidden();
 });

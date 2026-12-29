@@ -26,7 +26,7 @@ import { selectionClick, tableRowClick } from '../components/lists/table-row-act
 import dataTableStyles from '../components/lists/data-table.module.css';
 import styles from './diagnostic-details.module.css';
 import { AgentBillingDetails } from './agent-billing-details.js';
-import { hasSyncRunIssue, taskPresentation } from './task-presentation.js';
+import { diagnosticTime as time, hasSyncRunIssue, taskPresentation } from './task-presentation.js';
 import { taskNetworkAdvice } from './task-error-copy.js';
 
 /** 桌面表格与窄屏卡片共用同一行；名称按钮提供键盘入口和焦点恢复。 */
@@ -43,14 +43,6 @@ export function DiagnosticRecord({ children }: Readonly<{ children: ReactNode }>
       {children}
     </tr>
   );
-}
-
-function time(value: string | null): string {
-  return value
-    ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' }).format(
-        new Date(value),
-      )
-    : '—';
 }
 
 const sourceChannelLabels = { intern: '实习', campus: '校招', social: '社招' } as const;
@@ -123,12 +115,10 @@ export function TaskDetailsDialog({
   kind,
   taskType,
   revision,
-  onComplete,
   openFromUrl = false,
 }: Readonly<
   Pick<WebTask, 'id' | 'kind' | 'taskType'> & {
     revision: number;
-    onComplete: () => Promise<void>;
     openFromUrl?: boolean;
   }
 >): ReactElement {
@@ -487,7 +477,7 @@ export function TaskDetailsDialog({
                   </p>
                 ))}
                 <div className={['inline-actions', styles.detailActions].join(' ')}>
-                  <TaskActions task={task} size="regular" onComplete={onComplete} />
+                  <TaskActions task={task} size="regular" />
                   <TaskRelatedLinks task={task} />
                 </div>
               </>
@@ -580,21 +570,19 @@ function TaskRelatedLinks({ task }: { task: WebTask }): ReactElement | null {
 
 export function AgentRunDetailsDialog({
   run,
+  revision,
   openFromUrl = false,
-}: Readonly<{ run: WebAgentRunSummary; openFromUrl?: boolean }>): ReactElement {
+}: Readonly<{ run: WebAgentRunSummary; revision: number; openFromUrl?: boolean }>): ReactElement {
   const [manualOpen, setOpen] = useState(false);
   const open = manualOpen || openFromUrl;
   const [detail, setDetail] = useState<WebAgentRunDetail | null>(null);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const triggerReference = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!open || detail) return;
+    if (!open) return;
     const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    void fetch(`/api/agent-runs/${run.id}`, { signal: controller.signal })
+    void fetch(`/api/agent-runs/${run.id}`, { signal: controller.signal, cache: 'no-store' })
       .then(async (response) => {
         const body = (await response.json()) as {
           data?: WebAgentRunDetail;
@@ -602,19 +590,18 @@ export function AgentRunDetailsDialog({
         };
         if (!response.ok || !body.data)
           throw new Error(body.error?.message ?? 'Agent 运行详情加载失败。');
+        if (controller.signal.aborted) return;
         setDetail(body.data);
+        setError(null);
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted)
           setError(reason instanceof Error ? reason.message : 'Agent 运行详情加载失败。');
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
       });
     return () => {
       controller.abort();
     };
-  }, [detail, open, run.id]);
+  }, [open, run.id, run.status, run.finishedAt, revision]);
 
   return (
     <>
@@ -637,6 +624,8 @@ export function AgentRunDetailsDialog({
           returnFocusTo={triggerReference.current}
           onClose={() => {
             setOpen(false);
+            setDetail(null);
+            setError(null);
             const url = new URL(window.location.href);
             if (url.searchParams.get('agent') === run.id) {
               url.searchParams.delete('agent');
@@ -692,7 +681,11 @@ export function AgentRunDetailsDialog({
                 hasReportedUsage={(detail.inputTokens ?? 0) > 0 || (detail.outputTokens ?? 0) > 0}
               />
             ) : null}
-            {loading || (!detail && !error) ? <p className="muted">正在加载调用详情……</p> : null}
+            {!detail && !error ? (
+              <p role="status" className="muted">
+                正在加载调用详情……
+              </p>
+            ) : null}
             {error ? <p className="risk">{error}</p> : null}
             {detail && detail.toolCalls.length > 0 ? (
               <div className={dataTableStyles.scroll}>

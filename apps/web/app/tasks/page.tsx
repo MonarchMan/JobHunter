@@ -106,6 +106,9 @@ async function TasksContent({ parameters }: TaskContentProperties): Promise<Reac
   // 同名多选参数规范化后供分页、排序、币种切换及后台重读共同使用。
   const queryParameters: SearchParameterSource = {
     ...parameters,
+    // 返回链接只恢复一次弹窗，后续排序、分页和换币不能重新打开已关闭的详情。
+    task: undefined,
+    agent: undefined,
     status: statuses.join(',') || undefined,
   };
   const currencyHrefs = (['USD', 'CNY'] as const).reduce(

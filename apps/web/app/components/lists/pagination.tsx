@@ -82,6 +82,7 @@ export function Pagination({
       <div className={styles.details}>
         <PageSizeSelect
           local={local}
+          scrollTargetId={scrollTargetId}
           pageSize={pageSize}
           sizeOptions={pageSizeOptions}
           createHref={createPageSizeHref}

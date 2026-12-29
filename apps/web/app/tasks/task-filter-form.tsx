@@ -21,7 +21,22 @@ import { DataTableLoading } from '../components/lists/data-table-loading.js';
 import { useTableRouter } from '../components/lists/table-request.js';
 
 /** 搜索和清除携带目标 URL；刷新保持当前 URL，不为错过的刷新排队。 */
-type TaskNavigation = { kind: 'search'; href: string } | { kind: 'refresh'; manual: boolean };
+type TaskNavigation =
+  { kind: 'search' | 'clear'; href: string } | { kind: 'refresh'; manual: boolean };
+
+/** 清除任务条件不改变展示偏好。时间范围同时影响两张表，变更时两者均从首页开始。 */
+function clearFiltersHref(current: URLSearchParams): string {
+  const keep = new URLSearchParams();
+  for (const key of ['taskPageSize', 'agentPageSize', 'currency', 'agentPage']) {
+    if (key === 'agentPage' && (current.get('range') ?? 'today') !== 'today') continue;
+    const value = current.get(key);
+    if (value) keep.set(key, value);
+  }
+  return withReturnHref(
+    keep.size ? `/tasks?${keep.toString()}` : '/tasks',
+    current.get('returnTo'),
+  );
+}
 
 /** 统一调度任务筛选与刷新。仅字段随 URL 重置，刷新偏好与尚未派发的用户意图留在表单。 */
 export function TaskFilterForm({
@@ -36,7 +51,9 @@ export function TaskFilterForm({
   children: ReactNode;
 }): ReactElement {
   const router = useRouter();
-  const clearHref = withReturnHref('/tasks', useSearchParams().get('returnTo'));
+  const location = useSearchParams();
+  const clearHref = clearFiltersHref(location);
+  const [reset, setReset] = useState(0);
   const tableRouter = useTableRouter();
   const active = useRef<TaskNavigation | null>(null);
   const queued = useRef<TaskNavigation | null>(null);
@@ -49,17 +66,21 @@ export function TaskFilterForm({
   const dispatch = useCallback(
     (next: TaskNavigation): void => {
       if (active.current) {
-        if (active.current.kind === 'refresh' && next.kind === 'search' && !queued.current) {
+        if (active.current.kind === 'refresh' && next.kind !== 'refresh' && !queued.current) {
           queued.current = next;
           setSearching(true);
         }
         return;
       }
       active.current = next;
-      setSearching(next.kind === 'search');
+      setSearching(next.kind !== 'refresh');
       startTransition(() => {
         if (next.kind === 'refresh') (next.manual ? tableRouter : router).refresh();
-        else router.push(next.href);
+        else {
+          // 相同 URL 不会改变 fieldsKey，仍需清除输入框和自定义下拉框中的草稿。
+          if (next.kind === 'clear') setReset((value) => value + 1);
+          router.push(next.href);
+        }
         // 缓存命中或相同 URL 也能标识本次提交，不要求忙态一定被绘制。
         setCommitted(next);
       });
@@ -102,17 +123,18 @@ export function TaskFilterForm({
               query.set(name, [query.get(name), value.trim()].filter(Boolean).join(','));
             }
           }
+          if (query.get('range') !== (location.get('range') ?? 'today')) query.delete('agentPage');
           dispatch({ kind: 'search', href: `/tasks?${query.toString()}` });
         }}
       >
-        <Fragment key={fieldsKey}>{fields}</Fragment>
+        <Fragment key={fieldsKey + String(reset)}>{fields}</Fragment>
         <SearchButton busy={searching} />
         <NavigationLink
           className="button-secondary"
           href={clearHref}
           onNavigate={(event) => {
             event.preventDefault();
-            dispatch({ kind: 'search', href: clearHref });
+            dispatch({ kind: 'clear', href: clearHref });
           }}
         >
           清除
@@ -129,7 +151,9 @@ export function TaskFilterForm({
         aria-labelledby="task-heading"
         data-task-section
       >
-        <h2 id="task-heading">后台任务</h2>
+        <h2 id="task-heading" tabIndex={-1} className={styles.tableAnchor}>
+          后台任务
+        </h2>
         <DataTableLoading loading={searching}>{children}</DataTableLoading>
       </section>
     </>

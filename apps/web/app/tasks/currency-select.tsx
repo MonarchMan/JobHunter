@@ -25,7 +25,8 @@ export function CurrencySelect({
           { value: 'CNY', label: 'CNY / ¥' },
         ]}
         onValueChange={(nextValue) => {
-          if (nextValue === 'USD' || nextValue === 'CNY') router.push(hrefs[nextValue]);
+          if (nextValue === 'USD' || nextValue === 'CNY')
+            router.push(hrefs[nextValue], { scroll: false });
         }}
       />
     </div>

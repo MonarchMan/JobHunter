@@ -36,6 +36,13 @@
   overscroll-behavior-x: contain;
 }
 
+/* 平板和手机的吸顶导航不能覆盖翻页后的定位标题。 */
+@media (max-width: 1024px) {
+  .tableAnchor {
+    scroll-margin-top: 5rem;
+  }
+}
+
 .tableScroll > :is(.taskTable, .agentTable) > :is(thead, tbody) > tr > :is(th, td) {
   text-align: center;
   vertical-align: middle;

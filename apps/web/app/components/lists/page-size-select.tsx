@@ -16,8 +16,10 @@ export const PageSizeSelect = memo(function PageSizeSelect({
   sizeParameter,
   label,
   local,
+  scrollTargetId,
 }: Readonly<{
   local?: boolean;
+  scrollTargetId?: string | undefined;
   pageSize: number;
   sizeOptions?: readonly number[] | undefined;
   createHref?: ((size: number) => string) | undefined;
@@ -49,6 +51,7 @@ export const PageSizeSelect = memo(function PageSizeSelect({
             href = `${pathname}?${query.toString()}`;
           }
           if (local) window.history.pushState(null, '', href);
+          else if (scrollTargetId) router.push(`${href}#${scrollTargetId}`, { scroll: true });
           else router.push(href, { scroll: false });
         }}
       />

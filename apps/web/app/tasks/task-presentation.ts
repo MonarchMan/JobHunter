@@ -2,6 +2,17 @@ import type { WebSourceSyncTaskDetail, WebTask } from '@jobhunter/recruitment/co
 import { labelStatus, taskStatusLabels } from '../components/status-labels.js';
 import { taskErrorCopy } from './task-error-copy.js';
 
+const timeFormatter = new Intl.DateTimeFormat('zh-CN', {
+  dateStyle: 'short',
+  timeZone: 'Asia/Shanghai',
+  timeStyle: 'medium',
+});
+
+/** 列表和弹窗沿用任务筛选的时区，避免同一时间在不同设备显示不一致。 */
+export function diagnosticTime(value: string | null): string {
+  return value ? timeFormatter.format(new Date(value)) : '—';
+}
+
 /** 任务详情和来源卡片只需同步结果与诊断字段即可判定异常。 */
 type SyncRun = Pick<
   NonNullable<WebSourceSyncTaskDetail['run']>,
