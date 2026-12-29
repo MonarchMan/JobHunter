@@ -1,5 +1,6 @@
 import { appendFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
+import { loadRuntimeAppConfig, type RuntimeAppConfigInput } from '@jobhunter/common/config/index';
 import { parseId } from '@jobhunter/common/domain';
 import { SqliteRuntimeReferenceReader } from '@jobhunter/common/persistence/runtime-reference-reader';
 import {
@@ -7,6 +8,7 @@ import {
   type TaskApplication,
   type TaskRuntimeContext,
 } from '@jobhunter/common/task-runtime';
+import { platformProviderKeys } from '@jobhunter/recruitment/contracts/platform';
 import { ExtensionService } from '../../src/extensions/catalog.js';
 import { SqliteExtensionPreferences } from '../../src/persistence/extension-preferences.js';
 import type { SourceComposition } from '../../src/sources/catalog/runtime.js';
@@ -69,15 +71,21 @@ async function runRound(
   return inspectRound(ctx, target, task.id, previous, deferredVersion);
 }
 
-/** 每次只接受一个父目录，内部强制新建空库。调用者无法指定已有数据库或覆盖用户的运行配置。 */
+/** 工作区提供官网间隔，验收库始终新建在独立目录，不能复用运行配置指向的数据库。 */
 export async function runAcceptance(
   composition: SourceComposition,
   selection: ReturnType<typeof parseSelection>,
-  parent: string,
+  workspace: Pick<RuntimeAppConfigInput, 'workspaceRoot' | 'environment'>,
   notify?: (line: string) => void,
 ): Promise<string> {
   // 1、先校验全部筛选项；无匹配时不创建运行资源。
   const targets = selectSources(composition, selection);
+  // 1.a、按正式 Worker 的优先级读取官网间隔，配置中的数据目录仅用于定位 config.toml。
+  const { officialRequestIntervalMs } = await loadRuntimeAppConfig({
+    ...workspace,
+    platformProviderKeys,
+  });
+  const parent = join(workspace.workspaceRoot, 'var', 'source-acceptance');
   mkdirSync(parent, { recursive: true });
   const dataRoot = mkdtempSync(join(parent, 'run-'));
   const path = join(dataRoot, 'report.jsonl');
@@ -104,6 +112,7 @@ export async function runAcceptance(
           extensions.set('industry.' + industry, true, () => undefined);
         return createRecruitmentTasks(ctx, {
           sourceComposition: composition,
+          officialRequestIntervalMs: officialRequestIntervalMs.value,
           pageClient,
           references: [new SqliteRuntimeReferenceReader(db)],
           jobIntakePolicy: {
