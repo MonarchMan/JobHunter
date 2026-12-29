@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentRuntimeError } from './errors.js';
+import { AgentRuntimeError, isOutputError } from './errors.js';
 
 /** 单个 Agent 评测用例的输入引用和断言集合。 */
 export const evaluationCaseSchema = z
@@ -115,8 +115,7 @@ export async function runEvaluation<TInput>(input: {
         failedAssertions: [...failures],
       });
     } catch (error) {
-      const schemaFailure =
-        error instanceof AgentRuntimeError && error.category === 'invalid_output';
+      const schemaFailure = error instanceof AgentRuntimeError && isOutputError(error.category);
       results.push({
         id: evaluationCase.id,
         status: schemaFailure ? 'schema_failed' : 'provider_failed',

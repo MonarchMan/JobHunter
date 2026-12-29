@@ -6,6 +6,7 @@ import type {
   WebTask,
 } from '@jobhunter/recruitment/contracts/web';
 import type { ReactElement, ReactNode } from 'react';
+import { isOutputError } from '@jobhunter/common/agent/errors';
 import { taskGroupLabels, taskIdentity } from '@jobhunter/recruitment/contracts/presentation';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -688,7 +689,7 @@ export function AgentRunDetailsDialog({
                 agentId={run.id}
                 normallySingleRequest={agentNormallyUsesSingleRequest(detail.agentKey)}
                 lastOutputFailure={
-                  detail.errorCategory === 'invalid_output' ? detail.errorSummary : null
+                  isOutputError(detail.errorCategory ?? '') ? detail.errorSummary : null
                 }
                 hasReportedUsage={(detail.inputTokens ?? 0) > 0 || (detail.outputTokens ?? 0) > 0}
               />

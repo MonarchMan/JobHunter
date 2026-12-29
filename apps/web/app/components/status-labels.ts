@@ -1,3 +1,5 @@
+import { outputErrorLabels } from '@jobhunter/common/agent/errors';
+
 export const jobStatusLabels = {
   active: '在招',
   stale: '待确认',
@@ -53,7 +55,7 @@ const agentErrorCategoryLabels: Readonly<Record<string, string>> = {
   cancelled: '已取消',
   timeout: '请求超时',
   budget_exceeded: '调用预算超限',
-  invalid_output: '输出格式无效',
+  ...outputErrorLabels,
   tool_error: '工具调用失败',
   configuration: '配置错误',
   storage: '存储错误',

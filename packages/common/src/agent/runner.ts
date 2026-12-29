@@ -4,11 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { canonicalJson, hashCanonical, sha256 } from './canonical.js';
 import { agentDefinitionHash, type AgentDefinition } from './definition.js';
 import {
+  AgentOutputError,
   AgentRuntimeError,
   ModelClientError,
   ModelRequestPersistenceError,
   hasModelRequestPersistenceError,
   classifyAgentError,
+  isOutputError,
   sanitizeAgentErrorSummary,
 } from './errors.js';
 import type {
@@ -75,11 +77,13 @@ function validateOutput<TInput, TOutput>(
   return output;
 }
 
-/** 仅返回安全校验摘要，编程错误不伪装成模型输出错误。 */
-function outputIssue(error: unknown): string {
-  if (error instanceof z.ZodError) return validationSummary(error);
-  if (error instanceof AgentRuntimeError && error.category === 'invalid_output')
-    return sanitizeAgentErrorSummary(error.message);
+/** 未声明用户摘要的校验器只把原诊断交给模型。编程错误仍向上抛出。 */
+function outputIssue(error: unknown): AgentOutputError {
+  if (error instanceof AgentOutputError) return error;
+  if (error instanceof z.ZodError)
+    return new AgentOutputError('schema_mismatch', validationSummary(error));
+  if (error instanceof AgentRuntimeError && isOutputError(error.category))
+    return new AgentOutputError(error.category, sanitizeAgentErrorSummary(error.message));
   throw error;
 }
 
@@ -262,9 +266,9 @@ export class AgentRunner {
       try {
         winnerOutput = validateOutput(definition, completion.record.output, parsedInput);
       } catch (error) {
-        const summary = outputIssue(error);
+        const issue = outputIssue(error);
         this.#store.invalidateSucceeded(completion.record.id);
-        throw new AgentRuntimeError('invalid_output', summary);
+        throw new AgentRuntimeError(issue.category, issue.message);
       }
       return { run: completion.record, output: winnerOutput, cacheHit: completion.kind === 'race' };
     } catch (error) {
@@ -332,7 +336,17 @@ export class AgentRunner {
       description: tool.description,
       inputJsonSchema: z.toJSONSchema(tool.inputSchema, { io: 'input' }),
     }));
-    const outputJsonSchema = z.toJSONSchema(definition.outputSchema, { unrepresentable: 'any' });
+    const outputJsonSchema = z.toJSONSchema(
+      definition.modelOutput?.schema ?? definition.outputSchema,
+      { unrepresentable: 'any' },
+    );
+    // 新响应与纠正响应使用同一转换，恢复时直接使用已校验的业务结果。
+    const decode = (value: unknown): TOutput =>
+      validateOutput(
+        definition,
+        definition.modelOutput ? definition.modelOutput.decode(value, parsedInput) : value,
+        parsedInput,
+      );
     const toolRounds: ModelToolRound[] = [];
     let toolCount = 0;
     const sequenceStart = this.#store.nextToolSequence(runId);
@@ -439,19 +453,19 @@ export class AgentRunner {
 
     // 2、无效 JSON 与 Schema 不匹配共享同一个修复预算，原始正文只在内存中传回模型。
     let invalidOutput: unknown;
-    let invalidSummary: string;
+    let issue: AgentOutputError;
     if (response.kind === 'output') {
       invalidOutput = response.output;
       try {
-        return validateOutput(definition, response.output, parsedInput);
+        return decode(response.output);
       } catch (error) {
-        invalidSummary = outputIssue(error);
+        issue = outputIssue(error);
       }
     } else {
       invalidOutput = response.text;
-      invalidSummary = '<root>: invalid_json';
+      issue = new AgentOutputError('invalid_json', '<root>: invalid_json');
     }
-    this.#recordOutputFailure(runId, response.usage, invalidSummary);
+    this.#recordOutputFailure(runId, response.usage, issue);
     steps += 1;
     if (steps > definition.limits.maxSteps) {
       throw new AgentRuntimeError('budget_exceeded', 'No step budget remains for output repair.');
@@ -468,7 +482,7 @@ export class AgentRunner {
         tools: [],
         repair: {
           invalidOutput,
-          validationSummary: invalidSummary,
+          validationSummary: issue.validationSummary,
           ...(toolRounds.length ? { evidence: toolRounds } : {}),
         },
       },
@@ -477,25 +491,21 @@ export class AgentRunner {
     );
     addUsage(totals, repaired.usage);
     this.#checkUsage(definition, totals, repaired.usage);
-    if (repaired.kind === 'tool_calls') {
-      this.#recordOutputFailure(runId, repaired.usage, '纠正响应不得请求工具。');
-      throw new AgentRuntimeError('invalid_output', 'Repair response cannot request tools.');
-    }
-    if (repaired.kind === 'unparsed_output') {
-      this.#recordOutputFailure(runId, repaired.usage, '纠正响应不是合法 JSON。');
-      throw new AgentRuntimeError('invalid_output', 'Repair response was not JSON.');
-    }
     try {
-      return validateOutput(definition, repaired.output, parsedInput);
+      if (repaired.kind === 'tool_calls')
+        throw new AgentRuntimeError('invalid_output', '纠正响应不得请求工具。');
+      if (repaired.kind === 'unparsed_output')
+        throw new AgentRuntimeError('invalid_json', '纠正响应不是合法 JSON。');
+      return decode(repaired.output);
     } catch (error) {
-      const summary = outputIssue(error);
-      this.#recordOutputFailure(runId, repaired.usage, summary);
-      throw new AgentRuntimeError('invalid_output', `Model output remains invalid: ${summary}`);
+      const finalIssue = outputIssue(error);
+      this.#recordOutputFailure(runId, repaired.usage, finalIssue);
+      throw new AgentRuntimeError(finalIssue.category, finalIssue.message);
     }
   }
 
   /** 响应的输出校验结果归属最后一次实际请求，不虚构请求、不持久化原文。 */
-  #recordOutputFailure(runId: string, usage: ModelUsage, summary: string): void {
+  #recordOutputFailure(runId: string, usage: ModelUsage, issue: AgentRuntimeError): void {
     const billing = usage.billingCalls?.at(-1) ?? usage.billing;
     if (!billing?.requestId) return;
     // HTTP 已完成，应用层校验仍可失败，关联同一请求并仅记录结构化分类。
@@ -505,7 +515,7 @@ export class AgentRunner {
       model: billing.model,
       statusCode: billing.statusCode,
       durationMs: billing.durationMs,
-      errorCategory: 'invalid_output',
+      errorCategory: issue.category,
     });
     this.#saveCompleted(
       runId,
@@ -514,10 +524,10 @@ export class AgentRunner {
         state: 'completed',
         billing: {
           ...billing,
-          failureReason: sanitizeAgentErrorSummary('输出校验未通过：' + summary),
+          failureReason: sanitizeAgentErrorSummary(issue.message),
         },
       },
-      new AgentRuntimeError('invalid_output', summary),
+      new AgentRuntimeError(issue.category, issue.message),
     );
   }
 

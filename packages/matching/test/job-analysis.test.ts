@@ -36,7 +36,7 @@ describe('job analysis output sections', () => {
     );
   });
 
-  it('accepts equivalent slash variants without accepting rewritten evidence', () => {
+  it('按唯一首尾组合截取原文，拒绝改写、歧义和越界引用', () => {
     const input = {
       title: '算法实习生',
       description: String.raw`研究视频\图片、标签/向量、全角／斜杠、全角＼反斜杠`,
@@ -47,39 +47,68 @@ describe('job analysis output sections', () => {
       outputs: { understanding: true, match: false, advice: false },
       instructions: '提取职位事实',
     };
-    const understanding = {
-      ...facts,
-      requiredSkills: [
+    const parse = (
+      description: string,
+      prefix: string,
+      suffix: string,
+    ): { field: string; quote: string } | undefined =>
+      parseJobAnalysisOutput(
         {
-          value: '多模态内容理解',
-          evidence: [
-            {
-              field: 'description',
-              quote: String.raw`研究视频/图片、标签\向量、全角/斜杠、全角/反斜杠`,
-            },
-          ],
+          understanding: {
+            ...facts,
+            requiredSkills: [
+              { value: '技术', evidence: [{ field: 'description', prefix, suffix }] },
+            ],
+          },
+          match: null,
+          advice: null,
         },
-      ],
-    };
-    const output = { understanding, match: null, advice: null };
-    expect(parseJobAnalysisOutput(output, input)).toEqual(output);
+        { ...input, description },
+      ).understanding?.requiredSkills[0]?.evidence[0];
+    expect(parse(input.description, '研究视频/图片', '全角/反斜杠')).toEqual({
+      field: 'description',
+      quote: input.description,
+    });
+    expect(parse('前文。扎实的 java 编程基础。', '扎实的', '编程基础')?.quote).toBe(
+      '扎实的 java 编程基础',
+    );
+    expect(parse('熟悉 Redis', 'Redis', 'Redis')?.quote).toBe('Redis');
+    expect(parse('Spring\u00a0Boot', 'Spring Boot', 'Spring Boot')?.quote).toBe('Spring\u00a0Boot');
+    expect(parse('熟悉 Spring\u00a0Boot 者优先', 'Spring', '者优先')?.quote).toBe(
+      'Spring\u00a0Boot 者优先',
+    );
+    expect(parse('甲' + '中'.repeat(240) + '甲乙', '甲', '乙')?.quote).toBe('甲乙');
+    expect(parse('首尾首', '首', '尾')?.quote).toBe('首尾');
+    expect(parse('首' + '中'.repeat(238) + '尾', '首', '尾')?.quote).toHaveLength(240);
+    for (const [description, prefix, suffix, reason] of [
+      ['甲乙', '丙', '乙', '前缀未找到'],
+      ['甲乙', '甲', '丙', '后缀未找到'],
+      ['乙甲', '甲', '乙', '首尾顺序'],
+      ['甲乙丙', '甲乙', '乙丙', '首尾顺序'],
+      ['甲甲乙', '甲', '乙', '匹配到多个范围'],
+      ['甲乙乙', '甲', '乙', '匹配到多个范围'],
+      ['Java Java', 'Java', 'Java', '匹配到多个范围'],
+      ['A B、A\u00a0B', 'A B', 'A B', '匹配到多个范围'],
+      ['A  B', 'A B', 'A B', '前缀未找到'],
+      ['甲' + '中'.repeat(239) + '乙', '甲', '乙', '范围超过 240'],
+    ] as const) {
+      expect(() => parse(description, prefix, suffix)).toThrow('1 处引用' + reason);
+    }
+    const duplicate = { field: 'description', prefix: 'Java', suffix: 'Java' };
     expect(() =>
       parseJobAnalysisOutput(
         {
-          ...output,
           understanding: {
-            ...understanding,
-            requiredSkills: [
-              {
-                value: '多模态内容理解',
-                evidence: [{ field: 'description', quote: '研究视频与图片的语义' }],
-              },
-            ],
+            ...facts,
+            requiredSkills: [{ value: 'Java', evidence: Array(9).fill(duplicate) }],
+            domains: [{ value: '数据', evidence: [{ ...duplicate, prefix: '数据' }] }],
           },
+          match: null,
+          advice: null,
         },
-        input,
+        { ...input, description: 'Java Java' },
       ),
-    ).toThrow(/evidence/);
+    ).toThrow(/^9 处引用匹配到多个范围，1 处引用前缀未找到$/);
   });
 
   it('rejects additional match fields instead of silently dropping them', () => {
@@ -140,14 +169,14 @@ describe('job analysis output sections', () => {
                 requiredSkills: [
                   {
                     value: 'Python',
-                    evidence: [{ field: 'description', quote: '不存在的 Python' }],
+                    evidence: [{ field: 'description', prefix: 'Python', suffix: 'Python' }],
                   },
                 ],
               },
             },
             input,
           ),
-        ).toThrow(/evidence/);
+        ).toThrow('1 处引用前缀未找到');
     }
     expect(jobAnalysisAgentDefinition.key).toBe('job-analysis');
     expect(jobAnalysisAgentDefinition.toolIds).toEqual([]);

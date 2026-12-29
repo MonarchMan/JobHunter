@@ -4,6 +4,8 @@ test('Agent 运行显示实际成本和脱敏工具调用，明细区分币种�
   await page.goto('/tasks?range=all');
   const table = page.getByRole('table', { name: 'Agent 运行列表' });
   const row = table.getByRole('row').filter({ hasText: '职位分析' });
+  await expect(table.getByRole('columnheader', { name: '错误' })).toBeVisible();
+  await expect(table.getByRole('cell', { name: '未知错误' })).toBeVisible();
   await expect(row).toContainText('$0.0010');
   const cancelled = table
     .getByRole('row')
@@ -16,6 +18,8 @@ test('Agent 运行显示实际成本和脱敏工具调用，明细区分币种�
   await expect(tools.getByText('fixture.lookup', { exact: true }).first()).toBeVisible();
   await expect(dialog).not.toContainText(/fake-(config|input|cache|definition)/);
   const calls = dialog.getByRole('table', { name: '请求用量与费用' }).getByRole('row');
+  await expect(dialog.getByText('3 处引用匹配到多个范围', { exact: true })).toBeVisible();
+  await expect(dialog).not.toContainText(/understanding\.domains|请加长首尾/);
   await expect(calls.filter({ hasText: 'usage-fixture-model' }).first()).toContainText('$0.003000');
   await expect(calls.filter({ hasText: 'deepseek-fixture-model' })).toContainText('¥0.012000');
   await expect(

@@ -78,7 +78,7 @@ it.each(['malformed', 'empty', 'refusal'] as const)(
       await expect(execution).resolves.toMatchObject({ output: { ok: true } });
     else
       await expect(execution).rejects.toMatchObject({
-        category: scenario === 'refusal' ? 'content_rejected' : 'invalid_output',
+        category: scenario === 'refusal' ? 'content_rejected' : 'invalid_json',
       });
 
     const runId = z.string().parse(db.client.prepare('SELECT id FROM agent_runs').pluck().get());
@@ -90,19 +90,19 @@ it.each(['malformed', 'empty', 'refusal'] as const)(
       inputTokens: 3,
       outputTokens: 1,
     });
-    expect(calls[0]?.failureReason).toContain(scenario === 'refusal' ? 'rejected' : 'invalid_json');
+    expect(calls[0]?.failureReason).toContain(
+      scenario === 'refusal' ? 'rejected' : 'JSON 解析失败',
+    );
     if (scenario !== 'refusal') {
       expect(calls[1]).toMatchObject({ statusCode: 200, inputTokens: 5, outputTokens: 2 });
-      expect(calls[1]?.failureReason).toEqual(
-        scenario === 'empty' ? expect.stringContaining('纠正响应') : undefined,
-      );
+      expect(calls[1]?.failureReason).toEqual(scenario === 'empty' ? 'JSON 解析失败' : undefined);
     }
     expect(JSON.stringify(calls)).not.toContain('private non-JSON answer');
   },
 );
 
 it.each([true, false])(
-  'persists long validation diagnostics without blocking repair, valid=%s',
+  'keeps long validation hints out of the ledger without blocking repair, valid=%s',
   async (validRepair) => {
     const db = await database();
     let calls = 0;
@@ -133,7 +133,8 @@ it.each([true, false])(
     const row = db.client.prepare('SELECT id FROM agent_runs').get() as { id: string };
     const requests = new SqliteModelRequestRepository(db.client).listForRun(row.id);
     expect(requests).toHaveLength(2);
-    expect(requests[0]?.failureReason?.length).toBe(300);
+    expect(requests[0]?.failureReason).toBe('输出校验未通过');
+    expect(store.get(row.id)?.errorSummary).toBe(validRepair ? null : '输出校验未通过');
     expect(store.get(row.id)?.errorCategory).toBe(validRepair ? null : 'invalid_output');
   },
 );
@@ -199,7 +200,7 @@ it.each([true, false])(
       expect(result.run.status).toBe('succeeded');
       expect((await runner.runStep(input)).run.id).toBe(result.run.id);
     } else {
-      await expect(runner.runStep(input)).rejects.toMatchObject({ category: 'invalid_output' });
+      await expect(runner.runStep(input)).rejects.toMatchObject({ category: 'schema_mismatch' });
     }
     const rows = db.client.prepare('SELECT id FROM agent_runs').all() as { id: string }[];
     expect(rows).toHaveLength(1);
@@ -208,12 +209,9 @@ it.each([true, false])(
     expect(record?.requestIds).toHaveLength(2);
     expect(new Set(record?.requestIds).size).toBe(2);
     expect(record?.billingCalls?.map((call) => call.statusCode)).toEqual([200, 200]);
-    expect(record?.billingCalls?.[0]?.failureReason).toContain(
-      'remove unexpected fields [dimensions]',
-    );
-    expect(record?.billingCalls?.[1]?.failureReason).toEqual(
-      validRepair ? undefined : expect.stringContaining('match: unrecognized_keys'),
-    );
+    expect(record?.billingCalls?.[0]?.failureReason).toBe('输出结构不符');
+    expect(record?.billingCalls?.[1]?.failureReason).toBe(validRepair ? undefined : '输出结构不符');
+    expect(record?.errorSummary).toBe(validRepair ? null : '输出结构不符');
     // 重复记账不含诊断时也不能清除已保存的失败原因。
     const first = record?.billingCalls?.[0];
     if (!first?.requestId) throw new Error('Missing first request');
@@ -225,12 +223,12 @@ it.each([true, false])(
       state: 'completed',
       billing: billingOnly,
     });
-    expect(ledger.listForRun(rows[0]?.id ?? 'missing')[0]?.failureReason).toContain('dimensions');
+    expect(ledger.listForRun(rows[0]?.id ?? 'missing')[0]?.failureReason).toBe('输出结构不符');
     expect(
       new SqliteUsageRepository(db.client)
         .page({ start: 0, end: Date.now() + 1000 }, 0, 20)
         .find((call) => call.id === first.requestId)?.failureReason,
-    ).toContain('dimensions');
+    ).toBe('输出结构不符');
     expect(
       db.client
         .prepare("SELECT count(*) FROM events WHERE stream_type='model_request'")

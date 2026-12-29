@@ -228,7 +228,7 @@ describe('agent runtime', () => {
     const store = new MemoryAgentRunStore();
     const runtime = runner(store, new FakeModelClient([output(42), output(42), output('ok')]));
     const request = { ...sampleRequest('retry-priced'), execution };
-    await expect(runtime.runStep(request)).rejects.toMatchObject({ category: 'invalid_output' });
+    await expect(runtime.runStep(request)).rejects.toMatchObject({ category: 'schema_mismatch' });
     const failed = [...store.runs.values()][0];
     const succeeded = await runtime.runStep(request);
     expect(succeeded.run.id).toBe(failed?.id);
@@ -388,7 +388,7 @@ describe('agent runtime', () => {
       if (!(failure instanceof Error && failure.cause instanceof AggregateError))
         throw new Error('Missing causes');
       expect(failure.cause.errors[0]).toMatchObject({
-        category: phase === 'transport' ? 'temporary' : 'invalid_output',
+        category: phase === 'transport' ? 'temporary' : 'schema_mismatch',
       });
       expect(failure.cause.errors[1]).toBe(storage);
       expect(model.requests).toHaveLength(1);
@@ -519,7 +519,7 @@ describe('agent runtime', () => {
     const model = new FakeModelClient([unparsed('first invalid'), unparsed('second invalid')]);
 
     await expect(runner(store, model).run(sampleRequest('bounded repair'))).rejects.toMatchObject({
-      category: 'invalid_output',
+      category: 'invalid_json',
     });
     expect(model.requests).toHaveLength(2);
   });

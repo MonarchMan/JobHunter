@@ -82,19 +82,22 @@ const usage = { inputTokens: 20, outputTokens: 10, estimatedCostMicros: 5 };
 function modelOutput(
   score: number | null,
   includeAdvice: boolean,
+  prefix = 'Type',
 ): { kind: 'output'; usage: typeof usage; output: unknown } {
   const understanding = {
     requiredSkills: [
-      { value: 'TypeScript', evidence: [{ field: 'description', quote: 'TypeScript' }] },
-      { value: 'RAG', evidence: [{ field: 'description', quote: 'RAG' }] },
+      { value: 'TypeScript', evidence: [{ field: 'description', prefix, suffix: 'Script' }] },
+      { value: 'RAG', evidence: [{ field: 'description', prefix: 'RAG', suffix: 'RAG' }] },
     ],
     preferredSkills: [],
     minimumYearsExperience: {
       value: 3,
-      evidence: [{ field: 'experienceText', quote: '3 年以上' }],
+      evidence: [{ field: 'experienceText', prefix: '3 年', suffix: '以上' }],
     },
     seniority: null,
-    domains: [{ value: '大模型应用', evidence: [{ field: 'title', quote: '大模型' }] }],
+    domains: [
+      { value: '大模型应用', evidence: [{ field: 'title', prefix: '大模型', suffix: '大模型' }] },
+    ],
   };
   return {
     kind: 'output',
@@ -452,6 +455,30 @@ describe('matching persistence pipeline', () => {
         agentRunId: '018f0000-0000-7000-8000-00000000fffe',
       }),
     ).toThrow('评分输入已变化');
+  });
+
+  it('纠正请求定位错误锚点，模型只接收定位契约，业务仅保存原文', async () => {
+    const fixture = await setup();
+    const model = new FakeModelClient([modelOutput(80, false, '错误锚点'), modelOutput(80, false)]);
+    const analysis = createJobAnalysis({ ...fixture, runner: analysisRunner(fixture, model) });
+    const result = await analysis.analyze(fixture.context, {
+      jobRevisionId: revisionId,
+      profileVersionId,
+      score: true,
+      advice: false,
+    });
+    const contract = JSON.stringify(model.requests[0]?.outputJsonSchema);
+    expect(contract).toContain('"prefix"');
+    expect(contract).not.toContain('"quote"');
+    expect(model.requests[1]?.repair?.validationSummary).toContain(
+      'understanding.requiredSkills[0].evidence[0] (description) 前缀未找到',
+    );
+    expect(model.requests[1]?.repair?.validationSummary).not.toContain('错误锚点');
+    if (!result.jobEnrichmentId) throw new Error('纠正后应保存职位理解');
+    const saved = fixture.matching.getEnrichment(parseId(result.jobEnrichmentId, 'JobEnrichment'));
+    expect(saved?.result.requiredSkills[0]?.evidence).toEqual([
+      { field: 'description', quote: 'TypeScript' },
+    ]);
   });
 
   it('corrects invalid enabled sections within one logical run and skips model work for disabled sections', async () => {

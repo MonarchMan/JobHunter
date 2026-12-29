@@ -6,7 +6,11 @@ import { useTaskPause } from './task-auto-refresh.js';
 import { usePageSnapshot } from '../../src/client/use-page-snapshot.js';
 import { pageHref } from '../../src/shared/page-href.js';
 import type { SearchParameterSource } from '../../src/server/job-query.js';
-import { agentRunStatusLabels, labelStatus } from '../components/status-labels.js';
+import {
+  agentRunStatusLabels,
+  labelAgentErrorCategory,
+  labelStatus,
+} from '../components/status-labels.js';
 import { TableRequestScope } from '../components/lists/table-request.js';
 import { TruncatedText } from '../components/lists/truncated-text.js';
 import { DataTable, type TableColumn } from '../components/lists/data-table.js';
@@ -207,7 +211,7 @@ export function DiagnosticTables({
             tabIndex={0}
             loading={false}
             label="Agent 运行列表"
-            columns={['Agent', '状态', 'Token', '估算成本', '时间']}
+            columns={['Agent', '状态', 'Token', '估算成本', '错误', '时间']}
             scrollClassName={styles.tableScroll}
             tableClassName={styles.agentTable}
             empty={
@@ -255,6 +259,11 @@ export function DiagnosticTables({
                           run.costCurrency,
                           displayCurrency,
                         )}
+                </td>
+                <td role="cell">
+                  {run.status === 'failed'
+                    ? labelAgentErrorCategory(run.errorCategory ?? 'unknown')
+                    : '—'}
                 </td>
                 <td role="cell">{time(run.startedAt)}</td>
               </DiagnosticRecord>

@@ -6,6 +6,18 @@ export function seedUsageFixture(client: SqliteDatabaseHandle['client'], runId: 
   const midnight = Math.floor((now + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000;
   const calls = Array.from({ length: 28 }, (_, i) => ({
     model: 'usage-fixture-model',
+    ...(i === 1
+      ? {
+          failureReason:
+            '原文引用不匹配：' +
+            [0, 1, 2]
+              .map(
+                (index) =>
+                  `understanding.domains[${String(index)}].evidence[0] (description) 匹配到多个范围，请加长首尾或改选唯一短语`,
+              )
+              .join('。'),
+        }
+      : {}),
     application: 'JobHunter',
     provider: 'api.example.test',
     statusCode: 200,

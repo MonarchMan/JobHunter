@@ -7,11 +7,7 @@ import {
 } from '@jobhunter/common/tasks';
 import type { MatchingRepository } from '../ports/matching.js';
 import type { CandidateProfileReader } from '@jobhunter/user/contracts';
-import {
-  buildProfileSnapshot,
-  jobAnalysisAgentDefinition,
-  parseJobAnalysisOutput,
-} from '../agents/job-analysis-agent.js';
+import { buildProfileSnapshot, jobAnalysisAgentDefinition } from '../agents/job-analysis-agent.js';
 import { recruitmentCategory } from '../scoring/recruitment-requirements.js';
 import type { JobAdvice } from '../contracts/job-advice.js';
 
@@ -115,7 +111,7 @@ export function createJobAnalysis(
             })
           : input.runner.run(request));
         context.signal.throwIfAborted();
-        const parsed = parseJobAnalysisOutput(result.output, value);
+        const parsed = result.output;
         let jobEnrichmentId: string | null = null;
         if (parsed.understanding) {
           const facts = parsed.understanding;

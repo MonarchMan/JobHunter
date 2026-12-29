@@ -411,17 +411,19 @@ describe('recruitment mail classification', () => {
   });
 
   assertExamples([
-    { eventType: 'unknown' },
-    { confidence: 1.5 },
+    { eventType: 'unknown', schemaError: true },
+    { confidence: 1.5, schemaError: true },
     { evidence: ['邮件中不存在的证据'] },
     { meetingUrl: 'https://invented.example.test/meeting' },
-    { meetingUrl: 'http://meet.example.test/interview' },
+    { meetingUrl: 'http://meet.example.test/interview', schemaError: true },
     {
       eventType: 'assessment_invited',
       schedule: agentSchedule({ activityType: 'coding_test' }),
+      schemaError: true,
     },
     {
       schedule: agentSchedule({ scheduledStartAt: 'not-a-date' }),
+      schemaError: true,
     },
     {
       schedule: agentSchedule({
@@ -452,23 +454,26 @@ describe('recruitment mail classification', () => {
     },
     { eventType: 'offer_issued' },
     { eventType: 'not_recruiting', decision: 'accepted' },
-  ])('rejects invalid facts after one repair without persisting them: %j', async (overrides) => {
-    const { store, model, classifier } = mailFixture('invalid-mail-run');
-    model.outputOverrides = overrides;
+  ])(
+    'rejects invalid facts after one repair without persisting them: %j',
+    async ({ schemaError, ...overrides }) => {
+      const { store, model, classifier } = mailFixture('invalid-mail-run');
+      model.outputOverrides = overrides;
 
-    await expect(
-      classifier.classify(
-        mail({ textBody: '示例科技面试邀请：https://meet.example.test/interview' }),
-        new AbortController().signal,
-      ),
-    ).rejects.toMatchObject({ category: 'invalid_output' });
-    expect(model.requests).toHaveLength(2);
-    const stored = store.get('invalid-mail-run');
-    expect(stored?.status).toBe('failed');
-    expect(stored?.output).toBeNull();
-    expect(JSON.stringify(stored)).not.toContain('示例科技');
-    expect(JSON.stringify(stored)).not.toContain('invented.example.test');
-  });
+      await expect(
+        classifier.classify(
+          mail({ textBody: '示例科技面试邀请：https://meet.example.test/interview' }),
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ category: schemaError ? 'schema_mismatch' : 'invalid_output' });
+      expect(model.requests).toHaveLength(2);
+      const stored = store.get('invalid-mail-run');
+      expect(stored?.status).toBe('failed');
+      expect(stored?.output).toBeNull();
+      expect(JSON.stringify(stored)).not.toContain('示例科技');
+      expect(JSON.stringify(stored)).not.toContain('invented.example.test');
+    },
+  );
 
   it('separates bounded quoted history from the current message', () => {
     const prepared = prepareRecruitmentMail(

@@ -269,7 +269,7 @@ describe('resume profile Agent pipeline', () => {
     expect(handle.client.prepare('SELECT count(*) FROM profile_versions').pluck().get()).toBe(0);
     expect(handle.client.prepare('SELECT status, error_category FROM agent_runs').get()).toEqual({
       status: 'failed',
-      error_category: 'invalid_output',
+      error_category: 'schema_mismatch',
     });
   });
 

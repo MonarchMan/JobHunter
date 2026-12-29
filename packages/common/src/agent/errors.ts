@@ -11,6 +11,9 @@ export const agentErrorCategories = [
   'timeout',
   'budget_exceeded',
   'invalid_output',
+  'invalid_json',
+  'schema_mismatch',
+  'evidence_mismatch',
   'tool_error',
   'configuration',
   'storage',
@@ -20,6 +23,19 @@ export const agentErrorCategories = [
 
 /** 模块使用的类型约束。 */
 export type AgentErrorCategory = (typeof agentErrorCategories)[number];
+
+/** 业务校验器未提供独立用户摘要时，按分类兜底，不暴露模型纠正提示。 */
+export const outputErrorLabels = {
+  invalid_output: '输出校验未通过',
+  invalid_json: 'JSON 解析失败',
+  schema_mismatch: '输出结构不符',
+  evidence_mismatch: '原文引用不匹配',
+} as const;
+
+/** 模型返回了内容但未通过输出校验，可在同一次运行中纠正一次。 */
+export function isOutputError(category: string): category is keyof typeof outputErrorLabels {
+  return Object.hasOwn(outputErrorLabels, category);
+}
 
 /** 带分类和可重试标记的 Agent 运行时错误。 */
 export class AgentRuntimeError extends Error {
@@ -36,6 +52,18 @@ export class AgentRuntimeError extends Error {
     this.name = 'AgentRuntimeError';
     this.category = category;
     this.retryable = retryable;
+  }
+}
+
+/** message 只含用户摘要，字段路径和操作指令仅供本轮模型纠正。 */
+export class AgentOutputError extends AgentRuntimeError {
+  public constructor(
+    category: keyof typeof outputErrorLabels,
+    public readonly validationSummary: string,
+    message: string = outputErrorLabels[category],
+  ) {
+    super(category, message);
+    this.name = 'AgentOutputError';
   }
 }
 

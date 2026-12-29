@@ -7,7 +7,7 @@
 - [x] **AGT-T001** 定义 ModelClient DTO、错误分类、FakeModelClient 和契约测试。（AGT-001、AGT-Q03）
 - [x] **AGT-T002** 实现 AgentDefinition、ToolDefinition、Registry 与唯一性校验。（AGT-002、AGT-006、AGT-Q01）
 - [x] **AGT-T003** 实现输入、定义与模型身份校验及任务步骤恢复。（AGT-003、AGT-008）
-- [x] **AGT-T004** 实现 AgentRunner 的结构化输出、一次修复、取消和错误映射。（AGT-004、AGT-009）
+- [x] **AGT-T004** 实现 AgentRunner 的结构化输出、模型响应转换、一次修复、取消和分阶段错误映射。（AGT-004、AGT-009）
 - [x] **AGT-T005** 实现 step/token/time/cost 预算与边界测试。（AGT-005）
 - [x] **AGT-T006** 实现 AgentRunStore、成本货币/定价版本、ToolCall 摘要和敏感日志测试。（AGT-006、AGT-007、AGT-Q02）
 - [x] **AGT-T007** 按定义内容校验 Prompt 和运行边界。（AGT-008）
@@ -38,7 +38,7 @@
 - [x] **AGT-T032** 验证多请求纠正和旧运行缺少明细时的展示。（AGT-004、AGT-007）
 - [x] **AGT-T033** 为输出纠正、协议协商及传输失败保存逐请求原因，验证幂等记账不会覆盖原因，并检查 openai-client 改名后的入口及引用。（AGT-004、AGT-007）
 - [x] **AGT-T034** 修复模型限流包装器丢失 observer 的问题，验证响应返回前的 running 请求记录及完成时同 ID 更新。（AGT-007）
-- [x] **AGT-T035** 回归长输出校验错误可保存失败说明并继续纠正，失败时保留 invalid_output 分类。（AGT-004）
+- [x] **AGT-T035** 验证完整校验提示仅用于纠正，运行与请求只保存简短原因，同类引用错误合并计数。（AGT-004）
 - [x] **AGT-T036** 覆盖双协议流式用量即时保存、取消/超时/断流收尾、部分用量、累计快照不重复计费和正常完成幂等更新，保留错误分类与未知值。（AGT-007、AGT-015）
 - [x] **AGT-T037** 验证共享工具注册、逐次授权、工具参数 Schema 下发和恢复身份隔离。（AGT-006、AGT-008）
 - [x] **AGT-T038** 回归双协议工具调用历史、纠正时的证据和逐请求输出预算。（AGT-004、AGT-005、AGT-006）

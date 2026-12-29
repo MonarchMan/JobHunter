@@ -20,6 +20,11 @@ export interface AgentDefinition<TInput, TOutput> {
   readonly systemPrompt: string;
   readonly inputSchema: z.ZodType<TInput>;
   readonly outputSchema: z.ZodType<TOutput>;
+  /** 模型响应与业务结果不同时，由业务模块按声明的结构解析原始响应并还原结果。 */
+  readonly modelOutput?: {
+    readonly schema: z.ZodType;
+    readonly decode: (value: unknown, input: TInput) => TOutput;
+  };
   /** 纯业务校验；不合法时抛出 invalid_output，摘要只包含安全的纠正信息。 */
   readonly validateOutput?: (output: TOutput, input: TInput) => void;
   readonly toolIds: readonly string[];
@@ -36,6 +41,12 @@ export function agentDefinitionHash<TInput, TOutput>(
     prompt: definition.systemPrompt,
     input: z.toJSONSchema(definition.inputSchema, { unrepresentable: 'any' }),
     output: z.toJSONSchema(definition.outputSchema, { unrepresentable: 'any' }),
+    ...(definition.modelOutput
+      ? {
+          modelOutput: z.toJSONSchema(definition.modelOutput.schema, { unrepresentable: 'any' }),
+          decode: definition.modelOutput.decode.toString(),
+        }
+      : {}),
     validateOutput: definition.validateOutput?.toString() ?? null,
     ...(definition.toolIds.length ? { toolIds: definition.toolIds } : {}),
     tools: tools.map((tool) => ({

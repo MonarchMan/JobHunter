@@ -1,7 +1,12 @@
-import { AgentRuntimeError, defineAgent, type AgentDefinition } from '@jobhunter/common/agent';
+import { AgentOutputError, defineAgent, type AgentDefinition } from '@jobhunter/common/agent';
 import { z } from 'zod';
 import { candidateProfileSchema, type CandidateProfileData } from '@jobhunter/user/contracts';
-import { jobUnderstandingSchema } from './job-understanding.js';
+import {
+  jobFactsSchema,
+  jobUnderstandingSchema,
+  type JobUnderstanding,
+} from './job-understanding.js';
+import { evidenceRangeSchema, locateJobEvidence } from './job-evidence.js';
 import { jobAdviceSchema } from '../contracts/job-advice.js';
 import { jobAnalysisPrompt } from '../prompts/job-analysis.js';
 
@@ -87,35 +92,6 @@ export const jobAnalysisFactsInputSchema = z
 /** 模块使用的类型约束。 */
 export type JobAnalysisFactsInput = z.infer<typeof jobAnalysisFactsInputSchema>;
 
-/** 执行模块的解析、转换或评分或调用辅助逻辑。 */
-function allEvidence(
-  value: unknown,
-): readonly { field: keyof Omit<JobAnalysisFactsInput, 'profile'>; quote: string }[] {
-  const evidence: { field: keyof Omit<JobAnalysisFactsInput, 'profile'>; quote: string }[] = [];
-  const visit = (current: unknown): void => {
-    if (Array.isArray(current)) {
-      for (const item of current) visit(item);
-      return;
-    }
-    if (typeof current !== 'object' || current === null) return;
-    const record = current as Readonly<Record<string, unknown>>;
-    if (typeof record.field === 'string' && typeof record.quote === 'string') {
-      evidence.push({
-        field: record.field as keyof Omit<JobAnalysisFactsInput, 'profile'>,
-        quote: record.quote,
-      });
-    }
-    for (const child of Object.values(record)) visit(child);
-  };
-  visit(value);
-  return evidence;
-}
-
-/** 仅折叠斜杠的全半角与方向变体，其他原文差异仍必须保留。 */
-function comparableEvidence(value: string): string {
-  return value.replaceAll(/[\\/／＼]/gu, '/');
-}
-
 /** 每个输出块有明确开关；关闭的块不要求模型生成内容。 */
 export const jobAnalysisOutputSchema = z
   .object({
@@ -132,6 +108,11 @@ export const jobAnalysisOutputSchema = z
       .nullable(),
   })
   .strict();
+/** 仅模型协议使用首尾定位，任务恢复和业务存储始终使用原文。 */
+const anchoredOutput = jobAnalysisOutputSchema.extend({
+  understanding: jobFactsSchema(evidenceRangeSchema).nullable(),
+});
+
 /** 单一 Agent 的开关和指令均参与输入身份，避免错误复用。 */
 const analysisInputSchema = jobAnalysisFactsInputSchema.extend({
   outputs: z
@@ -149,9 +130,7 @@ export const jobAnalysisAgentDefinition: AgentDefinition<
   systemPrompt: jobAnalysisPrompt,
   inputSchema: analysisInputSchema,
   outputSchema: jobAnalysisOutputSchema,
-  validateOutput: (output, input) => {
-    parseJobAnalysisOutput(output, input);
-  },
+  modelOutput: { schema: anchoredOutput, decode: parseJobAnalysisOutput },
   toolIds: [],
   limits: {
     timeoutMs: 240_000,
@@ -161,32 +140,62 @@ export const jobAnalysisAgentDefinition: AgentDefinition<
     maxEstimatedCostMicros: 400_000,
   },
 });
-/** 校验启用块完整、关闭块为空，并检查事实证据来自职位原文。 */
+/** 先确认开关与结构，再还原所有证据。任一引用不可靠时整体进入唯一一次纠正。 */
 export function parseJobAnalysisOutput(
   output: unknown,
   input: z.infer<typeof analysisInputSchema>,
 ): z.infer<typeof jobAnalysisOutputSchema> {
-  const result = jobAnalysisOutputSchema.parse(output);
+  const result = anchoredOutput.parse(output);
   for (const key of ['understanding', 'match', 'advice'] as const) {
     if (input.outputs[key] !== (result[key] !== null))
-      throw new AgentRuntimeError(
-        'invalid_output',
-        'Job analysis output does not match enabled sections: ' + key,
+      throw new AgentOutputError(
+        'schema_mismatch',
+        key + (input.outputs[key] ? ' 必须生成' : ' 必须为 null'),
       );
   }
-  if (result.understanding) {
-    for (const ref of allEvidence(result.understanding)) {
-      const source = input[ref.field];
-      // 模型可能把原文反斜杠规范化为斜杠；除此之外不得放宽连续原文证据要求。
-      if (
-        typeof source !== 'string' ||
-        !comparableEvidence(source).includes(comparableEvidence(ref.quote))
-      )
-        throw new AgentRuntimeError(
-          'invalid_output',
-          'Job analysis evidence is not present in ' + ref.field,
-        );
-    }
+  const facts = result.understanding;
+  if (!facts) return { ...result, understanding: null };
+
+  const counts = new Map<string, number>();
+  const corrections: string[] = [];
+  /** 路径与原始响应对应，纠正提示不包含职位正文、候选人信息或模型引用。 */
+  function restore<T extends string | number>(
+    fact: { value: T; evidence: z.infer<typeof evidenceRangeSchema>[] },
+    path: string,
+  ): { value: T; evidence: JobUnderstanding['requiredSkills'][number]['evidence'] } {
+    const evidence = fact.evidence.flatMap((range, index) => {
+      const match = locateJobEvidence(input[range.field], range);
+      if ('issue' in match) {
+        // 用户看到所有问题的分组总数，模型按具体路径纠正，限制提示长度。
+        counts.set(match.issue, (counts.get(match.issue) ?? 0) + 1);
+        if (corrections.length < 8)
+          corrections.push(
+            `understanding.${path}.evidence[${String(index)}] (${range.field}) ${match.issue}，${match.hint}`,
+          );
+        return [];
+      }
+      return [{ field: range.field, quote: match.quote }];
+    });
+    return { value: fact.value, evidence };
   }
-  return result;
+  const list = (
+    key: 'requiredSkills' | 'preferredSkills' | 'domains',
+  ): JobUnderstanding['requiredSkills'] =>
+    facts[key].map((fact, index) => restore(fact, `${key}[${String(index)}]`));
+  const understanding = {
+    requiredSkills: list('requiredSkills'),
+    preferredSkills: list('preferredSkills'),
+    minimumYearsExperience:
+      facts.minimumYearsExperience &&
+      restore(facts.minimumYearsExperience, 'minimumYearsExperience'),
+    seniority: facts.seniority && restore(facts.seniority, 'seniority'),
+    domains: list('domains'),
+  };
+  if (counts.size) {
+    const summary = Array.from(counts, ([issue, count]) => `${String(count)} 处引用${issue}`).join(
+      '，',
+    );
+    throw new AgentOutputError('evidence_mismatch', corrections.join('。'), summary);
+  }
+  return { ...result, understanding };
 }

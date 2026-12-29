@@ -1,4 +1,5 @@
 import { requestPriceDetail } from './request-price.js';
+import { outputErrorLabels } from '@jobhunter/common/agent/errors';
 import type { WebAgentRunSummary } from '@jobhunter/recruitment/contracts/web';
 import type { ReactElement } from 'react';
 import { DataTable } from '../components/lists/data-table.js';
@@ -23,6 +24,28 @@ const requestDate = new Intl.DateTimeFormat('zh-CN', {
   day: 'numeric',
 });
 const currencySymbols = { USD: '$', CNY: '¥' } as const;
+
+/** 早期账单把纠正指令拼进了原因，仅合并可识别的引用错误，不展示内部路径。 */
+function requestErrorText(reason: string): string {
+  if (reason.startsWith('原文引用不匹配：')) {
+    const issues = reason.match(
+      /匹配到多个范围|前缀未找到|后缀未找到|字段为空|范围超过 240 字符|首尾顺序错误或重叠/gu,
+    );
+    if (!issues) return outputErrorLabels.evidence_mismatch;
+    const groups = Map.groupBy(issues, (issue) => issue);
+    return Array.from(
+      groups,
+      ([issue, matches]) => `${String(matches.length)} 处引用${issue}`,
+    ).join('，');
+  }
+  if (reason.startsWith('输出校验未通过：') || reason.startsWith('Model output remains invalid:'))
+    return reason.includes('Job analysis evidence is not present')
+      ? outputErrorLabels.evidence_mismatch
+      : outputErrorLabels.invalid_output;
+  if (reason.startsWith('输出结构不符：')) return outputErrorLabels.schema_mismatch;
+  if (reason.startsWith('JSON 解析失败：')) return outputErrorLabels.invalid_json;
+  return reason;
+}
 
 /** 展示逐请求的用量与费用明细；每个单元格只展示一个值。 */
 export function AgentBillingDetails({
@@ -116,7 +139,7 @@ export function AgentBillingDetails({
                 )}
               </td>
               <td className={styles.requestError}>
-                {reason ? <TruncatedText value={reason} /> : '—'}
+                {reason ? <TruncatedText value={requestErrorText(reason)} /> : '—'}
               </td>
             </tr>
           );
