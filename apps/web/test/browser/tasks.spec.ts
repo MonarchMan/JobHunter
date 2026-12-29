@@ -82,9 +82,9 @@ test('列表重试批次失败项，阻止重叠点击，拒绝不带 CSRF 的�
   });
 });
 
-test('取消失败后允许重试，成功后撤掉操作入口', async ({ page }) => {
+test('取消失败后可重试，取消回执不打断翻页，返回后显示已取消', async ({ page }) => {
   const id = '018f0000-0000-7000-8000-000000000701';
-  await openTasks(page, `range=all&q=${id}`);
+  await openTasks(page, 'range=all&type=source.sync&taskPageSize=10');
   const cancel = page.getByRole('button', { name: `取消任务 ${id}` });
   const url = `**/api/tasks/${id}/cancel`;
   await page.route(
@@ -94,11 +94,42 @@ test('取消失败后允许重试，成功后撤掉操作入口', async ({ page 
   );
   await cancel.click();
   await expect(page.getByRole('alert').filter({ hasText: '模拟取消失败' })).toBeVisible();
+  // 第二页请求已发出、尚未返回时交付取消回执，模拟慢网络下连续操作。
+  const releaseCancel = Promise.withResolvers<undefined>();
+  const releasePage = Promise.withResolvers<undefined>();
+  await page.route(url, async (route) => {
+    const response = await route.fetch();
+    await releaseCancel.promise;
+    await route.fulfill({ response });
+  });
+  const secondPage = /\/tasks\?.*\btaskPage=2\b/;
+  let pageRequests = 0;
+  await page.route(secondPage, async (route) => {
+    pageRequests++;
+    await releasePage.promise;
+    await route.continue();
+  });
+  const pagination = page.getByRole('navigation', { name: '后台任务分页' });
+  const second = pagination.getByRole('link', { name: '2', exact: true });
   const response = page.waitForResponse(url);
   await cancel.click();
-  expect((await response).ok()).toBe(true);
+  try {
+    await Promise.all([page.waitForRequest(secondPage, { timeout: 8000 }), second.click()]);
+    releaseCancel.resolve(undefined);
+    expect((await response).ok()).toBe(true);
+    await expect(page.getByText('取消请求已提交。', { exact: true })).toBeVisible();
+  } finally {
+    releaseCancel.resolve(undefined);
+    releasePage.resolve(undefined);
+  }
+  await expect(second).toHaveAttribute('aria-current', 'page');
+  expect(pageRequests).toBe(1);
+  await pagination.getByRole('link', { name: '1', exact: true }).click();
+  await expectQuery(page, { taskPage: null });
   await expect(cancel).toHaveCount(0);
-  await expect(page.getByRole('table', { name: '后台任务列表' })).toContainText('已取消');
+  await expect(
+    page.getByRole('row').filter({ has: page.getByRole('button', { name: `重试任务 ${id}` }) }),
+  ).toContainText('已取消');
 });
 
 test('仅在任务详情中为连接故障显示检查网络或代理的建议', async ({ page }) => {

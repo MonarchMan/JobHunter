@@ -123,14 +123,18 @@ export function TaskDetailsDialog({
   kind,
   taskType,
   revision,
+  onComplete,
   openFromUrl = false,
 }: Readonly<
-  Pick<WebTask, 'id' | 'kind' | 'taskType'> & { revision: number; openFromUrl?: boolean }
+  Pick<WebTask, 'id' | 'kind' | 'taskType'> & {
+    revision: number;
+    onComplete: () => Promise<void>;
+    openFromUrl?: boolean;
+  }
 >): ReactElement {
   const [manualOpen, setOpen] = useState(false);
   const open = manualOpen || openFromUrl;
   const [task, setTask] = useState<WebTask | null>(null);
-  const [mutationRevision, setMutationRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const triggerReference = useRef<HTMLButtonElement>(null);
   const { name: displayName, group } = taskIdentity(taskType);
@@ -154,7 +158,7 @@ export function TaskDetailsDialog({
     return () => {
       controller.abort();
     };
-  }, [id, kind, open, revision, mutationRevision]);
+  }, [id, kind, open, revision]);
 
   const presentation = task ? taskPresentation(task) : null;
   const networkAdvice = presentation
@@ -483,13 +487,7 @@ export function TaskDetailsDialog({
                   </p>
                 ))}
                 <div className={['inline-actions', styles.detailActions].join(' ')}>
-                  <TaskActions
-                    task={task}
-                    size="regular"
-                    onComplete={() => {
-                      setMutationRevision((value) => value + 1);
-                    }}
-                  />
+                  <TaskActions task={task} size="regular" onComplete={onComplete} />
                   <TaskRelatedLinks task={task} />
                 </div>
               </>

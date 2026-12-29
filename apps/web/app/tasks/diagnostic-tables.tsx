@@ -1,6 +1,7 @@
 'use client';
 import type { WebDiagnostics, WebTask, WebTaskOrder } from '@jobhunter/recruitment/contracts/web';
 import type { ReactElement, ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'next/navigation.js';
 import { useTaskPause } from './task-auto-refresh.js';
 import { usePageSnapshot } from '../../src/client/use-page-snapshot.js';
@@ -100,9 +101,16 @@ export function DiagnosticTables({
   const location = useSearchParams();
   const selectedTask = location.get('task');
   const selectedAgent = location.get('agent');
+  const client = useQueryClient();
   const snapshot = usePageSnapshot('tasks', search, '/api/tasks?' + search, initial, at, !paused);
   const diagnostics = snapshot.data ?? initial;
   const diagnosticsRevision = snapshot.dataUpdatedAt;
+
+  /** 其他分页延迟到下次访问时更新。即使暂停自动刷新，显式操作也要重读当前列表。 */
+  async function refreshAfterAction(): Promise<void> {
+    void client.invalidateQueries({ queryKey: ['tasks'], refetchType: 'none' });
+    await snapshot.refetch();
+  }
 
   /** 切换后台任务排序只重置任务页码，保留筛选和 Agent 的独立页码。 */
   function sortHeading(field: WebTaskOrder['field'], label: string): TableColumn {
@@ -164,6 +172,7 @@ export function DiagnosticTables({
                       taskType={task.taskType}
                       revision={diagnosticsRevision}
                       openFromUrl={selectedTask === task.id}
+                      onComplete={refreshAfterAction}
                     />
                   </strong>
                 </td>
@@ -183,7 +192,7 @@ export function DiagnosticTables({
                   />
                 </td>
                 <td role="cell">
-                  <TaskActions task={task} />
+                  <TaskActions task={task} onComplete={refreshAfterAction} />
                 </td>
               </DiagnosticRecord>
             );

@@ -553,6 +553,13 @@ SELECT id,profile_id,version_no,content_hash,is_current,created_at,COALESCE(json
           'fixture-pending-sync', 0, 1, 2)`,
       )
       .run(ids.task);
+    // 让待取消的任务位于第一页，历史记录填满一页，供取消与翻页交错测试使用。
+    database.client.exec(`WITH RECURSIVE history(n) AS (
+      VALUES(1) UNION ALL SELECT n+1 FROM history WHERE n<10
+    ) INSERT INTO tasks
+      (id,task_type,private_state,status,idempotency_key,attempt_count,available_at,created_at,finished_at)
+      SELECT printf('018f0000-0000-7000-8000-%012d',800+n),'source.sync','{"sourceId":"campus"}',
+        'cancelled','fixture-history-'||n,0,1,1,2 FROM history`);
     // 历史同步只保留邮箱键，设置页和任务记录从同一份合成凭据读取展示地址。
     database.client.exec(`INSERT INTO tasks
       (id,task_type,private_state,status,idempotency_key,attempt_count,available_at,created_at,started_at,finished_at)

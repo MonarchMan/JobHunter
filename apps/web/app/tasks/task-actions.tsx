@@ -1,6 +1,5 @@
 'use client';
 
-import { useTableRouter } from '../components/lists/table-request.js';
 import type { ReactElement } from 'react';
 import { useRef, useState } from 'react';
 import type { WebTask } from '@jobhunter/recruitment/contracts/web';
@@ -17,7 +16,7 @@ interface ActionResponse {
 interface TaskActionsProps {
   readonly task: WebTask;
   readonly size?: 'compact' | 'regular';
-  readonly onComplete?: () => void;
+  readonly onComplete: () => Promise<void>;
 }
 
 /** 每一轮重试使用独立令牌，失败响应重发沿用当前令牌。 */
@@ -44,7 +43,6 @@ function TaskActionButtons({
   size = 'compact',
   onComplete,
 }: TaskActionsProps & { canRetry: boolean }): ReactElement {
-  const router = useTableRouter();
   const [retryToken, setRetryToken] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -66,8 +64,8 @@ function TaskActionButtons({
       // 已确认的操作结束后更换令牌，下一轮失败仍可重试。
       if (action === 'retry') setRetryToken(crypto.randomUUID());
       showToast(action === 'cancel' ? '取消请求已提交。' : '任务已重新入队。');
-      onComplete?.();
-      router.refresh();
+      // 只锁定操作行。翻页由表格独立处理，迟到的回执不能再发起路由刷新。
+      await onComplete();
     } catch (error) {
       showToast(error instanceof Error ? error.message : '任务操作失败。', 'error');
     } finally {
